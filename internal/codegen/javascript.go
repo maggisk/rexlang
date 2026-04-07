@@ -246,12 +246,32 @@ func (g *jsGen) wrapModule(body string) string {
 		return "\"use strict\";\n\n" + body + "\nmodule.exports = { main: () => $main(null) };\n"
 
 	default:
-		// global or global:Name — legacy IIFE mode
+		// global or global:Name — IIFE mode with inlined companions
 		name := "Rex"
 		if strings.HasPrefix(mode, "global:") {
 			name = strings.TrimPrefix(mode, "global:")
 		}
-		return fmt.Sprintf("const %s = (() => {\n\"use strict\";\n\n%s\nreturn { main: () => $main(null) };\n})();\n%s.main();\n", name, body, name)
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "const %s = (() => {\n\"use strict\";\n\n", name)
+		// Inline companion .mjs source (strip "export " from declarations)
+		for _, c := range g.jsCompanions {
+			src := c.Source
+			src = strings.ReplaceAll(src, "export function ", "function ")
+			src = strings.ReplaceAll(src, "export const ", "const ")
+			sb.WriteString(src)
+			sb.WriteString("\n")
+		}
+		// Emit curried wrappers for companion externals
+		for _, cw := range g.companionWrappers {
+			sb.WriteString(cw)
+			sb.WriteString("\n")
+		}
+		if len(g.companionWrappers) > 0 {
+			sb.WriteString("\n")
+		}
+		sb.WriteString(body)
+		fmt.Fprintf(&sb, "\nreturn { main: () => $main(null) };\n})();\n%s.main();\n", name)
+		return sb.String()
 	}
 }
 
@@ -2335,7 +2355,7 @@ func jsVarName(name string) string {
 func isReceiveCall(c ir.CExpr) bool {
 	if app, ok := c.(ir.CApp); ok {
 		if v, ok := app.Func.(ir.AVar); ok {
-			return v.Name == "receive"
+			return shortName(v.Name) == "receive"
 		}
 	}
 	return false
