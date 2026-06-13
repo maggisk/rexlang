@@ -53,6 +53,8 @@ func atomToString(a Atom) string {
 		return "false"
 	case AUnit:
 		return "()"
+	case AImplRef:
+		return fmt.Sprintf("%s:%s", v.TypeName, v.Member)
 	default:
 		return fmt.Sprintf("<?%T>", a)
 	}

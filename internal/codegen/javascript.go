@@ -23,6 +23,7 @@ func EmitJS(prog *ir.Program, typeEnv typechecker.TypeEnv, jsBindings []ir.JsBin
 		records:          make(map[string]*jsRecordInfo),
 		traitImpls:       make(map[string][]jsImplCase),
 		traitMethodNames: make(map[string]string),
+		implArity:        make(map[string]int),
 		usedBuiltins:     make(map[string]bool),
 		locals:           make(map[string]bool),
 		knownTypes:       map[string]bool{"Int": true, "Float": true, "String": true, "Bool": true},
@@ -89,22 +90,23 @@ type jsGen struct {
 	records          map[string]*jsRecordInfo
 	traitImpls       map[string][]jsImplCase
 	traitMethodNames map[string]string
+	implArity        map[string]int // impl method func name → lambda-chain arity (0 = value body)
 	usedBuiltins     map[string]bool
 	locals           map[string]bool
 	tempCounter      int
 
 	// track what features are used
 	usesConcurrency bool
-	usesJsFfi       bool              // browser: Std:Js FFI primitives
-	knownTypes      map[string]bool   // types defined in the program
-	jsBindings      []ir.JsBinding    // legacy per-function JS bindings
-	jsCompanions    []ir.JsCompanion  // per-module .mjs companions
-	moduleMode      string            // module compilation mode
+	usesJsFfi       bool             // browser: Std:Js FFI primitives
+	knownTypes      map[string]bool  // types defined in the program
+	jsBindings      []ir.JsBinding   // legacy per-function JS bindings
+	jsCompanions    []ir.JsCompanion // per-module .mjs companions
+	moduleMode      string           // module compilation mode
 
 	// ESM companion output
-	companionImports  []jsCompanionImport  // import statements for companions
-	companionWrappers []string             // curried wrapper declarations
-	companionHandled  map[string]bool      // mangled names handled by companions (skip builtin interception)
+	companionImports  []jsCompanionImport // import statements for companions
+	companionWrappers []string            // curried wrapper declarations
+	companionHandled  map[string]bool     // mangled names handled by companions (skip builtin interception)
 }
 
 func (g *jsGen) fresh() string {
@@ -338,6 +340,20 @@ func (g *jsGen) analyze(prog *ir.Program) {
 			for _, m := range d.Methods {
 				key := d.TraitName + ":" + m.Name
 				funcName := fmt.Sprintf("impl_%s_%s_%s", d.TraitName, d.TargetTypeName, m.Name)
+				// Record true lambda-chain arity for static Type:member references
+				arity := 0
+				body := m.Body
+				for {
+					if ec, ok := body.(ir.EComplex); ok {
+						if lam, ok := ec.C.(ir.CLambda); ok {
+							arity++
+							body = lam.Body
+							continue
+						}
+					}
+					break
+				}
+				g.implArity[funcName] = arity
 				g.traitImpls[key] = append(g.traitImpls[key], jsImplCase{
 					typeName: d.TargetTypeName,
 					funcName: funcName,
@@ -674,7 +690,6 @@ function $toFloat(n) { return n; }
 
 `)
 	}
-
 
 	// Concurrency runtime — synchronous CPS actors
 	if g.usesConcurrency {
@@ -1381,6 +1396,25 @@ func shortName(name string) string {
 }
 
 func (g *jsGen) emitApp(c ir.CApp) error {
+	// Static impl method call (Type:member arg) — direct call, no dispatch
+	if ref, ok := c.Func.(ir.AImplRef); ok {
+		fn := implFuncName(ref)
+		switch arity := g.implArity[fn]; {
+		case arity == 1:
+			fmt.Fprintf(g.buf, "%s(", fn)
+			g.emitAtom(c.Arg)
+			g.buf.WriteString(")")
+		case arity > 1:
+			g.emitPartialApp(fn, arity, c.Arg)
+		default:
+			// Value-bodied member that evaluates to a function
+			fmt.Fprintf(g.buf, "$$apply(%s(), ", fn)
+			g.emitAtom(c.Arg)
+			g.buf.WriteString(")")
+		}
+		return nil
+	}
+
 	funcName := ""
 	if v, ok := c.Func.(ir.AVar); ok {
 		funcName = v.Name
@@ -2104,6 +2138,15 @@ func (g *jsGen) atomStr(a ir.Atom) string {
 		return "false"
 	case ir.AUnit:
 		return "null"
+	case ir.AImplRef:
+		// Static impl method reference (Type:member) — no runtime dispatch.
+		funcName := implFuncName(a)
+		arity := g.implArity[funcName]
+		if arity == 0 {
+			// Value-bodied member (e.g. decoder = ...) — evaluate it
+			return funcName + "()"
+		}
+		return g.implAsClosure(funcName, arity)
 	case ir.AVar:
 		name := a.Name
 		// Actor builtins as values
@@ -2296,6 +2339,22 @@ func (g *jsGen) recordCtorAsClosure(ri *jsRecordInfo) string {
 	}
 	result := fmt.Sprintf("({%s})", strings.Join(fields, ", "))
 	for i := n - 1; i >= 0; i-- {
+		result = fmt.Sprintf("((%s) => %s)", params[i], result)
+	}
+	return result
+}
+
+// implAsClosure wraps an impl method function as a curried first-class value.
+func (g *jsGen) implAsClosure(funcName string, arity int) string {
+	if arity == 1 {
+		return fmt.Sprintf("((a) => %s(a))", funcName)
+	}
+	var params []string
+	for i := 0; i < arity; i++ {
+		params = append(params, fmt.Sprintf("_a%d", i))
+	}
+	result := fmt.Sprintf("%s(%s)", funcName, strings.Join(params, ", "))
+	for i := arity - 1; i >= 0; i-- {
 		result = fmt.Sprintf("((%s) => %s)", params[i], result)
 	}
 	return result

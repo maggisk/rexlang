@@ -252,6 +252,14 @@ type DotAccess struct {
 	FieldName  string
 }
 
+// TypeMember is the statically-resolved `Type:member` form (e.g. Card:decode).
+// Written without whitespace: PascalCaseIdent ':' lowercaseIdent.
+type TypeMember struct {
+	TypeName string
+	Member   string
+	Line     int
+}
+
 type Export struct{ Names []string }
 
 // Trait/impl declarations
@@ -321,8 +329,8 @@ func (Let) exprNode()            {}
 func (Fun) exprNode()            {}
 func (App) exprNode()            {}
 func (Match) exprNode()          {}
-func (StringInterp) exprNode()    {}
-func (TaggedTemplate) exprNode()  {}
+func (StringInterp) exprNode()   {}
+func (TaggedTemplate) exprNode() {}
 func (TypeDecl) exprNode()       {}
 func (ListLit) exprNode()        {}
 func (TupleLit) exprNode()       {}
@@ -330,6 +338,7 @@ func (LetPat) exprNode()         {}
 func (LetRec) exprNode()         {}
 func (Import) exprNode()         {}
 func (DotAccess) exprNode()      {}
+func (TypeMember) exprNode()     {}
 func (Export) exprNode()         {}
 func (TraitDecl) exprNode()      {}
 func (ImplDecl) exprNode()       {}

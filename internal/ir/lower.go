@@ -9,12 +9,13 @@ import (
 
 // Lowerer converts an AST program into ANF IR.
 type Lowerer struct {
-	counter int
+	counter    int
+	implTraits map[string][]string // "member:TypeName" → trait names with an impl
 }
 
 // NewLowerer creates a new Lowerer.
 func NewLowerer() *Lowerer {
-	return &Lowerer{}
+	return &Lowerer{implTraits: make(map[string][]string)}
 }
 
 // fresh generates a unique temporary variable name.
@@ -25,6 +26,18 @@ func (l *Lowerer) fresh(prefix string) string {
 
 // LowerProgram converts a list of top-level AST expressions into an IR Program.
 func (l *Lowerer) LowerProgram(exprs []ast.Expr) (*Program, error) {
+	// Pre-pass: register impls so Type:member references resolve to a trait.
+	// The whole program (prelude + imported modules + user code) is in exprs,
+	// so this sees the same impls the typechecker validated against.
+	for _, expr := range exprs {
+		if impl, ok := expr.(ast.ImplDecl); ok {
+			targetName := implTargetName(impl.TargetType)
+			for _, m := range impl.Methods {
+				key := m.Name + ":" + targetName
+				l.implTraits[key] = append(l.implTraits[key], impl.TraitName)
+			}
+		}
+	}
 	var decls []Decl
 	for _, expr := range exprs {
 		d, err := l.lowerToplevel(expr)
@@ -343,6 +356,18 @@ func (l *Lowerer) lowerExpr(expr ast.Expr) (Expr, error) {
 	// --- Module access ---
 	case ast.DotAccess:
 		return EAtom{A: AVar{Name: e.ModuleName + "." + e.FieldName}}, nil
+
+	// --- Static type member (Type:member) ---
+	case ast.TypeMember:
+		traits := l.implTraits[e.Member+":"+e.TypeName]
+		if len(traits) == 0 {
+			return nil, fmt.Errorf("no impl provides '%s:%s'", e.TypeName, e.Member)
+		}
+		if len(traits) > 1 {
+			return nil, fmt.Errorf("'%s:%s' is ambiguous: traits %v all define '%s' with an impl for %s",
+				e.TypeName, e.Member, traits, e.Member, e.TypeName)
+		}
+		return EAtom{A: AImplRef{Trait: traits[0], TypeName: e.TypeName, Member: e.Member}}, nil
 
 	// --- Assert ---
 	case ast.Assert:

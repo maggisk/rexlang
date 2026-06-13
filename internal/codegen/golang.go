@@ -151,19 +151,20 @@ func EmitGoTests(prog *ir.Program, typeEnv typechecker.TypeEnv) (string, error) 
 
 func newGoGen(typeEnv typechecker.TypeEnv, testMode bool) *goGen {
 	return &goGen{
-		buf:           &strings.Builder{},
-		typeEnv:       typeEnv,
-		funcs:         make(map[string]*goFuncInfo),
-		adts:          make(map[string]*goAdtInfo),
-		ctorToAdt:     make(map[string]*goCtorInfo),
-		records:          make(map[string]*goRecordInfo),
+		buf:               &strings.Builder{},
+		typeEnv:           typeEnv,
+		funcs:             make(map[string]*goFuncInfo),
+		adts:              make(map[string]*goAdtInfo),
+		ctorToAdt:         make(map[string]*goCtorInfo),
+		records:           make(map[string]*goRecordInfo),
 		recordsByOrigName: make(map[string]*goRecordInfo),
-		traitImpls:    make(map[string][]goImplCase),
-		locals:        make(map[string]bool),
-		knownTypes:    map[string]bool{"Int": true, "Float": true, "String": true, "Bool": true, "List": true, "Tuple2": true, "Tuple3": true, "Tuple4": true, "Unit": true},
-		neededModules:    make(map[string]bool),
-		neededPkgModules: make(map[string]PackageCompanion),
-		testMode:      testMode,
+		traitImpls:        make(map[string][]goImplCase),
+		implArity:         make(map[string]int),
+		locals:            make(map[string]bool),
+		knownTypes:        map[string]bool{"Int": true, "Float": true, "String": true, "Bool": true, "List": true, "Tuple2": true, "Tuple3": true, "Tuple4": true, "Unit": true},
+		neededModules:     make(map[string]bool),
+		neededPkgModules:  make(map[string]PackageCompanion),
+		testMode:          testMode,
 	}
 }
 
@@ -215,26 +216,27 @@ type goImplCase struct {
 // ---------------------------------------------------------------------------
 
 type goGen struct {
-	buf          *strings.Builder
-	indent       int
-	typeEnv      typechecker.TypeEnv
-	funcs        map[string]*goFuncInfo
-	adts         map[string]*goAdtInfo
-	ctorToAdt    map[string]*goCtorInfo
-	records          map[string]*goRecordInfo
+	buf               *strings.Builder
+	indent            int
+	typeEnv           typechecker.TypeEnv
+	funcs             map[string]*goFuncInfo
+	adts              map[string]*goAdtInfo
+	ctorToAdt         map[string]*goCtorInfo
+	records           map[string]*goRecordInfo
 	recordsByOrigName map[string]*goRecordInfo // original IR name → record info (before collision rename)
-	allRecords       []*goRecordInfo           // all records including colliding names
-	traitImpls map[string][]goImplCase
-	locals      map[string]bool
-	tempCounter int
+	allRecords        []*goRecordInfo          // all records including colliding names
+	traitImpls        map[string][]goImplCase
+	locals            map[string]bool
+	tempCounter       int
 
 	// trait method names → dispatch function names
 	traitMethodNames map[string]string // "myShow" → "dispatch_myshow_myShow"
 	knownTypes       map[string]bool   // types defined in the program (for filtering dispatch cases)
+	implArity        map[string]int    // impl method func name → lambda-chain arity (0 = value body)
 
 	// external companion file support
-	neededModules    map[string]bool                  // stdlib modules needed by externals
-	neededPkgModules map[string]PackageCompanion      // "db:Db" → PackageCompanion
+	neededModules    map[string]bool             // stdlib modules needed by externals
+	neededPkgModules map[string]PackageCompanion // "db:Db" → PackageCompanion
 
 	// test mode support
 	testMode  bool
@@ -463,6 +465,7 @@ func (g *goGen) analyze(prog *ir.Program) {
 					}
 					break
 				}
+				g.implArity[funcName] = arity
 				if arity == 0 {
 					arity = 1
 				}
@@ -1301,6 +1304,25 @@ func (g *goGen) emitCExprInline(c ir.CExpr) error {
 // ---------------------------------------------------------------------------
 
 func (g *goGen) emitApp(c ir.CApp) error {
+	// Static impl method call (Type:member arg) — direct call, no dispatch
+	if ref, ok := c.Func.(ir.AImplRef); ok {
+		fn := implFuncName(ref)
+		switch arity := g.implArity[fn]; {
+		case arity == 1:
+			fmt.Fprintf(g.buf, "%s(", fn)
+			g.emitAtom(c.Arg)
+			g.buf.WriteString(")")
+		case arity > 1:
+			g.emitPartialApp(fn, arity, c.Arg)
+		default:
+			// Value-bodied member that evaluates to a function
+			fmt.Fprintf(g.buf, "rex__apply(%s(), ", fn)
+			g.emitAtom(c.Arg)
+			g.buf.WriteString(")")
+		}
+		return nil
+	}
+
 	funcName := ""
 	if v, ok := c.Func.(ir.AVar); ok {
 		funcName = v.Name
@@ -2129,6 +2151,15 @@ func (g *goGen) atomStr(a ir.Atom) string {
 		return "false"
 	case ir.AUnit:
 		return "nil"
+	case ir.AImplRef:
+		// Static impl method reference (Type:member) — no runtime dispatch.
+		funcName := implFuncName(a)
+		arity := g.implArity[funcName]
+		if arity == 0 {
+			// Value-bodied member (e.g. decoder = ...) — evaluate it
+			return funcName + "()"
+		}
+		return g.buildCurriedClosure(funcName, arity)
 	case ir.AVar:
 		name := a.Name
 		// Core builtins as values (when passed as function arguments)
@@ -2406,6 +2437,11 @@ func isFloatType(ty types.Type) bool {
 // Name mangling
 // ---------------------------------------------------------------------------
 
+// implFuncName builds the generated function name for a trait impl method.
+// Shared by the Go and JS backends (both emit impl_<Trait>_<Type>_<method>).
+func implFuncName(ref ir.AImplRef) string {
+	return fmt.Sprintf("impl_%s_%s_%s", ref.Trait, ref.TypeName, ref.Member)
+}
 
 func goFuncName(name string) string {
 	if name == "main" {

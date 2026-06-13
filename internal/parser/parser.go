@@ -154,6 +154,23 @@ func (p *parser) parseAtom() (ast.Expr, error) {
 			}
 			return ast.RecordCreate{TypeName: name, Fields: fields, Line: tok.Line}, nil
 		}
+		// Type member access: Type:member (e.g. Card:decode) — uppercase ident
+		// immediately followed (no whitespace, same line) by ':' and a
+		// lowercase ident. Spaced ':' (annotations) and import paths
+		// (Std:List — uppercase after ':') are unaffected.
+		if isUppercase(name) && p.peek().Kind == lexer.TokColon {
+			colon := p.peek()
+			if colon.Line == tok.Line && colon.Col == tok.Col+len(name) && p.pos+1 < len(p.tokens) {
+				next := p.tokens[p.pos+1]
+				if next.Kind == lexer.TokIdent && next.Line == colon.Line && next.Col == colon.Col+1 {
+					if member, ok := next.Value.(string); ok && !isUppercase(member) {
+						p.advance() // consume ':'
+						p.advance() // consume member
+						return ast.TypeMember{TypeName: name, Member: member, Line: tok.Line}, nil
+					}
+				}
+			}
+		}
 		if p.peek().Kind == lexer.TokDot {
 			if isUppercase(name) {
 				// Module access: M.foo or M.Type { ... } (qualified record create)

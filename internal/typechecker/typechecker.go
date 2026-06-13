@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -154,6 +155,8 @@ func exprLine(expr ast.Expr) int {
 		return e.Line
 	case ast.Assert:
 		return e.Line
+	case ast.TypeMember:
+		return e.Line
 	}
 	return 0
 }
@@ -196,6 +199,15 @@ func instancesFromEnv(env TypeEnv) map[string]map[string]bool {
 		}
 	}
 	return map[string]map[string]bool{}
+}
+
+func traitsFromEnv(env TypeEnv) map[string]TraitInfo {
+	if t, ok := env["__traits__"]; ok {
+		if tm, ok := t.(map[string]TraitInfo); ok {
+			return tm
+		}
+	}
+	return map[string]TraitInfo{}
 }
 
 func instanceReqsFromEnv(env TypeEnv) map[string][]types.InstanceReq {
@@ -245,6 +257,118 @@ func (tc *TypeChecker) checkTraitForType(trait string, ty types.Type, instances 
 		return result, nil
 	}
 	return nil, nil
+}
+
+// traitVarOnlyInReturn reports whether type variable v appears in ty but not
+// in any argument position of its function spine — i.e. only in the return
+// type. A non-function type containing v counts as return-only.
+func traitVarOnlyInReturn(ty types.Type, v string) bool {
+	if !types.FreeVars(ty)[v] {
+		return false
+	}
+	for {
+		con, ok := ty.(types.TCon)
+		if !ok || con.Name != "Fun" || len(con.Args) != 2 {
+			return true
+		}
+		if types.FreeVars(con.Args[0])[v] {
+			return false
+		}
+		ty = con.Args[1]
+	}
+}
+
+// inferTypeMember resolves the statically-dispatched `T:m` form. T must be a
+// type in scope; m must be a method of exactly one trait in scope that has an
+// impl for T. The result type is the trait method's type with the trait
+// parameter replaced by T (freshened), plus any per-instance requirements of
+// the impl recorded as constraints on T's type arguments.
+func (tc *TypeChecker) inferTypeMember(env TypeEnv, typeDefs map[string]types.Type, subst types.Subst, e ast.TypeMember) (types.Subst, types.Type, error) {
+	memberForm := e.TypeName + ":" + e.Member
+
+	// Resolve the type name to a target type
+	var targetTy types.Type
+	switch e.TypeName {
+	case "Int":
+		targetTy = types.TInt
+	case "Float":
+		targetTy = types.TFloat
+	case "String":
+		targetTy = types.TString
+	case "Bool":
+		targetTy = types.TBool
+	case "Unit":
+		targetTy = types.TUnit
+	case "List":
+		targetTy = types.TList(tc.fresh())
+	default:
+		t, ok := typeDefs[e.TypeName]
+		if !ok {
+			if info, aliasOk := tc.typeAliases[e.TypeName]; aliasOk && len(info.Params) == 0 {
+				t = info.Body
+				ok = true
+			}
+		}
+		if !ok {
+			return nil, nil, &types.TypeError{Msg: fmt.Sprintf("unknown type '%s' in '%s'", e.TypeName, memberForm), Line: e.Line}
+		}
+		if con, isCon := t.(types.TCon); !isCon || con.Name != e.TypeName {
+			// Type aliases resolve to a different outer type name; impls are
+			// keyed by the concrete name, so require it in the T:m form.
+			return nil, nil, &types.TypeError{Msg: fmt.Sprintf("'%s' is a type alias — use the concrete type name in '%s'", e.TypeName, memberForm), Line: e.Line}
+		}
+		targetTy = tc.freshenType(t)
+	}
+	targetName := e.TypeName
+
+	traits := traitsFromEnv(env)
+	instances := instancesFromEnv(env)
+	reqs := instanceReqsFromEnv(env)
+
+	// Find traits that define the member and have an impl for the type
+	var matches []string
+	var definers []string
+	for name, ti := range traits {
+		if _, ok := ti.Methods[e.Member]; !ok {
+			continue
+		}
+		definers = append(definers, name)
+		if _, ok := instances[name+":"+targetName]; ok {
+			matches = append(matches, name)
+		}
+	}
+	sort.Strings(matches)
+	sort.Strings(definers)
+
+	if len(matches) == 0 {
+		if len(definers) == 0 {
+			return nil, nil, &types.TypeError{Msg: fmt.Sprintf("unknown member '%s' in '%s' — no trait in scope defines a method '%s'", e.Member, memberForm, e.Member), Line: e.Line}
+		}
+		return nil, nil, &types.TypeError{Msg: fmt.Sprintf("no impl provides '%s' — trait %s defines '%s' but has no impl for type %s", memberForm, strings.Join(definers, " or "), e.Member, e.TypeName), Line: e.Line}
+	}
+	if len(matches) > 1 {
+		return nil, nil, &types.TypeError{Msg: fmt.Sprintf("'%s' is ambiguous — traits %s and %s both define '%s' with an impl for %s", memberForm, strings.Join(matches[:len(matches)-1], ", "), matches[len(matches)-1], e.Member, e.TypeName), Line: e.Line}
+	}
+
+	ti := traits[matches[0]]
+	methodScheme := ti.Methods[e.Member]
+	ty := types.ApplySubst(types.Subst{ti.Param: targetTy}, methodScheme.Ty)
+
+	// The impl's recorded requirements become constraints on the target's
+	// type arguments (e.g. List:show needs Show on the element type).
+	if con, ok := targetTy.(types.TCon); ok {
+		for _, req := range reqs[matches[0]+":"+targetName] {
+			if req.ArgIndex >= len(con.Args) {
+				continue
+			}
+			extra, err := tc.checkTraitForType(req.Trait, con.Args[req.ArgIndex], instances, reqs)
+			if err != nil {
+				return nil, nil, err
+			}
+			tc.constraints = append(tc.constraints, extra...)
+		}
+	}
+	return subst, ty, nil
 }
 
 // freshenType replaces all TVars in a type with fresh variables.
@@ -534,7 +658,30 @@ func (tc *TypeChecker) infer(env TypeEnv, typeDefs map[string]types.Type, subst 
 		if e.Name == "todo" {
 			tc.Warnings = append(tc.Warnings, Warning{Line: e.Line, Msg: "todo remains in code"})
 		}
+		// Return-position rule: a trait method whose type mentions the trait
+		// variable only in the return type has no argument to dispatch on, so
+		// an unqualified reference can never select an impl at runtime.
+		if len(sc.Constraints) > 0 {
+			traits := traitsFromEnv(env)
+			for _, c := range sc.Constraints {
+				ti, ok := traits[c.Trait]
+				if !ok {
+					continue
+				}
+				if _, isMethod := ti.Methods[e.Name]; !isMethod {
+					continue
+				}
+				if traitVarOnlyInReturn(sc.Ty, c.Var) {
+					return nil, nil, &types.TypeError{Msg: fmt.Sprintf(
+						"cannot infer which impl of `%s` to use — the type appears only in the return position. Use the qualified form: Type:%s",
+						e.Name, e.Name), Line: e.Line}
+				}
+			}
+		}
 		return subst, tc.instantiate(sc), nil
+
+	case ast.TypeMember:
+		return tc.inferTypeMember(env, typeDefs, subst, e)
 
 	case ast.UnaryMinus:
 		s, t, err := tc.infer(env, typeDefs, subst, e.Expr)

@@ -46,12 +46,22 @@ type AString struct{ Value string }
 type ABool struct{ Value bool }
 type AUnit struct{}
 
-func (AVar) atomNode()    {}
-func (AInt) atomNode()    {}
-func (AFloat) atomNode()  {}
-func (AString) atomNode() {}
-func (ABool) atomNode()   {}
-func (AUnit) atomNode()   {}
+// AImplRef is a statically-resolved reference to a trait impl method
+// (from the `Type:member` form). Codegen emits a direct reference to the
+// impl function — no runtime dispatch.
+type AImplRef struct {
+	Trait    string // e.g. "Show"
+	TypeName string // e.g. "Int", "Card", "List"
+	Member   string // e.g. "show"
+}
+
+func (AVar) atomNode()     {}
+func (AInt) atomNode()     {}
+func (AFloat) atomNode()   {}
+func (AString) atomNode()  {}
+func (ABool) atomNode()    {}
+func (AUnit) atomNode()    {}
+func (AImplRef) atomNode() {}
 
 // ---------------------------------------------------------------------------
 // Complex expressions — operations that produce values
@@ -509,7 +519,6 @@ func renameAtom(a Atom, renames map[string]string) Atom {
 	}
 	return a
 }
-
 
 // Program is the complete lowered program.
 type Program struct {
