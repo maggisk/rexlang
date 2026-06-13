@@ -55,6 +55,15 @@ type Constraint struct {
 	Var   string // type variable name
 }
 
+// InstanceReq records that a trait instance for a parametric type requires
+// another trait instance for one of its type arguments. E.g. `impl Eq (List a)`
+// whose body calls `eq` on elements requires `Eq a`: {Trait: "Eq", ArgIndex: 0}.
+// Requirements are inferred from impl method bodies at impl-check time.
+type InstanceReq struct {
+	Trait    string
+	ArgIndex int
+}
+
 // Scheme is a universally quantified type.
 type Scheme struct {
 	Vars        []string // quantified type variable names

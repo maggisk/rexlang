@@ -174,17 +174,13 @@ func (tc *TypeChecker) resolveConstraints(s types.Subst, env TypeEnv, startIdx i
 	copy(newConstraints, tc.constraints[startIdx:])
 	tc.constraints = tc.constraints[:startIdx]
 
-	instances := map[string]map[string]bool{}
-	if inst, ok := env["__trait_instances__"]; ok {
-		if im, ok := inst.(map[string]map[string]bool); ok {
-			instances = im
-		}
-	}
+	instances := instancesFromEnv(env)
+	reqs := instanceReqsFromEnv(env)
 
 	var result []types.Constraint
 	for _, c := range newConstraints {
 		resolved := types.ApplySubst(s, types.TVar{Name: c.Var})
-		extra, err := tc.checkTraitForType(c.Trait, resolved, instances)
+		extra, err := tc.checkTraitForType(c.Trait, resolved, instances, reqs)
 		if err != nil {
 			return nil, err
 		}
@@ -193,10 +189,30 @@ func (tc *TypeChecker) resolveConstraints(s types.Subst, env TypeEnv, startIdx i
 	return result, nil
 }
 
-// checkTraitForType verifies that a type satisfies a trait constraint,
-// recursively checking inner type parameters. Returns constraints for
-// any unresolved type variables.
-func (tc *TypeChecker) checkTraitForType(trait string, ty types.Type, instances map[string]map[string]bool) ([]types.Constraint, error) {
+func instancesFromEnv(env TypeEnv) map[string]map[string]bool {
+	if inst, ok := env["__trait_instances__"]; ok {
+		if im, ok := inst.(map[string]map[string]bool); ok {
+			return im
+		}
+	}
+	return map[string]map[string]bool{}
+}
+
+func instanceReqsFromEnv(env TypeEnv) map[string][]types.InstanceReq {
+	if r, ok := env["__instance_reqs__"]; ok {
+		if rm, ok := r.(map[string][]types.InstanceReq); ok {
+			return rm
+		}
+	}
+	return map[string][]types.InstanceReq{}
+}
+
+// checkTraitForType verifies that a type satisfies a trait constraint.
+// For parametric types, the instance's recorded requirements (inferred from
+// its impl method bodies) are checked against the type arguments — e.g.
+// Eq (List a) requires Eq a, so Eq (List T) recursively checks Eq T.
+// Returns constraints for any unresolved type variables.
+func (tc *TypeChecker) checkTraitForType(trait string, ty types.Type, instances map[string]map[string]bool, reqs map[string][]types.InstanceReq) ([]types.Constraint, error) {
 	switch t := ty.(type) {
 	case types.TVar:
 		return []types.Constraint{{Trait: trait, Var: t.Name}}, nil
@@ -214,10 +230,13 @@ func (tc *TypeChecker) checkTraitForType(trait string, ty types.Type, instances 
 		if _, ok := instances[key]; !ok {
 			return nil, &types.TypeError{Msg: fmt.Sprintf("no %s instance for type %s", trait, types.TypeToString(ty))}
 		}
-		// Recursively check type arguments
+		// Check the instance's recorded requirements on type arguments
 		var result []types.Constraint
-		for _, arg := range t.Args {
-			extra, err := tc.checkTraitForType(trait, arg, instances)
+		for _, req := range reqs[key] {
+			if req.ArgIndex >= len(t.Args) {
+				continue
+			}
+			extra, err := tc.checkTraitForType(req.Trait, t.Args[req.ArgIndex], instances, reqs)
 			if err != nil {
 				return nil, err
 			}
@@ -1979,12 +1998,14 @@ func (tc *TypeChecker) InferToplevel(env TypeEnv, typeDefs map[string]types.Type
 			ctorFamilies := mergeFamilies(env, modCtorFamilies)
 			traits := mergeTraits(env, modTraits)
 			instances := mergeInstances(env, modInstances)
+			instReqs := mergeInstanceReqs(env, modResult.InstanceReqs)
 			recFields := mergeRecordFields(env, modRecordFields)
 			newEnv := env.clone()
 			newEnv["__modules__"] = modules
 			newEnv["__ctor_families__"] = ctorFamilies
 			newEnv["__traits__"] = traits
 			newEnv["__trait_instances__"] = instances
+			newEnv["__instance_reqs__"] = instReqs
 			newEnv["__record_fields__"] = recFields
 			return InferToplevelResult{Subst: subst, Ty: types.TUnit, Env: newEnv, TypeDefs: typeDefs}, nil
 		}
@@ -1992,6 +2013,7 @@ func (tc *TypeChecker) InferToplevel(env TypeEnv, typeDefs map[string]types.Type
 		ctorFamilies := mergeFamilies(env, modCtorFamilies)
 		traits := mergeTraits(env, modTraits)
 		instances := mergeInstances(env, modInstances)
+		instReqs := mergeInstanceReqs(env, modResult.InstanceReqs)
 		recFields := mergeRecordFields(env, modRecordFields)
 		for _, name := range e.Names {
 			v, ok := modEnv[name]
@@ -2006,6 +2028,7 @@ func (tc *TypeChecker) InferToplevel(env TypeEnv, typeDefs map[string]types.Type
 		newEnv["__ctor_families__"] = ctorFamilies
 		newEnv["__traits__"] = traits
 		newEnv["__trait_instances__"] = instances
+		newEnv["__instance_reqs__"] = instReqs
 		newEnv["__record_fields__"] = recFields
 		return InferToplevelResult{Subst: subst, Ty: types.TUnit, Env: newEnv, TypeDefs: typeDefs}, nil
 
@@ -2109,6 +2132,34 @@ func (tc *TypeChecker) InferToplevel(env TypeEnv, typeDefs map[string]types.Type
 				return InferToplevelResult{}, &types.TypeError{Msg: fmt.Sprintf("impl %s %s is missing: %s", e.TraitName, targetName, name)}
 			}
 		}
+		// Register the instance before checking method bodies so
+		// self-referential dispatch (e.g. eq on sublists inside impl Eq (List a))
+		// resolves against this very instance.
+		instances := map[string]map[string]bool{}
+		for k, v := range instancesFromEnv(env) {
+			instances[k] = v
+		}
+		key := e.TraitName + ":" + targetName
+		instances[key] = implNames
+		instanceReqs := map[string][]types.InstanceReq{}
+		for k, v := range instanceReqsFromEnv(env) {
+			instanceReqs[k] = v
+		}
+		delete(instanceReqs, key)
+		var targetArgs []types.Type
+		if con, ok := targetTy.(types.TCon); ok {
+			targetArgs = con.Args
+		}
+		reqSeen := map[string]bool{}
+		addReq := func(trait string, argIdx int) {
+			rk := fmt.Sprintf("%s@%d", trait, argIdx)
+			if !reqSeen[rk] {
+				reqSeen[rk] = true
+				instanceReqs[key] = append(instanceReqs[key], types.InstanceReq{Trait: trait, ArgIndex: argIdx})
+			}
+		}
+		envForBody := env.extend("__trait_instances__", instances)
+		envForBody["__instance_reqs__"] = instanceReqs
 		for _, m := range e.Methods {
 			traitScheme, ok := traitInfo.Methods[m.Name]
 			if !ok {
@@ -2116,27 +2167,51 @@ func (tc *TypeChecker) InferToplevel(env TypeEnv, typeDefs map[string]types.Type
 			}
 			paramSubst := types.Subst{traitInfo.Param: targetTy}
 			expectedTy := types.ApplySubst(paramSubst, traitScheme.Ty)
-			s1, actualTy, err := tc.infer(env, typeDefs, subst, m.Body)
+			cStart := len(tc.constraints)
+			s1, actualTy, err := tc.infer(envForBody, typeDefs, subst, m.Body)
 			if err != nil {
 				return InferToplevelResult{}, err
 			}
-			_, err = types.Unify(types.ApplySubst(s1, actualTy), types.ApplySubst(s1, expectedTy))
+			s2, err := types.Unify(types.ApplySubst(s1, actualTy), types.ApplySubst(s1, expectedTy))
 			if err != nil {
 				return InferToplevelResult{}, &types.TypeError{Msg: fmt.Sprintf("in impl %s %s, method '%s': %s", e.TraitName, targetName, m.Name, err.Error())}
 			}
-		}
-		instances := map[string]map[string]bool{}
-		if inst, ok := env["__trait_instances__"]; ok {
-			if im, ok := inst.(map[string]map[string]bool); ok {
-				for k, v := range im {
-					instances[k] = v
+			sm := types.ComposeSubst(s2, s1)
+			// Constraints generated by this method body: those landing on the
+			// target type's parameters become recorded requirements of the
+			// instance; concrete types are checked right away.
+			methodConstraints := make([]types.Constraint, len(tc.constraints)-cStart)
+			copy(methodConstraints, tc.constraints[cStart:])
+			tc.constraints = tc.constraints[:cStart]
+			argIdx := map[string]int{}
+			for i, a := range targetArgs {
+				if tv, ok := types.ApplySubst(sm, a).(types.TVar); ok {
+					argIdx[tv.Name] = i
+				}
+			}
+			for _, c := range methodConstraints {
+				resolved := types.ApplySubst(sm, types.TVar{Name: c.Var})
+				switch rt := resolved.(type) {
+				case types.TVar:
+					if i, ok := argIdx[rt.Name]; ok {
+						addReq(c.Trait, i)
+					}
+				case types.TCon:
+					inner, err := tc.checkTraitForType(c.Trait, rt, instances, instanceReqs)
+					if err != nil {
+						return InferToplevelResult{}, &types.TypeError{Msg: fmt.Sprintf("in impl %s %s, method '%s': %s", e.TraitName, targetName, m.Name, err.Error())}
+					}
+					for _, ic := range inner {
+						if i, ok := argIdx[ic.Var]; ok {
+							addReq(ic.Trait, i)
+						}
+					}
 				}
 			}
 		}
-		key := e.TraitName + ":" + targetName
-		instances[key] = implNames
 		newEnv := env.clone()
 		newEnv["__trait_instances__"] = instances
+		newEnv["__instance_reqs__"] = instanceReqs
 		return InferToplevelResult{Subst: subst, Ty: types.TUnit, Env: newEnv, TypeDefs: typeDefs}, nil
 	}
 
@@ -2206,7 +2281,9 @@ func (tc *TypeChecker) checkAnnotation(env TypeEnv, inferred types.Scheme, name 
 		}
 		annFresh := types.SubstOnce(annSubst, annScheme.Ty)
 		infFresh := types.SubstOnce(infSubst, inferred.Ty)
+		var unifySubst types.Subst
 		if s2, err := types.Unify(annFresh, infFresh); err == nil {
+			unifySubst = s2
 			// Build reverse lookup: fresh var name -> annotation original var
 			annFreshToOrig := map[string]string{}
 			for annVar, annFreshTy := range annSubst {
@@ -2242,6 +2319,20 @@ func (tc *TypeChecker) checkAnnotation(env TypeEnv, inferred types.Scheme, name 
 		for _, c := range inferred.Constraints {
 			annVar, ok := infVarToAnn[c.Var]
 			if !ok {
+				// The annotation pins this constrained variable to a concrete
+				// type — check the instance exists instead of dropping the
+				// constraint silently.
+				if unifySubst != nil {
+					if freshTy, ok := infSubst[c.Var]; ok {
+						resolved := types.ApplySubst(unifySubst, freshTy)
+						if con, isCon := resolved.(types.TCon); isCon {
+							if _, err := tc.checkTraitForType(c.Trait, con, instancesFromEnv(env), instanceReqsFromEnv(env)); err != nil {
+								return nil, &types.TypeError{Msg: fmt.Sprintf(
+									"type annotation for '%s': %s", name, err.Error())}
+							}
+						}
+					}
+				}
 				continue
 			}
 			key := c.Trait + ":" + annVar
@@ -2325,6 +2416,7 @@ type ModuleResult struct {
 	CtorFamilies   map[string]map[string]bool
 	Traits         map[string]TraitInfo
 	TraitInstances map[string]map[string]bool
+	InstanceReqs   map[string][]types.InstanceReq
 	RecordFields   map[string]types.RecordInfo
 	TypeDefs       map[string]types.Type
 }
@@ -2623,6 +2715,7 @@ func CheckModule(moduleName string, srcRoot string) (*ModuleResult, error) {
 			instances = im
 		}
 	}
+	instanceReqs := instanceReqsFromEnv(env)
 
 	recordFields := map[string]types.RecordInfo{}
 	if rf, ok := env["__record_fields__"]; ok {
@@ -2642,6 +2735,7 @@ func CheckModule(moduleName string, srcRoot string) (*ModuleResult, error) {
 		CtorFamilies:   ctorFamilies,
 		Traits:         traits,
 		TraitInstances: instances,
+		InstanceReqs:   instanceReqs,
 		RecordFields:   recordFields,
 		TypeDefs:       typeDefs,
 	}
@@ -3376,6 +3470,17 @@ func mergeInstances(env TypeEnv, extra map[string]map[string]bool) map[string]ma
 				result[k] = v
 			}
 		}
+	}
+	for k, v := range extra {
+		result[k] = v
+	}
+	return result
+}
+
+func mergeInstanceReqs(env TypeEnv, extra map[string][]types.InstanceReq) map[string][]types.InstanceReq {
+	result := map[string][]types.InstanceReq{}
+	for k, v := range instanceReqsFromEnv(env) {
+		result[k] = v
 	}
 	for k, v := range extra {
 		result[k] = v

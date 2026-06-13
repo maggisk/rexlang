@@ -227,6 +227,134 @@ func TestConstraintSortModuleScheme(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+// Nested constraint propagation — impl Eq (List a) requires Eq a, etc.
+// Requirements are inferred from impl method bodies and recorded per instance.
+// ---------------------------------------------------------------------------
+
+func TestNestedConstraintListElemError(t *testing.T) {
+	// impl Eq (List a) requires Eq a; functions have no Eq instance
+	code := `
+f = eq [(\x -> x + 1)] [(\x -> x + 2)]
+`
+	expectConstraintError(t, "eq_list_of_functions", code, "no Eq instance")
+}
+
+func TestNestedConstraintListElemSatisfied(t *testing.T) {
+	// nested lists and tuples of Eq-able types are fine
+	code := `
+f = eq [[1, 2], [3]] [[1, 2], [3]]
+g = eq [(1, "a")] [(1, "a")]
+`
+	expectOK(t, "eq_nested_ok", code)
+}
+
+func TestNestedConstraintUserTypeError(t *testing.T) {
+	// a user type with no Eq impl inside a list
+	code := `
+type Color = Red | Green
+
+f = eq [Red] [Green]
+`
+	expectConstraintError(t, "eq_list_user_type", code, "no Eq instance", "Color")
+}
+
+func TestNestedConstraintUserTypeSatisfied(t *testing.T) {
+	// same as above but with a hand-written Eq impl
+	code := `
+type Color = Red | Green
+
+impl Eq Color where
+    eq x y =
+        match (x, y)
+            when (Red, Red) ->
+                true
+            when (Green, Green) ->
+                true
+            when _ ->
+                false
+
+f = eq [Red] [Green]
+`
+	expectOK(t, "eq_list_user_type_ok", code)
+}
+
+func TestNestedConstraintCrossTrait(t *testing.T) {
+	// the impl body's real requirement (Ord) is recorded, not the impl's own trait (Show)
+	code := `
+type Box a = Box a
+
+impl Show (Box a) where
+    show b =
+        match b
+            when Box x ->
+                match compare x x
+                    when EQ ->
+                        "eq"
+                    when _ ->
+                        "ne"
+
+f = show (Box (\x -> x + 1))
+`
+	expectConstraintError(t, "cross_trait_requirement", code, "no Ord instance")
+}
+
+func TestNestedConstraintPhantomParam(t *testing.T) {
+	// a phantom type parameter imposes no requirement — Show (Tagged a)
+	// never shows an `a`, so Tagged of a function type is fine
+	code := `
+type Tagged a = Tagged Int
+
+impl Show (Tagged a) where
+    show t = "tagged"
+
+g : Tagged (Int -> Int) -> String
+g t = show t
+`
+	expectOK(t, "phantom_param_ok", code)
+}
+
+func TestNestedConstraintAnnotationPinsConcrete(t *testing.T) {
+	// an annotation that pins a constrained variable to a concrete type
+	// without an instance must be rejected, not silently dropped
+	code := `
+type Box a = Box a
+
+impl Show (Box a) where
+    show b =
+        match b
+            when Box x ->
+                show x
+
+g : Box (Int -> Int) -> String
+g b = show b
+`
+	expectConstraintError(t, "annotation_pins_concrete", code, "no Show instance")
+}
+
+func TestNestedConstraintCrossModule(t *testing.T) {
+	// instance requirements propagate through imports: Eq (Maybe a)
+	// is defined in Std:Maybe and requires Eq a
+	resetModuleCache()
+	code := `
+import Std:Maybe (Just, Nothing)
+
+f = eq (Just (\x -> x + 1)) Nothing
+`
+	expectConstraintError(t, "eq_maybe_of_function", code, "no Eq instance")
+}
+
+func TestNestedConstraintCrossModuleSatisfied(t *testing.T) {
+	resetModuleCache()
+	code := `
+import Std:Maybe (Just, Nothing)
+
+f = eq (Just 1) Nothing
+g = eq [Just "a"] [Nothing]
+`
+	expectOK(t, "eq_maybe_ok", code)
+}
+
+// ---------------------------------------------------------------------------
 // Record update on TVar
 // ---------------------------------------------------------------------------
 
