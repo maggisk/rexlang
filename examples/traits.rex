@@ -146,8 +146,8 @@ showAndCompare x y =
     else
         show y
 
--- Annotation without constraint is also fine (inferred is a superset)
-sortNoAnnotation : [a] -> [a]
+-- A signature has to state what it needs. Without one, the constraint is
+-- inferred: Ord a => [a] -> [a]
 sortNoAnnotation lst = sort lst
 
 test "sort with concrete Ord type" =

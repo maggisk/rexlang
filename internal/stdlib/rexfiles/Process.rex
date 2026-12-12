@@ -1,5 +1,8 @@
 import Std:Maybe (Just, Nothing)
 
+-- | The address of an actor that takes messages of type a.
+export external type Pid a
+
 export external spawn : (Pid a -> b) -> Pid a
 
 export external send : Pid a -> a -> ()

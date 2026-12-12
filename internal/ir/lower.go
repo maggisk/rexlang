@@ -86,8 +86,8 @@ func (l *Lowerer) lowerToplevel(expr ast.Expr) (Decl, error) {
 			bindings = append(bindings, RecBinding{Name: b.Name, Bind: cexpr})
 		}
 		exported := make(map[string]bool)
-		if e.Exported {
-			for _, b := range e.Bindings {
+		for _, b := range e.Bindings {
+			if b.Exported {
 				exported[b.Name] = true
 			}
 		}

@@ -249,7 +249,7 @@ func exportsOf(t *testing.T, source string) []export {
 			}
 		case ast.LetRec:
 			for _, b := range e.Bindings {
-				if e.Exported {
+				if b.Exported {
 					value(b.Name)
 				}
 			}

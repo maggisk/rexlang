@@ -1,3 +1,5 @@
+import Std:Result (Ok, Err)
+
 export external print : a -> a
 
 export external println : a -> a

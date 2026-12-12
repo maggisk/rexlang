@@ -1729,7 +1729,7 @@ func (g *jsGen) emitBinop(c ir.CBinop) error {
 		g.buf.WriteString(")")
 		return nil
 	case "Div":
-		if isFloatType(c.Ty) {
+		if isFloatType(c.Ty) || isFloatAtom(c.Left) || isFloatAtom(c.Right) {
 			g.buf.WriteString("(")
 			g.emitAtom(c.Left)
 			g.buf.WriteString(" / ")

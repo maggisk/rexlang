@@ -270,7 +270,7 @@ test "all" =
 --     maximum [3, 1, 4, 1, 5] == Just 5
 --
 export
-maximum : [a] -> Maybe a
+maximum : Ord a => [a] -> Maybe a
 maximum lst =
     match lst
         when [] ->
@@ -293,7 +293,7 @@ test "maximum" =
 --     minimum [3, 1, 4, 1, 5] == Just 1
 --
 export
-minimum : [a] -> Maybe a
+minimum : Ord a => [a] -> Maybe a
 minimum lst =
     match lst
         when [] ->
@@ -837,7 +837,7 @@ test "sortWith" =
 --     sort [3, 1, 2] == [1, 2, 3]
 --
 export
-sort : [a] -> [a]
+sort : Ord a => [a] -> [a]
 sort lst =
     sortWith (\a b -> compare a b) lst
 
@@ -851,7 +851,7 @@ test "sort" =
 --     sortBy (\x -> 0 - x) [3, 1, 2] == [3, 2, 1]
 --
 export
-sortBy : (a -> b) -> [a] -> [a]
+sortBy : Ord b => (a -> b) -> [a] -> [a]
 sortBy f lst =
     sortWith (\a b -> compare (f a) (f b)) lst
 

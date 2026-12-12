@@ -11,7 +11,7 @@ import Std:Result (Ok, Err)
 -- # JsRef type
 
 -- | Opaque reference to a JavaScript value.
-export opaque type JsRef = | JsRef
+export external type JsRef
 
 
 -- # Global access

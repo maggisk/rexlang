@@ -7,6 +7,6 @@ sumDoubles lst =
     foldl (\acc x -> acc + x * 2) 0 lst
 
 export
-squares : [a] -> [a]
+squares : Num a => [a] -> [a]
 squares lst =
     map (\x -> x * x) lst

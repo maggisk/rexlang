@@ -87,6 +87,11 @@ func TestRunnerSameOnBothTargets(t *testing.T) {
 	const ok = "test \"ok\" =\n    assert true\n"
 	const bad = "test \"no\" =\n    assert false\n"
 	const typeError = "x : Int\nx = \"one\"\n\ntest \"t\" =\n    assert true\n"
+	typeErrorOutput := func(file string) string {
+		return "\n-- TYPE ERROR ── " + file + " \n\n" +
+			"type annotation mismatch for 'x': declared Int but inferred String\n\n" +
+			"     2| x = \"one\"\n\n"
+	}
 
 	tests := []struct {
 		name   string
@@ -127,7 +132,7 @@ func TestRunnerSameOnBothTargets(t *testing.T) {
 			files:  map[string]string{"a.rex": typeError},
 			args:   []string{"a.rex"},
 			exit:   1,
-			stderr: "Type error: type annotation mismatch for 'x': declared Int but inferred String\n",
+			stderr: typeErrorOutput("a.rex"),
 		},
 		{
 			name:   "several files, all passing",
@@ -150,7 +155,7 @@ func TestRunnerSameOnBothTargets(t *testing.T) {
 			args:   []string{"a.rex", "b.rex"},
 			exit:   1,
 			stdout: "1 passed, 0 failed\n",
-			stderr: "Type error: type annotation mismatch for 'x': declared Int but inferred String\n1 of 2 files failed:\n  b.rex\n",
+			stderr: typeErrorOutput("b.rex") + "1 of 2 files failed:\n  b.rex\n",
 		},
 		{
 			name:   "several files, one missing",

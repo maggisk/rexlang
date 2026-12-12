@@ -7,7 +7,6 @@ import (
 
 	"github.com/maggisk/rexlang/internal/ir"
 	"github.com/maggisk/rexlang/internal/typechecker"
-	"github.com/maggisk/rexlang/internal/types"
 )
 
 // This file holds what the JavaScript backend emits only for
@@ -126,14 +125,13 @@ func (g *jsGen) hasJSImplementation(name string) bool {
 // externalIsFunction reports whether an external takes arguments. When its type
 // is unknown the answer is no, which makes any use of it fail.
 func (g *jsGen) externalIsFunction(name string) bool {
-	entry, ok := g.typeEnv[name]
+	scheme, ok := g.typeEnv[name]
 	if !ok {
-		entry, ok = g.typeEnv[shortName(name)]
+		scheme, ok = g.typeEnv[shortName(name)]
 	}
 	if !ok {
-		entry = typechecker.LookupModuleType(name)
+		scheme, ok = typechecker.LookupModuleType(name)
 	}
-	scheme, ok := entry.(types.Scheme)
 	return ok && paramType(scheme.Ty) != nil
 }
 

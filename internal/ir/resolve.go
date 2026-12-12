@@ -578,6 +578,9 @@ func (r *resolver) loadCompanionJS(module string, modExprs []ast.Expr) {
 
 // countTyFunArity counts the number of function arrows in a type syntax.
 func countTyFunArity(ty ast.TySyntax) int {
+	if c, ok := ty.(ast.TyConstrained); ok {
+		ty = c.Inner
+	}
 	arity := 0
 	for {
 		fn, ok := ty.(ast.TyFun)

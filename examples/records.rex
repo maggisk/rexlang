@@ -4,6 +4,8 @@ type Person = { name : String, age : Int }
 
 alice = Person { name = "Alice", age = 30 }
 
+-- PersonFull below has a name too, so the signature says which record p is
+getName : Person -> String
 getName p = p.name
 
 test "record creation and access" =

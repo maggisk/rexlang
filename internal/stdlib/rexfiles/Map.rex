@@ -1,6 +1,6 @@
 import Std:Maybe (Just, Nothing)
 
-export type Map k v = Empty | Node int Map k v Map
+export type Map k v = Empty | Node Int (Map k v) k v (Map k v)
 
 
 -- # Internal AVL helpers
@@ -98,7 +98,7 @@ isEmpty m =
 
 -- | Look up a key, returning Just value or Nothing.
 export
-lookup : k -> Map k v -> Maybe v
+lookup : Ord k => k -> Map k v -> Maybe v
 lookup key m =
     match m
         when Empty ->
@@ -115,7 +115,7 @@ lookup key m =
 
 -- | Check if a key is present in the map.
 export
-member : k -> Map k v -> Bool
+member : Ord k => k -> Map k v -> Bool
 member key m =
     match m
         when Empty ->
@@ -154,7 +154,7 @@ test "empty and singleton" =
 
 -- | Insert a key-value pair, replacing any existing value for the key.
 export
-insert : k -> v -> Map k v -> Map k v
+insert : Ord k => k -> v -> Map k v -> Map k v
 insert key val m =
     match m
         when Empty ->
@@ -196,7 +196,7 @@ removeMin m =
 
 -- | Remove a key from the map.
 export
-remove : k -> Map k v -> Map k v
+remove : Ord k => k -> Map k v -> Map k v
 remove key m =
     match m
         when Empty ->
@@ -226,7 +226,7 @@ test "remove" =
 
 -- | Update the value at a key by applying a function. No-op if key absent.
 export
-update : k -> (v -> v) -> Map k v -> Map k v
+update : Ord k => k -> (v -> v) -> Map k v -> Map k v
 update key f m =
     match m
         when Empty ->
@@ -248,7 +248,7 @@ test "update" =
 
 -- | Build a map from a list of (key, value) pairs.
 export
-fromList : [(k, v)] -> Map k v
+fromList : Ord k => [(k, v)] -> Map k v
 fromList lst =
     let rec go acc pairs =
         match pairs
@@ -373,7 +373,7 @@ test "mapWithKey" =
 
 -- | Keep only entries where the predicate returns true.
 export
-filter : (k -> v -> Bool) -> Map k v -> Map k v
+filter : Ord k => (k -> v -> Bool) -> Map k v -> Map k v
 filter pred m =
     foldl (\k v acc ->
         if pred k v then
@@ -397,7 +397,7 @@ test "filter" =
 --     union (fromList [(1, 10)]) (fromList [(1, 99), (2, 20)]) == fromList [(1, 10), (2, 20)]
 --
 export
-union : Map k v -> Map k v -> Map k v
+union : Ord k => Map k v -> Map k v -> Map k v
 union m1 m2 =
     foldl (\k v acc -> insert k v acc) m2 m1
 
@@ -416,7 +416,7 @@ test "union" =
 --     unionWith (\a b -> a + b) (fromList [(1, 10)]) (fromList [(1, 20), (2, 30)])
 --
 export
-unionWith : (v -> v -> v) -> Map k v -> Map k v -> Map k v
+unionWith : Ord k => (v -> v -> v) -> Map k v -> Map k v -> Map k v
 unionWith f m1 m2 =
     foldl (\k v acc ->
         match lookup k acc
@@ -438,7 +438,7 @@ test "unionWith" =
 --     intersect (fromList [(1, 10), (2, 20)]) (fromList [(2, 99), (3, 30)]) == fromList [(2, 20)]
 --
 export
-intersect : Map k v -> Map k v -> Map k v
+intersect : Ord k => Map k v -> Map k v -> Map k v
 intersect m1 m2 =
     filter (\k v -> member k m2) m1
 
@@ -456,7 +456,7 @@ test "intersect" =
 --     intersectWith (\a b -> a + b) (fromList [(1, 10), (2, 20)]) (fromList [(2, 30), (3, 40)])
 --
 export
-intersectWith : (v -> v -> v) -> Map k v -> Map k v -> Map k v
+intersectWith : Ord k => (v -> v -> v) -> Map k v -> Map k v -> Map k v
 intersectWith f m1 m2 =
     foldl (\k v acc ->
         match lookup k m2
@@ -478,7 +478,7 @@ test "intersectWith" =
 --     difference (fromList [(1, 10), (2, 20), (3, 30)]) (fromList [(2, 99)]) == fromList [(1, 10), (3, 30)]
 --
 export
-difference : Map k v -> Map k v -> Map k v
+difference : Ord k => Map k v -> Map k v -> Map k v
 difference m1 m2 =
     filter (\k v -> not (member k m2)) m1
 

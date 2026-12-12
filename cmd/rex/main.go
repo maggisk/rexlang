@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,7 +30,7 @@ import (
 // Falls back to "dev" for development builds and go install without ldflags.
 var version = "dev"
 
-// safeMode is set by the --safe flag; it promotes warnings (todo usage) to errors.
+// safeMode is set by the --safe flag; it makes a todo that is left an error.
 var safeMode bool
 
 // strictTodo is set automatically for build, test, and compile commands;
@@ -284,22 +285,20 @@ func printWarnings(path string, warnings []typechecker.Warning) {
 	}
 }
 
-// handleWarnings prints warnings and exits with an error in strict modes.
-// In build/test/compile mode (strictTodo) or with --safe, todo usage is fatal.
-// In dev mode (rex <file>), warnings are printed but execution continues.
+// handleWarnings prints warnings. A todo that is left is fatal in
+// build/test/compile mode (strictTodo) and with --safe. Other warnings never
+// stop anything.
 func handleWarnings(path string, warnings []typechecker.Warning) {
-	if len(warnings) == 0 {
+	printWarnings(path, warnings)
+	if !safeMode && !strictTodo || !slices.ContainsFunc(warnings, func(w typechecker.Warning) bool { return w.Todo }) {
 		return
 	}
-	printWarnings(path, warnings)
-	if safeMode || strictTodo {
-		if safeMode {
-			fmt.Fprintf(os.Stderr, "%s--safe: warnings are errors%s\n", colorRed, colorReset)
-		} else {
-			fmt.Fprintf(os.Stderr, "%sError%s: todo must be resolved before building or testing\n", colorRed, colorReset)
-		}
-		os.Exit(1)
+	if safeMode {
+		fmt.Fprintf(os.Stderr, "%s--safe: todo must be resolved before running%s\n", colorRed, colorReset)
+	} else {
+		fmt.Fprintf(os.Stderr, "%sError%s: todo must be resolved before building or testing\n", colorRed, colorReset)
 	}
+	os.Exit(1)
 }
 
 // ---------------------------------------------------------------------------
@@ -435,17 +434,9 @@ func runCheck() {
 			os.Exit(1)
 		}
 
-		typeEnv, warnings, err := typechecker.CheckProgram(exprs, srcDir)
-		if err != nil {
-			if te, ok := err.(*types.TypeError); ok {
-				te.Source = string(source)
-				te.File = path
-			}
-			printErr("Type error", err)
+		if _, err := checkTypes(exprs, string(source), path, srcDir); err != nil {
 			os.Exit(1)
 		}
-		_ = typeEnv
-		handleWarnings(path, warnings)
 
 		// Lower only user declarations to IR to get DType for this module.
 		// We don't need imported types — only the module's own type declarations.
@@ -946,21 +937,10 @@ func showTypes(path string) {
 		os.Exit(1)
 	}
 
-	absPath, _ := filepath.Abs(path)
-	extraTypeEnv := stdlibExtraTypeEnv(absPath)
-
-	var typeEnv typechecker.TypeEnv
-	var warnings []typechecker.Warning
-	if extraTypeEnv != nil {
-		typeEnv, warnings, err = typechecker.CheckProgramWithExtraEnv(exprs, extraTypeEnv, srcRoot)
-	} else {
-		typeEnv, warnings, err = typechecker.CheckProgram(exprs, srcRoot)
-	}
+	typeEnv, err := checkTypes(exprs, source, path, srcRoot)
 	if err != nil {
-		printErr("Type error", err)
 		os.Exit(1)
 	}
-	handleWarnings(path, warnings)
 
 	// Collect top-level names in source order
 	var names []string
@@ -985,11 +965,7 @@ func showTypes(path string) {
 	}
 
 	for _, name := range names {
-		v, ok := typeEnv[name]
-		if !ok {
-			continue
-		}
-		if scheme, ok := v.(types.Scheme); ok {
+		if scheme, ok := typeEnv[name]; ok {
 			fmt.Printf("%s : %s\n", name, types.SchemeToString(scheme))
 		}
 	}
@@ -1024,20 +1000,9 @@ func graphFile(path string) {
 		os.Exit(1)
 	}
 
-	absPath, _ := filepath.Abs(path)
-	extraTypeEnv := stdlibExtraTypeEnv(absPath)
-
-	var warnings []typechecker.Warning
-	if extraTypeEnv != nil {
-		_, warnings, err = typechecker.CheckProgramWithExtraEnv(exprs, extraTypeEnv, srcRoot)
-	} else {
-		_, warnings, err = typechecker.CheckProgram(exprs, srcRoot)
-	}
-	if err != nil {
-		printErr("Type error", err)
+	if _, err := checkTypes(exprs, source, path, srcRoot); err != nil {
 		os.Exit(1)
 	}
-	handleWarnings(path, warnings)
 
 	importInfo, err := ir.ResolveImports(exprs, srcRoot, targetMode, packageRoots)
 	if err != nil {
@@ -1111,28 +1076,12 @@ func compileToIR(source, path string, testMode bool, srcRoot string) (*ir.Progra
 	}
 	done()
 
-	// Detect if this is a stdlib file for extra type env
-	absPath, _ := filepath.Abs(path)
-	extraTypeEnv := stdlibExtraTypeEnv(absPath)
-
 	done = compileTiming.phase("Typecheck")
-	var typeEnv typechecker.TypeEnv
-	var warnings []typechecker.Warning
-	if extraTypeEnv != nil {
-		typeEnv, warnings, err = typechecker.CheckProgramWithExtraEnv(exprs, extraTypeEnv, srcRoot)
-	} else {
-		typeEnv, warnings, err = typechecker.CheckProgram(exprs, srcRoot)
-	}
+	typeEnv, err := checkTypes(exprs, source, path, srcRoot)
 	done()
 	if err != nil {
-		if te, ok := err.(*types.TypeError); ok {
-			te.Source = source
-			te.File = path
-		}
-		printErr("Type error", err)
-		return nil, nil, nil, err
+		return nil, nil, nil, err // already printed
 	}
-	handleWarnings(path, warnings)
 
 	done = compileTiming.phase("Import resolution")
 	importInfo, err := ir.ResolveImports(exprs, srcRoot, targetMode, packageRoots)
@@ -1170,40 +1119,28 @@ func compileToIR(source, path string, testMode bool, srcRoot string) (*ir.Progra
 	return prog, typeEnv, importInfo, nil
 }
 
-// stdlibModuleName returns the stdlib module name for a file path, or "" if not a stdlib file.
-// e.g., ".../rexfiles/Bitwise.rex" → "Bitwise", ".../rexfiles/Http.Server.rex" → "Http.Server"
+// stdlibModuleName returns the name of the module in a file, if the file could
+// be one of the stdlib, or "" if not. It does not look at the directory, so any
+// .rex file counts.
 func stdlibModuleName(path string) string {
-	absPath, _ := filepath.Abs(path)
-	if !strings.HasSuffix(absPath, ".rex") {
+	if !strings.HasSuffix(path, ".rex") {
 		return ""
 	}
-	base := strings.TrimSuffix(filepath.Base(absPath), ".rex")
-	if typechecker.TypeEnvForModule(base) != nil {
-		return base
-	}
-	dir := filepath.Base(filepath.Dir(absPath))
-	dotted := dir + "." + base
-	if typechecker.TypeEnvForModule(dotted) != nil {
-		return dotted
-	}
-	return ""
+	return strings.TrimSuffix(filepath.Base(path), ".rex")
 }
 
-// stdlibExtraTypeEnv returns extra type environment for stdlib module testing.
-func stdlibExtraTypeEnv(absPath string) typechecker.TypeEnv {
-	if !strings.HasSuffix(absPath, ".rex") {
-		return nil
+// checkTypes checks the types of a program and prints the errors and warnings.
+func checkTypes(exprs []ast.Expr, source, path, srcRoot string) (typechecker.TypeEnv, error) {
+	typeEnv, warnings, err := typechecker.CheckProgram(exprs, srcRoot)
+	if err != nil {
+		if te, ok := err.(*types.TypeError); ok && te.File == "" {
+			te.File, te.Source = path, source
+		}
+		printErr("Type error", err)
+		return nil, err
 	}
-	base := strings.TrimSuffix(filepath.Base(absPath), ".rex")
-	if typechecker.TypeEnvForModule(base) != nil {
-		return typechecker.TypeEnvForModule(base)
-	}
-	dir := filepath.Base(filepath.Dir(absPath))
-	dotted := dir + "." + base
-	if typechecker.TypeEnvForModule(dotted) != nil {
-		return typechecker.TypeEnvForModule(dotted)
-	}
-	return nil
+	handleWarnings(path, warnings)
+	return typeEnv, nil
 }
 
 // buildGoProgram compiles an IR program to a Go binary in .cache/rex-build/.
@@ -1585,15 +1522,10 @@ func compileJSFile(path string, outDir string) {
 		os.Exit(1)
 	}
 
-	typeEnv, warnings, err := typechecker.CheckProgram(exprs, srcRoot)
+	typeEnv, err := checkTypes(exprs, source, path, srcRoot)
 	if err != nil {
-		if te, ok := err.(*types.TypeError); ok {
-			te.File = path
-		}
-		printErrWithSource("Type error", err, source)
 		os.Exit(1)
 	}
-	handleWarnings(path, warnings)
 
 	importInfo, err := ir.ResolveImports(exprs, srcRoot, targetMode, packageRoots)
 	if err != nil {
@@ -1677,21 +1609,8 @@ func runFile(path string, programArgs []string) {
 		os.Exit(1) // errors already printed by compileToIR
 	}
 
-	// Validate main exists and unifies with List String -> Int
-	mainScheme, ok := typeEnv["main"]
-	if !ok {
-		printErr("Type error", fmt.Errorf("no main function — add 'export main args = ...'"))
-		os.Exit(1)
-	}
-	scheme, ok := mainScheme.(types.Scheme)
-	if !ok {
-		printErr("Type error", fmt.Errorf("main must be a function"))
-		os.Exit(1)
-	}
-	mainTy := typechecker.Instantiate(scheme)
-	expectedTy := types.TFun(types.TList(types.TString), types.TInt)
-	if _, err := types.Unify(mainTy, expectedTy); err != nil {
-		printErr("Type error", fmt.Errorf("main must have type List String -> Int, got %s", types.TypeToString(scheme.Ty)))
+	if err := typechecker.CheckMain(typeEnv); err != nil {
+		printErr("Type error", err)
 		os.Exit(1)
 	}
 

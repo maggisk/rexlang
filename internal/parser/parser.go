@@ -1351,6 +1351,14 @@ func (p *parser) parseImport() (ast.Expr, error) {
 // Export
 // ---------------------------------------------------------------------------
 
+// exportAll marks every definition of a let rec ... and ... as exported.
+func exportAll(e ast.LetRec) ast.LetRec {
+	for i := range e.Bindings {
+		e.Bindings[i].Exported = true
+	}
+	return e
+}
+
 func (p *parser) parseExport() (ast.Expr, error) {
 	exportTok := p.peek()
 	p.advance() // consume 'export'
@@ -1365,8 +1373,7 @@ func (p *parser) parseExport() (ast.Expr, error) {
 			e.Exported = true
 			return e, nil
 		case ast.LetRec:
-			e.Exported = true
-			return e, nil
+			return exportAll(e), nil
 		case ast.LetPat:
 			e.Exported = true
 			return e, nil
@@ -2040,8 +2047,7 @@ func ParseTokens(tokens []lexer.Token) ([]ast.Expr, error) {
 				et.Exported = true
 				e = et
 			case ast.LetRec:
-				et.Exported = true
-				e = et
+				e = exportAll(et)
 			case ast.TypeDecl:
 				et.Exported = true
 				e = et

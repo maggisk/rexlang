@@ -32,13 +32,9 @@ func getScheme(t *testing.T, code, name string) types.Scheme {
 	if err != nil {
 		t.Fatalf("typecheck error: %v", err)
 	}
-	v, ok := env[name]
+	s, ok := env[name]
 	if !ok {
 		t.Fatalf("name %q not found in env", name)
-	}
-	s, ok := v.(types.Scheme)
-	if !ok {
-		t.Fatalf("name %q is not a Scheme: %T", name, v)
 	}
 	return s
 }
@@ -112,13 +108,14 @@ f lst = sort lst
 }
 
 func TestConstraintAnnotationWithoutConstraint(t *testing.T) {
-	// Annotation without constraint should still work (less specific is OK)
+	// A signature has to say what its body needs. The error shows the
+	// signature that does.
 	code := `
 import Std:List (sort)
 f : [a] -> [a]
 f lst = sort lst
 `
-	expectOK(t, "annotation_no_constraint", code)
+	expectConstraintError(t, "annotation_no_constraint", code, "line 3", "'f'", "Ord a", "f : Ord a => [a] -> [a]")
 }
 
 func TestConstraintMultipleConstraints(t *testing.T) {
@@ -214,12 +211,10 @@ func TestConstraintSortModuleScheme(t *testing.T) {
 	if err != nil {
 		t.Fatalf("module error: %v", err)
 	}
-	if v, ok := result.Env["sort"]; ok {
-		if s, ok := v.(types.Scheme); ok {
-			str := types.SchemeToString(s)
-			if !strings.Contains(str, "Ord") {
-				t.Fatalf("expected Ord constraint on sort, got: %s", str)
-			}
+	if b, ok := result.exports["sort"]; ok {
+		str := types.SchemeToString(b.scheme)
+		if !strings.Contains(str, "Ord") {
+			t.Fatalf("expected Ord constraint on sort, got: %s", str)
 		}
 	} else {
 		t.Fatal("sort not found in module env")
@@ -411,9 +406,6 @@ setShared n r = { r | shared = n }
 
 func resetModuleCache() {
 	moduleCacheMu.Lock()
-	moduleCache = map[string]*ModuleResult{}
+	moduleCache = map[string]*Module{}
 	moduleCacheMu.Unlock()
-	preludeTCMu.Lock()
-	preludeTCCache = nil
-	preludeTCMu.Unlock()
 }

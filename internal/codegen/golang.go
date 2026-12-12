@@ -555,14 +555,10 @@ func (g *goGen) analyzeExternal(name string) *goFuncInfo {
 	}
 	if !ok {
 		// Try the typechecker's module cache for transitively imported externals
-		s = typechecker.LookupModuleType(name)
-		if s == nil {
+		s, ok = typechecker.LookupModuleType(name)
+		if !ok {
 			return nil // type not available — skip this external
 		}
-	}
-	scheme, ok := s.(types.Scheme)
-	if !ok {
-		return nil
 	}
 
 	// Track needed module (only after type lookup succeeds).
@@ -578,7 +574,7 @@ func (g *goGen) analyzeExternal(name string) *goFuncInfo {
 	}
 
 	fi := &goFuncInfo{name: name, isExternal: true}
-	ty := scheme.Ty
+	ty := s.Ty
 	for {
 		tc, ok := ty.(types.TCon)
 		if !ok || tc.Name != "Fun" || len(tc.Args) != 2 {
@@ -605,11 +601,7 @@ func paramType(ty types.Type) types.Type {
 }
 
 func (g *goGen) inferReturnType(name string, arity int) types.Type {
-	s, ok := g.typeEnv[name]
-	if !ok {
-		return nil
-	}
-	scheme, ok := s.(types.Scheme)
+	scheme, ok := g.typeEnv[name]
 	if !ok {
 		return nil
 	}

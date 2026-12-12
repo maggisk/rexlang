@@ -245,7 +245,6 @@ type LetPat struct {
 }
 
 type LetRec struct {
-	Exported bool
 	Bindings []LetRecBinding
 	InExpr   Expr // nil = top-level
 	Line     int

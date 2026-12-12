@@ -1,0 +1,310 @@
+package typechecker
+
+import (
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/types"
+)
+
+// fieldUse is a field that is read from a record or updated. Which type the
+// field has depends on the record. If several types have a field of that name
+// and the type of the record is not known yet, the question waits until it is.
+type fieldUse struct {
+	record types.Type
+	path   []string // more than one for an update such as { model | user.name = "Ann" }
+	with   []string // the fields that the same expression uses of the record
+	ty     types.Type
+	line   int
+	found  *string // where the backends look for the name of the record type
+}
+
+// useField works out the type of a field, now or later.
+func (tc *checker) useField(use *fieldUse) error {
+	done, err := tc.settleField(use)
+	if err == nil && !done {
+		tc.fields = append(tc.fields, use)
+	}
+	return atLine(err, use.line)
+}
+
+// settleField works out the type of a field, if the record allows that now.
+func (tc *checker) settleField(use *fieldUse) (done bool, err error) {
+	v, unknown := types.Prune(use.record).(*types.Var)
+	if unknown && v.Rigid != "" {
+		return false, errorAt(0, "%s stands for any type, so it has no field '%s'", v.Rigid, use.path[0])
+	}
+	if unknown {
+		candidates := tc.recordsWith(use.with)
+		switch len(candidates) {
+		case 0:
+			return false, errorAt(0, "no record type has %s", fieldList(use.with))
+		case 1:
+			if err := tc.isRecordOf(v, candidates[0]); err != nil {
+				return false, err
+			}
+		default:
+			return false, nil
+		}
+	}
+	ty := use.record
+	for i, name := range use.path {
+		info, args, err := tc.recordType(ty, name)
+		if err != nil {
+			return false, err
+		}
+		index, ok := info.field(name)
+		if !ok {
+			return false, errorAt(0, "record '%s' has no field '%s'%s", info.Name, name, didYouMean(name, info.Ctors[0].Fields))
+		}
+		if i == 0 && use.found != nil {
+			*use.found = info.Name
+		}
+		ty = tc.memberType(info, args, index)
+	}
+	if c := tc.unify(use.ty, ty); c != nil {
+		name := strings.Join(use.path, ".")
+		return false, tc.explain(c, expected{ty, because{kind: becauseField, name: name, of: types.TypeToString(use.record)}}, use.ty, nil)
+	}
+	return true, nil
+}
+
+// recordType returns which record type a type is, to use a field of it.
+func (tc *checker) recordType(ty types.Type, field string) (*TypeInfo, []types.Type, error) {
+	con, ok := types.Prune(ty).(types.TCon)
+	if !ok {
+		return nil, nil, errorAt(0, "cannot use the field '%s' of a value of unknown type. Add a signature that says which record it is", field)
+	}
+	info := tc.types[con.Name]
+	if info == nil || !info.isRecord() {
+		return nil, nil, errorAt(0, "%s is not a record type, so it has no field '%s'", types.TypeToString(ty), field)
+	}
+	if info.Private {
+		return nil, nil, errorAt(0, "the type %s is opaque: only the module that defines it can use its fields, such as '%s'", info.Name, field)
+	}
+	return info, con.Args, nil
+}
+
+// memberType returns the type of a constructor's argument, given the arguments
+// of its type.
+func (tc *checker) memberType(info *TypeInfo, args []types.Type, index int) types.Type {
+	return substituteNames(info.Ctors[0].Args[index], info.substitution(args))
+}
+
+func substituteNames(ty types.Type, values map[string]types.Type) types.Type {
+	if len(values) == 0 {
+		return ty
+	}
+	return types.Map(ty, func(leaf types.Type) types.Type {
+		if v, ok := leaf.(types.TVar); ok && values[v.Name] != nil {
+			return values[v.Name]
+		}
+		return leaf
+	})
+}
+
+// isRecordOf decides that a variable is a record of the given type.
+func (tc *checker) isRecordOf(v *types.Var, info *TypeInfo) error {
+	args := make([]types.Type, len(info.Params))
+	for i := range args {
+		args[i] = tc.fresh()
+	}
+	ty := info.applied(args)
+	if c := tc.unify(v, ty); c != nil {
+		return tc.explain(c, expected{ty: ty}, v, nil)
+	}
+	return nil
+}
+
+// recordsWith returns the record types that have all the given fields.
+func (tc *checker) recordsWith(fields []string) []*TypeInfo {
+	if tc.withField == nil {
+		tc.withField = map[string][]*TypeInfo{}
+		for _, name := range slices.Sorted(maps.Keys(tc.types)) {
+			if info := tc.types[name]; info.isRecord() && !info.Private {
+				for _, f := range info.Ctors[0].Fields {
+					tc.withField[f] = append(tc.withField[f], info)
+				}
+			}
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(tc.withField[fields[0]]), func(info *TypeInfo) bool {
+		return slices.ContainsFunc(fields, func(f string) bool { _, ok := info.field(f); return !ok })
+	})
+}
+
+// settleFields works out the types of fields that had to wait. At the end of a
+// top-level definition, nothing more will be learned about the records.
+func (tc *checker) settleFields(end bool) error {
+	for len(tc.fields) > 0 {
+		waiting := tc.fields
+		tc.fields = nil
+		for _, use := range waiting {
+			if err := tc.useField(use); err != nil {
+				return err
+			}
+		}
+		if len(tc.fields) < len(waiting) {
+			continue
+		}
+		if !end {
+			// A definition further out has to decide, so these types are not
+			// free for the current one to generalize
+			for _, use := range tc.fields {
+				tc.lower(use.record, tc.level)
+				tc.lower(use.ty, tc.level)
+			}
+			return nil
+		}
+		if err := tc.combineFields(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// combineFields looks for a record of which the fields that are used together
+// allow a single type.
+func (tc *checker) combineFields() error {
+	with := map[types.Type][]string{}
+	for _, use := range tc.fields {
+		record := types.Prune(use.record)
+		for _, f := range use.with {
+			if !slices.Contains(with[record], f) {
+				with[record] = append(with[record], f)
+			}
+		}
+	}
+	var unclear *fieldUse
+	for _, use := range tc.fields {
+		record := types.Prune(use.record)
+		switch candidates := tc.recordsWith(with[record]); {
+		case len(candidates) == 1:
+			return atLine(tc.isRecordOf(record.(*types.Var), candidates[0]), use.line)
+		case len(candidates) == 0:
+			return errorAt(use.line, "no record type has %s", fieldList(with[record]))
+		case unclear == nil:
+			unclear = use
+		}
+	}
+	candidates := tc.recordsWith(with[types.Prune(unclear.record)])
+	names := make([]string, len(candidates))
+	for i, info := range candidates {
+		names[i] = info.Name
+	}
+	return errorAt(unclear.line, "ambiguous field '%s': the record types %s have it, and nothing says which one this is. Add a signature that does",
+		unclear.path[0], joinAnd(names))
+}
+
+func fieldList(fields []string) string {
+	if len(fields) == 1 {
+		return "field '" + fields[0] + "'"
+	}
+	return "all the fields " + strings.Join(fields, ", ")
+}
+
+// ---------------------------------------------------------------------------
+// Expressions
+// ---------------------------------------------------------------------------
+
+func (tc *checker) inferFieldAccess(e ast.FieldAccess) (types.Type, error) {
+	record, err := tc.infer(e.Record)
+	if err != nil {
+		return nil, err
+	}
+	use := &fieldUse{record: record, path: []string{e.Field}, with: []string{e.Field}, ty: tc.fresh(), line: e.Line, found: e.RecordTypeName}
+	return use.ty, tc.useField(use)
+}
+
+func (tc *checker) checkRecordUpdate(e ast.RecordUpdate, want expected) error {
+	record, err := tc.infer(e.Record)
+	if err != nil {
+		return err
+	}
+	// An update changes no types
+	if err := tc.expect(e, want, record); err != nil {
+		return err
+	}
+	var with []string
+	for _, upd := range e.Updates {
+		if !slices.Contains(with, upd.Path[0]) {
+			with = append(with, upd.Path[0])
+		}
+	}
+	for i, upd := range e.Updates {
+		use := &fieldUse{record: record, path: upd.Path, with: with, ty: tc.fresh(), line: e.Line}
+		if i == 0 {
+			use.found = e.RecordTypeName
+		}
+		if err := tc.useField(use); err != nil {
+			return err
+		}
+		why := because{kind: becauseField, name: strings.Join(upd.Path, "."), of: "the record"}
+		if err := tc.check(upd.Value, expected{use.ty, why}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// namedRecord finds the type in Name { field = ... }, in an expression or a
+// pattern.
+func (tc *checker) namedRecord(name string) (*TypeInfo, error) {
+	info := tc.types[name]
+	switch {
+	case info == nil:
+		var known []string
+		for _, other := range tc.types {
+			if other.isRecord() {
+				known = append(known, other.Name)
+			}
+		}
+		return nil, errorAt(0, "unknown record type: %s%s", name, didYouMean(name, known))
+	case !info.isRecord():
+		return nil, errorAt(0, "%s is not a record type, so it cannot be written with braces", name)
+	case info.Private:
+		return nil, errorAt(0, "the type %s is opaque: only the module that defines it can look inside or create values", name)
+	}
+	return info, nil
+}
+
+func (tc *checker) checkRecordCreate(e ast.RecordCreate, want expected) error {
+	info, err := tc.namedRecord(e.TypeName)
+	if err != nil {
+		return err
+	}
+	args := make([]types.Type, len(info.Params))
+	for i := range args {
+		args[i] = tc.fresh()
+	}
+	given := make([]string, 0, len(e.Fields))
+	for _, f := range e.Fields {
+		if _, ok := info.field(f.Name); !ok {
+			return errorAt(0, "unknown field '%s' in %s%s", f.Name, e.TypeName, didYouMean(f.Name, info.Ctors[0].Fields))
+		}
+		if slices.Contains(given, f.Name) {
+			return errorAt(0, "field '%s' is given twice in %s", f.Name, e.TypeName)
+		}
+		given = append(given, f.Name)
+	}
+	for _, name := range info.Ctors[0].Fields {
+		if !slices.Contains(given, name) {
+			return errorAt(0, "missing field '%s' in %s", name, e.TypeName)
+		}
+	}
+	ty := info.applied(args)
+	mismatch := tc.attempt(want.ty, ty)
+	for _, f := range e.Fields {
+		index, _ := info.field(f.Name)
+		why := because{kind: becauseField, name: f.Name, of: e.TypeName}
+		if err := tc.check(f.Value, expected{tc.memberType(info, args, index), why}); err != nil {
+			return err
+		}
+	}
+	if mismatch != nil {
+		return tc.explain(mismatch, want, ty, e)
+	}
+	return nil
+}

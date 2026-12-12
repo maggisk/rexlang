@@ -12,11 +12,11 @@ export external truncate : Float -> Int
 
 export external sqrt : Float -> Float
 
-export external abs : a -> a
+export external abs : Num a => a -> a
 
-export external min : a -> a -> a
+export external min : Num a => a -> a -> a
 
-export external max : a -> a -> a
+export external max : Num a => a -> a -> a
 
 export external pow : Float -> Float -> Float
 
@@ -52,7 +52,7 @@ export external e : Float
 --     clamp 0 10 -3 == 0
 --
 export
-clamp : a -> a -> a -> a
+clamp : Num a => a -> a -> a -> a
 clamp lo hi x =
     max lo (min hi x)
 

@@ -1,6 +1,12 @@
 import Std:Result (Ok, Err)
 import Std:IO (println)
 
+-- | A socket that waits for connections.
+export external type Listener
+
+-- | An open connection.
+export external type Conn
+
 export external tcpListen : Int -> Result (Listener, Int) String
 
 export external tcpAccept : Listener -> Result Conn String
