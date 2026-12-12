@@ -2,6 +2,7 @@ package ir
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/types"
@@ -493,6 +494,20 @@ func (l *Lowerer) normalizeIf(e ast.If) (Expr, error) {
 }
 
 func (l *Lowerer) normalizeMatch(e ast.Match) (Expr, error) {
+	// The backends read the parts of the value one after another. If a pattern
+	// reuses the name of the value, the value needs another one by then. Plan
+	// step 2 gives every variable a name of its own, which makes this needless.
+	if v, ok := e.Scrutinee.(ast.Var); ok && slices.ContainsFunc(e.Arms, func(arm ast.MatchArm) bool {
+		return slices.Contains(ast.PatternNames(arm.Pat), v.Name)
+	}) {
+		value := l.fresh("value")
+		e.Scrutinee = ast.Var{Name: value}
+		match, err := l.normalizeMatch(e)
+		if err != nil {
+			return nil, err
+		}
+		return l.wrapExpr(EAtom{A: AVar{Name: v.Name}}, value, match), nil
+	}
 	return l.normalize(e.Scrutinee, func(scrut Atom) (Expr, error) {
 		var arms []MatchArm
 		for _, arm := range e.Arms {
