@@ -52,7 +52,7 @@ func (tc *checker) checkBinop(e ast.Binop, want expected) error {
 			return err
 		}
 		if c := tc.attempt(left, right); c != nil {
-			return tc.explain(c, expected{left, because{kind: becauseCompared, name: symbol}}, right, e.Right)
+			return tc.explain(c, expected{left, because{kind: becauseCompared, name: symbol, left: e.Left}}, right, e.Right)
 		}
 		tc.compared = append(tc.compared, comparison{symbol, left, e.Line})
 		return tc.expect(e, want, types.TBool)

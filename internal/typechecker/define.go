@@ -205,8 +205,8 @@ func (tc *checker) checkSigned(d *definition) error {
 	if tc.cells && !isValue(d.body) {
 		for accepted := range tc.accepted(ty) {
 			if v, ok := accepted.(*types.Var); ok && v.Rigid != "" {
-				return errorAt(d.sig.line, "the signature of '%s' says that %s can be any type, but '%s' is one actor, or something that uses one, and an actor works with one type. Write that type instead of %s",
-					d.name, v.Rigid, d.name, v.Rigid)
+				return errorAt(d.sig.line, "the signature of '%s' says that %s can be any type, but '%s' is one actor, or something that uses one, and an actor works with one type. Write that type instead of %s. If '%s' is a function that starts actors, write out its parameters",
+					d.name, v.Rigid, d.name, v.Rigid, d.name)
 			}
 		}
 	}
@@ -247,11 +247,7 @@ func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*bind
 	} else if err := tc.settleFields(false); err != nil {
 		return nil, err
 	}
-	restricted := false
-	for _, d := range defs {
-		restricted = restricted || tc.cells && !isValue(d.body)
-	}
-	if restricted {
+	if tc.cells && slices.ContainsFunc(defs, func(d *definition) bool { return !isValue(d.body) }) {
 		for _, ty := range tys {
 			for v := range tc.accepted(ty) {
 				tc.lower(v, tc.level)
@@ -482,6 +478,9 @@ func (tc *checker) finishTypes(top *topLevel) error {
 		}
 	}
 	for _, u := range tc.unfinished {
+		if tc.globals[u.def.name] != u.binding {
+			continue // "_", or a definition that was checked again
+		}
 		scheme := &u.binding.scheme
 		for _, v := range unknowns(scheme.Ty) {
 			if slices.Contains(v.Traits, numTrait) {

@@ -86,6 +86,14 @@ func Std_String_length(s string) int64 {
 }
 ```
 
+Values that only the host language understands, such as a database handle, need a type with a name. Declare it with `external type`. It has no definition in Rex, so Rex code can pass its values around but not look inside:
+
+```rex
+export external type Connection
+
+export external open : String -> Result Connection String
+```
+
 ## Language
 
 ### Primitives
@@ -106,6 +114,18 @@ true        -- Bool
 3.141_592   -- underscores in floats too
 ```
 
+### Numbers
+
+`+ - * /` and unary `-` work on `Int` and on `Float`, but never on both at once. A function that only uses them works for either, which its type says with `Num`:
+
+```
+double x = x + x      -- inferred as: Num a => a -> a
+double 4              -- 8
+double 1.75           -- 3.5
+```
+
+`Num` is built in. It stands for `Int` and `Float`, and other types cannot join. A whole number such as `1` is always an `Int`, so write `1.0` for a `Float`, or convert with `toFloat` from `Std:Math`. `%` works on `Int` only.
+
 ### Bindings and functions
 
 ```
@@ -122,7 +142,9 @@ isEven n = if n == 0 then true else isOdd (n - 1)
 isOdd n = if n == 0 then false else isEven (n - 1)
 ```
 
-No `let` needed at the top level — just `name params = body`. Self-recursion and mutual recursion are handled automatically. Definition order doesn't matter — top-level bindings are sorted by dependency, and cycles are grouped into mutual recursion.
+`let (low, high) = (1, 10)` takes a tuple or record apart, at the top level too.
+
+Otherwise no `let` is needed at the top level — just `name params = body`. Self-recursion and mutual recursion are handled automatically. Definition order doesn't matter — top-level bindings are sorted by dependency, and cycles are grouped into mutual recursion.
 
 Inside expressions, use `let`/`let rec` with `in`:
 
@@ -147,6 +169,8 @@ match shape
     when Rect w h ->
         w * h
 ```
+
+A `match` has to handle every value. When it does not, the error shows patterns for what is missing, also inside records and other constructors, such as `Just (Task { done = false })`. An arm that can never be reached gives a warning.
 
 ### Algebraic data types
 
@@ -278,7 +302,26 @@ fact n =
         n * fact (n - 1)
 ```
 
-Annotations go on a separate line before the binding. If the annotation doesn't match the inferred type, you get a clear error. Annotations can also constrain polymorphic types — `identity : Int -> Int` narrows `a -> a` to `Int -> Int`. Trait constraints use `=>` syntax: `sort : Ord a => [a] -> [a]`.
+Annotations go on a separate line before the binding. The body is checked against the annotation, so it may not promise more than the body does: `f : a -> b` for `f x = x` is an error. It may promise less: `identity : Int -> Int` is fine.
+
+What the annotation says is known inside the body. That matters when several records have a field of the same name:
+
+```
+type User = { name : String, age : Int }
+type Pet = { name : String, kind : String }
+
+greet : User -> String
+greet u = "hi " ++ u.name
+```
+
+An annotation also has to say which traits it needs of its type variables, with `=>`. If it does not, the error shows the annotation that does:
+
+```
+sorted : Ord a => [a] -> [a]
+sorted xs = sort xs
+```
+
+Every type in an annotation has to exist and have the right number of arguments. Type variables in a `type` declaration have to be listed on its left side.
 
 ### Traits (typeclasses)
 
@@ -298,7 +341,7 @@ Trait constraints are tracked at compile time. When a function uses a trait meth
 -- inferred as: Ord a => [a] -> [a]
 mySort lst = sort lst
 
--- optional annotation syntax (single or multiple constraints)
+-- in an annotation, constraints have to be written (one or several)
 showMin : (Ord a, Show a) => a -> a -> String
 showMin x y =
     if compare x y == LT then
@@ -491,7 +534,11 @@ What the type system catches today:
 - Type mismatches — wrong argument types, applying non-functions, arithmetic on strings
 - Unbound variables — referencing names that don't exist
 - Module errors — importing non-existent modules or unexported names
-- Annotation mismatches — declared type contradicts inferred type
+- Annotations that promise more than the code does, or leave out a trait it needs
+- Unknown types, missing type arguments, undeclared type variables
+- Values that a `match` or a `let` pattern does not handle, also inside records
+- Comparing functions, or values that contain them, with `==` or `<`
+- One actor used with two types of messages
 
 What can still fail at runtime:
 
@@ -512,9 +559,10 @@ match try (\_ -> 10 / 0)
 
 - **Deep recursion** — tail calls are not optimized yet, so a long loop overflows the stack: after some millions of calls in a native binary, after a few thousand in JavaScript.
 - **Full mailboxes** — in a native binary an actor's mailbox holds 1024 messages. After that `send` waits until the actor reads one.
-- **`==`/`!=` on unsupported inner types** — `[Int -> Int] == [Int -> Int]` passes because `==` uses built-in structural comparison (not trait dispatch). Trait methods like `sort`, `show`, `compare` do propagate constraints to inner types — `sort [(\x -> x)]` is a compile error.
+- **`==` in a polymorphic function** — `same x y = x == y` accepts functions, because `==` does not ask for `Eq` yet. Trait methods and what uses them, such as `sort`, do ask: `sort [(\x -> x)]` is a compile error.
+- **Reading another actor's mailbox** — `receive pid` always reads the mailbox of the actor that calls it, whatever `pid` is. Only pass it your own.
 
-Non-exhaustive patterns are caught at compile time — `match` expressions on ADTs, bools, and lists must cover all constructors, and literal/tuple patterns require a catch-all `_ ->` arm. Patterns inside records are not checked yet. Refutable patterns in `let` bindings are also rejected. IO operations like `readFile` and `getEnv` don't crash — they return `Result` or `Maybe`.
+IO operations like `readFile` and `getEnv` don't crash — they return `Result` or `Maybe`.
 
 ## Standard library
 
@@ -600,7 +648,9 @@ make test                                        # everything; needs Node.js
 - [x] Multi-line strings — `"""..."""` triple-quoted strings
 - [x] Type aliases — `type alias Name = String`
 - [x] Traits v2 — parameterized instances (`impl Show (List a)`), compile-time constraint tracking (`Ord a => ...`)
-- [x] Exhaustiveness checking — reject non-exhaustive `match` at compile time; refutable `let` patterns rejected
+- [x] Exhaustiveness checking — reject non-exhaustive `match` at compile time, with examples of what is missing; refutable `let` patterns rejected; warnings for unreachable arms
+- [x] `Num` — arithmetic for `Int` and `Float` in one function
+- [x] `external type` — types of the host language
 - [x] `--types` flag — show inferred types for all bindings in a file (`./rex --types src/Main.rex`)
 - [x] Type annotations — optional `add : Int -> Int -> Int` before binding
 - [x] Let-blocks — `let` with indented bindings terminated by `in`

@@ -28,7 +28,7 @@ type because struct {
 	of    string     // what the name belongs to
 	index int        // which argument, from 1
 	whole types.Type // what a signature says in full
-	left  ast.Expr   // the other side of an arithmetic operator
+	left  ast.Expr   // the other side of an operator
 }
 
 type becauseKind int
@@ -170,6 +170,9 @@ func (tc *checker) hint(c *clash, want expected, found types.Type, e ast.Expr, a
 		return fmt.Sprintf(".\nThe signature lets %s be any type, but this is also used elsewhere with one particular type", b)
 	}
 	if isCon(want.ty, "Float") && isCon(found, "Int") {
+		if want.why.kind == becausePattern {
+			return ". Write the number with a point, such as 1.0"
+		}
 		return intAsFloat(e)
 	}
 	if isCon(want.ty, "Int") && isCon(found, "Float") && want.why.left != nil {

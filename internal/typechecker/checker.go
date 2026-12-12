@@ -55,7 +55,6 @@ type checker struct {
 	warnings    []Warning
 
 	lastID int
-	trail  *[]change // where attempt records changes to variables
 	frame
 }
 
@@ -64,6 +63,7 @@ type checker struct {
 type frame struct {
 	scope    scope
 	level    int
+	trail    *[]change // where attempt records changes to variables
 	missing  []missingTrait
 	fields   []*fieldUse  // fields of records of a type that is not known yet
 	numbers  []*types.Var // what has to be a number

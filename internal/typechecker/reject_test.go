@@ -140,6 +140,15 @@ x = 3 + 1.5`, 1, []string{"Int", "Float", "3.0"}},
 		{"Int variable plus Float", `
 f : Int -> Float
 f n = n + 1.5`, 2, []string{"toFloat"}},
+		{"Int compared with Float", `
+f : Float -> Bool
+f x = 1 < x`, 2, []string{"Int", "Float", "1.0"}},
+		{"Int as a pattern for a Float", `
+f : Float -> Bool
+f x =
+    match x
+        when 1 -> true
+        when _ -> false`, 4, []string{"Float", "Int", "1.0"}},
 		{"plus on strings", `
 x = "a" + "b"`, 1, []string{"String", "++"}},
 		{"minus on a string", `
