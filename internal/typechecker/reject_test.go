@@ -364,6 +364,52 @@ all ts = show ts
 
 f = all [Node (\x -> x) (Forest [])]`, 12, []string{"no Show instance for type a -> a"}},
 
+		{"what impls that use each other need, whatever was asked first", `
+type Expr a = Lit a | One (Stmt a) | Do (Block a)
+type Stmt a = Run (Expr a)
+type Block a = Block (Stmt a)
+type Secret = Secret
+
+impl Show (Expr a) where
+    show e =
+        match e
+            when One s -> show s
+            when Do b -> show b
+            when Lit x -> show x
+
+impl Show (Stmt a) where
+    show s = match s when Run e -> show e
+
+impl Show (Block a) where
+    show b = match b when Block s -> show s
+
+example = show (Lit 1)
+
+wrong = show (Block (Run (Lit Secret)))`, 21, []string{"no Show instance for type Secret"}},
+		{"what a helper of an impl needs", `
+type Tree a = Leaf | Node (Tree a) a (Tree a)
+
+impl Show (Tree a) where
+    show t = showTree t
+
+showTree t =
+    match t
+        when Leaf -> "."
+        when Node l x r -> show l ++ show x ++ show r
+
+f : Tree b -> String
+f t = showTree t`, 11, []string{"f : Show b => Tree b -> String"}},
+		{"a trait without an impl, deep inside", `
+type Box a = Box a
+
+impl Show (Box a) where
+    show b = text b
+
+text b = match b when Box x -> inner x
+
+inner x =
+    show x ++
+        show (Box (\y -> y))`, 10, []string{"no Show instance for type a -> a"}},
 		// --- Actors ---------------------------------------------------------
 		{"an actor for two types", `
 import Std:Process (spawn, send, receive)
@@ -391,6 +437,86 @@ start _ =
 let (set, get) = start ()
 a = set "x"
 b = get () + 1`, 18, []string{"String"}},
+		{"an actor for two types from a method that is not known yet", `
+import Std:Process (Pid, send)
+type Cell b = Cell (Pid b)
+trait Maker a where
+    make : a -> Cell b
+unwrap c = match c when Cell p -> p
+bad : Maker a => a -> (Pid String, Pid Int)
+bad m =
+    let c = make m
+    in (unwrap c, unwrap c)`, 9, []string{"Cell Int", "Cell String"}},
+		{"an actor for two types from a function that uses such a method", `
+import Std:Process (Pid, send)
+trait Maker a where
+    make : a -> Pid b
+start m = make m
+bad : Maker a => a -> (Pid String, Pid Int)
+bad m =
+    let c = start m
+    in (c, c)`, 8, []string{"Pid Int", "Pid String"}},
+		{"an actor for two types from an impl for a type that holds one", `
+import Std:Process (Pid, spawn)
+type Opt b = None | Some (Pid b)
+trait Renew a where
+    renew : a -> a
+impl Renew (Opt b) where
+    renew _ = Some (spawn \_ -> ())
+twice : (Opt String, Opt Int)
+twice =
+    let c = renew None
+    in (c, c)`, 10, []string{"Opt String", "Opt Int"}},
+		{"an actor for two types, two impls and a helper away", `
+import Std:Process (Pid, spawn)
+type Opt b = None | Some (Pid b)
+type Box a = Box a
+trait Renew a where
+    renew : a -> a
+impl Renew (Opt b) where
+    renew _ = Some (spawn \_ -> ())
+impl Renew (Box a) where
+    renew box = match box when Box x -> Box (renew x)
+boxed x = renew (Box x)
+twice : (Box (Opt String), Box (Opt Int))
+twice =
+    let c = boxed None
+    in (c, c)`, 14, []string{"Opt String", "Opt Int"}},
+		{"an actor of an impl that all uses would share", `
+import Std:Process (Pid, spawn)
+type Foo = Foo
+trait D a where
+    d : a -> Pid b
+impl D Foo where
+    d =
+        let c = spawn \_ -> ()
+        in \_ -> c`, 6, []string{"impl D Foo", "'d'", "before it has all its arguments", "b can be any type"}},
+		{"an actor of an impl, created between two arguments", `
+import Std:Process (Pid, spawn)
+trait D a where
+    d : a -> Int -> Pid b
+impl D Int where
+    d n =
+        let c = spawn \_ -> ()
+        in \_ -> c`, 5, []string{"before it has all its arguments"}},
+		{"an external that hides a cell in a type", `
+external type Cell a
+type Ref a = Ref (Cell a)
+external newRef : a -> Ref a
+two =
+    let r = newRef (error "")
+    in (r, r)
+f : (Ref Int, Ref String)
+f = two`, 8, []string{"Ref Int", "Ref String"}},
+		{"an external that returns functions on a cell", `
+external newRef : a -> (() -> a, a -> ())
+store = newRef []
+f =
+    let (get, set) = store
+    in (set [1], set ["a"])`, 5, []string{"String"}},
+		{"an external that is one cell", `
+external type Cell a
+external shared : Cell a`, 2, []string{"'shared'", "Cell a", "one value"}},
 		{"a signature that promises too much of an actor", `
 import Std:Process (spawn, Pid)
 sink : Pid a
@@ -443,12 +569,20 @@ func TestExportedActorNeedsItsType(t *testing.T) {
 	resetModuleCache()
 	module := "import Std:Process (spawn)\n\nexport\nsink = spawn \\_ -> ()\n"
 	srcRoot, cleanup := setupUserModule(t, map[string]string{
-		"Open":   module,
-		"Closed": strings.Replace(module, "sink =", "sink : Pid Int\nsink =", 1),
-		"Used":   module + "\nfirst = send sink 1\n\nimport Std:Process (send)\n",
+		"Open":     module,
+		"Indirect": "import Std:Process (spawn)\n\nworker = spawn \\_ -> ()\n\nexport\nsink = worker\n",
+		"Pattern":  "import Std:Process (spawn)\n\nexport\nlet (sink, size) = (spawn (\\_ -> ()), 1)\n",
+		"Closed":   strings.Replace(module, "sink =", "sink : Pid Int\nsink =", 1),
+		"Used":     module + "\nfirst = send sink 1\n\nimport Std:Process (send)\n",
 	})
 	defer cleanup()
-	for name, want := range map[string]string{"Open": "'sink' is not fully known", "Closed": "", "Used": ""} {
+	for name, want := range map[string]string{
+		"Open":     "'sink' is not fully known",
+		"Indirect": "'sink' is not fully known",
+		"Pattern":  "'sink' is not fully known",
+		"Closed":   "",
+		"Used":     "",
+	} {
 		exprs, err := parser.Parse("import " + name + " (sink)\n")
 		if err != nil {
 			t.Fatal(err)
@@ -460,5 +594,24 @@ func TestExportedActorNeedsItsType(t *testing.T) {
 		case want != "" && (err == nil || !strings.Contains(err.Error(), want)):
 			t.Errorf("%s: got %v", name, err)
 		}
+	}
+}
+
+// Two modules each number their variables. One that was left open in the first
+// must not be taken for one of the second.
+func TestOpenTypesOfOtherModulesStayOpen(t *testing.T) {
+	resetModuleCache()
+	srcRoot, cleanup := setupUserModule(t, map[string]string{
+		"Store": "import Std:Process (spawn, send)\n\nworker = spawn \\_ -> ()\n\nexport\nfirst _ = send worker\n",
+	})
+	defer cleanup()
+	exprs, err := parser.Parse("import Store (first)\n\nput = first ()\na = put 1\nb = put \"x\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = CheckProgram(exprs, srcRoot); err == nil {
+		t.Error("accepted")
+	} else if !strings.Contains(err.Error(), "'first' is not fully known") {
+		t.Errorf("got %v", err)
 	}
 }

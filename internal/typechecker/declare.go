@@ -284,23 +284,16 @@ func (tc *checker) declareExternals(decls []ast.ExternalDecl) error {
 		if err != nil {
 			return atLine(err, d.Line)
 		}
-		tc.globals[d.Name] = &binding{scheme: scheme, makesCells: tc.mentionsCells(scheme.Ty)}
+		// A host function has all the parameters that its type shows
+		parameters := arrows(scheme.Ty)
+		accepts := tc.handsOutCells(scheme.Ty, parameters)
+		if accepts && parameters == 0 {
+			return errorAt(d.Line, "'%s' is one value, but its type %s lets every use choose another type for what it accepts. Write a particular type, or make it a function that creates one",
+				d.Name, types.SchemeToString(scheme))
+		}
+		tc.globals[d.Name] = &binding{scheme: scheme, makesCells: accepts}
 	}
 	return nil
-}
-
-// mentionsCells reports whether a type contains an external type with type
-// arguments, such as Pid a. Only host code that deals in those can create a
-// place that accepts and hands out values.
-func (tc *checker) mentionsCells(ty types.Type) bool {
-	con, ok := types.Prune(ty).(types.TCon)
-	if !ok {
-		return false
-	}
-	if info := tc.types[con.Name]; info != nil && info.Kind == externalType && len(info.Params) > 0 {
-		return true
-	}
-	return slices.ContainsFunc(con.Args, tc.mentionsCells)
 }
 
 // ---------------------------------------------------------------------------
@@ -346,8 +339,17 @@ func (tc *checker) declareTrait(d ast.TraitDecl) error {
 		if own := (types.Constraint{Trait: d.Name, Var: d.Param}); !slices.Contains(scheme.Constraints, own) {
 			scheme.Constraints = append(scheme.Constraints, own)
 		}
-		trait.Methods = append(trait.Methods, traitMethod{name: m.Name, scheme: scheme})
-		tc.globals[m.Name] = &binding{scheme: scheme, trait: d.Name}
+		returned := after(scheme.Ty, arrows(scheme.Ty))
+		accepted := tc.accepted(returned)
+		delete(accepted, types.TVar{Name: d.Param})
+		method := traitMethod{
+			name:         m.Name,
+			scheme:       scheme,
+			makesCells:   len(accepted) > 0,
+			returnsParam: slices.Contains(namedVariables(returned), d.Param),
+		}
+		trait.Methods = append(trait.Methods, method)
+		tc.globals[m.Name] = &binding{scheme: scheme, trait: d.Name, makesCells: method.makesCells}
 	}
 	return nil
 }

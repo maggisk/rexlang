@@ -17,37 +17,23 @@ type instance struct {
 	trait  *Trait
 	target *TypeInfo // nil for a tuple
 	decl   ast.ImplDecl
-	params []string // the names of the type arguments
 
 	// needs lists what the type arguments have to satisfy. It follows from the
-	// bodies of the methods: showing a list shows its elements.
+	// bodies of the methods: showing a list shows its elements. Until the end
+	// of the module it is not known, and vars stands for the arguments in the
+	// bodies. See requirements.go.
 	needs []need
+	vars  []*types.Var
 
-	makesCells bool // like that of a binding
-	unit
+	makesCells bool // some method can create cells. See binding
 }
+
+func (inst *instance) open() bool { return inst.vars != nil }
 
 type need struct {
 	trait    string
 	argument int
 }
-
-// unit is an impl or a group of definitions: something that is checked once,
-// the first time that its type or its needs are asked for.
-type unit struct {
-	state state
-	// What was checked while the result of this was not final
-	dependents []*unit
-	forget     func() // undoes the effects of having been checked
-}
-
-type state int
-
-const (
-	unchecked state = iota
-	checking
-	checked
-)
 
 func instanceKey(trait, typeName string) string { return trait + ":" + typeName }
 
@@ -57,45 +43,6 @@ func instanceName(ty types.TCon) string {
 		return fmt.Sprintf("Tuple%d", len(ty.Args))
 	}
 	return ty.Name
-}
-
-// requireInstance makes sure that a known type has a trait, and its arguments
-// what the impl needs of them.
-func (tc *checker) requireInstance(trait string, ty types.TCon) *clash {
-	inst := tc.instances[instanceKey(trait, instanceName(ty))]
-	if inst == nil {
-		return &clash{kind: missingInstance, trait: trait, a: ty}
-	}
-	if inst.makesCells {
-		tc.cells = true
-	}
-	if err := tc.settleNeeds(inst); err != nil {
-		return &clash{kind: brokenImpl, err: err}
-	}
-	for _, n := range inst.needs {
-		if n.argument >= len(ty.Args) {
-			continue // another type with the same name, see plan step 2
-		}
-		if c := tc.require(n.trait, ty.Args[n.argument]); c != nil {
-			return c
-		}
-	}
-	return nil
-}
-
-// settleNeeds makes sure that the needs of an impl are known, or if it is being
-// checked right now, that whatever asks is checked again if they change.
-func (tc *checker) settleNeeds(inst *instance) error {
-	if inst.state != checking {
-		return tc.checkImpl(inst)
-	}
-	at := slices.Index(tc.building, &inst.unit)
-	for _, u := range tc.building[at:] {
-		if !slices.Contains(inst.dependents, u) {
-			inst.dependents = append(inst.dependents, u)
-		}
-	}
-	return nil
 }
 
 // ---------------------------------------------------------------------------
@@ -154,7 +101,9 @@ func (tc *checker) declareImpl(d ast.ImplDecl) error {
 	}
 	inst := &instance{trait: trait, target: info, decl: d}
 	for _, arg := range target.Args {
-		inst.params = append(inst.params, arg.(types.TVar).Name)
+		v := tc.rigid(arg.(types.TVar).Name)
+		v.Level = 1 // that of the methods
+		inst.vars = append(inst.vars, v)
 	}
 	tc.instances[key] = inst
 	tc.impls = append(tc.impls, inst)
@@ -210,13 +159,17 @@ func writtenName(syntax ast.TySyntax) string {
 
 func (inst *instance) name() string {
 	if inst.target == nil {
-		return fmt.Sprintf("Tuple%d", len(inst.params))
+		return fmt.Sprintf("Tuple%d", len(inst.vars))
 	}
 	return inst.target.Name
 }
 
-// targetType returns the type the impl is for, given its arguments.
-func (inst *instance) targetType(args []types.Type) types.Type {
+// targetType returns the type the impl is for, as its methods see it.
+func (inst *instance) targetType() types.Type {
+	args := make([]types.Type, len(inst.vars))
+	for i, v := range inst.vars {
+		args[i] = v
+	}
 	if inst.target == nil {
 		return types.TTuple(args)
 	}
@@ -227,84 +180,55 @@ func (inst *instance) targetType(args []types.Type) types.Type {
 // Checking
 // ---------------------------------------------------------------------------
 
-// checkImpl checks the methods of an impl and works out what it needs of its
-// type arguments. An impl can need itself for a part of a value, and then the
-// answer depends on itself, so it repeats until nothing is added.
-func (tc *checker) checkImpl(inst *instance) error {
-	if inst.state != unchecked {
-		return nil
-	}
-	inst.state = checking
-	return tc.inFrame(func() error {
-		tc.building = append(slices.Clone(tc.building), &inst.unit)
-		for {
-			needs := len(inst.needs)
-			inst.dependents = nil
-			for _, m := range inst.decl.Methods {
-				if err := tc.checkImplMethod(inst, m); err != nil {
-					return atLine(err, m.Line)
-				}
-			}
-			if len(inst.needs) == needs || len(inst.dependents) == 0 {
-				break
-			}
-			for _, u := range inst.dependents {
-				if u != &inst.unit {
-					u.state = unchecked
-					if u.forget != nil {
-						u.forget()
-					}
-				}
-			}
-		}
-		inst.state = checked
-		return nil
-	})
-}
-
 func (tc *checker) checkImplMethod(inst *instance, m ast.ImplMethod) error {
+	tc.frame = frame{level: 1}
 	method, _ := inst.trait.method(m.Name)
-	return tc.inFrame(func() error {
-		tc.level++
-		vars := map[string]types.Type{}
-		args := make([]types.Type, len(inst.params))
-		for i, name := range inst.params {
-			args[i] = tc.rigid(name)
+	checked := checkedMethod{
+		impl:  fmt.Sprintf("impl %s %s", inst.trait.Name, inst.name()),
+		trait: inst.trait.Name,
+		name:  m.Name,
+		line:  m.Line,
+	}
+	// The variables of the method's own get names that the impl does not use
+	taken := map[string]bool{}
+	for _, v := range inst.vars {
+		taken[v.Rigid] = true
+	}
+	vars := map[string]types.Type{inst.trait.Param: inst.targetType()}
+	for _, name := range method.scheme.Vars {
+		if name == inst.trait.Param {
+			continue
 		}
-		for _, name := range method.scheme.Vars {
-			if name != inst.trait.Param {
-				vars[name] = tc.rigid(name)
-			}
+		shown := name
+		for i := 0; taken[shown] || shown != name && slices.Contains(method.scheme.Vars, shown); i++ {
+			shown = types.Letters(i)
 		}
-		scheme := method.scheme
-		scheme.Constraints = slices.DeleteFunc(slices.Clone(scheme.Constraints), func(c types.Constraint) bool {
-			return c.Var == inst.trait.Param
-		})
-		vars[inst.trait.Param] = inst.targetType(args)
-		want := tc.withVariables(scheme, vars)
-		why := because{kind: becauseMethod, name: m.Name, of: fmt.Sprintf("impl %s %s", inst.trait.Name, inst.name()), whole: want}
-		if err := tc.check(m.Body, expected{want, why}); err != nil {
-			return err
-		}
-		tc.level--
-		if err := tc.finishBody(); err != nil {
-			return err
-		}
-		if err := tc.finishNumbers(); err != nil {
-			return err
-		}
-		for _, missing := range tc.missing {
-			argument := slices.Index(args, types.Type(missing.v))
-			if argument < 0 {
-				return errorAt(0, "in %s, method '%s' needs %s %s, but the trait %s does not promise that. Add it to the type of '%s' in the trait",
-					why.of, m.Name, missing.trait, missing.v.Rigid, inst.trait.Name, m.Name)
-			}
-			if n := (need{missing.trait, argument}); !slices.Contains(inst.needs, n) {
-				inst.needs = append(inst.needs, n)
-			}
-		}
-		return nil
+		taken[shown] = true
+		v := tc.rigid(shown)
+		vars[name] = v
+		checked.vars = append(checked.vars, v)
+	}
+	scheme := method.scheme
+	scheme.Constraints = slices.DeleteFunc(slices.Clone(scheme.Constraints), func(c types.Constraint) bool {
+		return c.Var == inst.trait.Param
 	})
+	want := tc.withVariables(scheme, vars)
+	why := because{kind: becauseMethod, name: m.Name, of: checked.impl, whole: want}
+	if err := tc.check(m.Body, expected{want, why}); err != nil {
+		return err
+	}
+	if err := tc.finishFrame(); err != nil {
+		return err
+	}
+	// Callers rely on nothing being created before a method has all arguments
+	if given := parameters(m.Body); given < arrows(scheme.Ty) || given == 0 {
+		if v := tc.sharedByUses(m.Body, want, given); v != nil {
+			return errorAt(m.Line, "in %s, method '%s' starts an actor, or uses something that does, before it has all its arguments. Its uses would share that actor, which works with one type, but %s can be any type. Write out the parameters of '%s'",
+				checked.impl, m.Name, v.Rigid, m.Name)
+		}
+	}
+	tc.methods = append(tc.methods, checked)
+	return nil
 }
 
 // rigid returns a variable that stands for any type, as written in a signature.

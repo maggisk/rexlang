@@ -241,6 +241,77 @@ f x = pretty 1 x
 			want: map[string]string{"f": "Show a => a -> String"},
 		},
 
+		{
+			name: "what impls and their helpers need of each other",
+			code: `
+type Tree a = Leaf | Node (Forest a) a
+
+type Forest a = Forest [Tree a]
+
+impl Show (Tree a) where
+    show t = treeText t
+
+treeText t =
+    match t
+        when Leaf ->
+            ""
+        when Node f _ ->
+            show f
+
+impl Show (Forest a) where
+    show f = forestText f
+
+forestText f =
+    match f
+        when Forest [t] ->
+            show t
+        when _ ->
+            ""
+
+functions = show (Forest [Node (Forest []) (\x -> x)])
+`,
+			want: map[string]string{"treeText": "Tree a -> String", "forestText": "Forest a -> String"},
+		},
+		{
+			name: "a helper needs what the impl it uses needs",
+			code: `
+type Two a b = Two a b
+
+impl Ord (Two a b) where
+    compare x y = order x y
+
+impl Eq (Two a b) where
+    eq x y = compare x y == EQ
+
+order x y =
+    match (x, y)
+        when (Two a _, Two b _) ->
+            compare a b
+
+local xs ys =
+    let same x y = eq (Two x 1) (Two y 2)
+    in same xs ys && same 1 2
+`,
+			want: map[string]string{"order": "Ord a => Two a b -> Two a c -> Ordering", "local": "Ord a => a -> a -> Bool"},
+		},
+
+		{
+			name: "impls that only a test imports",
+			code: `
+type Box a = Box a
+
+impl Show (Box a) where
+    show b = match b when Box x -> show x
+
+test "t" =
+    import Std:Maybe (Just)
+    assert (show (Box (Just 1)) == "Just 1")
+
+boxed x = show (Box x)
+`,
+			want: map[string]string{"boxed": "Show a => a -> String"},
+		},
+
 		// --- Types ----------------------------------------------------------
 		{
 			name: "aliases in any order",
@@ -408,6 +479,43 @@ strings : Html String
 strings = view
 `,
 			want: map[string]string{"view": "Html a"},
+		},
+		{
+			name: "methods that only return what they got stay general",
+			code: `
+import Std:List (map, sortWith)
+
+shown = map show
+sorted = sortWith compare
+smaller = \x y -> if compare x y == LT then x else y
+least = map (smaller 1)
+`,
+			want: map[string]string{"shown": "Show a => [a] -> [String]", "sorted": "Ord a => [a] -> [a]"},
+		},
+		{
+			name: "functions that use actors but do not hand them out stay general",
+			code: `
+import Std:Parallel (pmap)
+import Std:Process (spawn)
+
+log : String -> ()
+log _ =
+    let _ = spawn \_ -> ()
+    in ()
+
+pairs =
+    let
+        _ = log "x"
+        f = pmap (\x -> (x, x))
+    in (f [1], f [2])
+
+describe =
+    let _ = log "x"
+    in \x -> x
+
+a = (describe 1, describe "x")
+`,
+			want: map[string]string{"describe": "a -> a"},
 		},
 		{
 			name: "applying functions without actors stays general",

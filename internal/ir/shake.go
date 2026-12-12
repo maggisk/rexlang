@@ -25,11 +25,19 @@ func ShakeForTests(prog *Program) *Program {
 }
 
 // ShakeFrom removes declarations not transitively reachable from the given
-// root(s) or from a top-level "_ = ...", which always runs.
+// root(s), from an impl, since all of those are kept, or from a top-level
+// "_ = ...", which always runs.
 func ShakeFrom(prog *Program, roots ...string) *Program {
 	for _, d := range prog.Decls {
-		if dl, ok := d.(DLet); ok && dl.Name == "_" {
-			roots = append(roots, collectRefs(dl.Body)...)
+		switch d := d.(type) {
+		case DLet:
+			if d.Name == "_" {
+				roots = append(roots, collectRefs(d.Body)...)
+			}
+		case DImpl:
+			for _, m := range d.Methods {
+				roots = append(roots, collectRefs(m.Body)...)
+			}
 		}
 	}
 

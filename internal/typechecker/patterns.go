@@ -75,10 +75,7 @@ func (tc *checker) pattern(pat ast.Pattern, ty types.Type, vars *[]patternVariab
 		return tc.patterns(tupleCtor(len(elems)), p.Pats, elems, vars)
 
 	case ast.PCtor:
-		b, err := tc.lookup(p.Name)
-		if err != nil {
-			return shape{}, err
-		}
+		b := tc.lookup(p.Name)
 		if b == nil || b.ctor == nil {
 			return shape{}, errorAt(0, "unknown constructor: %s", p.Name)
 		}

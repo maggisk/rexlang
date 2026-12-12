@@ -17,18 +17,27 @@ func (tc *checker) infer(e ast.Expr) (types.Type, error) {
 	if err := tc.check(e, expected{ty: ty}); err != nil {
 		return nil, err
 	}
-	return types.Prune(ty), nil
+	return tc.prune(ty), nil
 }
 
 // check makes sure that an expression has the expected type. What is not known
 // about the type yet is learned from the expression.
 func (tc *checker) check(e ast.Expr, want expected) error {
+	tc.at(e)
 	return atLine(tc.checkExpr(e, want), exprLine(e))
+}
+
+// at notes which expression is being looked at, for what is checked later.
+func (tc *checker) at(e ast.Expr) {
+	if line := exprLine(e); line > 0 {
+		tc.line = line
+	}
 }
 
 // expect compares the type that was found for an expression with the expected
 // one.
 func (tc *checker) expect(e ast.Expr, want expected, found types.Type) error {
+	tc.at(e)
 	if c := tc.unify(want.ty, found); c != nil {
 		return tc.explain(c, want, found, e)
 	}
@@ -49,10 +58,7 @@ func (tc *checker) checkExpr(expr ast.Expr, want expected) error {
 		return tc.expect(e, want, types.TUnit)
 
 	case ast.Var:
-		b, err := tc.lookup(e.Name)
-		if err != nil {
-			return err
-		}
+		b := tc.lookup(e.Name)
 		if b == nil && e.Name == "_" {
 			return errorAt(e.Line, "_ stands for a value that is not used, so it cannot be read. Give the value a name")
 		}
@@ -201,7 +207,7 @@ func (tc *checker) use(name string, b *binding) (types.Type, error) {
 	if b.makesCells {
 		tc.cells = true
 	}
-	return tc.instantiate(b.scheme), nil
+	return tc.instantiate(b), nil
 }
 
 // isAccepted reports whether a type variable occurs in an argument of a
@@ -225,7 +231,7 @@ func isAccepted(ty types.Type, variable string) bool {
 // expected type. If that type is not known, they decide it together, and then a
 // mismatch is between them.
 func (tc *checker) sharedBy(want expected, kind becauseKind) expected {
-	if _, unknown := types.Prune(want.ty).(*types.Var); unknown {
+	if _, unknown := tc.prune(want.ty).(*types.Var); unknown {
 		want.why = because{kind: kind}
 	}
 	return want
@@ -303,7 +309,7 @@ func (tc *checker) checkApp(e ast.App, want expected) error {
 		arg := args[len(args)-1-i]
 		param, rest, ok := types.SplitFun(ty)
 		if !ok {
-			v, unknown := types.Prune(ty).(*types.Var)
+			v, unknown := tc.prune(ty).(*types.Var)
 			if !unknown || v.Rigid != "" {
 				return tooManyArguments(name, fn, i, len(args), exprLine(arg))
 			}
@@ -343,10 +349,7 @@ func calledName(head ast.Expr) string {
 }
 
 func (tc *checker) checkTaggedTemplate(e ast.TaggedTemplate, want expected) error {
-	b, err := tc.lookup(e.Tag)
-	if err != nil {
-		return err
-	}
+	b := tc.lookup(e.Tag)
 	if b == nil {
 		return errorAt(0, "unbound tagged template function: %s", e.Tag)
 	}
@@ -376,6 +379,7 @@ func (tc *checker) checkMatch(e ast.Match, want expected) error {
 	shapes := make([]shape, len(e.Arms))
 	for i, a := range e.Arms {
 		var vars []patternVariable
+		tc.line = a.Line
 		if shapes[i], err = tc.pattern(a.Pat, value, &vars); err != nil {
 			return atLine(err, a.Line)
 		}

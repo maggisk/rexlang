@@ -54,6 +54,31 @@ func longFunction(tb testing.TB, n int) []ast.Expr {
 	return exprs
 }
 
+// webOfImpls returns a program of n types that contain each other, with impls
+// that leave the work to helpers without a signature. What each needs depends
+// on many others.
+func webOfImpls(tb testing.TB, n int) []ast.Expr {
+	tb.Helper()
+	const links = 5
+	var b strings.Builder
+	for i := range n {
+		var ctors, arms string
+		for k := range links {
+			other := (i*7 + k*k + 1) % n
+			ctors += fmt.Sprintf(" | R%dx%d (T%d a)", i, k, other)
+			arms += fmt.Sprintf("        when R%dx%d y ->\n            show y ++ text%d y\n", i, k, other)
+		}
+		fmt.Fprintf(&b, "type T%d a = L%d a%s\n\n", i, i, ctors)
+		fmt.Fprintf(&b, "impl Show (T%d a) where\n    show x = text%d x\n\n", i, i)
+		fmt.Fprintf(&b, "text%d x =\n    match x\n        when L%d y ->\n            show y\n%s\n", i, i, arms)
+	}
+	exprs, err := parser.Parse(b.String())
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return exprs
+}
+
 // TestCheckingGrowsWithSize guards against copying or searching something that
 // grows with the program at every step. It compares how much is allocated for a
 // program and for one four times as large, which does not depend on the machine.
@@ -61,6 +86,7 @@ func TestCheckingGrowsWithSize(t *testing.T) {
 	for name, program := range map[string]func(testing.TB, int) []ast.Expr{
 		"many functions": largeProgram,
 		"a long one":     longFunction,
+		"a web of impls": webOfImpls,
 	} {
 		t.Run(name, func(t *testing.T) {
 			allocated := func(n int) float64 {

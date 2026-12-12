@@ -230,7 +230,6 @@ func checkerOn(base *Module, srcRoot string) *checker {
 		base:         base,
 		declarations: newDeclarations(),
 		globals:      map[string]*binding{},
-		groups:       map[string]*group{},
 		localTypes:   map[string]bool{},
 		localTraits:  map[string]bool{},
 		srcRoot:      srcRoot,
@@ -381,7 +380,7 @@ func builtins() *Module {
 	num := &Trait{Name: numTrait, Param: "a"}
 	m.traits[numTrait] = num
 	for _, name := range []string{"Int", "Float"} {
-		m.instances[instanceKey(numTrait, name)] = &instance{trait: num, target: m.types[name], unit: unit{state: checked}}
+		m.instances[instanceKey(numTrait, name)] = &instance{trait: num, target: m.types[name]}
 	}
 	return m
 }

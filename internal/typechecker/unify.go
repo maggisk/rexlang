@@ -11,7 +11,6 @@ type clash struct {
 	kind  clashKind
 	a, b  types.Type // the parts that differ
 	trait string     // for missingInstance
-	err   error      // for brokenImpl
 }
 
 type clashKind int
@@ -22,7 +21,6 @@ const (
 	tooGeneral                       // a is a rigid variable, b something else
 	outlives                         // a belongs to something that exists longer than the rigid variable b
 	missingInstance                  // a has no instance of the trait
-	brokenImpl                       // an impl turned out to have an error: err
 )
 
 // change is what attempt needs to undo.
@@ -37,27 +35,44 @@ func (tc *checker) record(v *types.Var) {
 	}
 }
 
-// attempt is like unify, but leaves both types as they were when it fails.
+// attempt is like unify, but leaves everything as it was when it fails.
 func (tc *checker) attempt(a, b types.Type) *clash {
-	outer := tc.trail
+	numbers, required := len(tc.numbers), len(tc.required)
 	var trail []change
 	tc.trail = &trail
 	c := tc.unify(a, b)
-	tc.trail = outer
+	tc.trail = nil
 	if c != nil {
 		for _, ch := range slices.Backward(trail) {
 			*ch.v = ch.before
 		}
-	} else if outer != nil {
-		*outer = append(*outer, trail...)
+		tc.numbers = tc.numbers[:numbers]
+		tc.required = tc.required[:required]
 	}
 	return c
+}
+
+// prune returns what a type is at the outside: never a variable that is known.
+// It shortens the way there for the next time.
+func (tc *checker) prune(ty types.Type) types.Type {
+	end := types.Prune(ty)
+	for {
+		v, ok := ty.(*types.Var)
+		if !ok || v.Is == nil {
+			return end
+		}
+		ty = v.Is
+		if next, ok := ty.(*types.Var); ok && next.Is != nil {
+			tc.record(v)
+			v.Is = end
+		}
+	}
 }
 
 // unify makes two types equal by working out variables in them. It returns nil
 // when that succeeds.
 func (tc *checker) unify(a, b types.Type) *clash {
-	a, b = types.Prune(a), types.Prune(b)
+	a, b = tc.prune(a), tc.prune(b)
 	if v, ok := a.(*types.Var); ok {
 		if a == b {
 			return nil
@@ -112,7 +127,7 @@ func (tc *checker) solve(v *types.Var, ty types.Type) *clash {
 // reach checks that a variable may stand for a type, and makes the variables in
 // the type live as long as the variable does.
 func (tc *checker) reach(v *types.Var, ty types.Type) *clash {
-	switch t := types.Prune(ty).(type) {
+	switch t := tc.prune(ty).(type) {
 	case *types.Var:
 		if t == v {
 			return &clash{kind: infinite, a: v, b: v}
@@ -139,7 +154,7 @@ func (tc *checker) reach(v *types.Var, ty types.Type) *clash {
 
 // lower makes the variables in a type belong to an outer level.
 func (tc *checker) lower(ty types.Type, level int) {
-	switch t := types.Prune(ty).(type) {
+	switch t := tc.prune(ty).(type) {
 	case *types.Var:
 		if t.Level > level && t.Rigid == "" {
 			tc.record(t)
@@ -159,25 +174,17 @@ func (tc *checker) lower(ty types.Type, level int) {
 // numTrait is the built-in trait of the types that arithmetic works on.
 const numTrait = "Num"
 
-// missingTrait is a trait that a body needs of a type variable in its
-// signature, although the signature does not say so.
-type missingTrait struct {
-	trait string
-	v     *types.Var
-}
-
 // require makes sure that a type has a trait. If the type is not known yet, the
-// variable remembers the trait until it is.
+// variable remembers the trait until it is. What an impl of this module needs
+// of the type's arguments is settled later, see requirements.go.
 func (tc *checker) require(trait string, ty types.Type) *clash {
-	switch t := types.Prune(ty).(type) {
+	switch t := tc.prune(ty).(type) {
 	case *types.Var:
 		if slices.Contains(t.Traits, trait) {
 			return nil
 		}
 		if t.Rigid != "" {
-			if m := (missingTrait{trait, t}); !slices.Contains(tc.missing, m) {
-				tc.missing = append(tc.missing, m)
-			}
+			tc.required = append(tc.required, requirement{trait: trait, ty: t, line: tc.line})
 			return nil
 		}
 		tc.record(t)
@@ -186,21 +193,44 @@ func (tc *checker) require(trait string, ty types.Type) *clash {
 			tc.numbers = append(tc.numbers, t)
 		}
 	case types.TCon:
-		return tc.requireInstance(trait, t)
+		inst := tc.instances[instanceKey(trait, instanceName(t))]
+		if inst == nil {
+			return &clash{kind: missingInstance, trait: trait, a: t}
+		}
+		if inst.makesCells {
+			tc.cells = true
+		}
+		if inst.open() {
+			tc.required = append(tc.required, requirement{trait: trait, ty: t, line: tc.line})
+			return nil
+		}
+		for _, n := range inst.needs {
+			if n.argument >= len(t.Args) {
+				continue // another type with the same name, see plan step 2
+			}
+			if c := tc.require(n.trait, t.Args[n.argument]); c != nil {
+				return c
+			}
+		}
 	}
 	return nil
 }
 
-// instantiate returns the type of a scheme with new variables for its own.
-func (tc *checker) instantiate(s types.Scheme) types.Type {
-	if len(s.Vars) == 0 {
-		return s.Ty
+// instantiate returns the type of a name at one use, with new variables for
+// those of its scheme.
+func (tc *checker) instantiate(b *binding) types.Type {
+	if len(b.scheme.Vars) == 0 {
+		return b.scheme.Ty
 	}
-	vars := make(map[string]types.Type, len(s.Vars))
-	for _, name := range s.Vars {
-		vars[name] = tc.fresh()
+	vars := make(map[string]types.Type, len(b.scheme.Vars))
+	for _, name := range b.scheme.Vars {
+		v := tc.fresh()
+		vars[name] = v
+		if b.open {
+			tc.required = append(tc.required, requirement{from: types.TVar{Name: name}, ty: v, line: tc.line})
+		}
 	}
-	return tc.withVariables(s, vars)
+	return tc.withVariables(b.scheme, vars)
 }
 
 // withVariables returns the type of a scheme with the given types for its

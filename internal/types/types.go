@@ -71,12 +71,13 @@ type Scheme struct {
 
 // Prune returns what a type is at the outside: never a variable that is known.
 func Prune(ty Type) Type {
-	v, ok := ty.(*Var)
-	if !ok || v.Is == nil {
-		return ty
+	for {
+		v, ok := ty.(*Var)
+		if !ok || v.Is == nil {
+			return ty
+		}
+		ty = v.Is
 	}
-	v.Is = Prune(v.Is)
-	return v.Is
 }
 
 // Resolve replaces every variable in a type that is known.

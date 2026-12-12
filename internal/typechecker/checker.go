@@ -23,7 +23,8 @@
 //	patterns.go    patterns
 //	coverage.go    missing and unreachable match arms
 //	unify.go       making types equal, and the traits types must have
-//	impls.go       impls and what they need of their type arguments
+//	impls.go       impls
+//	requirements.go which traits type variables need
 //	usage.go       what the values of a type are made of
 //	errors.go      error messages
 package typechecker
@@ -47,8 +48,11 @@ type checker struct {
 	base *Module // what every module can use: the Prelude
 	declarations
 	globals     map[string]*binding
-	groups      map[string]*group // top-level definitions not yet checked, by name
-	impls       []*instance       // those of this module
+	impls       []*instance        // those of this module
+	required    []requirement      // see requirements.go, also for the next three
+	inferred    []*binding         // top-level definitions without a signature
+	signed      []signedDefinition // those with one
+	methods     []checkedMethod    // of impls
 	unfinished  []unfinishedType
 	localTypes  map[string]bool
 	localTraits map[string]bool
@@ -56,30 +60,20 @@ type checker struct {
 	warnings    []Warning
 
 	lastID int
+	line   int       // of the expression that is being checked
+	trail  *[]change // where attempt records changes to variables
 	frame
 }
 
-// frame is the state of checking one top-level definition, impl method or test.
-// Checking one can make it necessary to check another first, in its own frame.
+// frame is the state of checking one group of top-level definitions, impl method
+// or test.
 type frame struct {
 	scope    scope
 	level    int
-	trail    *[]change // where attempt records changes to variables
-	missing  []missingTrait
 	fields   []*fieldUse  // fields of records of a type that is not known yet
 	numbers  []*types.Var // what has to be a number
 	compared []comparison // what is compared with == or <
 	cells    bool         // something mentioned that makes cells. See binding
-	building []*unit      // what is being checked, after what made that necessary
-}
-
-// inFrame runs f in a new frame.
-func (tc *checker) inFrame(f func() error) error {
-	outer := tc.frame
-	tc.frame = frame{building: outer.building}
-	err := f()
-	tc.frame = outer
-	return err
 }
 
 // fresh returns a type that is not known yet.
@@ -88,25 +82,17 @@ func (tc *checker) fresh() *types.Var {
 	return &types.Var{ID: tc.lastID, Level: tc.level}
 }
 
-// lookup finds a name. Definitions further down are checked first when needed.
-func (tc *checker) lookup(name string) (*binding, error) {
+// lookup finds a name, or returns nil.
+func (tc *checker) lookup(name string) *binding {
 	if b := tc.scope.names[name]; b != nil {
-		return b, nil
+		return b
 	}
-	if b := tc.globals[name]; b != nil {
-		return b, nil
-	}
-	if g := tc.groups[name]; g != nil {
-		if err := tc.checkGroup(g); err != nil {
-			return nil, err
-		}
-		return tc.globals[name], nil
-	}
-	return nil, nil
+	return tc.globals[name]
 }
 
-// checkModule checks the declarations of a module, and its tests if asked to.
-func (tc *checker) checkModule(exprs []ast.Expr, withTests bool) error {
+// checkModule checks the declarations of a module, and if it is a program
+// instead of an import, also the tests.
+func (tc *checker) checkModule(exprs []ast.Expr, asProgram bool) error {
 	top, err := collect(exprs)
 	if err != nil {
 		return err
@@ -131,38 +117,33 @@ func (tc *checker) checkModule(exprs []ast.Expr, withTests bool) error {
 	if err := tc.declareImpls(top.impls); err != nil {
 		return err
 	}
-	groups := tc.groupDefinitions(top)
-	for _, g := range groups {
-		if err := tc.checkGroup(g); err != nil {
+	for _, group := range tc.groupDefinitions(top) {
+		if err := tc.checkGroup(group); err != nil {
 			return err
 		}
 	}
 	for _, inst := range tc.impls {
-		if err := tc.checkImpl(inst); err != nil {
-			return err
+		for _, m := range inst.decl.Methods {
+			if err := tc.checkImplMethod(inst, m); err != nil {
+				return atLine(err, m.Line)
+			}
 		}
 	}
-	// Checking an impl can undo a definition that relied on it
-	for _, g := range groups {
-		if err := tc.checkGroup(g); err != nil {
-			return err
-		}
-	}
-	if withTests {
+	if asProgram {
 		for _, test := range top.tests {
 			if err := tc.checkTest(test); err != nil {
 				return atLine(err, test.Line)
 			}
 		}
 	}
-	return tc.finishTypes(top)
+	if err := tc.finishTypes(top); err != nil {
+		return err
+	}
+	return tc.finishRequirements()
 }
 
-// warn adds a warning. A definition can be checked twice, see checkImpl.
 func (tc *checker) warn(w Warning) {
-	if !slices.Contains(tc.warnings, w) {
-		tc.warnings = append(tc.warnings, w)
-	}
+	tc.warnings = append(tc.warnings, w)
 }
 
 // typeEnv returns the types of all top-level names.
@@ -200,7 +181,7 @@ func CheckMain(env TypeEnv) error {
 	}
 	tc := checkerOn(builtins(), "")
 	want := types.TFun(types.TList(types.TString), types.TInt)
-	if tc.unify(want, tc.instantiate(main)) != nil {
+	if tc.unify(want, tc.instantiate(&binding{scheme: main})) != nil {
 		return errorAt(0, "main must have type List String -> Int, got %s", types.SchemeToString(main))
 	}
 	return nil

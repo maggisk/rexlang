@@ -32,7 +32,7 @@ func (tc *checker) useField(use *fieldUse) error {
 
 // settleField works out the type of a field, if the record allows that now.
 func (tc *checker) settleField(use *fieldUse) (done bool, err error) {
-	v, unknown := types.Prune(use.record).(*types.Var)
+	v, unknown := tc.prune(use.record).(*types.Var)
 	if unknown && v.Rigid != "" {
 		return false, errorAt(0, "%s stands for any type, so it has no field '%s'", v.Rigid, use.path[0])
 	}
@@ -73,7 +73,7 @@ func (tc *checker) settleField(use *fieldUse) (done bool, err error) {
 
 // recordType returns which record type a type is, to use a field of it.
 func (tc *checker) recordType(ty types.Type, field string) (*TypeInfo, []types.Type, error) {
-	con, ok := types.Prune(ty).(types.TCon)
+	con, ok := tc.prune(ty).(types.TCon)
 	if !ok {
 		return nil, nil, errorAt(0, "cannot use the field '%s' of a value of unknown type. Add a signature that says which record it is", field)
 	}
@@ -170,7 +170,7 @@ func (tc *checker) settleFields(end bool) error {
 func (tc *checker) combineFields() error {
 	with := map[types.Type][]string{}
 	for _, use := range tc.fields {
-		record := types.Prune(use.record)
+		record := tc.prune(use.record)
 		for _, f := range use.with {
 			if !slices.Contains(with[record], f) {
 				with[record] = append(with[record], f)
@@ -179,7 +179,7 @@ func (tc *checker) combineFields() error {
 	}
 	var unclear *fieldUse
 	for _, use := range tc.fields {
-		record := types.Prune(use.record)
+		record := tc.prune(use.record)
 		switch candidates := tc.recordsWith(with[record]); {
 		case len(candidates) == 1:
 			return atLine(tc.isRecordOf(record.(*types.Var), candidates[0]), use.line)
@@ -189,7 +189,7 @@ func (tc *checker) combineFields() error {
 			unclear = use
 		}
 	}
-	candidates := tc.recordsWith(with[types.Prune(unclear.record)])
+	candidates := tc.recordsWith(with[tc.prune(unclear.record)])
 	names := make([]string, len(candidates))
 	for i, info := range candidates {
 		names[i] = info.Name

@@ -81,13 +81,8 @@ func (b because) result() because {
 // have one type, but has another.
 func (tc *checker) explain(c *clash, want expected, found types.Type, e ast.Expr) error {
 	switch c.kind {
-	case brokenImpl:
-		return c.err
 	case missingInstance:
-		if c.trait == numTrait {
-			return errorAt(exprLine(e), "%s is not a number: Num stands for Int and Float", types.TypeToString(c.a))
-		}
-		return errorAt(exprLine(e), "no %s instance for type %s", c.trait, types.TypeToString(c.a))
+		return lacksInstance(c.trait, c.a, exprLine(e))
 	case infinite:
 		s := types.Strings(c.a, c.b)
 		return errorAt(exprLine(e), "infinite type: this code needs a type %s that is the same as %s, which contains it", s[0], s[1])
@@ -207,25 +202,6 @@ func tooManyArguments(name string, fn types.Type, takes, given, line int) error 
 		return errorAt(line, "%s is not a function, so it cannot have arguments: its type is %s", what, types.TypeToString(fn))
 	}
 	return errorAt(line, "%s takes %s, but is given %s: its type is %s", what, plural(takes, "argument"), count(given), types.TypeToString(fn))
-}
-
-// signatureLacks reports what the body of a definition needs of the type
-// variables in its signature, and shows the signature that says so.
-func (tc *checker) signatureLacks(d *definition) error {
-	full := d.sig.scheme
-	full.Constraints = slices.Clone(full.Constraints)
-	var lacks []types.Constraint
-	for _, m := range tc.missing {
-		c := types.Constraint{Trait: m.trait, Var: m.v.Rigid}
-		full.Constraints = append(full.Constraints, c)
-		lacks = append(lacks, c)
-	}
-	needs := make([]string, len(lacks))
-	for i, c := range lacks {
-		needs[i] = c.Trait + " " + c.Var
-	}
-	return errorAt(d.sig.line, "the body of '%s' needs %s, but its signature does not say so. Change the signature to:\n\n    %s : %s",
-		d.name, joinAnd(needs), d.name, types.SchemeToString(full))
 }
 
 func notExhaustive(missing []string) error {
