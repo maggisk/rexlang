@@ -234,9 +234,6 @@ func notExhaustive(missing []string) error {
 		missing = missing[:maxExamples]
 		more = "\n    ..."
 	}
-	if len(missing) == 1 && missing[0] == "_" {
-		return errorAt(0, "non-exhaustive patterns: this match only handles some values. Add a catch-all arm: when _ ->")
-	}
 	return errorAt(0, "non-exhaustive patterns: this match has no arm for\n\n    %s%s\n\nAdd one, or a catch-all arm: when _ ->", strings.Join(missing, "\n    "), more)
 }
 

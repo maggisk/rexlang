@@ -226,6 +226,17 @@ f x =
     match x
         when [(Just true)] -> 1
         when [_, _|_] -> 2`, 3, []string{"    []\n    [Nothing]\n    [(Just false)]\n"}},
+		{"missing values next to literals", `
+f t =
+    match t
+        when (1, true) -> 1
+        when (2, _) -> 2
+        when (0, _) -> 3`, 2, []string{"    (3, _)\n    (1, false)\n"}},
+		{"missing literals", `
+f s x =
+    match (s, x)
+        when ("", 0.0) -> 1
+        when (_, 1.5) -> 2`, 2, []string{"    (\"a\", 0.0)\n    (\"\", 1.0)\n"}},
 		{"many missing values", `
 type T = A | B | C | D | E | F | G
 f t = match t when A -> 1`, 2, []string{"    B\n    C\n    D\n    E\n    ..."}},
@@ -233,9 +244,9 @@ f t = match t when A -> 1`, 2, []string{"    B\n    C\n    D\n    E\n    ..."}},
 type P = { active : Bool }
 f p =
     let (P { active = true }) = p
-    in 1`, 3, []string{"refutable", "P { active = false }", "match"}},
+    in 1`, 3, []string{"does not match every value", "P { active = false }", "'match'"}},
 		{"a top-level pattern that can fail", `
-let (a, 1) = (1, 2)`, 1, []string{"refutable"}},
+let (a, 1) = (1, 2)`, 1, []string{"does not match every value", "(_, 0)"}},
 		{"a name twice", `
 f t = match t when (a, a) -> a`, 1, []string{"'a' twice"}},
 		{"too few arguments", `

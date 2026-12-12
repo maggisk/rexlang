@@ -2,6 +2,7 @@ package typechecker
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/types"
@@ -124,24 +125,55 @@ func uncovered(rows []row, n int) []row {
 			return nil
 		}
 	}
-	if len(given) == 0 || given[0].siblings() == nil {
+	if len(given) == 0 {
 		return withFirst(shape{}, rest)
 	}
+	candidates := given[0].siblings()
+	if candidates == nil {
+		candidates = append([]*Ctor{otherLiteral(given)}, given...)
+	}
+	isGiven := map[string]bool{}
+	for _, c := range given {
+		isGiven[c.Name] = true
+	}
 	var out []row
-	for _, c := range given[0].siblings() {
-		if slices.ContainsFunc(given, func(g *Ctor) bool { return g.Name == c.Name }) {
-			args := len(c.Args)
+	for _, c := range candidates {
+		args := len(c.Args)
+		if isGiven[c.Name] {
 			for _, r := range uncovered(specialize(rows, c), args+n-1) {
 				out = append(out, append(row{{ctor: c, args: r[:args]}}, r[args:]...))
 			}
 		} else {
-			out = append(out, withFirst(shape{ctor: c, args: make([]shape, len(c.Args))}, rest)...)
+			out = append(out, withFirst(shape{ctor: c, args: make([]shape, args)}, rest)...)
 		}
 		if len(out) > maxExamples {
 			return out[:maxExamples+1]
 		}
 	}
 	return out
+}
+
+// otherLiteral returns a literal of the same type that is not among the given
+// ones.
+func otherLiteral(given []*Ctor) *Ctor {
+	text := strconv.Itoa
+	switch name := given[0].Name; {
+	case name[0] == '"':
+		text = func(i int) string {
+			if i == 0 {
+				return `""`
+			}
+			return strconv.Quote(types.Letters(i - 1))
+		}
+	case strings.ContainsAny(name, ".e"):
+		text = func(i int) string { return strconv.Itoa(i) + ".0" }
+	}
+	for i := 0; ; i++ {
+		c := &Ctor{Name: text(i)}
+		if !slices.ContainsFunc(given, func(g *Ctor) bool { return g.Name == c.Name }) {
+			return c
+		}
+	}
 }
 
 // withFirst puts a shape in front of each row.

@@ -394,7 +394,7 @@ func (tc *checker) definePattern(e ast.LetPat) error {
 		return atLine(err, e.Line)
 	}
 	if missing := missingPatterns([]shape{pat}); len(missing) > 0 {
-		return errorAt(e.Line, "refutable pattern in let binding: it does not match %s. Use 'match' to handle every case", missing[0])
+		return errorAt(e.Line, "the pattern in this let does not match every value, for example not %s. Use 'match' to say what happens then", missing[0])
 	}
 	for _, v := range vars {
 		tc.scope.bind(v.name, &binding{scheme: types.Scheme{Ty: v.ty}})

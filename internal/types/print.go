@@ -105,7 +105,7 @@ func (p *printer) name(ty Type) string {
 	p.seen = append(p.seen, key)
 	if given == "" {
 		for i := 0; given == "" || p.taken[given]; i++ {
-			given = letters(i)
+			given = Letters(i)
 		}
 		p.taken[given] = true
 	}
@@ -113,8 +113,8 @@ func (p *printer) name(ty Type) string {
 	return given
 }
 
-// letters returns a, b, ... z, a1, b1, ...
-func letters(i int) string {
+// Letters returns a name for a type variable: a, b, ... z, a1, b1, ...
+func Letters(i int) string {
 	s := string(rune('a' + i%26))
 	if i >= 26 {
 		s += fmt.Sprint(i / 26)

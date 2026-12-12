@@ -3,6 +3,7 @@ package typechecker
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/types"
@@ -46,7 +47,11 @@ func (tc *checker) pattern(pat ast.Pattern, ty types.Type, vars *[]patternVariab
 	case ast.PInt:
 		return literal(types.TInt, fmt.Sprint(p.Value))
 	case ast.PFloat:
-		return literal(types.TFloat, fmt.Sprint(p.Value))
+		text := fmt.Sprint(p.Value)
+		if !strings.ContainsAny(text, ".e") {
+			text += ".0"
+		}
+		return literal(types.TFloat, text)
 	case ast.PString:
 		return literal(types.TString, fmt.Sprintf("%q", p.Value))
 	case ast.PNil:
