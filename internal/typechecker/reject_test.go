@@ -661,3 +661,53 @@ func TestOpenTypesOfOtherModulesStayOpen(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+// TestImplsOfOtherModules covers impls that only matter for a module together
+// with those of another one.
+func TestImplsOfOtherModules(t *testing.T) {
+	tests := []struct {
+		name, code string
+		line       int
+		want       []string
+	}{
+		{"an impl that a test imports for another type of the same name", `
+type Box a = Box a
+
+impl Show (Box a) where
+    show b =
+        match b
+            when Box x ->
+                show x
+
+bad = show (Box (\x -> x))
+
+test "t" =
+    import Boxes (Box)
+    assert true`, 9, []string{"Show"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetModuleCache()
+			srcRoot, cleanup := setupUserModule(t, map[string]string{
+				"Boxes": "export type Box a = Box a\n\nimpl Show (Box a) where\n    show _ = \"box\"\n",
+			})
+			defer cleanup()
+			exprs, err := parser.Parse(strings.TrimPrefix(tt.code, "\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = CheckProgram(exprs, srcRoot)
+			if err == nil {
+				t.Fatal("accepted")
+			}
+			if te, ok := err.(*types.TypeError); !ok || te.Line != tt.line {
+				t.Errorf("not on line %d: %#v", tt.line, err)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("does not mention %q: %v", want, err)
+				}
+			}
+		})
+	}
+}

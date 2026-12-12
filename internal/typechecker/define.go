@@ -533,9 +533,13 @@ func (tc *checker) checkTest(test ast.TestDecl) error {
 		outer := tc.declarations
 		tc.declarations = outer.clone()
 		defer func() {
-			// Impls stay known, because what the test requires is settled later.
-			// There is only one for a trait and a type, whoever imports it.
-			outer.instances = tc.instances
+			// New impls stay known, because what the test requires is settled
+			// later
+			for key, inst := range tc.instances {
+				if outer.instances[key] == nil {
+					outer.instances[key] = inst
+				}
+			}
 			tc.declarations = outer
 		}()
 	}
