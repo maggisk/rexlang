@@ -419,6 +419,29 @@ external sh : Int -> Int
 trait Sh a where
     sh : a -> String`, 1, []string{"'sh'", "trait Sh", "line 3"}},
 
+		// --- Constants and main ---------------------------------------------
+		{"a constant from itself", `
+x = x + 1`, 1, []string{"x -> x"}},
+		{"constants from each other", `
+y = x + 1
+x = y + 1`, 1, []string{"y -> x -> y"}},
+		{"a constant from a function that uses it", `
+f : Int -> Int
+f n = g (x + n)
+g n = n
+x = f 1`, 4, []string{"x is defined through itself", "x -> f -> x"}},
+		{"a list of itself", `
+import Std:List (map)
+xs = 1 :: map (\x -> x + 1) xs`, 2, []string{"xs -> xs"}},
+		{"a pattern from itself", `
+f _ = b
+let (a, b) = (1, f ())`, 2, []string{"(a, b) is defined through itself", "(a, b) -> f -> b -> (a, b)"}},
+		{"a local constant from itself", `
+f y =
+    let rec x = g 1
+        and g n = x + n
+    in x`, 2, []string{"x -> g -> x"}},
+
 		// --- Actors ---------------------------------------------------------
 		{"an actor for two types", `
 import Std:Process (spawn, send, receive)

@@ -144,7 +144,7 @@ isOdd n = if n == 0 then false else isEven (n - 1)
 
 `let (low, high) = (1, 10)` takes a tuple or record apart, at the top level too.
 
-Otherwise no `let` is needed at the top level — just `name params = body`. Self-recursion and mutual recursion are handled automatically. Definition order doesn't matter — top-level bindings are sorted by dependency, and cycles are grouped into mutual recursion.
+Otherwise no `let` is needed at the top level — just `name params = body`. Self-recursion and mutual recursion are handled automatically. Definition order doesn't matter. Only functions can use each other in a circle; a constant that needs itself, as in `x = x + 1`, is an error.
 
 Inside expressions, use `let`/`let rec` with `in`:
 

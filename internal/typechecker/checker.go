@@ -117,7 +117,11 @@ func (tc *checker) checkModule(exprs []ast.Expr, asProgram bool) error {
 	if err := tc.declareImpls(top.impls); err != nil {
 		return err
 	}
-	for _, group := range tc.groupDefinitions(top) {
+	groups, err := tc.groupDefinitions(top)
+	if err != nil {
+		return err
+	}
+	for _, group := range groups {
 		if err := tc.checkGroup(group); err != nil {
 			return err
 		}

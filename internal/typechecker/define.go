@@ -16,18 +16,23 @@ import (
 // inferred together, because they use each other. Each group comes after those
 // it uses. The type of a definition with a signature is known, so it always
 // forms a group of its own.
-func (tc *checker) groupDefinitions(top *topLevel) [][]*definition {
+func (tc *checker) groupDefinitions(top *topLevel) ([][]*definition, error) {
 	defs := top.definitions
 	index := indexByName(defs)
 	names := make([][]string, len(defs))
+	uses := make([][]int, len(defs))
 	unsigned := make([][]int, len(defs)) // the uses that decide a type
 	for i, d := range defs {
 		names[i] = namesUsed(d.body)
-		for _, j := range index.of(names[i]) {
+		uses[i] = index.of(names[i])
+		for _, j := range uses[i] {
 			if defs[j].sig == nil {
 				unsigned[i] = append(unsigned[i], j)
 			}
 		}
+	}
+	if err := checkCycles(defs, uses); err != nil {
+		return nil, err
 	}
 	cellMakers := tc.findCellMakers(top, names)
 
@@ -47,7 +52,55 @@ func (tc *checker) groupDefinitions(top *topLevel) [][]*definition {
 		}
 		groups = append(groups, group)
 	}
-	return groups
+	return groups, nil
+}
+
+// checkCycles rejects constants that are defined through themselves, such as
+// x = f 1 with f n = x + n: there is no value to start with. Functions can use
+// each other freely. uses holds the numbers of the definitions that each uses.
+func checkCycles(defs []*definition, uses [][]int) error {
+	for _, component := range components(inOrder(len(defs)), uses) {
+		for _, start := range component {
+			if _, isFunction := defs[start].body.(ast.Fun); isFunction {
+				continue
+			}
+			if cycle := shortestCycle(start, uses); cycle != nil {
+				names := make([]string, len(cycle))
+				for i, j := range cycle {
+					names[i] = defs[j].label()
+				}
+				return errorAt(defs[start].line, "%s is defined through itself: %s. Only functions can do that, since %s needs its value right away",
+					names[0], strings.Join(names, " -> "), names[0])
+			}
+		}
+	}
+	return nil
+}
+
+// shortestCycle returns a path from a node back to itself, or nil.
+func shortestCycle(start int, uses [][]int) []int {
+	cameFrom := map[int]int{}
+	queue := []int{start}
+	for len(queue) > 0 {
+		n := queue[0]
+		queue = queue[1:]
+		for _, m := range uses[n] {
+			if m == start {
+				path := []int{start}
+				for ; n != start; n = cameFrom[n] {
+					path = append(path, n)
+				}
+				path = append(path, start)
+				slices.Reverse(path)
+				return path
+			}
+			if _, seen := cameFrom[m]; !seen {
+				cameFrom[m] = n
+				queue = append(queue, m)
+			}
+		}
+	}
+	return nil
 }
 
 // checkGroup checks the definitions of a group and makes their types known.
@@ -408,11 +461,14 @@ func isValue(expr ast.Expr) bool {
 // define checks one or more local definitions and adds them to the scope.
 func (tc *checker) define(defs []*definition, recursive bool) error {
 	order := [][]int{{0}}
-	if recursive && len(defs) > 1 {
+	if recursive {
 		index := indexByName(defs)
 		uses := make([][]int, len(defs))
 		for i, d := range defs {
 			uses[i] = index.of(namesUsed(d.body))
+		}
+		if err := checkCycles(defs, uses); err != nil {
+			return err
 		}
 		order = components(inOrder(len(defs)), uses)
 	}
