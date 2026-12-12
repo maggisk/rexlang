@@ -157,8 +157,6 @@ numbers/divide-by-zero | browser | 3 | gives Infinity
 numbers/float-division | browser | 3 | division drops the fraction unless the type is written next to it
 numbers/infinity-and-nan | native | 3 | shows +Inf.0 and NaN.0
 numbers/modulo-by-zero | browser | 3 | gives NaN
-numbers/negate-float | native | 3 | crashes: - always works on an Int
-numbers/negative-float-literal | native | 3 | Go build error
 numbers/overflow-in-a-constant | native | 3 | Go build error
 numbers/show-float | browser | 3 | 2.0 shows as 2
 numbers/show-large-float | both | 3 | 1e+07 in Go, 10000000 in JavaScript

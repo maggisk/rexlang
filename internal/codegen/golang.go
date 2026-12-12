@@ -1214,9 +1214,16 @@ func (g *goGen) emitCExprInline(c ir.CExpr) error {
 		return g.emitBinop(c)
 
 	case ir.CUnaryMinus:
-		g.buf.WriteString("(-")
-		g.emitAtomTyped(c.Expr, c.Ty)
-		g.buf.WriteString(")")
+		switch c.Expr.(type) {
+		case ir.AInt, ir.AFloat:
+			g.buf.WriteString("(-")
+			g.emitAtom(c.Expr)
+			g.buf.WriteString(")")
+		default:
+			g.buf.WriteString("rex_neg(")
+			g.emitAtom(c.Expr)
+			g.buf.WriteString(")")
+		}
 		return nil
 
 	case ir.CIf:
@@ -1440,9 +1447,9 @@ func (g *goGen) emitBinop(c ir.CBinop) error {
 			return nil
 		}
 		g.buf.WriteString("(")
-		g.emitAtomTyped(c.Left, c.Ty)
+		g.emitAtomAsInt(c.Left)
 		g.buf.WriteString(" % ")
-		g.emitAtomTyped(c.Right, c.Ty)
+		g.emitAtomAsInt(c.Right)
 		g.buf.WriteString(")")
 		return nil
 	case "Eq":
@@ -2283,14 +2290,6 @@ func (g *goGen) buildCurriedClosure(goName string, arity int) string {
 // ---------------------------------------------------------------------------
 // Typed atom accessors
 // ---------------------------------------------------------------------------
-
-func (g *goGen) emitAtomTyped(a ir.Atom, ty types.Type) {
-	if isFloatType(ty) {
-		g.emitAtomAsFloat(a)
-	} else {
-		g.emitAtomAsInt(a)
-	}
-}
 
 func (g *goGen) emitAtomAsInt(a ir.Atom) {
 	if _, ok := a.(ir.AInt); ok {

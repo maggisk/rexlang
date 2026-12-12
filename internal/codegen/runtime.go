@@ -114,6 +114,16 @@ func rex_arith(a, b any, op string) any {
 	panic(fmt.Sprintf("rex_arith: unsupported types %T %s %T", a, op, b))
 }
 
+func rex_neg(a any) any {
+	switch v := a.(type) {
+	case int64:
+		return -v
+	case float64:
+		return -v
+	}
+	panic(fmt.Sprintf("rex_neg: unsupported type %T", a))
+}
+
 // ---------------------------------------------------------------------------
 // Display
 // ---------------------------------------------------------------------------
