@@ -44,6 +44,7 @@ type Warning struct {
 
 // checker holds the state of checking one module.
 type checker struct {
+	base *Module // what every module can use: the Prelude
 	declarations
 	globals     map[string]*binding
 	groups      map[string]*group // top-level definitions not yet checked, by name
@@ -179,6 +180,9 @@ func CheckProgram(exprs []ast.Expr, srcRoot string) (TypeEnv, []Warning, error) 
 	tc, err := newChecker(srcRoot)
 	if err != nil {
 		return nil, nil, err
+	}
+	if isPrelude(exprs, tc.base) {
+		tc = checkerOn(builtins(), srcRoot)
 	}
 	err = tc.checkModule(exprs, true)
 	slices.SortStableFunc(tc.warnings, func(a, b Warning) int { return a.Line - b.Line })

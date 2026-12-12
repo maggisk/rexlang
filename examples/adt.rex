@@ -1,7 +1,8 @@
 -- Algebraic data types
 
-type Option = None | Some int
-type List = Nil | Cons int List
+type Option = None | Some Int
+
+type IntList = Nil | Cons Int IntList
 
 
 length xs =

@@ -33,6 +33,9 @@ func (tc *checker) declareTypes(decls []ast.TypeDecl) error {
 			return errorAt(d.Line, "duplicate type '%s' (first defined at line %d)", d.Name, line)
 		}
 		first[d.Name] = d.Line
+		if tc.isBuiltinType(d.Name) {
+			return errorAt(d.Line, "%s is a type of Rex itself, so a type of your own needs another name", d.Name)
+		}
 		for j, p := range d.Params {
 			if slices.Contains(d.Params[:j], p) {
 				return errorAt(d.Line, "the type %s lists the variable '%s' twice", d.Name, p)
@@ -64,6 +67,19 @@ func (tc *checker) declareTypes(decls []ast.TypeDecl) error {
 	}
 	tc.analyzeTypes(own)
 	return nil
+}
+
+// isBuiltinType reports whether a name is taken by a type that exists without
+// any import. Types are told apart by name only (plan step 2), so a second one
+// would be taken for the first.
+func (tc *checker) isBuiltinType(name string) bool {
+	switch name {
+	case "Fun", "Tuple": // what functions and tuples are called inside the compiler
+		return true
+	case "Maybe", "Result": // only known for the sake of the stdlib, see builtins
+		return false
+	}
+	return tc.base.types[name] != nil
 }
 
 // resolveAliases works out what the aliases stand for, each after the aliases
@@ -306,6 +322,11 @@ func (tc *checker) declareTrait(d ast.TraitDecl) error {
 	}
 	if tc.localTraits[d.Name] {
 		return errorAt(0, "duplicate trait '%s'", d.Name)
+	}
+	// Impls belong to a trait by its name (plan step 2), so those of the other
+	// trait would count for this one
+	if tc.traits[d.Name] != nil {
+		return errorAt(0, "there is already a trait called %s, so this one needs another name", d.Name)
 	}
 	trait := &Trait{Name: d.Name, Param: d.Param}
 	// A method's type can ask for the trait itself, so it has to exist already

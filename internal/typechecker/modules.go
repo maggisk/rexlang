@@ -199,6 +199,23 @@ func checkSource(name string, source moduleSource) (*Module, error) {
 
 const preludeName = "Std:Prelude"
 
+// isPrelude reports whether a program is the Prelude itself, as when its tests
+// run. It declares what the Prelude does, so it has to do without it.
+func isPrelude(exprs []ast.Expr, prelude *Module) bool {
+	own := map[string]bool{numTrait: true}
+	for _, e := range exprs {
+		if d, ok := e.(ast.TraitDecl); ok {
+			own[d.Name] = true
+		}
+	}
+	for name := range prelude.traits {
+		if !own[name] {
+			return false
+		}
+	}
+	return true
+}
+
 // newChecker returns a checker for a module, which sees all of the Prelude.
 func newChecker(srcRoot string) (*checker, error) {
 	prelude, err := CheckModule(preludeName, "")
@@ -210,6 +227,7 @@ func newChecker(srcRoot string) (*checker, error) {
 
 func checkerOn(base *Module, srcRoot string) *checker {
 	tc := &checker{
+		base:         base,
 		declarations: newDeclarations(),
 		globals:      map[string]*binding{},
 		groups:       map[string]*group{},

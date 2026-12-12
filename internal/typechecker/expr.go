@@ -53,6 +53,9 @@ func (tc *checker) checkExpr(expr ast.Expr, want expected) error {
 		if err != nil {
 			return err
 		}
+		if b == nil && e.Name == "_" {
+			return errorAt(e.Line, "_ stands for a value that is not used, so it cannot be read. Give the value a name")
+		}
 		if b == nil {
 			return errorAt(e.Line, "unbound variable: %s", e.Name)
 		}

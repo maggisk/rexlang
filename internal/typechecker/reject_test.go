@@ -125,6 +125,15 @@ type alias T a = (a, b)`, 1, []string{"type variable 'b'"}},
 		{"alias of itself", `
 type alias A = [B]
 type alias B = A`, 2, []string{"type alias A", "itself"}},
+		{"a type named like a built-in one", `
+type List a = Nil | Cons a (List a)`, 1, []string{"List", "another name"}},
+		{"a type named like tuples are inside", `
+type Tuple a b = Tuple a b`, 1, []string{"Tuple", "another name"}},
+		{"a type named like one of the Prelude", `
+type Ordering = Ascending | Descending`, 1, []string{"Ordering", "another name"}},
+		{"a trait named like one of the Prelude", `
+trait Show a where
+    show : a -> Int`, 1, []string{"Show", "another name"}},
 		{"two types with one name", `
 type A = A
 type A = B`, 2, []string{"duplicate type 'A'", "line 1"}},
@@ -250,6 +259,8 @@ import Std:Maybe (Just, Nothing)
 f x = Just x == Just (\y -> y)`, 2, []string{"Maybe (a -> a)"}},
 
 		// --- Expressions ----------------------------------------------------
+		{"an unused value that is used", `
+f _ = _`, 1, []string{"not used"}},
 		{"too many arguments", `
 f x = x + 1
 g =
