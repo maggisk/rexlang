@@ -1,0 +1,427 @@
+package typechecker
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/maggisk/rexlang/internal/parser"
+	"github.com/maggisk/rexlang/internal/types"
+)
+
+// TestRejected checks programs that are wrong: the error, and the line it is
+// on.
+func TestRejected(t *testing.T) {
+	tests := []struct {
+		name string
+		code string
+		line int
+		want []string
+	}{
+		// --- Signatures -----------------------------------------------------
+		{"two variables are one", `
+f : a -> b
+f x = x`, 2, []string{"annotation", "'f'", "a -> b", "a and b", "same type"}},
+		{"a variable is a type", `
+f : a -> Int
+f x = x`, 2, []string{"'f'", "lets a be any type", "Int"}},
+		{"a branch", `
+f : Int -> String
+f n =
+    if n == 0 then
+        "zero"
+    else
+        5`, 6, []string{"'f'", "must be String", "Int"}},
+		{"an arm", `
+f : Int -> String
+f n =
+    match n
+        when 0 ->
+            "zero"
+        when _ ->
+            n`, 7, []string{"must be String", "Int"}},
+		{"an element", `
+f : [Float]
+f =
+    [ 1.5
+    , 2
+    ]`, 4, []string{"must be Float", "Write 2.0"}},
+		{"in a recursive group", `
+even : Int -> String
+even n = if n == 0 then true else odd (n - 1)
+
+odd n = if even n == "yes" then false else odd (n - 1)`, 2, []string{"'even'", "String", "Bool"}},
+		{"an argument in a local function", `
+import Std:List (map)
+
+f : [Int] -> [Int]
+f xs =
+    let g x = x ++ ""
+    in xs |> map (\x -> g x)`, 6, []string{"String", "Int"}},
+		{"a missing constraint", `
+import Std:Map (insert, empty)
+
+f : k -> v -> String
+f k v = show v ++ show (compare k k)`, 4, []string{"no Show instance for type Ordering"}},
+		{"all missing constraints", `
+f : Show v => k -> v -> w -> String
+f k v w = show v ++ show w ++ (if compare k k == EQ then "" else "")`, 1,
+			[]string{"Ord k", "Show w", "f : (Ord k, Show v, Show w) => k -> v -> w -> String"}},
+		{"a missing constraint from a local function", `
+f : a -> a -> String
+f x y =
+    let g z = show x ++ show z
+    in g y`, 1, []string{"f : Show a => a -> a -> String"}},
+		{"a number that is not promised", `
+f : a -> a
+f x = x * x`, 1, []string{"f : Num a => a -> a"}},
+		{"any number is no Int", `
+f : Num a => a -> a
+f x = x + 1`, 2, []string{"any type of number", "Int"}},
+		{"unknown trait", `
+f : Shw a => a -> String
+f x = show x`, 1, []string{"unknown trait 'Shw'", "Show"}},
+		{"constraint on nothing", `
+f : Show b => a -> a
+f x = x`, 1, []string{"Show b", "a -> a"}},
+		{"no definition", `
+double : Int -> Int
+dobule x = x + x`, 1, []string{"'double'", "no definition", "'dobule'"}},
+		{"two signatures", `
+f : Int
+f : Float
+f = 1`, 2, []string{"'f' has two signatures", "line 1"}},
+
+		// --- Types ----------------------------------------------------------
+		{"unknown type", `
+f : Int -> Strng
+f x = ""`, 1, []string{"unknown type 'Strng'", "'String'"}},
+		{"unknown type in a type", `
+type A = A Int
+type T =
+    { x : Intt }`, 2, []string{"unknown type 'Intt'", "'Int'"}},
+		{"unknown type in an external", `
+external f : Foo -> Int`, 1, []string{"unknown type 'Foo'"}},
+		{"unknown type in a trait", `
+trait T a where
+    f : a -> Int
+    g : a -> Foo`, 3, []string{"unknown type 'Foo'"}},
+		{"unknown type in an impl", `
+impl Show Foo where
+    show _ = ""`, 1, []string{"unknown type 'Foo'"}},
+		{"unknown module of a type", `
+f : M.Int
+f = 1`, 1, []string{"unknown type 'M.Int'", "no module is imported as M"}},
+		{"missing type arguments", `
+import Std:Map (Map)
+f : [Map] -> Int
+f _ = 1`, 2, []string{"Map takes 2 type arguments", "none", "Map k v"}},
+		{"too many type arguments", `
+f : Int String -> Int
+f _ = 1`, 1, []string{"Int takes no type arguments"}},
+		{"undeclared variable in a constructor", `
+type Box b = Box a`, 1, []string{"type variable 'a'", "Box b a"}},
+		{"undeclared variable in an alias", `
+type alias T a = (a, b)`, 1, []string{"type variable 'b'"}},
+		{"alias of itself", `
+type alias A = [B]
+type alias B = A`, 2, []string{"type alias A", "itself"}},
+		{"two types with one name", `
+type A = A
+type A = B`, 2, []string{"duplicate type 'A'", "line 1"}},
+		{"two constructors with one name", `
+type A = X Int
+type B = X String`, 2, []string{"A and B", "'X'"}},
+		{"two fields with one name", `
+type A = { x : Int, x : String }`, 1, []string{"'x'"}},
+
+		// --- Numbers --------------------------------------------------------
+		{"Int plus Float", `
+x = 3 + 1.5`, 1, []string{"Int", "Float", "3.0"}},
+		{"Int variable plus Float", `
+f : Int -> Float
+f n = n + 1.5`, 2, []string{"toFloat"}},
+		{"plus on strings", `
+x = "a" + "b"`, 1, []string{"String", "++"}},
+		{"minus on a string", `
+x = -"a"`, 1, []string{"(-)", "Int and Float", "String"}},
+		{"minus on a list", `
+f xs =
+    match xs
+        when [x] -> -xs
+        when _ -> xs`, 3, []string{"(-)", "[a]"}},
+		{"modulo of floats", `
+x = 5.0 % 2.0`, 1, []string{"(%)", "Int", "Float"}},
+		{"a function for numbers", `
+double x = x + x
+y = double "a"`, 2, []string{"String is not a number", "Int and Float"}},
+		{"an impl of Num", `
+type Money = Money Int
+impl Num Money where
+    add a b = a`, 2, []string{"Num is built in", "Int and Float"}},
+		{"an own Num", `
+trait Num a where
+    add : a -> a`, 1, []string{"Num is built in"}},
+
+		// --- Records --------------------------------------------------------
+		{"a shared field without a clue", `
+type A = { name : String }
+type B = { name : String }
+f x =
+    "" ++ x.name`, 4, []string{"ambiguous field 'name'", "A and B", "signature"}},
+		{"no such field", `
+type A = { name : String }
+f : A -> String
+f x = x.nam`, 3, []string{"'A' has no field 'nam'", "'name'"}},
+		{"fields of different records", `
+type A = { x : Int, a : Int }
+type B = { x : Int, b : Int }
+f r = r.x + r.a + r.b`, 3, []string{"A", "no field 'b'"}},
+		{"a field of anything", `
+type A = { x : Int }
+f : a -> Int
+f r = r.x`, 3, []string{"a stands for any type", "'x'"}},
+		{"wrong type in an update", `
+type A = { x : Int }
+type B = { a : A }
+f r = { r | a.x = "" }`, 3, []string{"'a.x' of B", "Int", "String"}},
+		{"a field twice", `
+type A = { x : Int }
+a = A { x = 1, x = 2 }`, 2, []string{"'x'", "twice"}},
+
+		// --- Patterns -------------------------------------------------------
+		{"missing record value", `
+type P = { active : Bool, size : Int }
+f p =
+    match p
+        when P { active = true } -> 1`, 3, []string{"non-exhaustive", "P { active = false }"}},
+		{"missing record value inside", `
+import Std:Maybe (Just, Nothing)
+type P = { active : Bool, size : Int }
+f p =
+    match p
+        when (Just (P { active = true }), _) -> 1
+        when (Nothing, [_]) -> 1
+        when (_, []) -> 1`, 4, []string{"(Just (P { active = false }), [h|t])", "(Nothing, [_, _|_])"}},
+		{"many missing values", `
+type T = A | B | C | D | E | F | G
+f t = match t when A -> 1`, 2, []string{"    B\n    C\n    D\n    E\n    ..."}},
+		{"a pattern in let that can fail", `
+type P = { active : Bool }
+f p =
+    let (P { active = true }) = p
+    in 1`, 3, []string{"refutable", "P { active = false }", "match"}},
+		{"a top-level pattern that can fail", `
+let (a, 1) = (1, 2)`, 1, []string{"refutable"}},
+		{"a name twice", `
+f t = match t when (a, a) -> a`, 1, []string{"'a' twice"}},
+		{"too few arguments", `
+import Std:Maybe (Just, Nothing)
+f t =
+    match t
+        when Nothing -> 1
+        when Just -> 2`, 5, []string{"Just has 1 argument", "none"}},
+
+		// --- Comparing ------------------------------------------------------
+		{"functions", `
+f = \x -> x + 1
+g = f == f`, 2, []string{"(==)", "Eq", "Int -> Int"}},
+		{"values with functions", `
+type Handler = Handler String (Int -> Int)
+f : Handler -> [Handler] -> Bool
+f a b =
+    [(1, a)] < [(1, a)]`, 4, []string{"(<)", "[(Int, Handler)]", "functions", "Ord"}},
+		{"an argument with a function", `
+import Std:Maybe (Just, Nothing)
+f x = Just x == Just (\y -> y)`, 2, []string{"Maybe (a -> a)"}},
+
+		// --- Expressions ----------------------------------------------------
+		{"too many arguments", `
+f x = x + 1
+g =
+    f 1
+        2`, 4, []string{"'f' takes 1 argument", "given 2", "Int -> Int"}},
+		{"an argument", `
+import Std:List (filter)
+f = [1, 2] |> filter (\x -> x + 1)`, 2, []string{"argument 1 of 'filter'", "must return Bool", "Int"}},
+		{"a missing argument", `
+import Std:List (map)
+f : [Int] -> [Int]
+f xs = map (\x -> x)`, 3, []string{"Is an argument missing?"}},
+		{"infinite", `
+f x =
+    x x`, 2, []string{"infinite"}},
+		{"a let without in", `
+f x =
+    let y = x`, 2, []string{"no 'in'"}},
+		{"a top-level let with in", `
+let x = 1 in x`, 1, []string{"no 'in'", "'x'"}},
+		{"a type inside a test", `
+test "t" =
+    type A = A
+    assert true`, 2, []string{"top level"}},
+		{"in an interpolated string", `
+x = """a
+    ${1 + "b"}"""`, 2, []string{"(+)", "String"}},
+
+		// --- Traits ---------------------------------------------------------
+		{"a trait method that cannot be chosen", `
+trait T a where
+    f : Int`, 2, []string{"'f'", "mention a"}},
+		{"an impl with a wrong type", `
+trait T a where
+    f : a -> Int
+impl T String where
+    f x =
+        let y = 1
+        in x`, 6, []string{"impl T String", "'f'", "must be Int", "String"}},
+		{"an impl that needs more than the trait promises", `
+trait T a where
+    f : a -> b -> String
+impl T Int where
+    f _ b = show b`, 4, []string{"Show b", "trait T"}},
+		{"an impl for some lists", `
+trait T a where
+    f : a -> Int
+impl T (List Int) where
+    f _ = 1`, 3, []string{"impl T [a]"}},
+		{"an impl for an alias", `
+type alias Name = String
+trait T a where
+    f : a -> Int
+impl T Name where
+    f _ = 1`, 4, []string{"type alias", "String"}},
+		{"an impl for an external type", `
+external type Conn
+trait T a where
+    f : a -> Int
+impl T Conn where
+    f _ = 1`, 4, []string{"external type"}},
+		{"two impls", `
+trait T a where
+    f : a -> Int
+impl T Int where
+    f _ = 1
+impl T Int where
+    f _ = 2`, 5, []string{"duplicate impl of T for Int", "line 3"}},
+		{"what an impl needs of every argument", `
+type Alt a b = End | Step a (Alt b a)
+
+impl Show (Alt a b) where
+    show x =
+        match x
+            when End -> ""
+            when Step v rest -> show v ++ show rest
+
+f = show (Step 1 (Step (\x -> x) End))`, 9, []string{"no Show instance for type a -> a"}},
+		{"what impls that use each other need", `
+type Tree a = Node a (Forest a)
+type Forest a = Forest [Tree a]
+
+impl Show (Tree a) where
+    show t = match t when Node v f -> show v ++ show f
+
+impl Show (Forest a) where
+    show f = match f when Forest ts -> all ts
+
+all ts = show ts
+
+f = all [Node (\x -> x) (Forest [])]`, 12, []string{"no Show instance for type a -> a"}},
+
+		// --- Actors ---------------------------------------------------------
+		{"an actor for two types", `
+import Std:Process (spawn, send, receive)
+sink = spawn \me ->
+    let _ = receive me
+    in ()
+a = send sink 1
+b = send sink "x"`, 6, []string{"must be Int", "String"}},
+		{"an actor for two types behind functions", `
+import Std:Process (spawn, send, receive, call)
+
+type Msg a = Set a | Get (Pid a)
+
+start _ =
+    let pid = spawn \me ->
+        let rec loop state =
+            match receive me
+                when Set v -> loop v
+                when Get r ->
+                    let _ = send r state
+                    in loop state
+        in loop (receive (spawn \_ -> ()))
+    in (\v -> send pid (Set v), \_ -> call pid (\r -> Get r))
+
+let (set, get) = start ()
+a = set "x"
+b = get () + 1`, 18, []string{"String"}},
+		{"a signature that promises too much of an actor", `
+import Std:Process (spawn, Pid)
+sink : Pid a
+sink = spawn \_ -> ()`, 2, []string{"'sink'", "one type"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := typecheck(strings.TrimPrefix(tt.code, "\n"))
+			if err == nil {
+				t.Fatal("accepted")
+			}
+			te, ok := err.(*types.TypeError)
+			if !ok {
+				t.Fatalf("%T: %v", err, err)
+			}
+			if te.Line != tt.line {
+				t.Errorf("reported on line %d, want %d", te.Line, tt.line)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(te.Msg, want) {
+					t.Errorf("does not mention %q", want)
+				}
+			}
+			if t.Failed() {
+				t.Log(te.Msg)
+			}
+		})
+	}
+}
+
+// TestErrorInImportedModule checks that an error says which file it is in.
+func TestErrorInImportedModule(t *testing.T) {
+	resetModuleCache()
+	source := "export\nlabel : Int -> String\nlabel n =\n    n\n"
+	srcRoot, cleanup := setupUserModule(t, map[string]string{"Broken": source})
+	defer cleanup()
+	exprs, err := parser.Parse("\n\n\n\n\nimport Broken (label)\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = CheckProgram(exprs, srcRoot)
+	te, ok := err.(*types.TypeError)
+	if !ok || te.Line != 4 || te.Source != source || !strings.HasSuffix(te.File, "Broken.rex") {
+		t.Errorf("got %#v", err)
+	}
+}
+
+// A type that only its module can finish must not be left open for others.
+func TestExportedActorNeedsItsType(t *testing.T) {
+	resetModuleCache()
+	module := "import Std:Process (spawn)\n\nexport\nsink = spawn \\_ -> ()\n"
+	srcRoot, cleanup := setupUserModule(t, map[string]string{
+		"Open":   module,
+		"Closed": strings.Replace(module, "sink =", "sink : Pid Int\nsink =", 1),
+		"Used":   module + "\nfirst = send sink 1\n\nimport Std:Process (send)\n",
+	})
+	defer cleanup()
+	for name, want := range map[string]string{"Open": "'sink' is not fully known", "Closed": "", "Used": ""} {
+		exprs, err := parser.Parse("import " + name + " (sink)\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = CheckProgram(exprs, srcRoot)
+		switch {
+		case want == "" && err != nil:
+			t.Errorf("%s: %v", name, err)
+		case want != "" && (err == nil || !strings.Contains(err.Error(), want)):
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}

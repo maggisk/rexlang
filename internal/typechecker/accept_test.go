@@ -1,0 +1,484 @@
+package typechecker
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/maggisk/rexlang/internal/types"
+)
+
+// TestInferredTypes checks programs that are right, and the types of some of
+// their names.
+func TestInferredTypes(t *testing.T) {
+	tests := []struct {
+		name string
+		code string
+		want map[string]string
+	}{
+		// --- Signatures -----------------------------------------------------
+		{
+			name: "signature types reach the body",
+			code: `
+type User = { name : String }
+type Pet = { name : String }
+
+viaParameter : User -> String
+viaParameter u = u.name
+
+viaIf : Bool -> User -> String
+viaIf b = if b then (\u -> u.name) else (\u -> u.name)
+
+viaMatch : Int -> User -> String
+viaMatch n =
+    match n
+        when 0 ->
+            \u -> u.name
+        when _ ->
+            \_ -> ""
+
+viaLet : Int -> User -> String
+viaLet n =
+    let m = n + 1
+    in \u -> u.name
+
+viaList : [User -> String]
+viaList = [\u -> u.name]
+
+viaTuple : (Int, User -> String)
+viaTuple = (1, \u -> u.name)
+
+type Box a = Box a
+
+viaConstructor : Box (User -> String)
+viaConstructor = Box (\u -> u.name)
+
+type Handlers = { run : User -> String }
+
+viaField = Handlers { run = \u -> u.name }
+`,
+			want: map[string]string{"viaParameter": "User -> String"},
+		},
+		{
+			name: "recursion uses the signature",
+			code: `
+type Nested a = Flat a | Nest (Nested [a])
+
+depth : Nested a -> Int
+depth n =
+    match n
+        when Flat _ ->
+            0
+        when Nest m ->
+            1 + depth m
+`,
+			want: map[string]string{"depth": "Nested a -> Int"},
+		},
+		{
+			name: "a signature can be narrower, and keeps its names",
+			code: `
+narrow : Int -> Int
+narrow x = x
+
+pair : k -> v -> (k, v)
+pair k v = (k, v)
+`,
+			want: map[string]string{"narrow": "Int -> Int", "pair": "k -> v -> (k, v)"},
+		},
+		{
+			name: "members of a recursive group with a signature are polymorphic in the group",
+			code: `
+twice : (a -> a) -> a -> a
+twice f x = if even 0 then f (f x) else x
+
+even n = if n == 0 then true else odd (twice (\x -> x - 1) (n + 1))
+
+odd n = if n == 0 then false else twice not (even (n - 1))
+`,
+			want: map[string]string{"twice": "(a -> a) -> a -> a", "even": "Int -> Bool"},
+		},
+
+		// --- Order ----------------------------------------------------------
+		{
+			name: "declarations in any order",
+			code: `
+shown = show (wrap 1)
+
+wrap x = Box (Other x)
+
+impl Show (Box a) where
+    show b = helper b
+
+helper b =
+    match b
+        when Box x ->
+            show x
+
+type alias Alias a = Box a
+
+impl Show (Other a) where
+    show o =
+        match o
+            when Other x ->
+                show x
+
+type Box a = Box a
+
+type Other a = Other a
+`,
+			want: map[string]string{"wrap": "a -> Box (Other a)", "helper": "Show a => Box a -> String", "shown": "String"},
+		},
+		{
+			name: "only what really is recursive is inferred together",
+			code: `
+user f = (apply f 1, apply f 2)
+
+apply f x = if even 1 then f x else f x
+
+even n = if n == 0 then true else odd (n - 1)
+
+odd n = if n == 0 then false else even (n - 1)
+
+strings = apply (\s -> s ++ "") "x"
+`,
+			want: map[string]string{"apply": "(a -> b) -> a -> b", "strings": "String"},
+		},
+		{
+			name: "local recursive groups",
+			code: `
+f x =
+    let rec same y = y
+        and even n = if n == 0 then same true else odd (n - 1)
+        and odd n = if n == 0 then same false else even (same (n - 1))
+    in (same "a", even x)
+`,
+			want: map[string]string{"f": "Int -> (String, Bool)"},
+		},
+
+		// --- Numbers --------------------------------------------------------
+		{
+			name: "arithmetic works on any number",
+			code: `
+add a b = a + b
+half x = x / 2.0
+next x = x + 1
+negate x = -x
+modulo a b = a % b
+compareTwice x = x + x < x
+`,
+			want: map[string]string{
+				"add":          "Num a => a -> a -> a",
+				"half":         "Float -> Float",
+				"next":         "Int -> Int",
+				"negate":       "Num a => a -> a",
+				"modulo":       "Int -> Int -> Int",
+				"compareTwice": "Num a => a -> Bool",
+			},
+		},
+		{
+			name: "what the use decides",
+			code: `
+import Std:List (foldl, map)
+
+total xs = foldl (\a b -> a + b) 0.0 xs
+
+scale : Float -> [Float] -> [Float]
+scale by xs = xs |> map (\x -> x * by)
+
+local x =
+    let twice y = y + y
+    in (twice 1, twice 1.5, twice x)
+`,
+			want: map[string]string{"total": "[Float] -> Float", "local": "Num a => a -> (Int, Float, a)"},
+		},
+		{
+			name: "what nothing decides is an Int",
+			code: `
+shown = show (error "" + error "")
+
+f _ =
+    let ignored = error "" + error ""
+    in "x"
+`,
+			want: map[string]string{"shown": "String", "f": "a -> String"},
+		},
+		{
+			name: "the numbers of a local definition can belong to the outer one",
+			code: `
+f x =
+    let g y = x + y
+    in (g x, g)
+`,
+			want: map[string]string{"f": "Num a => a -> (a, a -> a)"},
+		},
+
+		// --- Traits ---------------------------------------------------------
+		{
+			name: "a local definition can need a trait of an outer variable",
+			code: `
+f x y =
+    let g z = show x ++ show z
+    in g y ++ g 1 ++ g "a"
+
+h : Show a => a -> String
+h x =
+    let g _ = show x
+    in g () ++ g 1
+`,
+			want: map[string]string{"f": "(Show a, Show b) => a -> b -> String"},
+		},
+		{
+			name: "a trait method can need other traits",
+			code: `
+trait Pretty a where
+    pretty : Show b => a -> b -> String
+
+impl Pretty Int where
+    pretty n b = show n ++ show b
+
+f x = pretty 1 x
+`,
+			want: map[string]string{"f": "Show a => a -> String"},
+		},
+
+		// --- Types ----------------------------------------------------------
+		{
+			name: "aliases in any order",
+			code: `
+f : Pairs Int -> Names
+f ps =
+    match ps
+        when [(_, name)] ->
+            [name]
+        when _ ->
+            []
+
+type alias Names = [Name]
+
+type alias Pairs a = [Pair a Name]
+
+type alias Pair a b = (a, b)
+
+type alias Name = String
+`,
+			want: map[string]string{"f": "[(Int, String)] -> [String]"},
+		},
+		{
+			name: "external types",
+			code: `
+external type Handle
+
+external type Ref a
+
+external make : a -> Ref a
+
+external read : Ref a -> a
+
+f x = read (make x) + 1
+`,
+			want: map[string]string{"make": "a -> Ref a", "f": "Int -> Int"},
+		},
+		{
+			name: "imported types",
+			code: `
+import Std:Maybe as M
+import Std:Map (Map, insert, empty)
+
+f : M.Maybe Int -> Map String (M.Maybe Int)
+f x = insert "x" x empty
+`,
+			want: map[string]string{"f": "Maybe Int -> Map String (Maybe Int)"},
+		},
+
+		// --- Records --------------------------------------------------------
+		{
+			name: "the record of a shared field can become known later",
+			code: `
+import Std:List (map)
+
+type User = { name : String, age : Int }
+type Pet = { name : String, kind : String }
+
+names : [User] -> [String]
+names us = us |> map (\u -> u.name)
+
+byOtherField x = x.name ++ x.kind
+
+local u =
+    let name = u.name
+    in (name, u.age)
+
+rename x = { x | name = "", age = 1 }
+
+renameLater x =
+    let y = { x | name = "" }
+    in y.kind
+`,
+			want: map[string]string{
+				"byOtherField": "Pet -> String",
+				"local":        "User -> (String, Int)",
+				"rename":       "User -> User",
+				"renameLater":  "Pet -> String",
+			},
+		},
+		{
+			name: "records with type parameters",
+			code: `
+type Pair a b = { fst : a, snd : b }
+
+swap p = Pair { fst = p.snd, snd = p.fst }
+update p = { p | fst = p.snd }
+first : Pair a b -> a
+first p =
+    match p
+        when Pair { fst = x } ->
+            x
+`,
+			want: map[string]string{"swap": "Pair a b -> Pair b a", "update": "Pair a a -> Pair a a"},
+		},
+
+		// --- Comparing ------------------------------------------------------
+		{
+			name: "what can be compared",
+			code: `
+import Std:Process (Pid)
+
+type Tag a = Tag Int
+type Task = { run : Int, size : Float }
+
+same x y = x == y
+
+tags : Tag (Int -> Int) -> Bool
+tags t = t == t
+
+pids : Pid (Int -> Int) -> Bool
+pids p = p == p
+
+tasks : [Task] -> Bool
+tasks ts = ts == ts
+`,
+			want: map[string]string{"same": "a -> a -> Bool"},
+		},
+
+		// --- Actors ---------------------------------------------------------
+		{
+			name: "an actor takes one type of message, which its uses decide",
+			code: `
+import Std:Process (spawn, send, receive)
+
+sink = spawn \me ->
+    let _ = receive me
+    in ()
+
+first = send sink 1
+`,
+			want: map[string]string{"sink": "Pid Int"},
+		},
+		{
+			name: "a function that creates actors works for any type",
+			code: `
+import Std:Process (spawn, send, receive)
+
+start _ = spawn \me ->
+    let _ = receive me
+    in ()
+
+a = send (start ()) 1
+b = send (start ()) "x"
+`,
+			want: map[string]string{"start": "a -> Pid b"},
+		},
+		{
+			name: "values that only hand out stay general, even if an actor made them",
+			code: `
+import Std:Process (spawn)
+
+type Html msg = Text String | Button msg [Html msg] | Input (String -> msg)
+
+component _ =
+    let _ = spawn \_ -> ()
+    in Text "x"
+
+view = component ()
+
+ints : Html Int
+ints = view
+
+strings : Html String
+strings = view
+`,
+			want: map[string]string{"view": "Html a"},
+		},
+		{
+			name: "applying functions without actors stays general",
+			code: `
+import Std:List (foldr, append)
+
+flatten = foldr append []
+a = flatten [[1]]
+b = flatten [["x"]]
+`,
+			want: map[string]string{"flatten": "[[a]] -> [a]"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for name, want := range tt.want {
+				if got := types.SchemeToString(getScheme(t, tt.code, name)); got != want {
+					t.Errorf("%s : %s\nwant %s", name, got, want)
+				}
+			}
+		})
+	}
+}
+
+// TestUnreachableArms checks the warnings for arms that never get a value.
+func TestUnreachableArms(t *testing.T) {
+	code := `
+type P = { active : Bool, size : Int }
+
+a x =
+    match x
+        when true -> 1
+        when false -> 2
+        when _ -> 3
+
+b x =
+    match x
+        when [] -> 1
+        when [1, _] -> 2
+        when [1, 2] -> 3
+        when [_|_] -> 4
+
+c x =
+    match x
+        when P { active = true } -> 1
+        when P { active = true, size = 3 } -> 2
+        when P { size = 3 } -> 3
+        when P { active = false } -> 4
+
+d x =
+    match x
+        when ("a", _) -> 1
+        when (_, 1) -> 2
+        when ("b", 1) -> 3
+        when _ -> 4
+`
+	var lines []int
+	for _, w := range warningsOf(t, code) {
+		if w.Todo || !strings.Contains(w.Msg, "unreachable") {
+			t.Errorf("unexpected warning %+v", w)
+		}
+		lines = append(lines, w.Line)
+	}
+	if want := []int{8, 14, 20, 28}; !slices.Equal(lines, want) {
+		t.Errorf("got warnings on lines %v, want %v", lines, want)
+	}
+}
+
+func TestTodoWarning(t *testing.T) {
+	ws := warningsOf(t, "f x = todo \"later\"\n\ng todo = todo\n\ntest \"t\" =\n    assert (todo \"x\")\n")
+	if len(ws) != 2 || !ws[0].Todo || ws[0].Line != 1 || !ws[1].Todo || ws[1].Line != 6 {
+		t.Errorf("got %+v", ws)
+	}
+}

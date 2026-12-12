@@ -446,9 +446,21 @@ func exprLine(expr ast.Expr) int {
 		return e.Line
 	case ast.TaggedTemplate:
 		return e.Line
+	case ast.Assert:
+		return e.Line
+	case ast.Import:
+		return e.Line
+	case ast.TypeDecl:
+		return e.Line
+	case ast.TraitDecl:
+		return e.Line
+	case ast.ImplDecl:
+		return e.Line
 	case ast.TestDecl:
 		return e.Line
-	case ast.Assert:
+	case ast.TypeAnnotation:
+		return e.Line
+	case ast.ExternalDecl:
 		return e.Line
 	}
 	return 0
