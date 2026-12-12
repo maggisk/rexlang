@@ -1,6 +1,6 @@
 # RexLang
 
-**Rex** is a functional language with algebraic data types, Hindley-Milner type inference, and pattern matching. It compiles to Go for native binaries and JavaScript for the browser. One binary, no runtime errors.
+**Rex** is a functional language with algebraic data types, Hindley-Milner type inference, and pattern matching. It compiles to Go for native binaries and JavaScript for the browser. The goal is an Elm-style guarantee that a program that compiles does not crash. It is not there yet: `conformance/known_failures.txt` lists what does not work.
 
 > Twenty years of language design opinions, vibe coded into existence in days. Elm's elegance. Erlang's actors. Go's speed. No human who fully understands this codebase — only our new AI overlords.
 
@@ -47,9 +47,10 @@ cd rexlang && go build -o rex ./cmd/rex/
 ```bash
 rex examples/io.rex                           # run a program
 rex --test examples/factorial.rex             # run tests
+rex --test --target=browser examples/list.rex # run tests as JavaScript (needs Node.js)
 rex build src/App.rex                         # produce a standalone binary
-rex --compile --target=browser src/Main.rex   # compile to JS for browser
-rex --types Std:List                          # show all exported types
+rex --compile --target=browser src/Main.rex   # compile to JS for browser, in dist/
+rex --types src/Main.rex                      # show inferred types
 rex fmt src/Main.rex                          # auto-format
 rex lsp                                       # start language server
 ```
@@ -65,7 +66,7 @@ Rex compiles to Go, and the type mapping is clean:
 | `String` | `string` |
 | `Bool` | `bool` |
 | `List a` | `*RexList` (cons cells) |
-| `(a, b)` | `RexTuple2{F0, F1 any}` |
+| `(a, b)` | `Tuple2{F0, F1 any}` |
 | `Result ok err` | `(T, error)` — `Ok v` → `(v, nil)`, `Err e` → `(zero, e)` |
 | `Maybe a` | `*T` — `Just v` → `&v`, `Nothing` → `nil` |
 | ADTs | Go interface + struct per constructor |
@@ -227,7 +228,7 @@ version = 1
 "Expr: ${1 + 2 + 3}"                   -- "Expr: 6"
 ```
 
-Expressions inside `${...}` are converted to strings via the `Show` trait. Strings without `${` are unchanged. Use `\$` to produce a literal `$`.
+Expressions inside `${...}` are converted to strings. `Show` impls of your own are not used for that yet. Strings without `${` are unchanged. Use `\$` to produce a literal `$`.
 
 ### Multi-line strings
 
@@ -408,17 +409,17 @@ Works with both ADTs and records. For opaque records, field access (`.field`) is
 
 ### Entry point
 
-Programs run with `./rex file.rex` need a `main` function that takes command-line args and returns an exit code:
+Programs run with `./rex file.rex` need a `main` function that returns an exit code:
 
 ```
 import Std:IO (println)
 
-main args =
+main _ =
     let _ = println "Hello, world!"
     in 0
 ```
 
-`main` must have type `List String -> Int`. Use `_` to ignore args: `main _ = 0`.
+`main` must have type `List String -> Int`. Its argument is meant to be the command-line arguments, but they are not passed yet, so write `main _ = 0`.
 
 Only declarations are allowed at the top level — bare expressions like `1 + 2` are rejected.
 
@@ -436,7 +437,10 @@ Run with `--test` (no `main` required):
 
 ```bash
 ./rex --test myfile.rex
+./rex --test --target=browser myfile.rex   # the same tests as JavaScript
 ```
+
+The second form runs on Node.js and prints the same results. A test that uses something without a JavaScript version fails and says so.
 
 Tests are parsed and type-checked in normal mode but only executed with `--test`. Test bodies are isolated — bindings don't leak.
 
@@ -506,15 +510,17 @@ match try (\_ -> 10 / 0)
         0
 ```
 
+- **Deep recursion** — tail calls are not optimized yet, so a long loop overflows the stack: after some millions of calls in a native binary, after a few thousand in JavaScript.
+- **Full mailboxes** — in a native binary an actor's mailbox holds 1024 messages. After that `send` waits until the actor reads one.
 - **`==`/`!=` on unsupported inner types** — `[Int -> Int] == [Int -> Int]` passes because `==` uses built-in structural comparison (not trait dispatch). Trait methods like `sort`, `show`, `compare` do propagate constraints to inner types — `sort [(\x -> x)]` is a compile error.
 
-Non-exhaustive patterns are caught at compile time — `match` expressions on ADTs, bools, and lists must cover all constructors, and literal/tuple patterns require a catch-all `_ ->` arm. Refutable patterns in `let` bindings are also rejected. IO operations like `readFile` and `getEnv` don't crash — they return `Result` or `Maybe`. Actor mailboxes are unbounded (Erlang-style) so `send` never fails.
+Non-exhaustive patterns are caught at compile time — `match` expressions on ADTs, bools, and lists must cover all constructors, and literal/tuple patterns require a catch-all `_ ->` arm. Patterns inside records are not checked yet. Refutable patterns in `let` bindings are also rejected. IO operations like `readFile` and `getEnv` don't crash — they return `Result` or `Maybe`.
 
 ## Standard library
 
 | Module | Contents |
 | --- | --- |
-| `Std:List` | `map`, `filter`, `foldl`, `foldr`, `take`, `drop`, `reverse`, `append`, `concat`, `concatMap`, `zip`, `intersperse`, `partition`, `sum`, `product`, `any`, `all`, `isEmpty`, `repeat`, `range`, `head`, `tail`, `last`, `init`, `nth`, `find`, `indexedMap`, `maximum`, `minimum`, `length` |
+| `Std:List` | `map`, `filter`, `foldl`, `foldr`, `take`, `drop`, `reverse`, `append`, `concat`, `flatMap`, `filterMap`, `zip`, `zipWith`, `unzip`, `sort`, `sortBy`, `unique`, `intersperse`, `partition`, `sum`, `product`, `any`, `all`, `isEmpty`, `repeat`, `range`, `head`, `tail`, `last`, `init`, `nth`, `find`, `indexedMap`, `maximum`, `minimum`, `length` |
 | `Std:Map` | AVL tree sorted map: `insert`, `lookup`, `remove`, `member`, `update`, `size`, `isEmpty`, `filter`, `map`, `foldl`, `foldr`, `fromList`, `toList`, `singleton`, `keys`, `values` |
 | `Std:Maybe` | `Maybe`, `Just`, `Nothing`, `isNothing`, `isSome`, `fromMaybe`, `map`, `andThen`, `withDefault`, `filter`, `orElse` |
 | `Std:Result` | `Ok`/`Err`, `map`, `mapErr`, `andThen`, `withDefault`, `isOk`, `isErr`, `try` (catch div/mod by zero), `RuntimeError` ADT |
@@ -523,8 +529,8 @@ Non-exhaustive patterns are caught at compile time — `match` expressions on AD
 | `Std:Json.Decode` | Elm-style decoder combinators: `decodeString`, `field`, `at`, `index`, `string`, `int`, `float`, `bool`, `null`, `list`, `dict`, `map`, `map2`, `decode`, `with`, `andThen`, `oneOf`, `maybe`, `succeed`, `fail`; structured `DecodeError` record with path tracking; `errorToString` |
 | `Std:String` | `length`, `toUpper`, `toLower`, `trim`, `split`, `join`, `toString`, `contains`, `startsWith`, `endsWith`, `isEmpty`, `charAt`, `substring`, `indexOf`, `replace`, `take`, `drop`, `repeat`, `padLeft`, `padRight`, `words`, `lines`, `charCode`, `fromCharCode`, `parseInt`, `parseFloat`, `dedent` |
 | `Std:Math` | `abs`, `min`, `max`, `pow`, `sqrt`, trig, `log`, `exp`, `pi`, `e`, `clamp`, `degrees`, `radians`, `logBase` |
-| `Std:IO` | `readFile`, `writeFile`, `appendFile`, `fileExists`, `listDir` (all return `Result`) |
-| `Std:Env` | `getEnv` (returns `Maybe`), `getEnvOr`, `args` |
+| `Std:IO` | `print`, `println`, `readLine`, `fileExists`; `readFile`, `writeFile`, `appendFile`, `listDir` (return `Result`) |
+| `Std:Env` | `getEnv` (returns `Maybe`), `getEnvOr` |
 | `Std:Process` | `spawn`, `send`, `receive`, `receiveTimeout`, `call`, `monitor` — actor-model concurrency with typed messages |
 | `Std:Parallel` | `pmap`, `pmapN`, `numCPU` — parallel map over lists using actors; bounded parallelism via chunking |
 | `Std:Stream` | Lazy streams: `fromList`, `repeat`, `iterate`, `from`, `range`, `map`, `filter`, `flatMap`, `take`, `drop`, `takeWhile`, `dropWhile`, `zip`, `zipWith`, `toList`, `foldl`, `head`, `isEmpty`, `indexedMap` — supports infinite sequences |
@@ -553,7 +559,7 @@ Non-exhaustive patterns are caught at compile time — `match` expressions on AD
 | `examples/interpolation.rex` | String interpolation with `${expr}` |
 | `examples/import.rex` | Module imports (selective and qualified) |
 | `examples/maybe.rex` | `Maybe` type from `Std:Maybe` |
-| `examples/io.rex` | File I/O with `Result` |
+| `examples/io.rex` | Printing with `Std:IO` |
 | `examples/string.rex` | String stdlib |
 | `examples/math.rex` | Math stdlib |
 | `examples/floats.rex` | Float arithmetic |
@@ -577,11 +583,13 @@ Non-exhaustive patterns are caught at compile time — `match` expressions on AD
 ## Running tests
 
 ```bash
-./rex --test internal/stdlib/rexfiles/*.rex   # stdlib tests
-./rex --test --only="length" myfile.rex       # run only matching tests
-go test ./...                                 # Go-level tests
-make test                                     # everything
+./rex --test internal/stdlib/rexfiles/List.rex   # tests of one stdlib module
+./rex --test --only="length" myfile.rex          # run only matching tests
+go test ./conformance                            # programs with known results, on both targets
+make test                                        # everything; needs Node.js
 ```
+
+`conformance/cases/` holds small programs with their expected result, which run natively and as JavaScript. What does not work yet is listed in `conformance/known_failures.txt`. The suite fails when anything else fails, and also when something on the list works, so the list is always current.
 
 ## Roadmap
 
@@ -593,7 +601,7 @@ make test                                     # everything
 - [x] Type aliases — `type alias Name = String`
 - [x] Traits v2 — parameterized instances (`impl Show (List a)`), compile-time constraint tracking (`Ord a => ...`)
 - [x] Exhaustiveness checking — reject non-exhaustive `match` at compile time; refutable `let` patterns rejected
-- [x] `--types` flag — show inferred types for all bindings in a file or stdlib module (`./rex --types Std:List`)
+- [x] `--types` flag — show inferred types for all bindings in a file (`./rex --types src/Main.rex`)
 - [x] Type annotations — optional `add : Int -> Int -> Int` before binding
 - [x] Let-blocks — `let` with indented bindings terminated by `in`
 - [x] Bare top-level bindings — `name params = body` (no `let` needed); implicit self and mutual recursion
@@ -613,7 +621,7 @@ make test                                     # everything
 
 ### Tooling
 
-- [x] `--types` — type query for files and stdlib modules
+- [x] `--types` — type query for files
 - [ ] Installable `rex` CLI (`go install`)
 - [x] Better error messages — type errors now include source line numbers
 - [x] Package system — `rex.toml` with git and path dependencies; `rex init`, `rex install`
@@ -622,8 +630,7 @@ make test                                     # everything
 
 - [x] IR design (A-normal form) — pattern match compilation to decision trees
 - [x] Go backend — `rex file.rex` compiles to Go, builds a native binary, and runs it; all stdlib and user modules supported; actors via goroutines
-- [x] JS backend — `--compile --target=browser` emits `.js` + `.html`; actors via synchronous CPS; `Std:Js` FFI for browser APIs
-- [ ] WasmGC backend — emit WAT → `wasm-tools` → `.wasm` (in progress: primitives, functions, closures, ADTs, strings, lists, tuples, tail calls, traits done; stdlib and actors remaining)
+- [x] JS backend — `--compile --target=browser` emits `Main.mjs` + `index.html`; actors via synchronous CPS; `Std:Js` FFI for browser APIs
 
 ## Simmering
 
@@ -631,8 +638,6 @@ Ideas worth keeping in mind but not yet committed to. May never happen.
 
 - **Point-free operator sections** — named operator functions (`add`, `mul`, …) enable `foldl add 0` and `map (mul 2)` without lambdas, but asymmetric operators are a trap: `map (sub 1)` reads "subtract 1" but computes `\x -> 1 - x`. Several languages solve this differently: Haskell has `(- 1)` operator sections; Scala uses `_` as a positional placeholder so `map(_ - 1)` unambiguously means `\x -> x - 1`; Elixir uses `&` capture (`&(&1 - 1)`).
 
-- **Extensible records (row polymorphism)** — functions over "any record with field `x`". Elm has a restricted form (read-only narrowing, no field addition/deletion); PureScript has full row polymorphism. Elm's restricted version would compile to WasmGC via monomorphization (concrete record type known at each call site), so the compilation target isn't a blocker. The real cost is type system complexity — error messages get harder and the inference machinery grows. Traits already cover many of the same use cases. Worth revisiting only if plain records prove genuinely limiting in practice.
-- **Hot module reloading** — WasmGC separates code from the GC-managed heap, which makes this more tractable than classic linear-memory Wasm. Live GC references are typed and runtime-managed, so a host could in theory transfer them from an old module instance to a new one. The open questions are type layout compatibility across versions and the lack of standardized dynamic linking in the Wasm spec today. Needs more research before committing.
-- **Concurrency / actors** — already implemented via `Std:Process` with Go goroutines (native backend) and synchronous CPS (JS backend). WasmGC backend needs stack switching (the [Wasm stack switching proposal](https://github.com/WebAssembly/stack-switching)) to support lightweight concurrent processes.
-- **List fusion** — the WasmGC compiler could detect `map |> filter |> take` chains and fuse them into a single pass, eliminating intermediate lists. Until then, an explicit `Std:Stream` module provides opt-in lazy evaluation. If fusion lands, `Stream` becomes unnecessary for finite pipelines (but remains useful for infinite sequences).
+- **Extensible records (row polymorphism)** — functions over "any record with field `x`". Elm has a restricted form (read-only narrowing, no field addition/deletion); PureScript has full row polymorphism. The cost is type system complexity — error messages get harder and the inference machinery grows. Traits already cover many of the same use cases. Worth revisiting only if plain records prove genuinely limiting in practice.
+- **List fusion** — the compiler could detect `map |> filter |> take` chains and fuse them into a single pass, eliminating intermediate lists. Until then, an explicit `Std:Stream` module provides opt-in lazy evaluation. If fusion lands, `Stream` becomes unnecessary for finite pipelines (but remains useful for infinite sequences).
 - **Tagged templates** — backtick-delimited literals with a tag prefix: `` html`<div onClick={handler}>{content}</div>` ``. The parser desugars the template into typed function calls at compile time (not a runtime string). Each `{expr}` hole is a real Rex expression, fully typechecked. Different tags (html, sql, regex, …) could provide different desugaring strategies. Backticks are only valid with a tag — no untagged template literals. Enables JSX-like HTML authoring without contaminating the core expression grammar.
