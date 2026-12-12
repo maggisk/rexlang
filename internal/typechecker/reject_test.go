@@ -410,6 +410,15 @@ text b = match b when Box x -> inner x
 inner x =
     show x ++
         show (Box (\y -> y))`, 10, []string{"no Show instance for type a -> a"}},
+		{"a definition with the name of a trait method", `
+trait Sh a where
+    sh : a -> String
+sh x = "def"`, 3, []string{"'sh'", "trait Sh", "line 2"}},
+		{"an external with the name of a trait method", `
+external sh : Int -> Int
+trait Sh a where
+    sh : a -> String`, 1, []string{"'sh'", "trait Sh", "line 3"}},
+
 		// --- Actors ---------------------------------------------------------
 		{"an actor for two types", `
 import Std:Process (spawn, send, receive)

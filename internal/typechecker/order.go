@@ -100,6 +100,13 @@ func collect(exprs []ast.Expr) (*topLevel, error) {
 			return nil, err
 		}
 	}
+	for _, trait := range top.traits {
+		for _, m := range trait.Methods {
+			if line, ok := defined[m.Name]; ok {
+				return nil, errorAt(line, "'%s' is already a method of the trait %s (line %d), so this definition needs another name", m.Name, trait.Name, m.Line)
+			}
+		}
+	}
 	return top, nil
 }
 
