@@ -1,6 +1,7 @@
 -- B's message is not a message for A, though both types are called Msg.
 -- rejects:
---   Msg
+--   A.Msg
+--   B.Msg
 
 import Pages.A as A
 import Pages.B as B

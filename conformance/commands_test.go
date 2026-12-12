@@ -143,6 +143,27 @@ main _ =
 	}
 }
 
+// TestHelperThatEndsWithAssert runs tests that share a helper function whose
+// last expression is an assert.
+func TestHelperThatEndsWithAssert(t *testing.T) {
+	files := map[string]string{"a.rex": `isPositive x =
+    assert (x > 0)
+
+test "helper" =
+    isPositive 1
+`}
+	for _, target := range targets {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			problem := ""
+			if _, r := command(t, files, "--test", "--target="+target, "a.rex"); r.exit != 0 || r.stdout != "1 passed, 0 failed\n" {
+				problem = r.String()
+			}
+			check(t, "commands/test-helper-that-ends-with-assert", target, problem)
+		})
+	}
+}
+
 // packageWithCompanions is a project whose dependency implements an external
 // in Go and in JavaScript.
 var packageWithCompanions = map[string]string{

@@ -22,7 +22,9 @@
 //	--   false
 //
 //	-- expect:          exact output, and the program must succeed
-//	-- rejects:         the compile error contains each of these lines
+//	-- rejects:         the message of the compile error contains each of these
+//	                    lines. The source line it shows does not count
+//	-- shows:           that source line contains this. Goes with rejects:
 //	-- fails:           the program stops with an error containing each of these
 //	--                  lines. Can follow expect:, for output before the error
 //	-- may log:         what a program that succeeds may still print to stderr

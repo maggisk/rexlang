@@ -1,5 +1,6 @@
 -- rejects:
 --   Num
+--   Money
 
 type Money = Money Int
 

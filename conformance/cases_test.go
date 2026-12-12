@@ -128,6 +128,7 @@ func runCase(t *testing.T, c testCase, target string) string {
 type expectation struct {
 	stdout  string
 	rejects []string
+	shows   []string
 	fails   []string
 	mayLog  []string
 	warns   []string
@@ -164,7 +165,7 @@ func parseExpectation(source, target string) (e *expectation, header int, err er
 			continue
 		}
 		switch key {
-		case "expect", "rejects", "fails", "may log", "warns",
+		case "expect", "rejects", "shows", "fails", "may log", "warns",
 			"expect native", "expect browser", "rejects native", "rejects browser", "fails native", "fails browser":
 			if value != "" {
 				return nil, 0, fmt.Errorf("the text for '%s:' goes on the next line", key)
@@ -216,6 +217,8 @@ func parseExpectation(source, target string) (e *expectation, header int, err er
 		switch kind {
 		case "rejects":
 			e.rejects = lines
+		case "shows":
+			e.shows = lines
 		case "fails":
 			e.fails = lines
 		case "may log":
@@ -226,6 +229,9 @@ func parseExpectation(source, target string) (e *expectation, header int, err er
 	}
 	if e.rejects != nil && (e.stdout != "" || e.fails != nil || e.warns != nil) {
 		return nil, 0, fmt.Errorf("a program that is rejected does not run")
+	}
+	if e.shows != nil && e.rejects == nil {
+		return nil, 0, fmt.Errorf("'shows:' goes together with 'rejects:'")
 	}
 	if targeted != (differs != "") {
 		return nil, 0, fmt.Errorf("'differs:' goes together with an expectation for one target")
@@ -243,11 +249,21 @@ func (e *expectation) checkRejection(compiled result) string {
 	case compilerBroke(compiled):
 		return "is not rejected by Rex itself: " + compiled.String()
 	}
-	if problem := missingLines("the error", compiled.stderr, e.rejects); problem != "" {
+	message := echoedSource.ReplaceAllString(compiled.stderr, "")
+	if problem := missingLines("the error", message, e.rejects); problem != "" {
 		return problem
+	}
+	echoed := strings.Join(echoedSource.FindAllString(compiled.stderr, -1), "")
+	if problem := missingLines("the source line in the error", echoed, e.shows); problem != "" {
+		return problem + "The whole error:\n" + indent(compiled.stderr)
 	}
 	return ""
 }
+
+// echoedSource matches the source line that an error shows below its message,
+// as in "  12| f x = x". A message has to make sense without it, so it does not
+// count for rejects.
+var echoedSource = regexp.MustCompile(`(?m)^\s*\d+\s*\|.*\n?`)
 
 func (e *expectation) checkRun(r result, target string) string {
 	switch {

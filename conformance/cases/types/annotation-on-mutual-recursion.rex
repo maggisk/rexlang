@@ -1,5 +1,6 @@
 -- rejects:
---   isEven
+--   String
+--   Bool
 
 isEven : Int -> String
 isEven n =

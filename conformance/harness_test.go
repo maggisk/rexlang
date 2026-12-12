@@ -241,6 +241,10 @@ func indent(s string) string {
 	return "    " + strings.Join(lines, "\n    ") + "\n"
 }
 
+// killGroup makes a command that times out take everything it started with it.
+// Without it a program that rex runs would keep running.
+var killGroup func(*exec.Cmd)
+
 func run(t *testing.T, dir string, timeout time.Duration, program string, args ...string) result {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -248,6 +252,9 @@ func run(t *testing.T, dir string, timeout time.Duration, program string, args .
 	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Dir = dir
 	cmd.WaitDelay = time.Second // do not wait for grandchildren that keep a pipe open
+	if killGroup != nil {
+		killGroup(cmd)
+	}
 	// -trimpath lets Go's build cache work across temporary directories.
 	cmd.Env = append(os.Environ(), "GOFLAGS=-trimpath -ldflags=-w")
 	var stdout, stderr bytes.Buffer

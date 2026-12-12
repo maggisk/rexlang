@@ -10,6 +10,8 @@
 
 # Step 1: the type checker
 
+errors/field-after-parentheses-in-interpolation | both | 1 | everything after the first expression is dropped
+errors/text-after-interpolated-expression | both | 1 | everything after the first expression is dropped
 modules/record-type-not-imported | both | 1 | record types are visible without importing them
 types/annotation-on-mutual-recursion | both | 1 | the annotation is ignored
 types/annotation-promises-too-much | both | 1 | a -> b is accepted for a body of type a -> a
@@ -18,6 +20,7 @@ types/field-type-from-annotation | both | 1 | the annotation is only compared af
 types/float-annotation | both | 1 | operands default to Int before the annotation is looked at
 types/float-in-lambda | both | 1 | operands default to Int before the use is looked at
 types/negate-string | both | 1 | accepted; Go build error, NaN in JavaScript
+types/num-cannot-be-implemented | both | 1 | the trait Num is unknown
 types/num-polymorphic-division | native | 1 | arithmetic is never polymorphic
 types/num-polymorphic-function | both | 1 | arithmetic is never polymorphic
 types/record-pattern-not-exhaustive | both | 1 | field patterns are ignored; crashes at run time
@@ -177,6 +180,7 @@ actors/receive-in-helper | browser | 3 | receive gives undefined unless it is th
 actors/receive-in-if | browser | 3 | receive gives undefined unless it is the whole value of a let
 actors/sends-to-itself | native | 3 | the actor gets nil as its own pid
 commands/program-arguments | native | 3 | main is called with () instead of a list
+commands/test-helper-that-ends-with-assert | native | 3 | Go build error: missing return
 data/discarded-values | browser | 3 | syntax error in the generated code
 data/five-tuple | native | 3 | Go build error
 data/main-without-arguments | both | 3 | main is called with () instead of a list
@@ -200,12 +204,14 @@ recursion/tail-call-in-match-and-let | both | 3 | stack overflow: tail calls are
 show/four-tuple | native | 3 | prints {1 2 3 4}
 show/interpolated-record | both | 3 | prints Card in Go, leaves out the type name in JavaScript
 show/interpolation-uses-show-impl | both | 3 | interpolation ignores the impl
+show/list-of-floats | browser | 3 | no instance for lists and tuples
 show/lists-and-tuples | browser | 3 | no instance for lists, tuples and unit
 stdlib/bitwise | browser | 3 | no JavaScript version
 stdlib/datetime | browser | 3 | the same, and now has no JavaScript version
-stdlib/datetime-leap-day | both | 3 | shows 2024-03-00: the calendar formula is off by one on leap days
+stdlib/datetime-leap-day | browser | 3 | shows 2024-03-00: DateTime.rex:122 divides by 1461 instead of 1460
+stdlib/datetime-leap-day | native | 3 | does not build until stdlib/datetime does; then as in the browser
 stdlib/env | browser | 3 | no JavaScript version
-stdlib/json | both | 3 | Go sorts the keys; Floats show differently
+stdlib/json | native | 3 | sorts the keys and prints 1 as 1.0. The tests in Json.rex:104-115 and 156 expect 1.0 and have to change with stringify
 stdlib/list-sort | browser | 3 | no JavaScript version
 stdlib/list-sum-of-floats | both | 3 | sum and product only take Ints
 stdlib/list-with-many-elements | browser | 3 | stack overflow: tail calls are ordinary calls
@@ -218,6 +224,7 @@ stdlib/random-from-a-seed | browser | 3 | no JavaScript version
 stdlib/random-system | browser | 3 | no JavaScript version
 stdlib/result-try | browser | 3 | no JavaScript version
 stdlib/result-try-modulo | both | 3 | reported as DivisionByZero in Go; no JavaScript version
+stdlib/round-half-away-from-zero | browser | 3 | rounds -2.5 to -2
 traits/called-from-a-polymorphic-function | browser | 3 | no instance for lists, tuples and unit
 traits/compare-and-eq | browser | 3 | compare and eq lose their second argument
 traits/dispatch-on-second-argument | both | 3 | the impl is looked up from the first argument at run time
@@ -225,6 +232,7 @@ traits/float-that-looks-like-an-int | browser | 3 | 2.0 is taken for an Int
 traits/instances-for-containers | browser | 3 | no instance for lists, tuples and unit
 traits/operators-order-tuples-and-lists | both | 3 | tuples and lists always compare as equal
 traits/operators-use-eq-and-ord-impls | both | 3 | operators ignore the impls
+traits/result-decides-the-impl | both | 3 | a compile error that asks for the form Type:parse
 types/num-polymorphic-division | browser | 3 | arithmetic is never polymorphic, and division needs to know the type
 types/signature-with-constraint | browser | 3 | compare and eq lose their second argument
 
@@ -267,9 +275,9 @@ internal/stdlib/rexfiles/Bitwise.rex: bitOr | browser | 3 | no JavaScript versio
 internal/stdlib/rexfiles/Bitwise.rex: bitXor | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/Bitwise.rex: shiftLeft | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/Bitwise.rex: shiftRight | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Json.rex: encodeArr and encodeObj | browser | 3 | 1.0 shows as 1
-internal/stdlib/rexfiles/Json.rex: stringify number | browser | 3 | 1.0 shows as 1
-internal/stdlib/rexfiles/Json.rex: stringify object | browser | 3 | 1.0 shows as 1
+internal/stdlib/rexfiles/Json.rex: encodeArr and encodeObj | browser | 3 | expects 1.0, has to expect 1 once stringify prints whole numbers without a decimal point
+internal/stdlib/rexfiles/Json.rex: stringify number | browser | 3 | expects 1.0, has to expect 1 once stringify prints whole numbers without a decimal point
+internal/stdlib/rexfiles/Json.rex: stringify object | browser | 3 | expects 1.0, has to expect 1 once stringify prints whole numbers without a decimal point
 internal/stdlib/rexfiles/Json/Decode.rex: decodeString with invalid JSON | browser | 3 | expects the wording of Go's JSON parser
 internal/stdlib/rexfiles/Json/Decode.rex: dict decoder | browser | 3 | compare and eq lose their second argument
 internal/stdlib/rexfiles/List.rex: maximum | browser | 3 | compare and eq lose their second argument
@@ -375,3 +383,4 @@ commands/editor-file-that-imports-a-module | native | 7 | the language server ca
 commands/editor-file-that-imports-a-package | native | 7 | the language server cannot resolve project imports
 commands/format-keeps-multiline-strings | native | 7 | formats the text inside the string too
 errors/line-inside-interpolation | both | 7 | reported on line 1
+types/infinite-type | both | 7 | says 'cannot apply a to argument of type a'

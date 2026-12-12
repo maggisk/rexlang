@@ -1,4 +1,5 @@
--- spawn gives the function its own pid.
+-- spawn gives the function its own pid. The note and the question can arrive in
+-- either order.
 -- expect:
 --   from myself
 
@@ -19,8 +20,8 @@ main _ =
             match (first, second)
                 when (Note text, Ask reply) ->
                     send reply text
-                when (Ask reply, _) ->
-                    send reply "no note came first"
+                when (Ask reply, Note text) ->
+                    send reply text
                 when _ ->
                     ()
         _ = println (call pid Ask)

@@ -6,8 +6,10 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/parser"
@@ -56,15 +58,21 @@ func runRexTests(t *testing.T, file, name string) {
 	if project, src, ok := strings.Cut(name, "/src/"); ok {
 		dir, arg = filepath.Join(repoRoot, project), path.Join("src", src)
 	}
-	r := run(t, dir, compileTimeout, rexBinary(t), "--test", "--target=browser", arg)
+	r := run(t, dir, testsTimeout, rexBinary(t), "--test", "--target=browser", arg)
 
 	names := testNames(t, file)
 	problems := map[string]string{}
 	for _, m := range failedTest.FindAllStringSubmatch(r.stderr, -1) {
 		problems[m[1]] = m[2]
 	}
-	// Unless the counts add up, it is unknown which tests ran.
-	if m := summary.FindStringSubmatch(r.stdout); m == nil || m[1] != fmt.Sprint(len(names)-len(problems)) || m[2] != fmt.Sprint(len(problems)) {
+	// Unless the counts and the exit code agree with the failures it printed, it
+	// is unknown which tests ran.
+	want := fmt.Sprintf("%d passed, %d failed", len(names)-len(problems), len(problems))
+	wantExit := 0
+	if len(problems) > 0 {
+		wantExit = 1
+	}
+	if r.timedOut || r.exit != wantExit || !slices.Contains(strings.Split(r.stdout, "\n"), want) {
 		problems = map[string]string{}
 		for _, test := range names {
 			problems[test] = "the tests did not run: " + r.String()
@@ -79,10 +87,9 @@ func runRexTests(t *testing.T, file, name string) {
 	}
 }
 
-var (
-	failedTest = regexp.MustCompile(`(?m)^FAIL: (.*?) — (.*)$`)
-	summary    = regexp.MustCompile(`(?m)^(\d+) passed, (\d+) failed$`)
-)
+var failedTest = regexp.MustCompile(`(?m)^FAIL: (.*?) — (.*)$`)
+
+const testsTimeout = time.Minute
 
 func testNames(t *testing.T, file string) []string {
 	t.Helper()

@@ -1,4 +1,5 @@
 -- rejects:
+--   unknown type
 --   Intt
 
 f : Intt -> Intt

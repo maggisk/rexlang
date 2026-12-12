@@ -1,4 +1,4 @@
--- differs: an Int is exact up to 2^53 in JavaScript (docs/revival-plan.md, section 3)
+-- differs: an Int is exact up to 2^53 in JavaScript (docs/revival-plan.md, section 6)
 -- expect native:
 --   9007199254740993
 --   9007199254740994

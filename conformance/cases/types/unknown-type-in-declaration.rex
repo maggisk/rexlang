@@ -1,4 +1,5 @@
 -- rejects:
+--   unknown type
 --   Strng
 
 type Label = Label Strng

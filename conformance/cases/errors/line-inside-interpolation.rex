@@ -1,6 +1,6 @@
--- The error shows the line the mistake is on.
 -- rejects:
 --   undefinedThing
+-- shows:
 --   println "hello ${undefinedThing}"
 
 import Std:IO (println)

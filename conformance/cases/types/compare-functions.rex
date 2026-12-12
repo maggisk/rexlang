@@ -1,5 +1,6 @@
 -- Functions have no Eq instance.
 -- rejects:
+--   Eq
 --   Int -> Int
 
 import Std:IO (println)

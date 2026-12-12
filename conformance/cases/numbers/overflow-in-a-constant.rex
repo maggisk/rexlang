@@ -1,6 +1,6 @@
 -- Int arithmetic wraps around at 64 bits, also when the compiler can work out
 -- the result.
--- differs: an Int is exact up to 2^53 in JavaScript (docs/revival-plan.md, section 3)
+-- differs: an Int is exact up to 2^53 in JavaScript (docs/revival-plan.md, section 6)
 -- expect native:
 --   -9223372036854775808
 -- expect browser:

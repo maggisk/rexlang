@@ -1,5 +1,8 @@
+-- The error says which types are numbers.
 -- rejects:
 --   Num
+--   Int
+--   Float
 
 type Money = Money Int
 

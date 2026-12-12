@@ -1,4 +1,5 @@
 -- rejects:
+--   not exported
 --   secret
 
 import Vault (secret)

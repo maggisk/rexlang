@@ -1,5 +1,5 @@
 -- rejects:
---   cannot apply
+--   infinite
 
 f x = x x
 

@@ -1,4 +1,5 @@
 -- rejects:
+--   argument
 --   Maybe
 
 import Std:Maybe (Just, Nothing)
