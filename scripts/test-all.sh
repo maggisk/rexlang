@@ -1,37 +1,44 @@
 #!/usr/bin/env bash
-set -euo pipefail
+# Runs every test in the repo. Go tests are never taken from the cache, because
+# the conformance suite runs the compiler as a separate program.
+set -uo pipefail
 
 cd "$(dirname "$0")/.."
 
-failed=0
-
-echo "=== Examples ==="
-if ! ./rex --test examples/*.rex; then
-    failed=1
+if ! command -v node >/dev/null; then
+    echo "The browser half of the tests runs on Node.js, but 'node' was not found on your PATH."
+    exit 1
 fi
 
-echo ""
-echo "=== Stdlib ==="
-# Exclude .browser.rex files — they contain browser-only stubs that can't run natively
+failed=()
+
+run() {
+    local name=$1
+    shift
+    echo "=== $name ==="
+    "$@" || failed+=("$name")
+    echo ""
+}
+
+user_modules() {
+    (cd examples/user_modules && ../../rex --test src/Tests.rex)
+}
+
+# .browser.rex files have no native version
 stdlib_files=()
-for f in internal/stdlib/rexfiles/*.rex internal/stdlib/rexfiles/**/*.rex; do
-    case "$f" in *.browser.rex) continue ;; esac
-    stdlib_files+=("$f")
-done
-if ! ./rex --test "${stdlib_files[@]}"; then
-    failed=1
-fi
+while IFS= read -r file; do
+    stdlib_files+=("$file")
+done < <(find internal/stdlib/rexfiles -name '*.rex' ! -name '*.browser.rex' | sort)
 
-echo ""
-echo "=== Go tests ==="
-if ! go test $(go list ./... | grep -v internal/codegen) ./internal/codegen/ -run 'TestGo'; then
-    failed=1
-fi
+run "Examples" ./rex --test examples/*.rex
+run "Example with user modules" user_modules
+run "Stdlib" ./rex --test "${stdlib_files[@]}"
+run "Go tests" go test -count=1 ./...
 
-echo ""
-if [ "$failed" -eq 0 ]; then
+if [ ${#failed[@]} -eq 0 ]; then
     echo "All tests passed."
 else
-    echo "Some tests FAILED."
+    echo "FAILED:"
+    printf '  %s\n' "${failed[@]}"
     exit 1
 fi
