@@ -1594,7 +1594,7 @@ func runFile(path string, programArgs []string) {
 		os.Exit(1) // errors already printed by compileToIR
 	}
 
-	if err := typechecker.CheckMain(typeEnv); err != nil {
+	if err := typechecker.CheckHasMain(typeEnv); err != nil {
 		printErr("Type error", err)
 		os.Exit(1)
 	}

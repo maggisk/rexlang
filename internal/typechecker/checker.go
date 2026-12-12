@@ -91,7 +91,7 @@ func (tc *checker) lookup(name string) *binding {
 }
 
 // checkModule checks the declarations of a module, and if it is a program
-// instead of an import, also the tests.
+// instead of an import, also main and the tests.
 func (tc *checker) checkModule(exprs []ast.Expr, asProgram bool) error {
 	top, err := collect(exprs)
 	if err != nil {
@@ -134,6 +134,9 @@ func (tc *checker) checkModule(exprs []ast.Expr, asProgram bool) error {
 		}
 	}
 	if asProgram {
+		if err := tc.checkMain(top); err != nil {
+			return err
+		}
 		for _, test := range top.tests {
 			if err := tc.checkTest(test); err != nil {
 				return atLine(err, test.Line)
@@ -144,6 +147,27 @@ func (tc *checker) checkModule(exprs []ast.Expr, asProgram bool) error {
 		return err
 	}
 	return tc.finishRequirements()
+}
+
+// checkMain checks the function that a program starts with, if it has one. The
+// command that runs the program makes sure that it does.
+func (tc *checker) checkMain(top *topLevel) error {
+	i := slices.IndexFunc(top.definitions, func(d *definition) bool { return d.name == "main" })
+	if i < 0 {
+		return nil
+	}
+	main := top.definitions[i]
+	if _, ok := main.body.(ast.Fun); !ok {
+		return errorAt(main.line, "main has to be a function, because the program starts by calling it: main args = ...")
+	}
+	tc.frame = frame{}
+	tc.line = main.line
+	b := tc.globals["main"]
+	want := types.TFun(types.TList(types.TString), types.TInt)
+	if c := tc.unify(want, tc.instantiate(b)); c != nil {
+		return errorAt(main.line, "main must have type List String -> Int, got %s", types.SchemeToString(b.scheme))
+	}
+	return nil
 }
 
 func (tc *checker) warn(w Warning) {
@@ -177,16 +201,11 @@ func CheckProgram(exprs []ast.Expr, srcRoot string) (TypeEnv, []Warning, error) 
 	return tc.typeEnv(), tc.warnings, nil
 }
 
-// CheckMain makes sure that a program has a main function the runtime can call.
-func CheckMain(env TypeEnv) error {
-	main, ok := env["main"]
-	if !ok {
+// CheckHasMain makes sure that a program has a main function. CheckProgram has
+// already checked the one it has.
+func CheckHasMain(env TypeEnv) error {
+	if _, ok := env["main"]; !ok {
 		return errorAt(0, "no main function — add 'export main args = ...'")
-	}
-	tc := checkerOn(builtins(), "")
-	want := types.TFun(types.TList(types.TString), types.TInt)
-	if tc.unify(want, tc.instantiate(&binding{scheme: main})) != nil {
-		return errorAt(0, "main must have type List String -> Int, got %s", types.SchemeToString(main))
 	}
 	return nil
 }

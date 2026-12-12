@@ -32,7 +32,6 @@ names/same-as-runtime-functions | both | 2 | clashes with functions of the gener
 names/top-level-hides-prelude | both | 2 | 'error' is also a function of the generated runtime
 stdlib/datetime | native | 2 | Show instances call helpers that are undefined in the generated code
 types/main-is-missing | both | 2 | rex build and rex --compile do not look at main
-types/main-must-return-int | both | 2 | rex build and rex --compile do not look at main
 
 # Step 2: one front end (test blocks)
 

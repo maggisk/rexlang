@@ -441,6 +441,14 @@ f y =
     let rec x = g 1
         and g n = x + n
     in x`, 2, []string{"x -> g -> x"}},
+		{"main that is no function", `
+x = 1
+main = error "x"`, 2, []string{"main has to be a function"}},
+		{"main with another type", `
+main x = x ++ ""`, 1, []string{"main must have type List String -> Int", "String -> String"}},
+		{"main with another type in its signature", `
+main : Int -> Int
+main x = x`, 2, []string{"main must have type List String -> Int", "Int -> Int"}},
 
 		// --- Actors ---------------------------------------------------------
 		{"an actor for two types", `

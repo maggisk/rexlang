@@ -312,6 +312,15 @@ boxed x = show (Box x)
 			want: map[string]string{"boxed": "Show a => a -> String"},
 		},
 
+		// --- main -----------------------------------------------------------
+		{
+			name: "main can take any argument that fits",
+			code: `
+main args = if show args == "" then 0 else 1
+`,
+			want: map[string]string{"main": "Show a => a -> Int"},
+		},
+
 		// --- Types ----------------------------------------------------------
 		{
 			name: "aliases in any order",
