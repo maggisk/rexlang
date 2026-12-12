@@ -1587,7 +1587,10 @@ func compileJSFile(path string, outDir string) {
 
 	typeEnv, warnings, err := typechecker.CheckProgram(exprs, srcRoot)
 	if err != nil {
-		printErr("Type error", err)
+		if te, ok := err.(*types.TypeError); ok {
+			te.File = path
+		}
+		printErrWithSource("Type error", err, source)
 		os.Exit(1)
 	}
 	handleWarnings(path, warnings)

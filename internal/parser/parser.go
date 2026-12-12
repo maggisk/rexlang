@@ -3,6 +3,7 @@ package parser
 
 import (
 	"fmt"
+	"strings"
 	"unicode"
 
 	"github.com/maggisk/rexlang/internal/ast"
@@ -80,23 +81,22 @@ func (p *parser) parseAtom() (ast.Expr, error) {
 	switch tok.Kind {
 	case lexer.TokInt:
 		p.advance()
-		return ast.IntLit{Value: tok.Value.(int)}, nil
+		return ast.IntLit{Value: tok.Value.(int), Line: tok.Line}, nil
 	case lexer.TokFloat:
 		p.advance()
-		return ast.FloatLit{Value: tok.Value.(float64)}, nil
+		return ast.FloatLit{Value: tok.Value.(float64), Line: tok.Line}, nil
 	case lexer.TokString:
 		p.advance()
-		return ast.StringLit{Value: tok.Value.(string)}, nil
+		return ast.StringLit{Value: tok.Value.(string), Line: tok.Line}, nil
 	case lexer.TokInterp:
 		p.advance()
 		parts := tok.Value.([]lexer.InterpPart)
 		var exprParts []ast.Expr
 		for _, part := range parts {
 			if part.Literal {
-				exprParts = append(exprParts, ast.StringLit{Value: part.Str})
+				exprParts = append(exprParts, ast.StringLit{Value: part.Str, Line: tok.Line})
 			} else {
-				subParser := &parser{tokens: part.Tokens, pos: 0, caseArmCol: -1}
-				expr, err := subParser.parseExpr()
+				expr, err := parseInterpolated(part.Tokens, tok.Line)
 				if err != nil {
 					return nil, err
 				}
@@ -107,24 +107,23 @@ func (p *parser) parseAtom() (ast.Expr, error) {
 	case lexer.TokTaggedInterp:
 		p.advance()
 		tv := tok.Value.(lexer.TaggedInterpValue)
-		var strings []string
+		var fragments []string
 		var values []ast.Expr
 		for _, part := range tv.Parts {
 			if part.Literal {
-				strings = append(strings, part.Str)
+				fragments = append(fragments, part.Str)
 			} else {
-				subParser := &parser{tokens: part.Tokens, pos: 0, caseArmCol: -1}
-				expr, err := subParser.parseExpr()
+				expr, err := parseInterpolated(part.Tokens, tok.Line)
 				if err != nil {
 					return nil, err
 				}
 				values = append(values, expr)
 			}
 		}
-		return ast.TaggedTemplate{Tag: tv.Tag, Strings: strings, Values: values, Line: tok.Line}, nil
+		return ast.TaggedTemplate{Tag: tv.Tag, Strings: fragments, Values: values, Line: tok.Line}, nil
 	case lexer.TokBool:
 		p.advance()
-		return ast.BoolLit{Value: tok.Value.(bool)}, nil
+		return ast.BoolLit{Value: tok.Value.(bool), Line: tok.Line}, nil
 	case lexer.TokIdent:
 		p.advance()
 		name := tok.Value.(string)
@@ -205,7 +204,7 @@ func (p *parser) parseAtom() (ast.Expr, error) {
 					}
 					return ast.RecordCreate{TypeName: field, Fields: fields, Line: tok.Line}, nil
 				}
-				return ast.DotAccess{ModuleName: name, FieldName: field}, nil
+				return ast.DotAccess{ModuleName: name, FieldName: field, Line: tok.Line}, nil
 			}
 			// Record field access: expr.field (with chaining: expr.field.field2)
 			var result ast.Expr = ast.Var{Name: name, Line: tok.Line}
@@ -273,7 +272,7 @@ func (p *parser) parseAtom() (ast.Expr, error) {
 		p.advance()
 		if p.peek().Kind == lexer.TokRParen {
 			p.advance()
-			return ast.UnitLit{}, nil
+			return ast.UnitLit{Line: tok.Line}, nil
 		}
 		first, err := p.parseExpr()
 		if err != nil {
@@ -329,6 +328,27 @@ func (p *parser) parseAtom() (ast.Expr, error) {
 			Col:  tok.Col,
 		}
 	}
+}
+
+// parseInterpolated parses what stands between "${" and "}" in a string, which
+// is one expression. line is where the string starts.
+func parseInterpolated(tokens []lexer.Token, line int) (ast.Expr, error) {
+	p := &parser{tokens: tokens, caseArmCol: -1}
+	if p.peek().Kind == lexer.TokEOF {
+		return nil, &ParseError{Msg: fmt.Sprintf("\"${}\" is empty at line %d: write an expression between the braces", line), Line: line}
+	}
+	expr, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	if tok := p.peek(); tok.Kind != lexer.TokEOF {
+		return nil, &ParseError{
+			Msg:  fmt.Sprintf("unexpected '%s' at line %d: \"${...}\" takes a single expression", tok, tok.Line),
+			Line: tok.Line,
+			Col:  tok.Col,
+		}
+	}
+	return expr, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -640,9 +660,10 @@ func (p *parser) parseLet() (ast.Expr, error) {
 
 	// Mutual recursion: let rec f = ... and g = ...
 	if recursive && p.peek().Kind == lexer.TokAnd {
-		bindings := []ast.LetRecBinding{{Name: name, Body: body}}
+		bindings := []ast.LetRecBinding{{Name: name, Body: body, Line: letTok.Line}}
 		for p.peek().Kind == lexer.TokAnd {
 			p.advance()
+			line2 := p.peek().Line
 			name2, err := p.expectIdent()
 			if err != nil {
 				return nil, err
@@ -663,9 +684,9 @@ func (p *parser) parseLet() (ast.Expr, error) {
 				return nil, err
 			}
 			for i := len(params2) - 1; i >= 0; i-- {
-				body2 = ast.Fun{Param: params2[i], Body: body2, Line: letTok.Line}
+				body2 = ast.Fun{Param: params2[i], Body: body2, Line: line2}
 			}
-			bindings = append(bindings, ast.LetRecBinding{Name: name2, Body: body2})
+			bindings = append(bindings, ast.LetRecBinding{Name: name2, Body: body2, Line: line2})
 		}
 		inExpr, err := p.parseLetContinuation(letTok.Col)
 		if err != nil {
@@ -718,6 +739,7 @@ func (p *parser) parseLetBlock() (ast.Expr, error) {
 		name string      // non-empty for named bindings
 		pat  ast.Pattern // non-nil for pattern bindings
 		body ast.Expr
+		line int
 	}
 	bindingCol := p.peek().Col
 	var bindings []letBinding
@@ -740,6 +762,7 @@ func (p *parser) parseLetBlock() (ast.Expr, error) {
 	savedCAC := p.caseArmCol
 	p.caseArmCol = bindingCol
 	for isBindingStart() {
+		bindLine := p.peek().Line
 		if p.peek().Kind == lexer.TokLParen {
 			// Pattern binding: (a, b) = expr
 			pat, err := p.parseAtomPattern()
@@ -756,10 +779,9 @@ func (p *parser) parseLetBlock() (ast.Expr, error) {
 				p.caseArmCol = savedCAC
 				return nil, err
 			}
-			bindings = append(bindings, letBinding{pat: pat, body: body})
+			bindings = append(bindings, letBinding{pat: pat, body: body, line: bindLine})
 		} else {
 			// Named binding: name [params] = body
-			bindLine := p.peek().Line
 			name, err := p.expectIdent()
 			if err != nil {
 				p.caseArmCol = savedCAC
@@ -786,7 +808,7 @@ func (p *parser) parseLetBlock() (ast.Expr, error) {
 			for i := len(params) - 1; i >= 0; i-- {
 				body = ast.Fun{Param: params[i], Body: body, Line: bindLine}
 			}
-			bindings = append(bindings, letBinding{name: name, body: body})
+			bindings = append(bindings, letBinding{name: name, body: body, line: bindLine})
 		}
 	}
 	p.caseArmCol = savedCAC
@@ -813,9 +835,9 @@ func (p *parser) parseLetBlock() (ast.Expr, error) {
 	for i := len(bindings) - 1; i >= 0; i-- {
 		b := bindings[i]
 		if b.pat != nil {
-			result = ast.LetPat{Pat: b.pat, Body: b.body, InExpr: result}
+			result = ast.LetPat{Pat: b.pat, Body: b.body, InExpr: result, Line: b.line}
 		} else {
-			result = ast.Let{Name: b.name, Body: b.body, InExpr: result}
+			result = ast.Let{Name: b.name, Body: b.body, InExpr: result, Line: b.line}
 		}
 	}
 	return result, nil
@@ -1134,31 +1156,38 @@ func (p *parser) parseMatch() (ast.Expr, error) {
 // Type declaration
 // ---------------------------------------------------------------------------
 
-func (p *parser) parseTypeDecl() (ast.Expr, error) {
-	p.advance() // consume 'type'
-	isAlias := p.peek().Kind == lexer.TokAlias
-	if isAlias {
-		p.advance() // consume 'alias'
-	}
+// parseTypeHead parses the name and parameters of a type: Map k v. They end at
+// the end of the line, since an external type has nothing after them.
+func (p *parser) parseTypeHead() (name string, params []string, err error) {
 	nameTok := p.peek()
-	name, err := p.expectIdent()
+	name, err = p.expectIdent()
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	if !isUppercase(name) {
-		return nil, &ParseError{
+		return "", nil, &ParseError{
 			Msg:  fmt.Sprintf("type name must start with uppercase, got '%s' at line %d, col %d", name, nameTok.Line, nameTok.Col+1),
 			Line: nameTok.Line,
 			Col:  nameTok.Col,
 		}
 	}
-	var params []string
-	for p.peek().Kind == lexer.TokIdent && !isUppercase(p.peek().Value.(string)) {
-		param, err := p.expectIdent()
-		if err != nil {
-			return nil, err
-		}
-		params = append(params, param)
+	for tok := p.peek(); tok.Kind == lexer.TokIdent && tok.Line == nameTok.Line && !isUppercase(tok.Value.(string)); tok = p.peek() {
+		p.advance()
+		params = append(params, tok.Value.(string))
+	}
+	return name, params, nil
+}
+
+func (p *parser) parseTypeDecl() (ast.Expr, error) {
+	line := p.peek().Line
+	p.advance() // consume 'type'
+	isAlias := p.peek().Kind == lexer.TokAlias
+	if isAlias {
+		p.advance() // consume 'alias'
+	}
+	name, params, err := p.parseTypeHead()
+	if err != nil {
+		return nil, err
 	}
 	if err := p.expect(lexer.TokEq); err != nil {
 		return nil, err
@@ -1169,7 +1198,7 @@ func (p *parser) parseTypeDecl() (ast.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		return ast.TypeDecl{Name: name, Params: params, AliasType: ty}, nil
+		return ast.TypeDecl{Name: name, Params: params, AliasType: ty, Line: line}, nil
 	}
 	// Record type: type Name = { field : Type, ... }
 	if p.peek().Kind == lexer.TokLBrace {
@@ -1195,7 +1224,7 @@ func (p *parser) parseTypeDecl() (ast.Expr, error) {
 		if err := p.expect(lexer.TokRBrace); err != nil {
 			return nil, err
 		}
-		return ast.TypeDecl{Name: name, Params: params, RecordFields: fields}, nil
+		return ast.TypeDecl{Name: name, Params: params, RecordFields: fields, Line: line}, nil
 	}
 
 	if p.peek().Kind == lexer.TokPipe {
@@ -1213,18 +1242,14 @@ func (p *parser) parseTypeDecl() (ast.Expr, error) {
 				break
 			}
 			tok := p.peek()
-			if tok.Kind == lexer.TokLParen || tok.Kind == lexer.TokLBrack {
-				ty, err := p.parseTypeSigAtom()
-				if err != nil {
-					return nil, err
-				}
-				argTypes = append(argTypes, ty)
-			} else if tok.Kind == lexer.TokIdent {
-				p.advance()
-				argTypes = append(argTypes, ast.TyName{Name: tok.Value.(string)})
-			} else {
+			if tok.Kind != lexer.TokLParen && tok.Kind != lexer.TokLBrack && tok.Kind != lexer.TokIdent {
 				break
 			}
+			ty, err := p.parseTypeArg()
+			if err != nil {
+				return nil, err
+			}
+			argTypes = append(argTypes, ty)
 		}
 		ctors = append(ctors, ast.CtorDef{Name: ctorName, ArgTypes: argTypes})
 		if p.peek().Kind == lexer.TokPipe {
@@ -1233,7 +1258,7 @@ func (p *parser) parseTypeDecl() (ast.Expr, error) {
 			break
 		}
 	}
-	return ast.TypeDecl{Name: name, Params: params, Ctors: ctors}, nil
+	return ast.TypeDecl{Name: name, Params: params, Ctors: ctors, Line: line}, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1241,6 +1266,7 @@ func (p *parser) parseTypeDecl() (ast.Expr, error) {
 // ---------------------------------------------------------------------------
 
 func (p *parser) parseImport() (ast.Expr, error) {
+	line := p.peek().Line
 	p.advance() // consume 'import'
 	nsOrName, err := p.expectIdent()
 	if err != nil {
@@ -1297,7 +1323,7 @@ func (p *parser) parseImport() (ast.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		return ast.Import{Module: module, Names: nil, Alias: alias}, nil
+		return ast.Import{Module: module, Names: nil, Alias: alias, Line: line}, nil
 	}
 	if err := p.expect(lexer.TokLParen); err != nil {
 		return nil, err
@@ -1318,7 +1344,7 @@ func (p *parser) parseImport() (ast.Expr, error) {
 	if err := p.expect(lexer.TokRParen); err != nil {
 		return nil, err
 	}
-	return ast.Import{Module: module, Names: names}, nil
+	return ast.Import{Module: module, Names: names, Line: line}, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1418,8 +1444,26 @@ func (p *parser) parseExport() (ast.Expr, error) {
 	}
 }
 
+// parseExternal parses what the host language provides: a function or value
+// (external name : Type) or a type (external type Name a b).
 func (p *parser) parseExternal(exported bool) (ast.Expr, error) {
+	line := p.peek().Line
 	p.advance() // consume 'external'
+	if p.peek().Kind == lexer.TokType {
+		p.advance()
+		name, params, err := p.parseTypeHead()
+		if err != nil {
+			return nil, err
+		}
+		if tok := p.peek(); tok.Kind == lexer.TokEq {
+			return nil, &ParseError{
+				Msg:  fmt.Sprintf("an external type has no definition in Rex, so leave out '=' and what follows it at line %d", tok.Line),
+				Line: tok.Line,
+				Col:  tok.Col,
+			}
+		}
+		return ast.TypeDecl{Name: name, Params: params, External: true, Exported: exported, Line: line}, nil
+	}
 	// Expect: name : TypeSig
 	name, err := p.expectIdent()
 	if err != nil {
@@ -1432,7 +1476,7 @@ func (p *parser) parseExternal(exported bool) (ast.Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ast.ExternalDecl{Name: name, Type: ty, Exported: exported}, nil
+	return ast.ExternalDecl{Name: name, Type: ty, Exported: exported, Line: line}, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1535,12 +1579,42 @@ func (p *parser) tryParseOneConstraint() (string, string, bool) {
 	return name, varName, true
 }
 
-func (p *parser) isTypeSigAtomStart() bool {
+// isTypeArgStart reports whether the type before the current token goes on with
+// an argument. A name with ':' after it starts the next signature or field.
+func (p *parser) isTypeArgStart() bool {
+	if p.caseArmCol >= 0 && p.peek().Col <= p.caseArmCol {
+		return false
+	}
 	switch p.peek().Kind {
-	case lexer.TokIdent, lexer.TokLParen, lexer.TokLBrack, lexer.TokLBrace:
+	case lexer.TokLParen, lexer.TokLBrack, lexer.TokLBrace:
 		return true
+	case lexer.TokIdent:
+		return p.pos+1 >= len(p.tokens) || p.tokens[p.pos+1].Kind != lexer.TokColon
 	}
 	return false
+}
+
+// parseTypeArg parses an argument of a type. A name takes no arguments of its
+// own there: Maybe List Int is not Maybe (List Int).
+func (p *parser) parseTypeArg() (ast.TySyntax, error) {
+	if p.peek().Kind == lexer.TokIdent {
+		return ast.TyName{Name: p.parseTypeName()}, nil
+	}
+	return p.parseTypeSigAtom()
+}
+
+// parseTypeName consumes a name in a type: a, Int or Alias.Int.
+func (p *parser) parseTypeName() string {
+	name := p.peek().Value.(string)
+	p.advance()
+	if p.peek().Kind == lexer.TokDot && p.pos+1 < len(p.tokens) {
+		if next := p.tokens[p.pos+1]; next.Kind == lexer.TokIdent && isUppercase(next.Value.(string)) {
+			p.advance()
+			p.advance()
+			return name + "." + next.Value.(string)
+		}
+	}
+	return name
 }
 
 func (p *parser) parseTypeSigAtom() (ast.TySyntax, error) {
@@ -1610,51 +1684,20 @@ func (p *parser) parseTypeSigAtom() (ast.TySyntax, error) {
 		}
 		return ast.TyList{Elem: elem}, nil
 	case lexer.TokIdent:
-		p.advance()
-		name := tok.Value.(string)
-		// Check for qualified type: ModuleAlias.TypeName (e.g., TI.Msg)
-		if p.peek().Kind == lexer.TokDot && p.pos < len(p.tokens) {
-			if next := p.tokens[p.pos]; next.Kind == lexer.TokDot {
-				if p.pos+1 < len(p.tokens) {
-					after := p.tokens[p.pos+1]
-					if after.Kind == lexer.TokIdent {
-						afterName := after.Value.(string)
-						if isUppercase(afterName) {
-							p.advance() // consume '.'
-							p.advance() // consume type name
-							return ast.TyName{Name: name + "." + afterName}, nil
-						}
-					}
-				}
-			}
-		}
-		if isUppercase(name) {
-			var args []ast.TySyntax
-			for p.isTypeSigAtomStart() {
-				if p.caseArmCol >= 0 && p.peek().Col <= p.caseArmCol {
-					break
-				}
-				if p.peek().Kind == lexer.TokIdent {
-					argName := p.peek().Value.(string)
-					if argName == "where" {
-						break
-					}
-					// Bare ident in arg position — don't recurse into type application
-					p.advance()
-					args = append(args, ast.TyName{Name: argName})
-					continue
-				}
-				// Parens, brackets, braces — parse fully
-				arg, err := p.parseTypeSigAtom()
-				if err != nil {
-					return nil, err
-				}
-				args = append(args, arg)
-			}
-			if len(args) > 0 {
-				return ast.TyApp{Name: name, Args: args}, nil
-			}
+		name := p.parseTypeName()
+		if !isUppercase(name) {
 			return ast.TyName{Name: name}, nil
+		}
+		var args []ast.TySyntax
+		for p.isTypeArgStart() {
+			arg, err := p.parseTypeArg()
+			if err != nil {
+				return nil, err
+			}
+			args = append(args, arg)
+		}
+		if len(args) > 0 {
+			return ast.TyApp{Name: name, Args: args}, nil
 		}
 		return ast.TyName{Name: name}, nil
 	default:
@@ -1671,6 +1714,7 @@ func (p *parser) parseTypeSigAtom() (ast.TySyntax, error) {
 // ---------------------------------------------------------------------------
 
 func (p *parser) parseTraitDecl() (ast.Expr, error) {
+	line := p.peek().Line
 	p.advance() // consume 'trait'
 	traitName, err := p.expectIdent()
 	if err != nil {
@@ -1687,8 +1731,13 @@ func (p *parser) parseTraitDecl() (ast.Expr, error) {
 		return nil, err
 	}
 	var methods []ast.TraitMethod
+	// A method's type ends where the next method starts
 	methodCol := p.peek().Col
+	saved := p.caseArmCol
+	p.caseArmCol = methodCol
+	defer func() { p.caseArmCol = saved }()
 	for p.peek().Kind == lexer.TokIdent && p.peek().Col >= methodCol {
+		mline := p.peek().Line
 		mname, err := p.expectIdent()
 		if err != nil {
 			return nil, err
@@ -1700,12 +1749,12 @@ func (p *parser) parseTraitDecl() (ast.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		methods = append(methods, ast.TraitMethod{Name: mname, Type: mtype})
+		methods = append(methods, ast.TraitMethod{Name: mname, Type: mtype, Line: mline})
 	}
 	if len(methods) == 0 {
 		return nil, &ParseError{Msg: fmt.Sprintf("trait '%s' must have at least one method", traitName)}
 	}
-	return ast.TraitDecl{Name: traitName, Param: param, Methods: methods}, nil
+	return ast.TraitDecl{Name: traitName, Param: param, Methods: methods, Line: line}, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1713,6 +1762,7 @@ func (p *parser) parseTraitDecl() (ast.Expr, error) {
 // ---------------------------------------------------------------------------
 
 func (p *parser) parseImpl() (ast.Expr, error) {
+	line := p.peek().Line
 	p.advance() // consume 'impl'
 	traitName, err := p.expectIdent()
 	if err != nil {
@@ -1753,10 +1803,10 @@ func (p *parser) parseImpl() (ast.Expr, error) {
 		for i := len(params) - 1; i >= 0; i-- {
 			body = ast.Fun{Param: params[i], Body: body, Line: mLine}
 		}
-		methods = append(methods, ast.ImplMethod{Name: mname, Body: body})
+		methods = append(methods, ast.ImplMethod{Name: mname, Body: body, Line: mLine})
 	}
 	p.caseArmCol = saved
-	return ast.ImplDecl{TraitName: traitName, TargetType: targetType, Methods: methods}, nil
+	return ast.ImplDecl{TraitName: traitName, TargetType: targetType, Methods: methods, Line: line}, nil
 }
 
 // parseImplTarget parses the target type in an impl declaration.
@@ -1874,6 +1924,7 @@ func (p *parser) parseExpr() (ast.Expr, error) {
 
 // parseTypeAnnotation parses "name : TypeSig" at the top level.
 func (p *parser) parseTypeAnnotation() (ast.Expr, error) {
+	line := p.peek().Line
 	name, err := p.expectIdent()
 	if err != nil {
 		return nil, err
@@ -1885,7 +1936,7 @@ func (p *parser) parseTypeAnnotation() (ast.Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ast.TypeAnnotation{Name: name, Type: ty}, nil
+	return ast.TypeAnnotation{Name: name, Type: ty, Line: line}, nil
 }
 
 // isToplevelBinding checks if the current position looks like a bare top-level
@@ -1997,12 +2048,59 @@ func ParseTokens(tokens []lexer.Token) ([]ast.Expr, error) {
 			case ast.TraitDecl:
 				et.Exported = true
 				e = et
+			case ast.ExternalDecl:
+				et.Exported = true
+				e = et
+			case ast.LetPat:
+				et.Exported = true
+				e = et
 			}
 			pendingExport = false
+		}
+		if lp, ok := e.(ast.LetPat); ok && lp.InExpr == nil {
+			exprs = append(exprs, splitTopLevelPattern(lp)...)
+			continue
 		}
 		exprs = append(exprs, e)
 	}
 	return exprs, nil
+}
+
+// splitTopLevelPattern turns a top-level let (a, b) = e into plain bindings, so
+// that the rest of the compiler only has to know those:
+//
+//	_pattern_a_b = e
+//	a = let (_value, _) = _pattern_a_b in _value
+//	b = let (_, _value) = _pattern_a_b in _value
+func splitTopLevelPattern(lp ast.LetPat) []ast.Expr {
+	const value = "_value"
+	binding := func(name string, body ast.Expr) ast.Let {
+		return ast.Let{Name: name, Recursive: true, Body: body, Line: lp.Line}
+	}
+	names := ast.PatternNames(lp.Pat)
+	if len(names) == 0 {
+		// Nothing to bind, but e may do something: _ = (\_value -> match _value when () -> ()) e
+		arm := ast.MatchArm{Pat: lp.Pat, Body: ast.UnitLit{Line: lp.Line}, Line: lp.Line}
+		match := ast.Match{Scrutinee: ast.Var{Name: value, Line: lp.Line}, Arms: []ast.MatchArm{arm}, Line: lp.Line}
+		return []ast.Expr{binding("_", ast.App{
+			Func: ast.Fun{Param: value, Body: match, Line: lp.Line},
+			Arg:  lp.Body,
+			Line: lp.Line,
+		})}
+	}
+	whole := "_pattern_" + strings.Join(names, "_")
+	exprs := []ast.Expr{binding(whole, lp.Body)}
+	for _, name := range names {
+		b := binding(name, ast.LetPat{
+			Pat:    ast.OnlyName(lp.Pat, name, value),
+			Body:   ast.Var{Name: whole, Line: lp.Line},
+			InExpr: ast.Var{Name: value, Line: lp.Line},
+			Line:   lp.Line,
+		})
+		b.Exported = lp.Exported
+		exprs = append(exprs, b)
+	}
+	return exprs
 }
 
 // Parse tokenizes and parses source code.

@@ -3,6 +3,7 @@ package lexer
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"unicode"
 )
 
@@ -27,10 +28,14 @@ var keywords = map[string]bool{
 
 // Tokenize converts source code into a slice of tokens.
 func Tokenize(source string) ([]Token, error) {
+	return tokenizeFrom(source, 1)
+}
+
+// tokenizeFrom tokenizes a piece of source code that starts at the given line.
+func tokenizeFrom(source string, line int) ([]Token, error) {
 	runes := []rune(source)
 	n := len(runes)
 	pos := 0
-	line := 1
 	lineStart := 0
 	var tokens []Token
 
@@ -236,10 +241,11 @@ func Tokenize(source string) ([]Token, error) {
 						return nil, lexErr(err.Error())
 					}
 					exprSrc := string(runes[exprStart : pos-1]) // exclude closing '}'
-					exprTokens, err := Tokenize(exprSrc)
+					exprTokens, err := tokenizeFrom(exprSrc, line)
 					if err != nil {
 						return nil, err
 					}
+					line += strings.Count(exprSrc, "\n")
 					parts = append(parts, InterpPart{Literal: false, Tokens: exprTokens})
 				} else if tripleQuote && ch == '\n' {
 					buf = append(buf, '\n')
@@ -558,10 +564,11 @@ func scanBacktickTemplate(runes []rune, pos *int, n int, line *int, lineStart *i
 				return nil, err
 			}
 			exprSrc := string(runes[exprStart : *pos-1]) // exclude closing '}'
-			exprTokens, err := Tokenize(exprSrc)
+			exprTokens, err := tokenizeFrom(exprSrc, *line)
 			if err != nil {
 				return nil, err
 			}
+			*line += strings.Count(exprSrc, "\n")
 			parts = append(parts, InterpPart{Literal: false, Tokens: exprTokens})
 		} else if ch == '\n' {
 			buf = append(buf, '\n')

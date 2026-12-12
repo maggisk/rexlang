@@ -10,8 +10,6 @@
 
 # Step 1: the type checker
 
-errors/field-after-parentheses-in-interpolation | both | 1 | everything after the first expression is dropped
-errors/text-after-interpolated-expression | both | 1 | everything after the first expression is dropped
 modules/record-type-not-imported | both | 1 | record types are visible without importing them
 types/annotation-on-mutual-recursion | both | 1 | the annotation is ignored
 types/annotation-promises-too-much | both | 1 | a -> b is accepted for a body of type a -> a
@@ -27,7 +25,6 @@ types/record-pattern-not-exhaustive | both | 1 | field patterns are ignored; cra
 types/signature-misses-constraint | both | 1 | accepted without the constraint
 types/too-few-type-arguments | both | 1 | accepted
 types/too-many-type-arguments | both | 1 | accepted
-types/trait-with-two-methods | both | 1 | parse error after a first method whose signature ends in a type name
 types/unbound-type-variable | both | 1 | accepted
 types/unknown-type-in-annotation | both | 1 | accepted
 types/unknown-type-in-declaration | both | 1 | accepted
@@ -40,7 +37,6 @@ commands/check-package-that-imports-itself | both | 2 | rex check does not know 
 commands/reproducible-output | both | 2 | the generated code follows Go map order
 commands/test-several-files-with-companion-files | native | 2 | testing several files leaves out the Go files of packages
 commands/two-programs-in-one-directory | native | 2 | all programs share one build folder
-errors/shows-the-source-line | browser | 2 | rex --compile prints errors without the source line
 modules/aliases-string-then-list | both | 2 | imports of an already loaded module get no alias
 modules/import-type-by-name | both | 2 | type names are not exported
 modules/imported-impl-calls-helper | both | 2 | names in impl bodies are not resolved in their own module
@@ -57,7 +53,6 @@ names/let-hides-let | both | 2 | both become one variable in the generated code
 names/local-hides-import | both | 2 | the import replaces the local name
 names/same-as-runtime-functions | both | 2 | clashes with functions of the generated runtime
 names/top-level-hides-prelude | both | 2 | 'error' is also a function of the generated runtime
-names/top-level-pattern | both | 2 | silently dropped
 stdlib/datetime | native | 2 | Show instances call helpers that are undefined in the generated code
 traits/impl-calls-helper | both | 2 | names in impl bodies are not resolved in their own module
 types/main-is-missing | both | 2 | rex build and rex --compile do not look at main
@@ -382,5 +377,4 @@ derive/show-record | both | 4 | no derived Show
 commands/editor-file-that-imports-a-module | native | 7 | the language server cannot resolve project imports
 commands/editor-file-that-imports-a-package | native | 7 | the language server cannot resolve project imports
 commands/format-keeps-multiline-strings | native | 7 | formats the text inside the string too
-errors/line-inside-interpolation | both | 7 | reported on line 1
 types/infinite-type | both | 7 | says 'cannot apply a to argument of type a'

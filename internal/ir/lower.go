@@ -93,10 +93,6 @@ func (l *Lowerer) lowerToplevel(expr ast.Expr) (Decl, error) {
 		}
 		return DLetRec{Bindings: bindings, Exported: exported}, nil
 
-	case ast.LetPat:
-		// Pattern bindings at top level — skip for now
-		return nil, nil
-
 	case ast.TypeDecl:
 		return l.lowerTypeDecl(e), nil
 
@@ -146,8 +142,8 @@ func (l *Lowerer) lowerToplevel(expr ast.Expr) (Decl, error) {
 }
 
 func (l *Lowerer) lowerTypeDecl(e ast.TypeDecl) Decl {
-	if e.AliasType != nil {
-		// Type aliases don't need IR representation
+	if e.AliasType != nil || e.External {
+		// Neither has constructors or fields to generate code for
 		return nil
 	}
 	d := DType{

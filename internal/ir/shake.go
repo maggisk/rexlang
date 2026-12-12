@@ -18,20 +18,21 @@ func ShakeForTests(prog *Program) *Program {
 			roots = append(roots, collectRefs(dt.Body)...)
 		}
 	}
-	// Also include _ bindings (side-effect only top-level expressions)
-	for _, d := range prog.Decls {
-		if dl, ok := d.(DLet); ok && dl.Name == "_" {
-			roots = append(roots, collectRefs(dl.Body)...)
-		}
-	}
 	if len(roots) == 0 {
 		return prog // no tests, keep everything
 	}
 	return ShakeFrom(prog, roots...)
 }
 
-// ShakeFrom removes declarations not transitively reachable from the given root(s).
+// ShakeFrom removes declarations not transitively reachable from the given
+// root(s) or from a top-level "_ = ...", which always runs.
 func ShakeFrom(prog *Program, roots ...string) *Program {
+	for _, d := range prog.Decls {
+		if dl, ok := d.(DLet); ok && dl.Name == "_" {
+			roots = append(roots, collectRefs(dl.Body)...)
+		}
+	}
+
 	// Collect all top-level function bodies for reference scanning
 	type funcBody struct {
 		expr  Expr  // for DLet

@@ -80,11 +80,25 @@ var BinopSym = map[string]string{
 // Expressions
 // ---------------------------------------------------------------------------
 
-type IntLit struct{ Value int }
-type FloatLit struct{ Value float64 }
-type StringLit struct{ Value string }
-type BoolLit struct{ Value bool }
-type UnitLit struct{}
+// Line is the source line of a node, starting at 1. Zero means unknown.
+
+type IntLit struct {
+	Value int
+	Line  int
+}
+type FloatLit struct {
+	Value float64
+	Line  int
+}
+type StringLit struct {
+	Value string
+	Line  int
+}
+type BoolLit struct {
+	Value bool
+	Line  int
+}
+type UnitLit struct{ Line int }
 type Var struct {
 	Name string
 	Line int
@@ -156,6 +170,8 @@ type TypeDecl struct {
 	Ctors        []CtorDef
 	RecordFields []RecordFieldDef // non-nil for record types (mutually exclusive with Ctors)
 	AliasType    TySyntax         // non-nil for type aliases (mutually exclusive with Ctors/RecordFields)
+	External     bool             // external type Name: values come from the host language
+	Line         int
 }
 
 type RecordFieldDef struct {
@@ -237,19 +253,23 @@ type LetRec struct {
 }
 
 type LetRecBinding struct {
-	Name string
-	Body Expr
+	Name     string
+	Exported bool
+	Body     Expr
+	Line     int
 }
 
 type Import struct {
 	Module string   // e.g. "std:List"
 	Names  []string // selective import names (empty when alias form)
 	Alias  string   // e.g. "L" (empty when selective form)
+	Line   int
 }
 
 type DotAccess struct {
 	ModuleName string
 	FieldName  string
+	Line       int
 }
 
 // TypeMember is the statically-resolved `Type:member` form (e.g. Card:decode).
@@ -269,22 +289,26 @@ type TraitDecl struct {
 	Exported bool
 	Param    string
 	Methods  []TraitMethod
+	Line     int
 }
 
 type TraitMethod struct {
 	Name string
 	Type TySyntax
+	Line int
 }
 
 type ImplDecl struct {
 	TraitName  string
 	TargetType TySyntax
 	Methods    []ImplMethod
+	Line       int
 }
 
 type ImplMethod struct {
 	Name string
 	Body Expr
+	Line int
 }
 
 // Test declarations
@@ -305,6 +329,7 @@ type Assert struct {
 type TypeAnnotation struct {
 	Name string
 	Type TySyntax
+	Line int
 }
 
 // External declarations — functions implemented in a host language (Go, JS).
@@ -313,6 +338,7 @@ type ExternalDecl struct {
 	Name     string
 	Type     TySyntax
 	Exported bool
+	Line     int
 }
 
 // Implement exprNode for all expression types
