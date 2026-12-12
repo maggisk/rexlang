@@ -1,6 +1,7 @@
 package typechecker
 
 import (
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -205,11 +206,7 @@ func (tc *checker) resolveSignature(syntax ast.TySyntax) (types.Scheme, error) {
 	scheme := types.Scheme{Vars: namedVariables(ty), Ty: ty}
 	for _, c := range constraints {
 		if tc.traits[c.Trait] == nil {
-			known := make([]string, 0, len(tc.traits))
-			for name := range tc.traits {
-				known = append(known, name)
-			}
-			return types.Scheme{}, errorAt(0, "unknown trait '%s'%s", c.Trait, didYouMean(c.Trait, known))
+			return types.Scheme{}, errorAt(0, "unknown trait '%s'%s", c.Trait, didYouMean(c.Trait, slices.Collect(maps.Keys(tc.traits))))
 		}
 		if !slices.Contains(scheme.Vars, c.Var) {
 			return types.Scheme{}, errorAt(0, "the signature asks for %s %s, but there is no %s in the type %s", c.Trait, c.Var, c.Var, types.TypeToString(ty))

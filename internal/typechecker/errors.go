@@ -102,7 +102,7 @@ func (tc *checker) explain(c *clash, want expected, found types.Type, e ast.Expr
 	var msg string
 	switch why := want.why; why.kind {
 	case becauseSignature:
-		if types.Prune(want.ty) == nil || s[0] == s[2] {
+		if s[0] == s[2] {
 			msg = fmt.Sprintf("type annotation mismatch for '%s': declared %s but inferred %s", why.name, w, f)
 		} else {
 			msg = fmt.Sprintf("type annotation mismatch for '%s': declared %s, so this must be %s, but it is %s", why.name, s[2], w, f)
@@ -161,11 +161,11 @@ func (tc *checker) hint(c *clash, want expected, found types.Type, e ast.Expr, a
 		if v, ok := c.b.(*types.Var); ok && v.Rigid != "" {
 			return fmt.Sprintf(".\nThe signature lets %s and %s be different types, but the code only works if they are the same type", min(a, b), max(a, b))
 		}
-		any := "any type"
+		what := "any type"
 		if slices.Contains(c.a.(*types.Var).Traits, numTrait) {
-			any = "any type of number"
+			what = "any type of number"
 		}
-		return fmt.Sprintf(".\nThe signature lets %s be %s, but the code only works if it is %s", a, any, b)
+		return fmt.Sprintf(".\nThe signature lets %s be %s, but the code only works if it is %s", a, what, b)
 	case outlives:
 		return fmt.Sprintf(".\nThe signature lets %s be any type, but this is also used elsewhere with one particular type", b)
 	}

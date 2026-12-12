@@ -2,6 +2,7 @@ package typechecker
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -72,6 +73,9 @@ func (tc *checker) requireInstance(trait string, ty types.TCon) *clash {
 		return &clash{kind: brokenImpl, err: err}
 	}
 	for _, n := range inst.needs {
+		if n.argument >= len(ty.Args) {
+			continue // another type with the same name, see plan step 2
+		}
 		if c := tc.require(n.trait, ty.Args[n.argument]); c != nil {
 			return c
 		}
@@ -113,11 +117,7 @@ func (tc *checker) declareImpl(d ast.ImplDecl) error {
 	}
 	trait := tc.traits[d.TraitName]
 	if trait == nil {
-		known := make([]string, 0, len(tc.traits))
-		for name := range tc.traits {
-			known = append(known, name)
-		}
-		return errorAt(0, "unknown trait '%s'%s", d.TraitName, didYouMean(d.TraitName, known))
+		return errorAt(0, "unknown trait '%s'%s", d.TraitName, didYouMean(d.TraitName, slices.Collect(maps.Keys(tc.traits))))
 	}
 	target, info, err := tc.implTarget(d)
 	if err != nil {
@@ -324,11 +324,7 @@ func (tc *checker) inferTypeMember(e ast.TypeMember) (types.Type, error) {
 	form := e.TypeName + ":" + e.Member
 	info := tc.types[e.TypeName]
 	if info == nil {
-		known := make([]string, 0, len(tc.types))
-		for name := range tc.types {
-			known = append(known, name)
-		}
-		return nil, errorAt(e.Line, "unknown type '%s' in '%s'%s", e.TypeName, form, didYouMean(e.TypeName, known))
+		return nil, errorAt(e.Line, "unknown type '%s' in '%s'%s", e.TypeName, form, didYouMean(e.TypeName, slices.Collect(maps.Keys(tc.types))))
 	}
 	if info.Kind == aliasType {
 		return nil, errorAt(e.Line, "'%s' is a type alias — use the concrete type name in '%s'", e.TypeName, form)

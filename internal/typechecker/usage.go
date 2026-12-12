@@ -109,8 +109,8 @@ func (tc *checker) containsFunction(ty types.Type) bool {
 	return tc.visitUsage(ty, gives|holds, func(types.Type, usage) {})
 }
 
-// acceptedBy returns the variables in a type that its values can accept
-// something of, instead of only hand out.
+// accepted returns the variables in a type that its values can accept something
+// of. Of other variables they only hand something out, if anything.
 func (tc *checker) accepted(ty types.Type) map[types.Type]bool {
 	out := map[types.Type]bool{}
 	tc.visitUsage(ty, gives, func(leaf types.Type, u usage) {

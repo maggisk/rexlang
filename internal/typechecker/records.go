@@ -62,7 +62,7 @@ func (tc *checker) settleField(use *fieldUse) (done bool, err error) {
 		if i == 0 && use.found != nil {
 			*use.found = info.Name
 		}
-		ty = tc.memberType(info, args, index)
+		ty = info.fieldType(index, args)
 	}
 	if c := tc.unify(use.ty, ty); c != nil {
 		name := strings.Join(use.path, ".")
@@ -87,10 +87,10 @@ func (tc *checker) recordType(ty types.Type, field string) (*TypeInfo, []types.T
 	return info, con.Args, nil
 }
 
-// memberType returns the type of a constructor's argument, given the arguments
-// of its type.
-func (tc *checker) memberType(info *TypeInfo, args []types.Type, index int) types.Type {
-	return substituteNames(info.Ctors[0].Args[index], info.substitution(args))
+// fieldType returns the type of a record's field, given the type arguments of
+// the record.
+func (t *TypeInfo) fieldType(index int, args []types.Type) types.Type {
+	return substituteNames(t.Ctors[0].Args[index], t.substitution(args))
 }
 
 func substituteNames(ty types.Type, values map[string]types.Type) types.Type {
@@ -302,7 +302,7 @@ func (tc *checker) checkRecordCreate(e ast.RecordCreate, want expected) error {
 	for _, f := range e.Fields {
 		index, _ := info.field(f.Name)
 		why := because{kind: becauseField, name: f.Name, of: e.TypeName}
-		if err := tc.check(f.Value, expected{tc.memberType(info, args, index), why}); err != nil {
+		if err := tc.check(f.Value, expected{info.fieldType(index, args), why}); err != nil {
 			return err
 		}
 	}

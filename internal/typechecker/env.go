@@ -60,7 +60,7 @@ type Ctor struct {
 	Fields []string // the names of Args, for a record
 }
 
-// instance makes a type from its definition and gives each parameter a value.
+// applied returns the type with the given arguments.
 func (t *TypeInfo) applied(args []types.Type) types.Type {
 	return types.TCon{Name: t.Name, Args: args}
 }

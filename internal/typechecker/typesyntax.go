@@ -1,6 +1,7 @@
 package typechecker
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -128,11 +129,7 @@ func (tc *checker) findType(name string) (*TypeInfo, error) {
 	if info, ok := tc.types[bare]; ok {
 		return info, nil
 	}
-	known := make([]string, 0, len(tc.types))
-	for t := range tc.types {
-		known = append(known, t)
-	}
-	return nil, errorAt(0, "unknown type '%s'%s", name, didYouMean(bare, known))
+	return nil, errorAt(0, "unknown type '%s'%s", name, didYouMean(bare, slices.Collect(maps.Keys(tc.types))))
 }
 
 func wrongArgumentCount(name string, info *TypeInfo, given int) string {

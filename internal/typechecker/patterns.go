@@ -123,7 +123,7 @@ func (tc *checker) pattern(pat ast.Pattern, ty types.Type, vars *[]patternVariab
 				return shape{}, errorAt(0, "the pattern has the field '%s' twice", f.Name)
 			}
 			seen = append(seen, f.Name)
-			if s.args[index], err = tc.pattern(f.Pat, tc.memberType(info, args, index), vars); err != nil {
+			if s.args[index], err = tc.pattern(f.Pat, info.fieldType(index, args), vars); err != nil {
 				return shape{}, err
 			}
 		}

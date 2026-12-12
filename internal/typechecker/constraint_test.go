@@ -77,8 +77,8 @@ f lst = sort lst
 }
 
 func TestConstraintEqOnFunctionsOK(t *testing.T) {
-	// == uses structural equality (built-in), not Eq trait dispatch
-	// So == on any type is allowed at compile time
+	// == uses structural equality (built-in), not Eq trait dispatch, so it
+	// does not ask for an Eq instance
 	code := `
 f = 1 == 2
 `
