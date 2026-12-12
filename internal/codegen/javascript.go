@@ -15,7 +15,24 @@ import (
 
 // EmitJS converts an IR program to JavaScript source code (browser target).
 func EmitJS(prog *ir.Program, typeEnv typechecker.TypeEnv, jsBindings []ir.JsBinding, moduleMode string, companions ...[]ir.JsCompanion) (string, error) {
-	g := &jsGen{
+	g := newJsGen(typeEnv, jsBindings, moduleMode)
+	if len(companions) > 0 {
+		g.jsCompanions = companions[0]
+	}
+	return g.emit(prog)
+}
+
+// EmitJSTests converts an IR program to an ES module that exports
+// runTests(only), the browser-target counterpart of EmitGoTests.
+func EmitJSTests(prog *ir.Program, typeEnv typechecker.TypeEnv, jsBindings []ir.JsBinding, companions []ir.JsCompanion) (string, error) {
+	g := newJsGen(typeEnv, jsBindings, "esm")
+	g.jsCompanions = companions
+	g.testMode = true
+	return g.emit(prog)
+}
+
+func newJsGen(typeEnv typechecker.TypeEnv, jsBindings []ir.JsBinding, moduleMode string) *jsGen {
+	return &jsGen{
 		buf:              &strings.Builder{},
 		typeEnv:          typeEnv,
 		funcs:            make(map[string]*jsFuncInfo),
@@ -31,10 +48,6 @@ func EmitJS(prog *ir.Program, typeEnv typechecker.TypeEnv, jsBindings []ir.JsBin
 		moduleMode:       moduleMode,
 		companionHandled: make(map[string]bool),
 	}
-	if len(companions) > 0 {
-		g.jsCompanions = companions[0]
-	}
-	return g.emit(prog)
 }
 
 // ---------------------------------------------------------------------------
@@ -107,6 +120,10 @@ type jsGen struct {
 	companionImports  []jsCompanionImport // import statements for companions
 	companionWrappers []string            // curried wrapper declarations
 	companionHandled  map[string]bool     // mangled names handled by companions (skip builtin interception)
+
+	// test mode support
+	testMode  bool
+	testFuncs []testFuncInfo
 }
 
 func (g *jsGen) fresh() string {
@@ -160,6 +177,10 @@ func (g *jsGen) emit(prog *ir.Program) (string, error) {
 		fmt.Fprintf(body, "const %s = (() => {\n%s\n})();\n\n", b.MangledName, b.Source)
 	}
 
+	if g.testMode {
+		body.WriteString(g.emitMissingExternals(prog))
+	}
+
 	// Emit trait dispatch functions
 	body.WriteString(g.emitTraitDispatchers())
 
@@ -211,6 +232,10 @@ func (g *jsGen) emit(prog *ir.Program) (string, error) {
 	// Emit trait dispatch functions (after all impls are collected)
 	g.emitAllDispatchers()
 
+	if g.testMode {
+		g.emitTestRunner()
+	}
+
 	// Phase 3: wrap in module format
 	return g.wrapModule(body.String()), nil
 }
@@ -241,7 +266,9 @@ func (g *jsGen) wrapModule(body string) string {
 			sb.WriteString("\n")
 		}
 		sb.WriteString(body)
-		sb.WriteString("\nexport function main() { return $main(null); }\nmain();\n")
+		if !g.testMode {
+			sb.WriteString("\nexport function main() { return $main(null); }\nmain();\n")
+		}
 		return sb.String()
 
 	case mode == "cjs":
@@ -361,6 +388,14 @@ func (g *jsGen) analyze(prog *ir.Program) {
 				g.scanExpr(m.Body)
 			}
 
+		case ir.DTest:
+			if g.testMode {
+				g.testFuncs = append(g.testFuncs, testFuncInfo{
+					name:     d.Name,
+					funcName: fmt.Sprintf("$test_%d", len(g.testFuncs)),
+				})
+				g.scanExpr(d.Body)
+			}
 		}
 	}
 }
@@ -557,6 +592,8 @@ func (g *jsGen) scanCExpr(c ir.CExpr) {
 		for _, a := range c.Parts {
 			g.scanAtom(a)
 		}
+	case ir.CAssert:
+		g.scanAtom(c.Expr)
 	}
 }
 
@@ -647,10 +684,15 @@ function $print(v) { console.log($display(v)); return null; }`)
 function $showInt(v) { return String(v); }
 function $showFloat(v) { return String(v); }
 function $not(v) { return !v; }
-function $error(msg) { throw new Error(typeof msg === "string" ? msg : $display(msg)); }
+`)
+	errorMsg := `typeof msg === "string" ? msg : $display(msg)`
+	if g.testMode {
+		errorMsg = `"error: " + msg` // what a failing native test prints
+	}
+	fmt.Fprintf(&b, `function $error(msg) { throw new Error(%s); }
 function $todo(msg) { throw new Error("TODO: " + (typeof msg === "string" ? msg : $display(msg))); }
 
-`)
+`, errorMsg)
 
 	// String builtins — only emit when no companion handles them
 	if !g.hasCompanionForModule("Std:String") {
@@ -693,15 +735,29 @@ function $toFloat(n) { return n; }
 
 	// Concurrency runtime — synchronous CPS actors
 	if g.usesConcurrency {
-		b.WriteString(`// Actor runtime — direct function calls via CPS-transformed receive().
+		// An actor is run by whoever sends to it, so a wait outside an actor can
+		// never end, and a read from an empty mailbox yields undefined. Neither
+		// may let a test pass, so test mode turns both into errors.
+		mailbox, testWait := "[]", ""
+		if g.testMode {
+			mailbox, testWait = "new $TestMailbox()", " || _currentPid.id === 0"
+			b.WriteString(`class $TestMailbox extends Array {
+  shift() {
+    if (this.length === 0) throw new Error("waited for a message that never came (on the browser target, receive can only wait when it is the whole value of a let)");
+    return super.shift();
+  }
+}
+`)
+		}
+		fmt.Fprintf(&b, `// Actor runtime — direct function calls via CPS-transformed receive().
 // spawn(f) runs f, which sets pid._resume = (msg) => { ... } and returns.
 // send(pid, msg) calls pid._resume(msg) synchronously.
 // call(pid, msgFn) sends and reads the reply from a buffer.
 let _pidCounter = 0;
-let _currentPid = { ch: [], id: 0, _resume: null };
+let _currentPid = { ch: %[1]s, id: 0, _resume: null };
 
 function $spawn(f) {
-  const pid = { ch: [], id: ++_pidCounter, _resume: null };
+  const pid = { ch: %[1]s, id: ++_pidCounter, _resume: null };
   const prevPid = _currentPid;
   _currentPid = pid;
   f(pid);
@@ -724,7 +780,7 @@ function $send(pid, msg) {
 }
 
 function $receive_cps(pid, handler) {
-  if (pid.ch.length > 0) {
+  if (pid.ch.length > 0%[2]s) {
     handler(pid.ch.shift());
   } else {
     pid._resume = handler;
@@ -732,7 +788,7 @@ function $receive_cps(pid, handler) {
 }
 
 function $call(targetPid, msgFn) {
-  const replyPid = { ch: [], id: ++_pidCounter, _resume: null };
+  const replyPid = { ch: %[1]s, id: ++_pidCounter, _resume: null };
   const msg = msgFn(replyPid);
   if (targetPid._resume) {
     const resume = targetPid._resume;
@@ -749,7 +805,7 @@ function $call(targetPid, msgFn) {
 
 function $getSelf() { return _currentPid; }
 
-`)
+`, mailbox, testWait)
 	}
 
 	// Js FFI runtime helpers
@@ -849,6 +905,9 @@ func (g *jsGen) emitDecl(d ir.Decl) error {
 	case ir.DImport:
 		return nil
 	case ir.DTest:
+		if g.testMode {
+			return g.emitDTest(d)
+		}
 		return nil
 	}
 	return nil
@@ -1098,6 +1157,13 @@ func (g *jsGen) emitExprStmt(expr ir.Expr, isReturn bool) error {
 			return nil
 		}
 
+		if _, isAssert := e.Bind.(ir.CAssert); isAssert {
+			if err := g.emitCExprStmt(e.Bind, false); err != nil {
+				return err
+			}
+			return g.emitExprStmt(e.Body, isReturn)
+		}
+
 		varName := jsVarName(e.Name)
 		if e.Name == "_" {
 			g.wn("")
@@ -1173,6 +1239,13 @@ func (g *jsGen) emitCExprStmt(c ir.CExpr, isReturn bool) error {
 	case ir.CMatch:
 		return g.emitMatch(c, isReturn)
 
+	case ir.CAssert:
+		g.w("%s", g.assertStmt(c))
+		if isReturn {
+			g.w("return null;")
+		}
+		return nil
+
 	default:
 		if isReturn {
 			g.wn("return ")
@@ -1185,6 +1258,12 @@ func (g *jsGen) emitCExprStmt(c ir.CExpr, isReturn bool) error {
 		g.buf.WriteString(";\n")
 		return nil
 	}
+}
+
+// assertStmt fails on anything but true, so a defect that yields undefined
+// cannot pass for a successful assertion.
+func (g *jsGen) assertStmt(c ir.CAssert) string {
+	return fmt.Sprintf(`if (%s !== true) throw new Error("assert failed at line %d");`, g.atomStr(c.Expr), c.Line)
 }
 
 func (g *jsGen) emitCExprInline(c ir.CExpr) error {
@@ -1253,6 +1332,10 @@ func (g *jsGen) emitCExprInline(c ir.CExpr) error {
 
 	case ir.CStringInterp:
 		return g.emitStringInterp(c)
+
+	case ir.CAssert:
+		fmt.Fprintf(g.buf, "(() => { %s return null; })()", g.assertStmt(c))
+		return nil
 	}
 	return fmt.Errorf("unknown cexpr type: %T", c)
 }

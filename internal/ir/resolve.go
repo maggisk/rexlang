@@ -35,12 +35,12 @@ type JsBinding struct {
 
 // JsCompanion represents a per-module .mjs companion file for JS FFI.
 type JsCompanion struct {
-	Module    string            // module path (e.g. "Std:String", "tearex:Html", "Canvas")
-	Filename  string            // output filename (e.g. "String.mjs", "Html.mjs", "Canvas.mjs")
-	Source    string            // contents of the .mjs file
-	Path      string            // original file path (for error reporting)
-	Externals []string          // external function names declared in the .rex module
-	Arities   map[string]int    // function name → arity (from type annotations)
+	Module    string         // module path (e.g. "Std:String", "tearex:Html", "Canvas")
+	Filename  string         // output filename (e.g. "String.mjs", "Html.mjs", "Canvas.mjs")
+	Source    string         // contents of the .mjs file
+	Path      string         // original file path (for error reporting)
+	Externals []string       // external function names declared in the .rex module
+	Arities   map[string]int // function name → arity (from type annotations)
 }
 
 // ModulePrefix converts a module path to a valid JS identifier prefix.
@@ -105,8 +105,8 @@ func ResolveImports(exprs []ast.Expr, srcRoot string, target string, packageRoot
 type resolver struct {
 	visited      map[string]bool
 	decls        []ast.Expr
-	aliases      map[string]string            // user-visible name → prefixed name
-	modTopNames  map[string]map[string]bool    // module → set of defined function names
+	aliases      map[string]string          // user-visible name → prefixed name
+	modTopNames  map[string]map[string]bool // module → set of defined function names
 	srcRoot      string
 	packageRoots map[string]string // package name → abs path to package src/
 	target       string            // compilation target ("native", "browser", etc.)
@@ -487,6 +487,15 @@ func (r *resolver) loadSource(module string) (string, error) {
 		return "", err
 	}
 	return string(data), nil
+}
+
+// StdlibJsCompanion returns the JS companion of a stdlib module that is itself
+// the entry file, as when testing it. ResolveImports only finds the companions
+// of imported modules.
+func StdlibJsCompanion(name string, modExprs []ast.Expr) []JsCompanion {
+	r := &resolver{}
+	r.loadCompanionJS("Std:"+name, modExprs)
+	return r.jsCompanions
 }
 
 // loadCompanionJS scans module source for external declarations and looks for

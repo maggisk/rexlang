@@ -3,11 +3,13 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -50,7 +52,7 @@ func main() {
 	args := os.Args[1:]
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "Usage: rex <file.rex> [args...]")
-		fmt.Fprintln(os.Stderr, "       rex --test <file.rex> [file.rex ...]")
+		fmt.Fprintln(os.Stderr, "       rex --test [--target=browser] <file.rex> [file.rex ...]")
 		fmt.Fprintln(os.Stderr, "       rex --types <file.rex>")
 		fmt.Fprintln(os.Stderr, "       rex --graph <file.rex>")
 		fmt.Fprintln(os.Stderr, "       rex build [--out=<path>] <file.rex>")
@@ -190,18 +192,12 @@ func main() {
 			}
 		}
 		if len(files) == 0 {
-			fmt.Fprintln(os.Stderr, "Usage: rex --test [--safe] [--only=<pattern>] <file.rex> [file.rex ...]")
+			fmt.Fprintln(os.Stderr, "Usage: rex --test [--target=browser] [--safe] [--only=<pattern>] <file.rex> [file.rex ...]")
 			os.Exit(1)
 		}
 		strictTodo = true
-		if len(files) == 1 {
-			if !runTests(files[0], only) {
-				os.Exit(1)
-			}
-		} else {
-			if !runTestsBatch(files, only) {
-				os.Exit(1)
-			}
+		if !runTestFiles(files, only) {
+			os.Exit(1)
 		}
 		return
 	}
@@ -1084,24 +1080,34 @@ func graphFile(path string) {
 }
 
 // compileToIR runs the frontend pipeline: parse → validate → typecheck → IR.
-// Errors are printed to stderr; returns (nil, nil, err) on failure.
-func compileToIR(source, path string, testMode bool, srcRoot string) (*ir.Program, typechecker.TypeEnv, error) {
+// Errors are printed to stderr. The import info names the JS companion files
+// the program needs; only the browser target uses it.
+func compileToIR(source, path string, testMode bool, srcRoot string) (*ir.Program, typechecker.TypeEnv, *ir.ImportInfo, error) {
 	done := compileTiming.phase("Parse + validate")
 	exprs, err := parser.Parse(source)
 	if err != nil {
 		done()
 		printErr("Parse error", err)
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := parser.ValidateToplevel(exprs); err != nil {
 		done()
 		printErr("Syntax error", err)
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := parser.ValidateIndentation(exprs); err != nil {
 		done()
 		printErr("Indentation error", err)
-		return nil, nil, err
+		return nil, nil, nil, err
+	}
+	if targetMode == "browser" {
+		// JavaScript initializes constants in source order
+		exprs, err = typechecker.ReorderToplevel(exprs)
+		if err != nil {
+			done()
+			printErr("Type error", err)
+			return nil, nil, nil, err
+		}
 	}
 	done()
 
@@ -1124,7 +1130,7 @@ func compileToIR(source, path string, testMode bool, srcRoot string) (*ir.Progra
 			te.File = path
 		}
 		printErr("Type error", err)
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	handleWarnings(path, warnings)
 
@@ -1133,7 +1139,7 @@ func compileToIR(source, path string, testMode bool, srcRoot string) (*ir.Progra
 	done()
 	if err != nil {
 		printErr("Import resolution error", err)
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	userExprs := ir.ApplyAliases(exprs, importInfo.Aliases)
 	allExprs := append(importInfo.Decls, userExprs...)
@@ -1144,12 +1150,15 @@ func compileToIR(source, path string, testMode bool, srcRoot string) (*ir.Progra
 	done()
 	if err != nil {
 		printErr("IR error", err)
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	// If testing a stdlib file directly, prefix bare external names with module qualifier
 	if stdlibModName := stdlibModuleName(path); stdlibModName != "" {
 		ir.PrefixExternals(prog, stdlibModName)
+		if targetMode == "browser" {
+			importInfo.JsCompanions = append(importInfo.JsCompanions, ir.StdlibJsCompanion(stdlibModName, exprs)...)
+		}
 	}
 
 	if testMode {
@@ -1158,7 +1167,7 @@ func compileToIR(source, path string, testMode bool, srcRoot string) (*ir.Progra
 		prog = ir.Shake(prog)
 	}
 
-	return prog, typeEnv, nil
+	return prog, typeEnv, importInfo, nil
 }
 
 // stdlibModuleName returns the stdlib module name for a file path, or "" if not a stdlib file.
@@ -1437,7 +1446,7 @@ func compileGoFile(path string) {
 		os.Exit(1)
 	}
 
-	prog, typeEnv, err := compileToIR(string(source), path, false, srcRoot)
+	prog, typeEnv, _, err := compileToIR(string(source), path, false, srcRoot)
 	if err != nil {
 		os.Exit(1)
 	}
@@ -1612,33 +1621,12 @@ func compileJSFile(path string, outDir string) {
 		os.Exit(1)
 	}
 
-	mjsFile := filepath.Join(outDir, "Main.mjs")
-	htmlFile := filepath.Join(outDir, "index.html")
-
-	if err := os.WriteFile(mjsFile, []byte(jsSrc), 0644); err != nil {
-		fmt.Fprintf(os.Stderr, "Error writing JS file: %v\n", err)
+	if err := writeJSProgram(outDir, jsSrc, importInfo.JsCompanions); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 
-	// Copy companion .mjs files to output directory
-	for _, c := range importInfo.JsCompanions {
-		destPath := filepath.Join(outDir, c.Filename)
-		if err := os.WriteFile(destPath, []byte(c.Source), 0644); err != nil {
-			fmt.Fprintf(os.Stderr, "Error writing companion %s: %v\n", c.Filename, err)
-			os.Exit(1)
-		}
-	}
-
-	// Emit rex_prelude.mjs if any companion imports it
-	hasCompanions := len(importInfo.JsCompanions) > 0
-	if hasCompanions {
-		preludePath := filepath.Join(outDir, "rex_prelude.mjs")
-		if err := os.WriteFile(preludePath, []byte(codegen.GenerateJSPrelude()), 0644); err != nil {
-			fmt.Fprintf(os.Stderr, "Error writing rex_prelude.mjs: %v\n", err)
-			os.Exit(1)
-		}
-	}
-
+	htmlFile := filepath.Join(outDir, "index.html")
 	htmlSrc := codegen.EmitBrowserHTML("Main.mjs")
 	if err := os.WriteFile(htmlFile, []byte(htmlSrc), 0644); err != nil {
 		fmt.Fprintf(os.Stderr, "Error writing HTML file: %v\n", err)
@@ -1646,6 +1634,24 @@ func compileJSFile(path string, outDir string) {
 	}
 
 	fmt.Printf("Compiled %s → %s/\n", path, outDir)
+}
+
+// writeJSProgram writes a compiled program as Main.mjs, with the companion
+// files it imports next to it.
+func writeJSProgram(dir, jsSrc string, companions []ir.JsCompanion) error {
+	files := map[string]string{"Main.mjs": jsSrc}
+	for _, c := range companions {
+		files[c.Filename] = c.Source
+	}
+	if len(companions) > 0 {
+		files["rex_prelude.mjs"] = codegen.GenerateJSPrelude()
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0644); err != nil {
+			return fmt.Errorf("cannot write the compiled program: %w", err)
+		}
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1663,7 +1669,7 @@ func runFile(path string, programArgs []string) {
 	}
 
 	// Frontend: parse → typecheck → IR
-	prog, typeEnv, err := compileToIR(source, path, false, srcRoot)
+	prog, typeEnv, _, err := compileToIR(source, path, false, srcRoot)
 	if err != nil {
 		os.Exit(1) // errors already printed by compileToIR
 	}
@@ -1717,7 +1723,7 @@ func buildBinary(path string, outPath string) {
 		os.Exit(1)
 	}
 
-	prog, typeEnv, err := compileToIR(src, path, false, srcRoot)
+	prog, typeEnv, _, err := compileToIR(src, path, false, srcRoot)
 	if err != nil {
 		os.Exit(1)
 	}
@@ -1745,123 +1751,199 @@ func buildBinary(path string, outPath string) {
 }
 
 // ---------------------------------------------------------------------------
-// runTestsBatch — compile multiple test files into a single binary
+// runTestFiles
 // ---------------------------------------------------------------------------
 
-func runTestsBatch(files []string, only string) bool {
-	// Phase 1: compile all files to IR sequentially (uses shared global state)
-	type compiled struct {
-		path    string
-		prog    *ir.Program
-		typeEnv typechecker.TypeEnv
+// runTestFiles runs the tests in all files on one target and reports whether
+// every file compiled and passed.
+func runTestFiles(files []string, only string) bool {
+	requested := targetMode
+	if requested != "native" && requested != "browser" {
+		fmt.Fprintf(os.Stderr, "%sError%s: unknown target '%s'. Use --target=native or --target=browser.\n", colorRed, colorReset, requested)
+		return false
 	}
-	var items []compiled
-	for _, path := range files {
-		path = resolveOverlayEntry(path)
+
+	// An overlay file such as Foo.browser.rex picks its own target.
+	paths := make([]string, len(files))
+	firstTarget := ""
+	for i, file := range files {
+		targetMode = requested
+		paths[i] = resolveOverlayEntry(file)
+		if i == 0 {
+			firstTarget = targetMode
+		} else if targetMode != firstTarget {
+			fmt.Fprintf(os.Stderr, "%sError%s: %s runs on the %s target and %s on the %s target. Test them in separate runs.\n",
+				colorRed, colorReset, files[0], firstTarget, file, targetMode)
+			return false
+		}
+	}
+
+	if targetMode == "browser" {
+		node, err := exec.LookPath("node")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%sError%s: browser tests run on Node.js, but 'node' was not found on your PATH. Install it from https://nodejs.org and try again.\n", colorRed, colorReset)
+			return false
+		}
+		return runTestsBatch(paths, func(t compiledTests, stdout, stderr io.Writer) bool {
+			return runBrowserTests(node, t, only, stdout, stderr)
+		})
+	}
+	if len(paths) == 1 {
+		return runTests(paths[0], only)
+	}
+	return runTestsBatch(paths, func(t compiledTests, stdout, stderr io.Writer) bool {
+		return runNativeTests(t, only, stdout, stderr)
+	})
+}
+
+// compiledTests is a test file that made it through the frontend.
+type compiledTests struct {
+	path    string
+	prog    *ir.Program
+	typeEnv typechecker.TypeEnv
+	imports *ir.ImportInfo
+}
+
+// runTestsBatch compiles the files one after another (the frontend keeps
+// global state) and then runs them in parallel, printing results in order.
+func runTestsBatch(files []string, run func(t compiledTests, stdout, stderr io.Writer) bool) bool {
+	ok := make([]bool, len(files))
+	outputs := make([]strings.Builder, len(files))
+	compiled := make([]*compiledTests, len(files))
+	for i, path := range files {
 		srcRoot := setupSrcRoot(path)
 		src, err := readSourceWithOverlay(path)
 		if err != nil {
 			printTestErr(path, "error", err)
 			continue
 		}
-		prog, typeEnv, err := compileToIR(src, path, true, srcRoot)
+		prog, typeEnv, imports, err := compileToIR(src, path, true, srcRoot)
 		if err != nil {
+			continue // already printed by compileToIR
+		}
+		compiled[i] = &compiledTests{path: path, prog: prog, typeEnv: typeEnv, imports: imports}
+	}
+
+	if len(files) == 1 {
+		return compiled[0] != nil && run(*compiled[0], os.Stdout, os.Stderr)
+	}
+
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4) // limit parallel builds
+	for i, t := range compiled {
+		if t == nil {
 			continue
 		}
-		items = append(items, compiled{path: path, prog: prog, typeEnv: typeEnv})
-	}
-
-	// Phase 2: build and run in parallel (each gets its own build dir)
-	type result struct {
-		idx    int
-		output string
-		ok     bool
-	}
-	results := make(chan result, len(items))
-	sem := make(chan struct{}, 4) // limit to 4 parallel go builds
-
-	for i, item := range items {
-		go func(idx int, item compiled) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-
-			// Emit Go source
-			goSrc, err := codegen.EmitGoTests(item.prog, item.typeEnv)
-			if err != nil {
-				results <- result{idx: idx, output: fmt.Sprintf("Codegen error: %v\n", err), ok: false}
-				return
-			}
-
-			// Build in a temp dir
-			buildDir, err := os.MkdirTemp("", "rex-test-*")
-			if err != nil {
-				results <- result{idx: idx, output: fmt.Sprintf("Error: %v\n", err), ok: false}
-				return
-			}
-			defer os.RemoveAll(buildDir)
-
-			base := strings.TrimSuffix(filepath.Base(item.path), ".rex")
-			os.WriteFile(filepath.Join(buildDir, "main.go"), []byte(goSrc), 0644)
-			os.WriteFile(filepath.Join(buildDir, "go.mod"), []byte(fmt.Sprintf("module rex_%s_%d\n\ngo 1.24\n", base, idx)), 0644)
-			os.WriteFile(filepath.Join(buildDir, "runtime.go"), []byte(codegen.RuntimeSource()), 0644)
-
-			for _, mod := range codegen.NeededModules(item.prog, item.typeEnv) {
-				src := stdlib.GoCompanion(mod)
-				if src != "" {
-					p := filepath.Join(buildDir, "stdlib_"+strings.ToLower(strings.ReplaceAll(mod, ".", "_"))+".go")
-					os.WriteFile(p, []byte(src), 0644)
-				}
-			}
-
-			binaryPath := filepath.Join(buildDir, "program")
-			cmd := exec.Command("go", "build", "-o", binaryPath, ".")
-			cmd.Dir = buildDir
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				goFile := filepath.Join(buildDir, "main.go")
-				results <- result{idx: idx, output: fmt.Sprintf("go build failed: %v\n%s\nGenerated Go source: %s\n", err, out, goFile), ok: false}
-				return
-			}
-
-			var runCmd *exec.Cmd
-			if only != "" {
-				runCmd = exec.Command(binaryPath, only)
-			} else {
-				runCmd = exec.Command(binaryPath)
-			}
-			var buf strings.Builder
-			runCmd.Stdout = &buf
-			runCmd.Stderr = &buf
-			err = runCmd.Run()
-			results <- result{idx: idx, output: buf.String(), ok: err == nil}
-		}(i, item)
+			ok[i] = run(*t, &outputs[i], &outputs[i])
+		}()
 	}
+	wg.Wait()
 
-	// Collect results in order
-	resultMap := make(map[int]result)
-	for range items {
-		r := <-results
-		resultMap[r.idx] = r
-	}
-	anyFailed := false
-	for i := range items {
-		r := resultMap[i]
-		if r.output != "" {
-			fmt.Print(r.output)
-		}
-		if !r.ok {
-			anyFailed = true
+	var failed []string
+	for i, path := range files {
+		fmt.Print(outputs[i].String())
+		if !ok[i] {
+			failed = append(failed, path)
 		}
 	}
-	return !anyFailed
+	if len(failed) > 0 {
+		fmt.Fprintf(os.Stderr, "%s%d of %d files failed%s:\n  %s\n", colorRed, len(failed), len(files), colorReset, strings.Join(failed, "\n  "))
+	}
+	return len(failed) == 0
+}
+
+// runNativeTests builds one test binary in its own directory and runs it.
+func runNativeTests(t compiledTests, only string, stdout, stderr io.Writer) bool {
+	goSrc, err := codegen.EmitGoTests(t.prog, t.typeEnv)
+	if err != nil {
+		fmt.Fprintf(stderr, "Codegen error: %v\n", err)
+		return false
+	}
+	buildDir, err := os.MkdirTemp("", "rex-test-*")
+	if err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return false
+	}
+	defer os.RemoveAll(buildDir)
+
+	base := strings.TrimSuffix(filepath.Base(t.path), ".rex")
+	os.WriteFile(filepath.Join(buildDir, "main.go"), []byte(goSrc), 0644)
+	os.WriteFile(filepath.Join(buildDir, "go.mod"), []byte(fmt.Sprintf("module rex_%s\n\ngo 1.24\n", base)), 0644)
+	os.WriteFile(filepath.Join(buildDir, "runtime.go"), []byte(codegen.RuntimeSource()), 0644)
+	for _, mod := range codegen.NeededModules(t.prog, t.typeEnv) {
+		src := stdlib.GoCompanion(mod)
+		if src != "" {
+			p := filepath.Join(buildDir, "stdlib_"+strings.ToLower(strings.ReplaceAll(mod, ".", "_"))+".go")
+			os.WriteFile(p, []byte(src), 0644)
+		}
+	}
+
+	binaryPath := filepath.Join(buildDir, "program")
+	cmd := exec.Command("go", "build", "-o", binaryPath, ".")
+	cmd.Dir = buildDir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		fmt.Fprintf(stderr, "go build failed: %v\n%s\n", err, out)
+		return false
+	}
+	return runTestProcess(t.path, binaryPath, nil, only, stdout, stderr)
+}
+
+// runBrowserTests compiles one test file to JavaScript and runs it under node.
+func runBrowserTests(node string, t compiledTests, only string, stdout, stderr io.Writer) bool {
+	jsSrc, err := codegen.EmitJSTests(t.prog, t.typeEnv, t.imports.JsBindings, t.imports.JsCompanions)
+	if err != nil {
+		fmt.Fprintf(stderr, "Codegen error: %v\n", err)
+		return false
+	}
+	dir, err := os.MkdirTemp("", "rex-test-*")
+	if err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return false
+	}
+	defer os.RemoveAll(dir)
+	if err := writeJSProgram(dir, jsSrc, t.imports.JsCompanions); err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return false
+	}
+	launcher := filepath.Join(dir, "rex_tests.mjs")
+	if err := os.WriteFile(launcher, []byte(codegen.JSTestLauncher("Main.mjs")), 0644); err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return false
+	}
+	return runTestProcess(t.path, node, []string{launcher}, only, stdout, stderr)
+}
+
+// runTestProcess runs a compiled test program. Both targets take the --only
+// pattern as their last argument and exit with 1 when a test failed.
+func runTestProcess(path, program string, args []string, only string, stdout, stderr io.Writer) bool {
+	if only != "" {
+		args = append(args, only)
+	}
+	cmd := exec.Command(program, args...)
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	err := cmd.Run()
+	if err == nil {
+		return true
+	}
+	if _, isExit := err.(*exec.ExitError); !isExit {
+		printTestErr(path, "error", err)
+	}
+	return false
 }
 
 // ---------------------------------------------------------------------------
 // runTests
 // ---------------------------------------------------------------------------
 
+// runTests builds and runs a single native test file in the project's build
+// folder.
 func runTests(path string, only string) bool {
-	path = resolveOverlayEntry(path)
 	srcRoot := setupSrcRoot(path)
 
 	src, err := readSourceWithOverlay(path)
@@ -1871,7 +1953,7 @@ func runTests(path string, only string) bool {
 	}
 
 	// Frontend: parse → typecheck → IR (test mode)
-	prog, typeEnv, err := compileToIR(src, path, true, srcRoot)
+	prog, typeEnv, _, err := compileToIR(src, path, true, srcRoot)
 	if err != nil {
 		return false // errors already printed
 	}
@@ -1879,21 +1961,5 @@ func runTests(path string, only string) bool {
 	// Compile and run tests
 	binary := buildGoProgram(prog, typeEnv, path, true)
 	compileTiming.print()
-
-	var cmd *exec.Cmd
-	if only != "" {
-		cmd = exec.Command(binary, only)
-	} else {
-		cmd = exec.Command(binary)
-	}
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		if _, ok := err.(*exec.ExitError); ok {
-			return false
-		}
-		printTestErr(path, "error", err)
-		return false
-	}
-	return true
+	return runTestProcess(path, binary, nil, only, os.Stdout, os.Stderr)
 }
