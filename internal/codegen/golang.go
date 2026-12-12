@@ -1221,7 +1221,7 @@ func (g *goGen) emitCExprInline(c ir.CExpr) error {
 			g.emitAtom(c.Expr)
 			g.buf.WriteString(")")
 		default:
-			g.buf.WriteString("rex_neg(")
+			g.buf.WriteString("rexNegate(")
 			g.emitAtom(c.Expr)
 			g.buf.WriteString(")")
 		}
@@ -1644,7 +1644,7 @@ func (g *goGen) recordsWithField(field string) int {
 func (g *goGen) emitFieldAccess(c ir.CFieldAccess) error {
 	// In an imported module the type of the record is not known here
 	if c.Ty == nil && g.recordsWithField(c.Field) > 1 {
-		g.buf.WriteString("rex_get(")
+		g.buf.WriteString("rexGetField(")
 		g.emitAtom(c.Record)
 		fmt.Fprintf(g.buf, ", %q)", goExportedField(c.Field))
 		return nil
@@ -1738,7 +1738,7 @@ func (g *goGen) updateIsUnclear(c ir.CRecordUpdate) bool {
 
 func (g *goGen) emitRecordUpdate(c ir.CRecordUpdate) error {
 	if g.updateIsUnclear(c) {
-		g.buf.WriteString(strings.Repeat("rex_set(", len(c.Updates)))
+		g.buf.WriteString(strings.Repeat("rexSetField(", len(c.Updates)))
 		g.emitAtom(c.Record)
 		for _, u := range c.Updates {
 			g.buf.WriteString(", ")

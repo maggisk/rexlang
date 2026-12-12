@@ -211,6 +211,12 @@ f p =
         when (Just (P { active = true }), _) -> 1
         when (Nothing, [_]) -> 1
         when (_, []) -> 1`, 4, []string{"(Just (P { active = false }), [h|t])", "(Nothing, [_, _|_])"}},
+		{"missing values at several depths", `
+import Std:Maybe (Just, Nothing)
+f x =
+    match x
+        when [(Just true)] -> 1
+        when [_, _|_] -> 2`, 3, []string{"    []\n    [Nothing]\n    [(Just false)]\n"}},
 		{"many missing values", `
 type T = A | B | C | D | E | F | G
 f t = match t when A -> 1`, 2, []string{"    B\n    C\n    D\n    E\n    ..."}},

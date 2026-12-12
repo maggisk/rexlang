@@ -14,6 +14,12 @@ rename home name = { home | owner.name = name }
 older : Home -> Home
 older home = { home | owner.age = home.owner.age + 1 }
 
+get : Home -> User
+get home = home.owner
+
+set : Home -> User -> Home
+set home user = { home | owner = user }
+
 describe : Home -> String
 describe home = "${home.owner.name} ${home.owner.age}"
 
@@ -26,5 +32,5 @@ main _ =
         _ = println "${greet ann}, ${greetPet rex}"
         _ = println "${(birthday ann) |> (\p -> p.age)} ${(petBirthday rex) |> (\p -> p.age)}"
         _ = println "${home.name} ${home.owner.age}"
-        _ = println (describe (older (rename home "Bea")))
+        _ = println (describe (set home (get (older (rename home "Bea")))))
     in 0

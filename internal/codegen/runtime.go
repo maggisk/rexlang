@@ -114,32 +114,34 @@ func rex_arith(a, b any, op string) any {
 	panic(fmt.Sprintf("rex_arith: unsupported types %T %s %T", a, op, b))
 }
 
-func rex_neg(a any) any {
+// A function of a Rex program becomes rex_name, so helpers without that
+// underscore cannot clash with one.
+func rexNegate(a any) any {
 	switch v := a.(type) {
 	case int64:
 		return -v
 	case float64:
 		return -v
 	}
-	panic(fmt.Sprintf("rex_neg: unsupported type %T", a))
+	panic(fmt.Sprintf("rexNegate: unsupported type %T", a))
 }
 
 // ---------------------------------------------------------------------------
 // Records of a type that was not known when the code was generated
 // ---------------------------------------------------------------------------
 
-func rex_get(rec any, field string) any {
+func rexGetField(rec any, field string) any {
 	return reflect.ValueOf(rec).FieldByName(field).Interface()
 }
 
-// rex_set returns a copy of a record in which the field at path has a new value.
-func rex_set(rec any, value any, path ...string) any {
+// rexSetField returns a copy of a record in which the field at path has a new value.
+func rexSetField(rec any, value any, path ...string) any {
 	old := reflect.ValueOf(rec)
 	changed := reflect.New(old.Type()).Elem()
 	changed.Set(old)
 	field := changed.FieldByName(path[0])
 	if len(path) > 1 {
-		value = rex_set(field.Interface(), value, path[1:]...)
+		value = rexSetField(field.Interface(), value, path[1:]...)
 	}
 	if value == nil {
 		field.Set(reflect.Zero(field.Type()))

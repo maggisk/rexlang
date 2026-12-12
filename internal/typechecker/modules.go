@@ -353,6 +353,13 @@ func builtins() *Module {
 		m.types[name] = &TypeInfo{Name: name}
 	}
 	m.types["List"] = &TypeInfo{Name: "List", Params: anyA, uses: []usage{gives | holds}}
+	// The backends turn what host functions return into Maybe and Result, so
+	// the stdlib uses these names without importing the modules that define
+	// them. Importing those would bring in all they contain, and types are told
+	// apart by name only (plan step 2): a program could no longer have a Result
+	// of its own and also use Std:IO.
+	m.types["Maybe"] = &TypeInfo{Name: "Maybe", Params: anyA, uses: []usage{gives | holds}}
+	m.types["Result"] = &TypeInfo{Name: "Result", Params: []string{"a", "e"}, uses: []usage{gives | holds, gives | holds}}
 	num := &Trait{Name: numTrait, Param: "a"}
 	m.traits[numTrait] = num
 	for _, name := range []string{"Int", "Float"} {

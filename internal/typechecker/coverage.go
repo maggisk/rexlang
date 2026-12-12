@@ -1,6 +1,7 @@
 package typechecker
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/types"
@@ -99,28 +100,16 @@ func constructors(rows []row) []*Ctor {
 	return out
 }
 
-// absent returns the constructors of a type that are not among the given ones.
-// complete is true if there are none.
-func absent(given []*Ctor) (missing []*Ctor, complete bool) {
-	if len(given) == 0 || given[0].siblings() == nil {
-		return nil, false
-	}
-	seen := map[string]bool{}
-	for _, c := range given {
-		seen[c.Name] = true
-	}
-	for _, c := range given[0].siblings() {
-		if !seen[c.Name] {
-			missing = append(missing, c)
-		}
-	}
-	return missing, len(missing) == 0
+// complete reports whether the given constructors are all that their type has.
+func complete(given []*Ctor) bool {
+	return len(given) > 0 && len(given) == len(given[0].siblings())
 }
 
 // maxExamples limits how many missing patterns an error shows.
 const maxExamples = 4
 
-// uncovered returns examples of lists of n values that no row matches.
+// uncovered returns examples of lists of n values that no row matches. It stops
+// when it has more than maxExamples.
 func uncovered(rows []row, n int) []row {
 	if n == 0 {
 		if len(rows) == 0 {
@@ -129,36 +118,37 @@ func uncovered(rows []row, n int) []row {
 		return nil
 	}
 	given := constructors(rows)
-	missing, complete := absent(given)
-	if !complete {
-		rest := uncovered(others(rows), n-1)
-		firsts := []shape{{}}
-		if len(missing) > 0 {
-			firsts = nil
-			for _, c := range missing {
-				firsts = append(firsts, shape{ctor: c, args: make([]shape, len(c.Args))})
-			}
+	var rest []row // for values made with none of the given constructors
+	if !complete(given) {
+		if rest = uncovered(others(rows), n-1); len(rest) == 0 {
+			return nil
 		}
-		var out []row
-		for _, r := range rest {
-			for _, first := range firsts {
-				if len(out) == maxExamples+1 {
-					return out
-				}
-				out = append(out, append(row{first}, r...))
-			}
-		}
-		return out
+	}
+	if len(given) == 0 || given[0].siblings() == nil {
+		return withFirst(shape{}, rest)
 	}
 	var out []row
 	for _, c := range given[0].siblings() {
-		args := len(c.Args)
-		for _, r := range uncovered(specialize(rows, c), args+n-1) {
-			out = append(out, append(row{{ctor: c, args: r[:args]}}, r[args:]...))
+		if slices.ContainsFunc(given, func(g *Ctor) bool { return g.Name == c.Name }) {
+			args := len(c.Args)
+			for _, r := range uncovered(specialize(rows, c), args+n-1) {
+				out = append(out, append(row{{ctor: c, args: r[:args]}}, r[args:]...))
+			}
+		} else {
+			out = append(out, withFirst(shape{ctor: c, args: make([]shape, len(c.Args))}, rest)...)
 		}
 		if len(out) > maxExamples {
-			return out
+			return out[:maxExamples+1]
 		}
+	}
+	return out
+}
+
+// withFirst puts a shape in front of each row.
+func withFirst(first shape, rows []row) []row {
+	out := make([]row, len(rows))
+	for i, r := range rows {
+		out[i] = append(row{first}, r...)
 	}
 	return out
 }
@@ -172,7 +162,7 @@ func useful(rows []row, r row) bool {
 		return useful(specialize(rows, c), specialize([]row{r}, c)[0])
 	}
 	given := constructors(rows)
-	if _, complete := absent(given); complete {
+	if complete(given) {
 		for _, c := range given[0].siblings() {
 			if useful(specialize(rows, c), specialize([]row{r}, c)[0]) {
 				return true
@@ -219,20 +209,20 @@ func (s shape) String() string {
 	if s.ctor == nil {
 		return "_"
 	}
-	args := make([]string, len(s.args))
-	for i, a := range s.args {
-		args[i] = a.String()
-	}
 	switch {
 	case s.ctor == consCtor:
 		return s.listString()
 	case s.ctor.Name == tupleName:
-		return "(" + strings.Join(args, ", ") + ")"
+		parts := make([]string, len(s.args))
+		for i, a := range s.args {
+			parts[i] = a.String()
+		}
+		return "(" + strings.Join(parts, ", ") + ")"
 	case s.ctor.Fields != nil:
 		var fields []string
 		for i, a := range s.args {
 			if a.ctor != nil {
-				fields = append(fields, s.ctor.Fields[i]+" = "+args[i])
+				fields = append(fields, s.ctor.Fields[i]+" = "+a.String())
 			}
 		}
 		if len(fields) == 0 {
@@ -241,11 +231,18 @@ func (s shape) String() string {
 		return s.ctor.Name + " { " + strings.Join(fields, ", ") + " }"
 	}
 	out := s.ctor.Name
-	for i, a := range s.args {
-		if len(a.args) > 0 && a.ctor != consCtor && a.ctor.Name != tupleName && args[i] != "_" {
-			args[i] = "(" + args[i] + ")"
-		}
-		out += " " + args[i]
+	for _, a := range s.args {
+		out += " " + a.atomString()
+	}
+	return out
+}
+
+// atomString returns the shape as a pattern that can be an argument of a
+// constructor or an element of a list.
+func (s shape) atomString() string {
+	out := s.String()
+	if strings.Contains(out, " ") && out[0] != '(' && out[0] != '[' && out[0] != '"' {
+		return "(" + out + ")"
 	}
 	return out
 }
@@ -257,7 +254,7 @@ func (s shape) listString() string {
 	}
 	var items []string
 	for s.ctor == consCtor {
-		items = append(items, s.args[0].String())
+		items = append(items, s.args[0].atomString())
 		s = s.args[1]
 	}
 	out := "[" + strings.Join(items, ", ")

@@ -16,15 +16,15 @@ subtract a b = a - b
 
 multiply a b = a * b
 
-negate a = -a
+neg a = -a
 
-flip = map negate
+flip = map neg
 
 export
 main _ =
     let
-        _ = println "${add 5 2} ${subtract 5 2} ${multiply 5 2} ${negate 5}"
-        _ = println "${add 5.25 2.5} ${subtract 5.25 2.5} ${multiply 5.25 2.5} ${negate 5.25}"
+        _ = println "${add 5 2} ${subtract 5 2} ${multiply 5 2} ${neg 5}"
+        _ = println "${add 5.25 2.5} ${subtract 5.25 2.5} ${multiply 5.25 2.5} ${neg 5.25}"
         _ = println "${flip [1, -2]}"
         _ = println "${flip [1.5, -2.25]}"
         _ = println "${-(1 + 2)} ${-(0.25 + 0.25)}"
