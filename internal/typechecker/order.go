@@ -23,10 +23,19 @@ type topLevel struct {
 // definition is one name = body, at top level or local.
 type definition struct {
 	name     string
+	pattern  string // for the value of a pattern at top level: the pattern
 	body     ast.Expr
 	line     int
 	exported bool
 	sig      *signature
+}
+
+// label returns what to call a definition in an error message.
+func (d *definition) label() string {
+	if d.pattern != "" {
+		return d.pattern
+	}
+	return d.name
 }
 
 // collect sorts the declarations of a module by kind. It is an error to define
@@ -74,7 +83,7 @@ func collect(exprs []ast.Expr) (*topLevel, error) {
 			if e.InExpr != nil {
 				return nil, errorAt(e.Line, "a top-level definition has no 'in': '%s' can be used everywhere in the module", e.Name)
 			}
-			err = define(&definition{name: e.Name, body: e.Body, line: e.Line, exported: e.Exported})
+			err = define(&definition{name: e.Name, pattern: e.Pattern, body: e.Body, line: e.Line, exported: e.Exported})
 		case ast.LetRec:
 			if e.InExpr != nil {
 				return nil, errorAt(e.Line, "a top-level definition has no 'in': '%s' can be used everywhere in the module", e.Bindings[0].Name)
@@ -159,7 +168,7 @@ func ReorderToplevel(exprs []ast.Expr) ([]ast.Expr, error) {
 		}
 		if len(component) == 1 {
 			d := defs[first]
-			result = append(result, ast.Let{Name: d.name, Recursive: true, Exported: d.exported, Body: d.body, Line: d.line})
+			result = append(result, ast.Let{Name: d.name, Pattern: d.pattern, Recursive: true, Exported: d.exported, Body: d.body, Line: d.line})
 			continue
 		}
 		group := ast.LetRec{Line: defs[first].line}

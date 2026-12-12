@@ -232,7 +232,7 @@ func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*bind
 		}
 	}
 	for i, d := range defs {
-		why := because{kind: becauseRecursive, name: d.name}
+		why := because{kind: becauseRecursive, name: d.label()}
 		if err := tc.check(d.body, expected{tys[i], why}); err != nil {
 			return nil, atLine(err, d.line)
 		}

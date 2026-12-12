@@ -942,8 +942,7 @@ func showTypes(path string) {
 	for _, e := range exprs {
 		switch e := e.(type) {
 		case ast.Let:
-			// The parser gives a top-level let (a, b) = ... as a whole the name _pattern_a_b
-			if e.InExpr == nil && e.Name != "_" && !strings.HasPrefix(e.Name, "_pattern_") && !seen[e.Name] {
+			if e.InExpr == nil && e.Name != "_" && !strings.HasPrefix(e.Name, ast.PatternPrefix) && !seen[e.Name] {
 				names = append(names, e.Name)
 				seen[e.Name] = true
 			}

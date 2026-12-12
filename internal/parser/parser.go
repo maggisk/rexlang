@@ -1995,6 +1995,7 @@ func (p *parser) parseToplevelBinding() (ast.Expr, error) {
 func ParseTokens(tokens []lexer.Token) ([]ast.Expr, error) {
 	p := &parser{tokens: tokens, pos: 0, caseArmCol: -1}
 	var exprs []ast.Expr
+	patterns := 0 // how many stand at top level
 	pendingExport := false
 	for {
 		if p.peek().Kind == lexer.TokEOF {
@@ -2064,7 +2065,8 @@ func ParseTokens(tokens []lexer.Token) ([]ast.Expr, error) {
 			pendingExport = false
 		}
 		if lp, ok := e.(ast.LetPat); ok && lp.InExpr == nil {
-			exprs = append(exprs, splitTopLevelPattern(lp)...)
+			patterns++
+			exprs = append(exprs, splitTopLevelPattern(lp, patterns)...)
 			continue
 		}
 		exprs = append(exprs, e)
@@ -2075,10 +2077,13 @@ func ParseTokens(tokens []lexer.Token) ([]ast.Expr, error) {
 // splitTopLevelPattern turns a top-level let (a, b) = e into plain bindings, so
 // that the rest of the compiler only has to know those:
 //
-//	_pattern_a_b = e
-//	a = let (_value, _) = _pattern_a_b in _value
-//	b = let (_, _value) = _pattern_a_b in _value
-func splitTopLevelPattern(lp ast.LetPat) []ast.Expr {
+//	0pattern1 = e
+//	a = let (_value, _) = 0pattern1 in _value
+//	b = let (_, _value) = 0pattern1 in _value
+//
+// No name in the source starts with a digit. number tells the patterns of a
+// module apart.
+func splitTopLevelPattern(lp ast.LetPat, number int) []ast.Expr {
 	const value = "_value"
 	binding := func(name string, body ast.Expr) ast.Let {
 		return ast.Let{Name: name, Recursive: true, Body: body, Line: lp.Line}
@@ -2094,12 +2099,13 @@ func splitTopLevelPattern(lp ast.LetPat) []ast.Expr {
 			Line: lp.Line,
 		})}
 	}
-	whole := "_pattern_" + strings.Join(names, "_")
-	exprs := []ast.Expr{binding(whole, lp.Body)}
+	whole := binding(fmt.Sprintf("%s%d", ast.PatternPrefix, number), lp.Body)
+	whole.Pattern = "(" + strings.Join(names, ", ") + ")"
+	exprs := []ast.Expr{whole}
 	for _, name := range names {
 		b := binding(name, ast.LetPat{
 			Pat:    ast.OnlyName(lp.Pat, name, value),
-			Body:   ast.Var{Name: whole, Line: lp.Line},
+			Body:   ast.Var{Name: whole.Name, Line: lp.Line},
 			InExpr: ast.Var{Name: value, Line: lp.Line},
 			Line:   lp.Line,
 		})

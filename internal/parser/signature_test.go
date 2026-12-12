@@ -196,7 +196,7 @@ func TestLines(t *testing.T) {
 
 // let (a, b) = e at top level is the same as one binding for each name.
 func TestTopLevelPattern(t *testing.T) {
-	exprs := parseDecls(t, "export\nlet (a, (b, _)) = e\nlet () = f\n")
+	exprs := parseDecls(t, "export\nlet (a, (b, _)) = e\nlet () = f\nlet (a_b, c) = g\nlet (a, b_c) = g\n")
 	var names []string
 	for _, e := range exprs {
 		l, ok := e.(ast.Let)
@@ -206,12 +206,15 @@ func TestTopLevelPattern(t *testing.T) {
 		if l.InExpr != nil {
 			t.Errorf("%s is no top-level binding", l.Name)
 		}
-		if exported := l.Name == "a" || l.Name == "b"; l.Exported != exported {
+		if exported := len(names) == 1 || len(names) == 2; l.Exported != exported {
 			t.Errorf("%s: exported is %v", l.Name, l.Exported)
 		}
 		names = append(names, l.Name)
 	}
-	if want := []string{"_pattern_a_b", "a", "b", "_"}; !reflect.DeepEqual(names, want) {
+	if got := exprs[0].(ast.Let).Pattern; got != "(a, b)" {
+		t.Errorf("the pattern is %s", got)
+	}
+	if want := []string{"0pattern1", "a", "b", "_", "0pattern3", "a_b", "c", "0pattern4", "a", "b_c"}; !reflect.DeepEqual(names, want) {
 		t.Errorf("got %v", names)
 	}
 }

@@ -126,6 +126,7 @@ type If struct {
 
 type Let struct {
 	Name      string
+	Pattern   string // when it is the value of a top-level pattern: what that looks like
 	Recursive bool
 	Exported  bool
 	Body      Expr

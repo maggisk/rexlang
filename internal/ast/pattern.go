@@ -1,5 +1,9 @@
 package ast
 
+// PatternPrefix starts the names that the parser gives to the values of
+// top-level patterns.
+const PatternPrefix = "0pattern"
+
 // PatternNames returns the variables a pattern binds, from left to right.
 func PatternNames(pat Pattern) []string {
 	var names []string
