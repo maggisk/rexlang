@@ -72,11 +72,12 @@ func entryOf(dir string) string {
 func runCase(t *testing.T, c testCase, target string) string {
 	// t.TempDir would put the name of the case into every path, where it could
 	// match the text an error has to contain.
-	dir, err := os.MkdirTemp("", "rex-case-*")
+	root, err := os.MkdirTemp("", "rex-case-*")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Cleanup(func() { os.RemoveAll(root) })
+	dir := root
 	entry := entryOf(c.path)
 	if entry == "" {
 		source, err := os.ReadFile(c.path)
@@ -177,6 +178,10 @@ func parseExpectation(source, target string) (e *expectation, header int, err er
 			e.timeout, err = time.ParseDuration(value)
 		case "differs":
 			differs = value
+		default:
+			if value == "" {
+				return nil, 0, fmt.Errorf("'%s:' is not something a case can say (see doc.go)", key)
+			}
 		}
 		if err != nil {
 			return nil, 0, err
@@ -218,6 +223,9 @@ func parseExpectation(source, target string) (e *expectation, header int, err er
 		case "warns":
 			e.warns = lines
 		}
+	}
+	if e.rejects != nil && (e.stdout != "" || e.fails != nil || e.warns != nil) {
+		return nil, 0, fmt.Errorf("a program that is rejected does not run")
 	}
 	if targeted != (differs != "") {
 		return nil, 0, fmt.Errorf("'differs:' goes together with an expectation for one target")
