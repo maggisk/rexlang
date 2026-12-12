@@ -1,0 +1,292 @@
+# What Rex does not do right yet, by the step of docs/revival-plan.md that fixes it.
+# doc.go explains how this list works. A line is:
+#
+#   check | native, browser or both | step | what happens today
+#
+# Kinds of checks:
+#   area/name            a case under cases/, or a check in commands_test.go
+#   path/File.rex: name  one test block of that file, compiled for the browser
+
+# Step 1: the type checker
+
+modules/record-type-not-imported | both | 1 | record types are visible without importing them
+types/annotation-on-mutual-recursion | both | 1 | the annotation is ignored
+types/annotation-promises-too-much | both | 1 | a -> b is accepted for a body of type a -> a
+types/compare-functions | both | 1 | accepted; false in Go, true in JavaScript
+types/field-type-from-annotation | both | 1 | the annotation is only compared afterwards, so the field is called ambiguous
+types/float-annotation | both | 1 | operands default to Int before the annotation is looked at
+types/float-in-lambda | both | 1 | operands default to Int before the use is looked at
+types/negate-string | both | 1 | accepted; Go build error, NaN in JavaScript
+types/num-polymorphic-division | native | 1 | arithmetic is never polymorphic
+types/num-polymorphic-function | both | 1 | arithmetic is never polymorphic
+types/record-pattern-not-exhaustive | both | 1 | field patterns are ignored; crashes at run time
+types/signature-misses-constraint | both | 1 | accepted without the constraint
+types/too-few-type-arguments | both | 1 | accepted
+types/too-many-type-arguments | both | 1 | accepted
+types/trait-with-two-methods | both | 1 | parse error after a first method whose signature ends in a type name
+types/unbound-type-variable | both | 1 | accepted
+types/unknown-type-in-annotation | both | 1 | accepted
+types/unknown-type-in-declaration | both | 1 | accepted
+types/unreachable-arm | both | 1 | no warning
+types/uses-mutually-recursive-functions | both | 1 | everything that uses the pair loses its polymorphism
+
+# Step 2: one front end
+
+commands/check-package-that-imports-itself | both | 2 | rex check does not know the package it checks
+commands/reproducible-output | both | 2 | the generated code follows Go map order
+commands/test-several-files-with-companion-files | native | 2 | testing several files leaves out the Go files of packages
+commands/two-programs-in-one-directory | native | 2 | all programs share one build folder
+errors/shows-the-source-line | browser | 2 | rex --compile prints errors without the source line
+modules/aliases-string-then-list | both | 2 | imports of an already loaded module get no alias
+modules/import-type-by-name | both | 2 | type names are not exported
+modules/imported-impl-calls-helper | both | 2 | names in impl bodies are not resolved in their own module
+modules/length-of-list-and-string | native | 2 | String.length gets the type of List.length; Go build error
+modules/names-and-alias-of-one-module | both | 2 | imports of an already loaded module get no alias
+modules/package-and-app-share-a-module-name | both | 2 | the app's module is used in place of the package's
+modules/package-module-imports-sibling | both | 2 | imports inside a package module are not resolved
+modules/qualified-constructor | both | 2 | A.Click is undefined in the generated code
+modules/qualified-constructor-in-pattern | both | 2 | parse error
+modules/qualified-type | both | 2 | A.Click is undefined in the generated code
+modules/two-models | both | 2 | types are known by their bare name only
+modules/types-with-one-name-stay-apart | both | 2 | types are known by their bare name only
+names/let-hides-let | both | 2 | both become one variable in the generated code
+names/local-hides-import | both | 2 | the import replaces the local name
+names/same-as-runtime-functions | both | 2 | clashes with functions of the generated runtime
+names/top-level-hides-prelude | both | 2 | 'error' is also a function of the generated runtime
+names/top-level-pattern | both | 2 | silently dropped
+stdlib/datetime | native | 2 | Show instances call helpers that are undefined in the generated code
+traits/impl-calls-helper | both | 2 | names in impl bodies are not resolved in their own module
+types/main-is-missing | both | 2 | rex build and rex --compile do not look at main
+types/main-must-return-int | both | 2 | rex build and rex --compile do not look at main
+
+# Step 2: one front end (test blocks)
+
+examples/user_modules/src/Tests.rex: opaque type via smart constructor | browser | 2 | the module's toString is taken for the builtin
+internal/stdlib/rexfiles/List.rex: all | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: any | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: append | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: concat | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: drop | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: dropWhile | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: filter | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: filterMap | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: find | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: flatMap | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: foldl | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: foldl1 | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: foldr | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: head | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: indexedMap | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: init | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: interleave | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: intersperse | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: isEmpty | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: last | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: length | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: map | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: nth | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: partition | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: product | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: range | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: repeat | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: reverse | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: span | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: sum | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: tail | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: take | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: takeWhile | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: unique | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: uniqueBy | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: unzip | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: zip | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/List.rex: zipWith | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: drop | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: dropWhile | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: filter | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: flatMap | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: foldl | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: from | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: fromList | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: head | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: indexedMap | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: isEmpty | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: iterate | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: lazy: infinite fibonacci | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: lazy: map and filter don't traverse whole list | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: map | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: range | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: repeat | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: take | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: takeWhile | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: toList | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: zip | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+internal/stdlib/rexfiles/Stream.rex: zipWith | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+
+# Step 3: backends on the typed program
+
+actors/call-an-actor-that-crashes | both | 3 | deadlock in Go; the crash itself reaches the caller in JavaScript
+actors/call-an-actor-that-has-finished | both | 3 | deadlock in Go, undefined in JavaScript
+actors/crash-does-not-spread | browser | 3 | the crash reaches whoever sent the message
+actors/long-lived-loop | both | 3 | each message takes longer than the last; stack overflow in JavaScript
+actors/mailbox-has-no-limit | native | 3 | blocks after 1024 unread messages
+actors/receive-in-helper | browser | 3 | receive gives undefined unless it is the whole value of a let
+actors/receive-in-if | browser | 3 | receive gives undefined unless it is the whole value of a let
+actors/sends-to-itself | native | 3 | the actor gets nil as its own pid
+commands/program-arguments | native | 3 | main is called with () instead of a list
+data/discarded-values | browser | 3 | syntax error in the generated code
+data/five-tuple | native | 3 | Go build error
+data/main-without-arguments | both | 3 | main is called with () instead of a list
+data/print-does-not-end-the-line | browser | 3 | print ends the line
+data/println-returns-its-argument | browser | 3 | println returns ()
+data/record-equality | browser | 3 | a record from the constructor function carries an extra $type field
+data/unused-names | native | 3 | Go build error
+numbers/divide-by-zero | browser | 3 | gives Infinity
+numbers/float-division | browser | 3 | division drops the fraction unless the type is written next to it
+numbers/infinity-and-nan | native | 3 | shows +Inf.0 and NaN.0
+numbers/modulo-by-zero | browser | 3 | gives NaN
+numbers/negate-float | native | 3 | crashes: - always works on an Int
+numbers/negative-float-literal | native | 3 | Go build error
+numbers/overflow-in-a-constant | native | 3 | Go build error
+numbers/show-float | browser | 3 | 2.0 shows as 2
+numbers/show-large-float | both | 3 | 1e+07 in Go, 10000000 in JavaScript
+recursion/mutual-tail-calls | browser | 3 | stack overflow: tail calls are ordinary calls
+recursion/tail-call | both | 3 | stack overflow: tail calls are ordinary calls
+recursion/tail-call-in-local-function | both | 3 | stack overflow: tail calls are ordinary calls
+recursion/tail-call-in-match-and-let | both | 3 | stack overflow: tail calls are ordinary calls
+show/four-tuple | native | 3 | prints {1 2 3 4}
+show/interpolated-record | both | 3 | prints Card in Go, leaves out the type name in JavaScript
+show/interpolation-uses-show-impl | both | 3 | interpolation ignores the impl
+show/lists-and-tuples | browser | 3 | no instance for lists, tuples and unit
+stdlib/bitwise | browser | 3 | no JavaScript version
+stdlib/datetime | browser | 3 | the same, and now has no JavaScript version
+stdlib/datetime-leap-day | both | 3 | shows 2024-03-00: the calendar formula is off by one on leap days
+stdlib/env | browser | 3 | no JavaScript version
+stdlib/json | both | 3 | Go sorts the keys; Floats show differently
+stdlib/list-sort | browser | 3 | no JavaScript version
+stdlib/list-sum-of-floats | both | 3 | sum and product only take Ints
+stdlib/list-with-many-elements | browser | 3 | stack overflow: tail calls are ordinary calls
+stdlib/map | browser | 3 | compare and eq lose their second argument
+stdlib/map-equality | both | 3 | compares the trees, which depend on insertion order
+stdlib/map-with-tuple-keys | browser | 3 | no instance for tuples, and compare loses its second argument
+stdlib/math | browser | 3 | 2.0 shows as 2
+stdlib/parse-numbers | browser | 3 | parses the start of "4x"
+stdlib/random-from-a-seed | browser | 3 | no JavaScript version
+stdlib/random-system | browser | 3 | no JavaScript version
+stdlib/result-try | browser | 3 | no JavaScript version
+stdlib/result-try-modulo | both | 3 | reported as DivisionByZero in Go; no JavaScript version
+traits/called-from-a-polymorphic-function | browser | 3 | no instance for lists, tuples and unit
+traits/compare-and-eq | browser | 3 | compare and eq lose their second argument
+traits/dispatch-on-second-argument | both | 3 | the impl is looked up from the first argument at run time
+traits/float-that-looks-like-an-int | browser | 3 | 2.0 is taken for an Int
+traits/instances-for-containers | browser | 3 | no instance for lists, tuples and unit
+traits/operators-order-tuples-and-lists | both | 3 | tuples and lists always compare as equal
+traits/operators-use-eq-and-ord-impls | both | 3 | operators ignore the impls
+types/num-polymorphic-division | browser | 3 | arithmetic is never polymorphic, and division needs to know the type
+types/signature-with-constraint | browser | 3 | compare and eq lose their second argument
+
+# Step 3: backends on the typed program (test blocks)
+
+examples/json_api.rex: decode user list | browser | 3 | a record from the constructor function carries an extra $type field
+examples/json_decode.rex: andThen for tagged types | browser | 3 | a record from the constructor function carries an extra $type field
+examples/json_decode.rex: decode list of records | browser | 3 | a record from the constructor function carries an extra $type field
+examples/json_decode.rex: decode nested | browser | 3 | a record from the constructor function carries an extra $type field
+examples/json_decode.rex: decode user | browser | 3 | a record from the constructor function carries an extra $type field
+examples/json_decode.rex: decode/with for many fields | browser | 3 | a record from the constructor function carries an extra $type field
+examples/json_decode.rex: nullable fields | browser | 3 | a record from the constructor function carries an extra $type field
+examples/json_decode.rex: optional fields | browser | 3 | a record from the constructor function carries an extra $type field
+examples/map.rex: map operations | browser | 3 | compare and eq lose their second argument
+examples/parallel.rex: pmapN | browser | 3 | no JavaScript version
+examples/traits.rex: built-in Eq | browser | 3 | compare and eq lose their second argument
+examples/traits.rex: built-in Ord | browser | 3 | compare and eq lose their second argument
+examples/traits.rex: compare with concrete Ord type | browser | 3 | compare and eq lose their second argument
+examples/traits.rex: constraint propagation through sort | browser | 3 | no JavaScript version
+examples/traits.rex: eq list | browser | 3 | no instance for lists, tuples and unit
+examples/traits.rex: eq Maybe | browser | 3 | compare and eq lose their second argument
+examples/traits.rex: eq Result | browser | 3 | compare and eq lose their second argument
+examples/traits.rex: eq tuple | browser | 3 | no instance for lists, tuples and unit
+examples/traits.rex: maximum and minimum carry Ord | browser | 3 | compare and eq lose their second argument
+examples/traits.rex: multiple constraints | browser | 3 | compare and eq lose their second argument
+examples/traits.rex: ord list | browser | 3 | no instance for lists, tuples and unit
+examples/traits.rex: ord Maybe | browser | 3 | compare and eq lose their second argument
+examples/traits.rex: ord tuple | browser | 3 | no instance for lists, tuples and unit
+examples/traits.rex: ordering pattern match | browser | 3 | compare and eq lose their second argument
+examples/traits.rex: show list | browser | 3 | no instance for lists, tuples and unit
+examples/traits.rex: show nested | browser | 3 | no instance for lists, tuples and unit
+examples/traits.rex: show tuple | browser | 3 | no instance for lists, tuples and unit
+examples/traits.rex: show unit | browser | 3 | no instance for lists, tuples and unit
+examples/traits.rex: show with concrete Show type | browser | 3 | no instance for lists, tuples and unit
+examples/traits.rex: sort with concrete Ord type | browser | 3 | no JavaScript version
+examples/traits.rex: sortBy with derived key | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Bitwise.rex: bitAnd | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Bitwise.rex: bitNot | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Bitwise.rex: bitOr | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Bitwise.rex: bitXor | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Bitwise.rex: shiftLeft | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Bitwise.rex: shiftRight | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Json.rex: encodeArr and encodeObj | browser | 3 | 1.0 shows as 1
+internal/stdlib/rexfiles/Json.rex: stringify number | browser | 3 | 1.0 shows as 1
+internal/stdlib/rexfiles/Json.rex: stringify object | browser | 3 | 1.0 shows as 1
+internal/stdlib/rexfiles/Json/Decode.rex: decodeString with invalid JSON | browser | 3 | expects the wording of Go's JSON parser
+internal/stdlib/rexfiles/Json/Decode.rex: dict decoder | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/List.rex: maximum | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/List.rex: minimum | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/List.rex: sort | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/List.rex: sortBy | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/List.rex: sortWith | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Map.rex: any and all | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/Map.rex: difference | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/Map.rex: filter | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/Map.rex: findMin and findMax | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/Map.rex: foldl | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/Map.rex: fromList | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/Map.rex: insert | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/Map.rex: insert replaces existing key | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/Map.rex: intersect | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/Map.rex: intersectWith | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/Map.rex: keys and values | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/Map.rex: map | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/Map.rex: mapWithKey | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/Map.rex: remove | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/Map.rex: union | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/Map.rex: unionWith | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/Map.rex: update | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/Maybe.rex: eq | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/Maybe.rex: ord | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/Parallel.rex: numCPU is positive | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Process.rex: monitor type checks | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Process.rex: receiveTimeout type checks | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Random.rex: deterministic sequence | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Random.rex: float range | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Random.rex: int range | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Random.rex: randomBool works | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Random.rex: randomFloat works | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Random.rex: randomInt works | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Random.rex: rngBool returns bool | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Random.rex: rngList generates correct count | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Random.rex: rngMake normalizes seed | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Random.rex: shuffle empty list | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Random.rex: shuffle preserves length | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Random.rex: shuffle single element | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Result.rex: eq | browser | 3 | compare and eq lose their second argument
+internal/stdlib/rexfiles/Result.rex: try catches division by zero | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Result.rex: try catches modulo by zero | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Result.rex: try returns Ok on success | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/String.rex: dedent ignores blank lines | browser | 3 | lines adds an empty line after a final line break
+internal/stdlib/rexfiles/String.rex: dedent preserves relative indentation | browser | 3 | lines adds an empty line after a final line break
+internal/stdlib/rexfiles/String.rex: dedent removes common indentation | browser | 3 | lines adds an empty line after a final line break
+internal/stdlib/rexfiles/String.rex: padLeft | browser | 3 | pads with the whole text instead of its first character
+internal/stdlib/rexfiles/String.rex: padRight | browser | 3 | pads with the whole text instead of its first character
+
+# Step 4: derived instances
+
+derive/decode-what-was-encoded | both | 4 | no derived Encode and Decode
+derive/encode-plain-constructor | both | 4 | no derived Encode
+derive/order-constructors | both | 4 | no derived Ord
+derive/show-record | both | 4 | no derived Show
+
+# Step 7: tooling
+
+commands/editor-file-that-imports-a-module | native | 7 | the language server cannot resolve project imports
+commands/editor-file-that-imports-a-package | native | 7 | the language server cannot resolve project imports
+commands/format-keeps-multiline-strings | native | 7 | formats the text inside the string too
+errors/line-inside-interpolation | both | 7 | reported on line 1
