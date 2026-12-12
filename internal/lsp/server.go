@@ -257,13 +257,6 @@ func (s *server) diagnose(text string) []diagnostic {
 		return diags
 	}
 
-	// Reorder
-	exprs, err = typechecker.ReorderToplevel(exprs)
-	if err != nil {
-		diags = append(diags, errorToDiag(err, 1))
-		return diags
-	}
-
 	// Typecheck
 	_, warnings, err := typechecker.CheckProgram(exprs, "")
 	if err != nil {

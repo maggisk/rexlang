@@ -242,6 +242,9 @@ func (tc *checker) checkRecordUpdate(e ast.RecordUpdate, want expected) error {
 			return err
 		}
 		why := because{kind: becauseField, name: strings.Join(upd.Path, "."), of: "the record"}
+		if info, _, err := tc.recordType(record, upd.Path[0]); err == nil {
+			why.of = info.Name
+		}
 		if err := tc.check(upd.Value, expected{use.ty, why}); err != nil {
 			return err
 		}

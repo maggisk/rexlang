@@ -123,15 +123,13 @@ func ReorderToplevel(exprs []ast.Expr) ([]ast.Expr, error) {
 	}
 
 	defs := top.definitions
-	signatures := map[string]ast.TypeAnnotation{}
+	signatures := map[string][]ast.Expr{}
 	for _, s := range top.signatures {
-		signatures[s.Name] = s
+		signatures[s.Name] = append(signatures[s.Name], s)
 	}
 	takeSignature := func(name string) {
-		if s, ok := signatures[name]; ok {
-			result = append(result, s)
-			delete(signatures, name)
-		}
+		result = append(result, signatures[name]...)
+		delete(signatures, name)
 	}
 
 	// Impls count as nodes after the definitions, but go first: they come right

@@ -59,6 +59,8 @@ func (b because) inside() because {
 	switch b.kind {
 	case becauseSignature, becauseMethod:
 		return b
+	case becauseElements, becauseTail:
+		return because{kind: becauseElements}
 	}
 	return because{}
 }
@@ -157,9 +159,13 @@ func (tc *checker) hint(c *clash, want expected, found types.Type, e ast.Expr, a
 	switch c.kind {
 	case tooGeneral:
 		if v, ok := c.b.(*types.Var); ok && v.Rigid != "" {
-			return fmt.Sprintf(".\nThe signature lets %s and %s be different types, but the code only works if they are the same type", a, b)
+			return fmt.Sprintf(".\nThe signature lets %s and %s be different types, but the code only works if they are the same type", min(a, b), max(a, b))
 		}
-		return fmt.Sprintf(".\nThe signature lets %s be any type, but the code only works if it is %s", a, b)
+		any := "any type"
+		if slices.Contains(c.a.(*types.Var).Traits, numTrait) {
+			any = "any type of number"
+		}
+		return fmt.Sprintf(".\nThe signature lets %s be %s, but the code only works if it is %s", a, any, b)
 	case outlives:
 		return fmt.Sprintf(".\nThe signature lets %s be any type, but this is also used elsewhere with one particular type", b)
 	}
@@ -265,7 +271,7 @@ func plural(n int, noun string) string {
 // didYouMean suggests the known name that looks most like a wrong one, or
 // returns "" if there is none.
 func didYouMean(name string, known []string) string {
-	best, distance := "", len(name)/3+2 // at most a third wrong, but allow one typo in short names
+	best, distance := "", max(1, len(name)/3)+1 // at most a third wrong, but allow one typo in short names
 	known = slices.Clone(known)
 	slices.Sort(known)
 	for _, k := range known {

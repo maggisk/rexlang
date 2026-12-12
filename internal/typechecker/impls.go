@@ -186,8 +186,12 @@ func (tc *checker) implTarget(d ast.ImplDecl) (types.TCon, *TypeInfo, error) {
 			for j := range con.Args {
 				general.Args = append(general.Args, types.TVar{Name: types.GeneratedName(j)})
 			}
-			return types.TCon{}, nil, errorAt(0, "impl %s %s: an impl covers every %s, whatever its type arguments are. Write impl %s (%s)",
-				d.TraitName, types.TypeToString(ty), instanceName(con), d.TraitName, strings.Trim(types.TypeToString(general), "()"))
+			example := types.TypeToString(general)
+			if con.Name != "List" && con.Name != "Tuple" {
+				example = "(" + example + ")"
+			}
+			return types.TCon{}, nil, errorAt(0, "impl %s %s: an impl covers a type with any arguments, not only with those given here. Write impl %s %s",
+				d.TraitName, types.TypeToString(ty), d.TraitName, example)
 		}
 	}
 	return con, info, nil

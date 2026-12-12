@@ -6,6 +6,7 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ir"
@@ -1629,7 +1630,25 @@ func (g *goGen) emitRecord(c ir.CRecord) error {
 	return nil
 }
 
+// recordsWithField counts the record types that have a field.
+func (g *goGen) recordsWithField(field string) int {
+	n := 0
+	for _, ri := range g.allRecords {
+		if slices.Contains(ri.fieldNames, field) {
+			n++
+		}
+	}
+	return n
+}
+
 func (g *goGen) emitFieldAccess(c ir.CFieldAccess) error {
+	// In an imported module the type of the record is not known here
+	if c.Ty == nil && g.recordsWithField(c.Field) > 1 {
+		g.buf.WriteString("rex_get(")
+		g.emitAtom(c.Record)
+		fmt.Fprintf(g.buf, ", %q)", goExportedField(c.Field))
+		return nil
+	}
 	g.emitAtom(c.Record)
 	// Use type from typechecker if available (disambiguates overlapping field names)
 	var ri *goRecordInfo
@@ -1701,7 +1720,36 @@ func (g *goGen) findRecordByOrigName(origName string, fieldNames []string) *goRe
 	return nil
 }
 
+// updateIsUnclear reports whether the fields of an update do not tell which
+// record types it changes. The type of an inner record is never known here.
+func (g *goGen) updateIsUnclear(c ir.CRecordUpdate) bool {
+	for _, u := range c.Updates {
+		if c.Ty == nil && g.recordsWithField(u.Path[0]) > 1 {
+			return true
+		}
+		for _, field := range u.Path[1:] {
+			if g.recordsWithField(field) > 1 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (g *goGen) emitRecordUpdate(c ir.CRecordUpdate) error {
+	if g.updateIsUnclear(c) {
+		g.buf.WriteString(strings.Repeat("rex_set(", len(c.Updates)))
+		g.emitAtom(c.Record)
+		for _, u := range c.Updates {
+			g.buf.WriteString(", ")
+			g.emitAtom(u.Value)
+			for _, field := range u.Path {
+				fmt.Fprintf(g.buf, ", %q", goExportedField(field))
+			}
+			g.buf.WriteString(")")
+		}
+		return nil
+	}
 	// Resolve record type: try Ty annotation, then record atom's type, then field name lookup
 	var recTypeName string
 	if tc, ok := c.Ty.(types.TCon); ok {

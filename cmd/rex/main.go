@@ -931,12 +931,6 @@ func showTypes(path string) {
 		printErr("Indentation error", err)
 		os.Exit(1)
 	}
-	exprs, err = typechecker.ReorderToplevel(exprs)
-	if err != nil {
-		printErr("Type error", err)
-		os.Exit(1)
-	}
-
 	typeEnv, err := checkTypes(exprs, source, path, srcRoot)
 	if err != nil {
 		os.Exit(1)
@@ -948,7 +942,8 @@ func showTypes(path string) {
 	for _, e := range exprs {
 		switch e := e.(type) {
 		case ast.Let:
-			if e.InExpr == nil && e.Name != "_" && !seen[e.Name] {
+			// The parser gives a top-level let (a, b) = ... as a whole the name _pattern_a_b
+			if e.InExpr == nil && e.Name != "_" && !strings.HasPrefix(e.Name, "_pattern_") && !seen[e.Name] {
 				names = append(names, e.Name)
 				seen[e.Name] = true
 			}
@@ -994,12 +989,6 @@ func graphFile(path string) {
 		printErr("Indentation error", err)
 		os.Exit(1)
 	}
-	exprs, err = typechecker.ReorderToplevel(exprs)
-	if err != nil {
-		printErr("Type error", err)
-		os.Exit(1)
-	}
-
 	if _, err := checkTypes(exprs, source, path, srcRoot); err != nil {
 		os.Exit(1)
 	}
@@ -1065,15 +1054,6 @@ func compileToIR(source, path string, testMode bool, srcRoot string) (*ir.Progra
 		printErr("Indentation error", err)
 		return nil, nil, nil, err
 	}
-	if targetMode == "browser" {
-		// JavaScript initializes constants in source order
-		exprs, err = typechecker.ReorderToplevel(exprs)
-		if err != nil {
-			done()
-			printErr("Type error", err)
-			return nil, nil, nil, err
-		}
-	}
 	done()
 
 	done = compileTiming.phase("Typecheck")
@@ -1081,6 +1061,13 @@ func compileToIR(source, path string, testMode bool, srcRoot string) (*ir.Progra
 	done()
 	if err != nil {
 		return nil, nil, nil, err // already printed
+	}
+	if targetMode == "browser" {
+		// JavaScript initializes constants in source order
+		if exprs, err = typechecker.ReorderToplevel(exprs); err != nil {
+			printErr("Type error", err)
+			return nil, nil, nil, err
+		}
 	}
 
 	done = compileTiming.phase("Import resolution")
@@ -1516,14 +1503,13 @@ func compileJSFile(path string, outDir string) {
 		os.Exit(1)
 	}
 
-	exprs, err = typechecker.ReorderToplevel(exprs)
-	if err != nil {
-		printErr("Type error", err)
-		os.Exit(1)
-	}
-
 	typeEnv, err := checkTypes(exprs, source, path, srcRoot)
 	if err != nil {
+		os.Exit(1)
+	}
+	// JavaScript initializes constants in source order
+	if exprs, err = typechecker.ReorderToplevel(exprs); err != nil {
+		printErr("Type error", err)
 		os.Exit(1)
 	}
 
