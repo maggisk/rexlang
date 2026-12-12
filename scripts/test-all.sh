@@ -10,6 +10,23 @@ if ! command -v node >/dev/null; then
     exit 1
 fi
 
+# Runs a command and stops it, with everything it started, when it takes longer
+# than it should. macOS has no timeout command. Go tests have their own limit.
+native_limit=300
+with_limit() {
+    perl -e '
+        my $limit = shift;
+        my $pid = fork // die "cannot fork: $!";
+        if (!$pid) { setpgrp; exec @ARGV; die "cannot run $ARGV[0]: $!" }
+        my $stop = sub { kill "KILL", -$pid; print STDERR shift; exit 1 };
+        $SIG{INT} = $SIG{TERM} = sub { $stop->("stopped\n") };
+        $SIG{ALRM} = sub { $stop->("timed out after $limit seconds\n") };
+        alarm $limit;
+        waitpid $pid, 0;
+        exit($? ? 1 : 0);
+    ' "$native_limit" "$@"
+}
+
 failed=()
 
 run() {
@@ -21,7 +38,7 @@ run() {
 }
 
 user_modules() {
-    (cd examples/user_modules && ../../rex --test src/Tests.rex)
+    (cd examples/user_modules && with_limit ../../rex --test src/Tests.rex)
 }
 
 # .browser.rex files have no native version
@@ -30,9 +47,9 @@ while IFS= read -r file; do
     stdlib_files+=("$file")
 done < <(find internal/stdlib/rexfiles -name '*.rex' ! -name '*.browser.rex' | sort)
 
-run "Examples" ./rex --test examples/*.rex
+run "Examples" with_limit ./rex --test examples/*.rex
 run "Example with user modules" user_modules
-run "Stdlib" ./rex --test "${stdlib_files[@]}"
+run "Stdlib" with_limit ./rex --test "${stdlib_files[@]}"
 run "Go tests" go test -count=1 ./...
 
 if [ ${#failed[@]} -eq 0 ]; then
