@@ -159,6 +159,7 @@ numbers/modulo-by-zero | browser | 3 | gives NaN
 numbers/overflow-in-a-constant | native | 3 | Go build error
 numbers/show-float | browser | 3 | 2.0 shows as 2
 numbers/show-large-float | both | 3 | 1e+07 in Go, 10000000 in JavaScript
+recursion/constant-in-let-rec | both | 3 | the constant is compiled to a function; crash in Go, its source text in JavaScript
 recursion/mutual-tail-calls | browser | 3 | stack overflow: tail calls are ordinary calls
 recursion/tail-call | both | 3 | stack overflow: tail calls are ordinary calls
 recursion/tail-call-in-local-function | both | 3 | stack overflow: tail calls are ordinary calls
