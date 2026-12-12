@@ -143,6 +143,7 @@ actors/long-lived-loop | both | 3 | each message takes longer than the last; sta
 actors/mailbox-has-no-limit | native | 3 | blocks after 1024 unread messages
 actors/receive-in-helper | browser | 3 | receive gives undefined unless it is the whole value of a let
 actors/receive-in-if | browser | 3 | receive gives undefined unless it is the whole value of a let
+actors/receive-from-another-actor | both | 3 | reads the mailbox of the caller instead, which can hold values of another type
 actors/sends-to-itself | native | 3 | the actor gets nil as its own pid
 commands/program-arguments | native | 3 | main is called with () instead of a list
 commands/test-helper-that-ends-with-assert | native | 3 | Go build error: missing return
@@ -196,6 +197,7 @@ traits/instances-for-containers | browser | 3 | no instance for lists, tuples an
 traits/operators-order-tuples-and-lists | both | 3 | tuples and lists always compare as equal
 traits/operators-use-eq-and-ord-impls | both | 3 | operators ignore the impls
 traits/result-decides-the-impl | both | 3 | a compile error that asks for the form Type:parse
+traits/type-inside-the-argument | both | 3 | the impl is looked up from the first argument at run time
 types/num-polymorphic-division | browser | 3 | arithmetic is never polymorphic, and division needs to know the type
 types/signature-with-constraint | browser | 3 | compare and eq lose their second argument
 
