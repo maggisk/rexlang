@@ -1,6 +1,6 @@
 -- A tail call costs no stack, however many there are.
 -- expect:
---   5000000
+--   20000000
 
 import Std:IO (println)
 
@@ -13,5 +13,5 @@ count n acc =
 
 export
 main _ =
-    let _ = println "${count 5000000 0}"
+    let _ = println "${count 20000000 0}"
     in 0

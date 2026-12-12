@@ -1,5 +1,5 @@
 -- expect:
---   10000000
+--   20000000
 
 import Std:IO (println)
 
@@ -13,5 +13,5 @@ count total =
 
 export
 main _ =
-    let _ = println "${count 10000000}"
+    let _ = println "${count 20000000}"
     in 0
