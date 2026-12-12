@@ -54,7 +54,8 @@ func (tc *checker) checkBinop(e ast.Binop, want expected) error {
 		if c := tc.attempt(left, right); c != nil {
 			return tc.explain(c, expected{left, because{kind: becauseCompared, name: symbol, left: e.Left}}, right, e.Right)
 		}
-		tc.compared = append(tc.compared, comparison{symbol, left, e.Line})
+		tc.compared = append(tc.compared, comparison{e.Op, left, e.Line})
+		tc.runsImpl(traitOfOperator(e.Op))
 		return tc.expect(e, want, types.TBool)
 
 	case "Cons":
@@ -127,9 +128,9 @@ func isCon(ty types.Type, name string) bool {
 // comparison is a use of == or <. Until the end of the definition, it may not
 // be known what is compared.
 type comparison struct {
-	symbol string
-	ty     types.Type
-	line   int
+	op   string
+	ty   types.Type
+	line int
 }
 
 // checkComparisons rejects comparing functions, which have neither an order nor
@@ -139,14 +140,11 @@ func (tc *checker) checkComparisons() error {
 		if !tc.containsFunction(c.ty) {
 			continue
 		}
-		trait := "Ord"
-		if c.symbol == "==" || c.symbol == "!=" {
-			trait = "Eq"
-		}
+		trait := traitOfOperator(c.op)
 		if isCon(c.ty, "Fun") {
-			return errorAt(c.line, "(%s) cannot compare functions: there is no %s instance for %s", c.symbol, trait, types.TypeToString(c.ty))
+			return errorAt(c.line, "(%s) cannot compare functions: there is no %s instance for %s", ast.BinopSym[c.op], trait, types.TypeToString(c.ty))
 		}
-		return errorAt(c.line, "(%s) cannot compare values of type %s: they contain functions, which have no %s instance", c.symbol, types.TypeToString(c.ty), trait)
+		return errorAt(c.line, "(%s) cannot compare values of type %s: they contain functions, which have no %s instance", ast.BinopSym[c.op], types.TypeToString(c.ty), trait)
 	}
 	return nil
 }

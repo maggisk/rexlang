@@ -17,15 +17,14 @@ import (
 // inferred together, because they use each other. Each group comes after those
 // it uses. The type of a definition with a signature is known, so it always
 // forms a group of its own.
-func (tc *checker) groupDefinitions(top *topLevel) ([][]*definition, error) {
-	defs := top.definitions
+func (tc *checker) groupDefinitions() ([][]*definition, error) {
+	defs := tc.top.definitions
 	index := indexByName(defs)
-	names := make([][]string, len(defs))
 	uses := make([][]int, len(defs))
 	unsigned := make([][]int, len(defs)) // the uses that decide a type
 	for i, d := range defs {
-		names[i] = namesUsed(d.body)
-		uses[i] = index.of(names[i])
+		d.mentions = namesUsed(d.body)
+		uses[i] = index.of(d.mentions)
 		for _, j := range uses[i] {
 			if defs[j].sig == nil {
 				unsigned[i] = append(unsigned[i], j)
@@ -35,7 +34,6 @@ func (tc *checker) groupDefinitions(top *topLevel) ([][]*definition, error) {
 	if err := checkCycles(defs, uses); err != nil {
 		return nil, err
 	}
-	cellMakers := tc.findCellMakers(top, names)
 
 	var groups [][]*definition
 	for _, component := range components(inOrder(len(defs)), unsigned) {
@@ -46,13 +44,14 @@ func (tc *checker) groupDefinitions(top *topLevel) ([][]*definition, error) {
 			switch {
 			case d.name == "_":
 			case d.sig != nil:
-				tc.globals[d.name] = &binding{scheme: d.sig.scheme, makesCells: cellMakers[d.name]}
+				tc.globals[d.name] = &binding{scheme: d.sig.scheme}
 			default:
 				delete(tc.globals, d.name) // hides a name from the Prelude or an import
 			}
 		}
 		groups = append(groups, group)
 	}
+	tc.findCellMakers()
 	return groups, nil
 }
 
@@ -150,183 +149,12 @@ func (tc *checker) checkSigned(d *definition) error {
 	if err := tc.finishFrame(); err != nil {
 		return atLine(err, d.line)
 	}
-	if v := tc.sharedByUses(d.body, ty, 0); v != nil {
+	if v := tc.sharedVariable(d.body, ty); v != nil {
 		return errorAt(d.sig.line, "the signature of '%s' says that %s can be any type, but '%s' is one actor, or something that uses one, and an actor works with one type. Write that type instead of %s. If '%s' is a function that starts actors, write out its parameters",
 			d.name, v.Rigid, d.name, v.Rigid, d.name)
 	}
 	tc.signed = append(tc.signed, signedDefinition{d, vars})
 	return nil
-}
-
-// ---------------------------------------------------------------------------
-// Actors
-// ---------------------------------------------------------------------------
-//
-// Evaluating
-//
-//	cell = spawn \me -> ...
-//
-// creates one actor, which must not accept a String for one user and an Int for
-// another. So if evaluating an expression can create an actor, the variables
-// that its value accepts something of are not generalized: every use has to
-// agree on them. Variables that it only hands out something of are no problem.
-//
-// What counts is what a name can do, not what it does: spawn creates actors, and
-// so can everything that uses it, unless its type shows that they do not get
-// out. The same goes for other things that host code can create and that hold
-// values, so the code calls them cells. See binding.makesCells.
-
-// after returns the type of what a definition returns, given its type and how
-// many parameters it has.
-func after(ty types.Type, parameters int) types.Type {
-	for range parameters {
-		_, result, ok := types.SplitFun(ty)
-		if !ok {
-			break
-		}
-		ty = result
-	}
-	return ty
-}
-
-// handsOutCells reports whether what a definition returns can accept something
-// of a type variable.
-func (tc *checker) handsOutCells(ty types.Type, parameters int) bool {
-	return len(tc.accepted(after(ty, parameters))) > 0
-}
-
-// parameters counts the parameters that a definition has in the source.
-func parameters(body ast.Expr) int {
-	n := 0
-	for {
-		fun, ok := body.(ast.Fun)
-		if !ok {
-			return n
-		}
-		n++
-		body = fun.Body
-	}
-}
-
-// arrows counts the arguments that a function type has.
-func arrows(ty types.Type) int {
-	n := 0
-	for {
-		_, result, ok := types.SplitFun(ty)
-		if !ok {
-			return n
-		}
-		n++
-		ty = result
-	}
-}
-
-// sharedByUses looks for a variable of a signature that a cell is bound to,
-// although the cell is created once for many uses. It returns nil if there is
-// none. body is the definition that was just checked, and ty its type. The
-// first so many parameters do not help, because they are given once as well.
-func (tc *checker) sharedByUses(body ast.Expr, ty types.Type, given int) *types.Var {
-	for range given {
-		body = body.(ast.Fun).Body
-	}
-	if !tc.cells || isValue(body) {
-		return nil
-	}
-	var found *types.Var
-	for accepted := range tc.accepted(after(ty, given)) {
-		if v, ok := accepted.(*types.Var); ok && v.Rigid != "" && (found == nil || v.ID < found.ID) {
-			found = v
-		}
-	}
-	return found
-}
-
-// findCellMakers returns which names of the module can create cells: those
-// whose definition uses a name that can. names holds the names that each
-// definition uses.
-//
-// An impl can do more than the type of the trait's method shows: the a in
-// copy : a -> a can stand for a type with a cell. So a name also counts if it
-// uses a method of which some impl creates cells. In the result, the trait
-// stands under traitPrefix and its name.
-func (tc *checker) findCellMakers(top *topLevel, names [][]string) map[string]bool {
-	own := map[string]*definition{}
-	for _, d := range top.definitions {
-		own[d.name] = d
-	}
-	found := map[string]bool{}
-	var queue []string
-	mark := func(name string) {
-		if d := own[name]; d != nil && d.sig != nil && !tc.handsOutCells(d.sig.scheme.Ty, parameters(d.body)) {
-			return // its type shows that no cell gets out
-		}
-		if !found[name] {
-			found[name] = true
-			queue = append(queue, name)
-		}
-	}
-	users := map[string][]string{} // from a name to what uses it
-	use := func(user, name string) { users[name] = append(users[name], user) }
-	useMethod := func(user string, trait *Trait, method string) {
-		switch m, ok := trait.method(method); {
-		case !ok:
-		case m.makesCells:
-			mark(user)
-		case m.returnsParam:
-			use(user, traitPrefix+trait.Name)
-		}
-	}
-	usesNames := func(user string, names []string) {
-		for _, name := range names {
-			if method, ok := strings.CutPrefix(name, memberPrefix); ok {
-				for _, trait := range tc.traits {
-					useMethod(user, trait, method)
-				}
-			} else if own[name] != nil {
-				use(user, name)
-			} else if b := tc.imported(name); b != nil && b.trait != "" {
-				useMethod(user, tc.traits[b.trait], name[strings.LastIndex(name, ".")+1:])
-			} else if b != nil && b.makesCells {
-				mark(user)
-			}
-		}
-	}
-	for i, d := range top.definitions {
-		usesNames(d.name, names[i])
-	}
-	for _, impl := range top.impls {
-		usesNames(traitPrefix+impl.TraitName, namesUsedByImpl(impl))
-	}
-	for _, inst := range tc.instances {
-		if inst.makesCells {
-			mark(traitPrefix + inst.trait.Name)
-		}
-	}
-	for len(queue) > 0 {
-		name := queue[0]
-		queue = queue[1:]
-		for _, user := range users[name] {
-			mark(user)
-		}
-	}
-	for _, inst := range tc.impls {
-		inst.makesCells = found[traitPrefix+inst.trait.Name]
-	}
-	return found
-}
-
-const traitPrefix = "="
-
-// imported finds a name that the module does not define itself, written as name
-// or Alias.name.
-func (tc *checker) imported(name string) *binding {
-	if alias, rest, ok := strings.Cut(name, "."); ok {
-		if m := tc.modules[alias]; m != nil {
-			return m.exports[rest]
-		}
-		return nil
-	}
-	return tc.globals[name]
 }
 
 // ---------------------------------------------------------------------------
@@ -363,6 +191,7 @@ func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*bind
 	} else if err := tc.settleFields(false); err != nil {
 		return nil, err
 	}
+	// See cells.go
 	if tc.cells && slices.ContainsFunc(defs, func(d *definition) bool { return !isValue(d.body) }) {
 		for _, ty := range tys {
 			for v := range tc.accepted(ty) {
@@ -376,10 +205,8 @@ func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*bind
 			return nil, atLine(err, defs[0].line)
 		}
 	}
-	for i, b := range bindings {
-		// What its variables need is not complete yet. An impl could create a
-		// cell for any of them, so unlike with a signature, one is enough.
-		b.makesCells = tc.cells && len(namedVariables(after(b.scheme.Ty, parameters(defs[i].body)))) > 0
+	for _, b := range bindings {
+		b.makesCells = tc.cells
 	}
 	tc.cells = tc.cells || outerCells
 	return bindings, nil
@@ -443,21 +270,6 @@ func (tc *checker) finishNumbers() error {
 		}
 	}
 	return nil
-}
-
-// isValue reports whether evaluating an expression does nothing.
-func isValue(expr ast.Expr) bool {
-	switch e := expr.(type) {
-	case ast.Fun, ast.Var, ast.DotAccess, ast.IntLit, ast.FloatLit, ast.StringLit, ast.BoolLit, ast.UnitLit:
-		return true
-	case ast.ListLit:
-		return !slices.ContainsFunc(e.Items, func(e ast.Expr) bool { return !isValue(e) })
-	case ast.TupleLit:
-		return !slices.ContainsFunc(e.Items, func(e ast.Expr) bool { return !isValue(e) })
-	case ast.RecordCreate:
-		return !slices.ContainsFunc(e.Fields, func(f ast.RecordFieldExpr) bool { return !isValue(f.Value) })
-	}
-	return false
 }
 
 // ---------------------------------------------------------------------------
@@ -555,7 +367,14 @@ func (tc *checker) checkTest(test ast.TestDecl) error {
 func (tc *checker) checkTestStep(expr ast.Expr) error {
 	switch e := expr.(type) {
 	case ast.Import:
-		return tc.importModule(e, tc.scope.bind)
+		known := len(tc.instances)
+		if err := tc.importModule(e, tc.scope.bind); err != nil {
+			return err
+		}
+		if len(tc.instances) > known {
+			tc.findCellMakers()
+		}
+		return nil
 	case ast.Let:
 		if e.InExpr == nil {
 			return tc.defineLet(e)

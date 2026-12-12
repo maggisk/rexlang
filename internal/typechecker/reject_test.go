@@ -528,6 +528,137 @@ twice : (Box (Opt String), Box (Opt Int))
 twice =
     let c = boxed None
     in (c, c)`, 14, []string{"Opt String", "Opt Int"}},
+		{"an actor that is passed to a function", `
+import Std:Process (Pid, spawn, send, receive)
+withActor : (Pid a -> b) -> b
+withActor f = f (spawn \me -> let _ = receive me in ())
+pid = withActor (\p -> p)
+a = send pid "text"
+b = send pid 1`, 6, []string{"Int"}},
+		{"an actor that is passed to a function without a signature", `
+import Std:Process (spawn, send, receive)
+withActor f = f (spawn \me -> let _ = receive me in ())
+pid = withActor (\p -> p)
+a = send pid "text"
+b = send pid 1`, 5, []string{"Int"}},
+		{"an actor that a function may return", `
+import Std:Maybe (Just, Nothing)
+import Std:Process (Pid, spawn)
+withActor : (Pid a -> b) -> Maybe b
+withActor f = Just (f (spawn \_ -> ()))
+pid = withActor (\p -> p)
+two : (Maybe (Pid Int), Maybe (Pid String))
+two = (pid, pid)`, 7, []string{"Pid String"}},
+		{"only the sending side of an actor", `
+import Std:Process (spawn, send)
+withSender : ((a -> ()) -> b) -> b
+withSender f =
+    let pid = spawn \_ -> ()
+    in f (send pid)
+put = withSender (\p -> p)
+a = put 1
+b = put "x"`, 8, []string{"String"}},
+		{"an external that passes a cell to a function", `
+external type Cell a
+external withCell : a -> (Cell a -> b) -> b
+cell = withCell [] (\c -> c)
+two : (Cell [Int], Cell [String])
+two = (cell, cell)`, 5, []string{"Cell [String]"}},
+		{"an external that passes a cell to a function in a type", `
+external type Cell a
+type User a b = User (Cell a -> b)
+external use : User a b -> b
+cell = use (User (\c -> c))
+two : (Cell Int, Cell String)
+two = (cell, cell)`, 6, []string{"Cell String"}},
+		{"an external that passes a function on a cell to a function", `
+external withSetter : ((a -> ()) -> b) -> b
+set = withSetter (\s -> s)
+a = set 1
+b = set "x"`, 4, []string{"String"}},
+		{"a trait method that passes an actor to a function", `
+import Std:Process (Pid, spawn)
+type Msg b = Msg b
+trait Maker a where
+    with : a -> (Pid (Msg b) -> c) -> c
+bad : Maker a => a -> (Pid (Msg String), Pid (Msg Int))
+bad m =
+    let c = with m (\p -> p)
+    in (c, c)`, 8, []string{"Pid (Msg Int)", "Pid (Msg String)"}},
+		{"the same with an impl", `
+import Std:Process (Pid, spawn)
+trait Maker a where
+    with : a -> (Pid b -> c) -> c
+impl Maker Int where
+    with _ f = f (spawn \_ -> ())
+bad : (Pid String, Pid Int)
+bad =
+    let c = with 1 (\p -> p)
+    in (c, c)`, 9, []string{"Pid Int", "Pid String"}},
+		{"a function that comes with an actor inside", `
+import Std:Process (spawn)
+log : String -> ()
+log _ =
+    let _ = spawn \_ -> ()
+    in ()
+describe =
+    let _ = log "x"
+    in \x -> x
+a = (describe 1, describe "x")`, 9, []string{"Int", "String"}},
+		{"an operator whose impl starts an actor", `
+import Std:Process (spawn)
+type Box = Box
+impl Eq Box where
+    eq _ _ =
+        let _ = spawn \_ -> ()
+        in true
+isBox : Box -> Bool
+isBox b = b == Box
+pick = if isBox Box then \x -> x else \x -> x
+a = (pick 1, pick "x")`, 10, []string{"Int", "String"}},
+		{"the same without a function in between", `
+import Std:Process (spawn)
+type Box = Box
+impl Eq Box where
+    eq _ _ =
+        let _ = spawn \_ -> ()
+        in true
+pick = if Box == Box then \x -> x else \x -> x
+a = (pick 1, pick "x")`, 8, []string{"Int", "String"}},
+		{"and for a string", `
+import Std:Process (spawn)
+type Box = Box
+impl Show Box where
+    show _ =
+        let _ = spawn \_ -> ()
+        in "box"
+pick = match "${Box}"
+    when _ -> \x -> x
+a = (pick 1, pick "x")`, 9, []string{"Int", "String"}},
+		{"a string whose impl starts an actor", `
+import Std:Process (spawn)
+type Box = Box
+impl Show Box where
+    show _ =
+        let _ = spawn \_ -> ()
+        in "box"
+name : Box -> String
+name b = "a ${b}"
+pick = match name Box
+    when _ -> \x -> x
+a = (pick 1, pick "x")`, 11, []string{"Int", "String"}},
+		{"an actor of an impl, created between two arguments", `
+import Std:Process (Pid, spawn)
+trait D a where
+    d : a -> Int -> Pid b
+impl D Int where
+    d n =
+        let c = spawn \_ -> ()
+        in \_ -> c
+two : (Pid String, Pid Int)
+two =
+    let next = d 1
+    in (next 1, next 2)`, 11, []string{"Pid Int", "Pid String"}},
 		{"an actor of an impl that all uses would share", `
 import Std:Process (Pid, spawn)
 type Foo = Foo
@@ -537,14 +668,6 @@ impl D Foo where
     d =
         let c = spawn \_ -> ()
         in \_ -> c`, 6, []string{"impl D Foo", "'d'", "before it has all its arguments", "b can be any type"}},
-		{"an actor of an impl, created between two arguments", `
-import Std:Process (Pid, spawn)
-trait D a where
-    d : a -> Int -> Pid b
-impl D Int where
-    d n =
-        let c = spawn \_ -> ()
-        in \_ -> c`, 5, []string{"before it has all its arguments"}},
 		{"an external that hides a cell in a type", `
 external type Cell a
 type Ref a = Ref (Cell a)
@@ -554,6 +677,25 @@ two =
     in (r, r)
 f : (Ref Int, Ref String)
 f = two`, 8, []string{"Ref Int", "Ref String"}},
+		{"an external that returns the number of a cell", `
+type Ref a = Ref Int
+external newRef : a -> Ref a
+ref = newRef []
+refs : (Ref [Int], Ref [String])
+refs = (ref, ref)`, 5, []string{"Ref [Int]", "Ref [String]"}},
+		{"the same next to a value", `
+type Ref a = Ref Int
+type Box a = Box a (Ref a)
+external newBox : a -> Box a
+box = newBox []
+boxes : (Box [Int], Box [String])
+boxes = (box, box)`, 6, []string{"Box [Int]", "Box [String]"}},
+		{"an external that passes a list of cells to a function", `
+external type Cell a
+external withCells : a -> ([Cell a] -> b) -> b
+cells = withCells [] (\c -> c)
+two : ([Cell [Int]], [Cell [String]])
+two = (cells, cells)`, 5, []string{"Cell [Int]", "Cell [String]"}},
 		{"an external that returns functions on a cell", `
 external newRef : a -> (() -> a, a -> ())
 store = newRef []
@@ -665,11 +807,62 @@ func TestOpenTypesOfOtherModulesStayOpen(t *testing.T) {
 // TestImplsOfOtherModules covers impls that only matter for a module together
 // with those of another one.
 func TestImplsOfOtherModules(t *testing.T) {
+	const traits = `
+export trait Renew t where
+    renew : t -> t
+
+export trait Refresh t where
+    refresh : t -> t
+
+export type Wrap a = Wrap a
+
+impl Refresh (Wrap a) where
+    refresh w =
+        match w
+            when Wrap x ->
+                Wrap (renew x)
+`
+	const maker = `
+import Std:Process (Pid, spawn, send)
+import Traits (renew)
+
+export type Opt b = None | Some (Pid b)
+
+impl Renew (Opt b) where
+    renew _ = Some (spawn \_ -> ())
+
+export
+put : Opt b -> b -> ()
+put o v =
+    match o
+        when Some p ->
+            send p v
+        when None ->
+            ()
+`
 	tests := []struct {
 		name, code string
 		line       int
 		want       []string
 	}{
+		{"an actor of an impl that another impl uses", `
+import Maker (Opt, None)
+import Traits (refresh, Wrap)
+
+actor = refresh (Wrap None)
+two : (Wrap (Opt Int), Wrap (Opt String))
+two = (actor, actor)`, 6, []string{"Int", "String"}},
+		{"an actor of an impl that only a test knows", `
+import Traits (renew)
+
+again x = renew x
+
+test "t" =
+    import Maker (None, put)
+    let actor = again None
+    let _ = put actor 1
+    let _ = put actor "text"
+    assert true`, 9, []string{"Int", "String"}},
 		{"an impl that a test imports for another type of the same name", `
 type Box a = Box a
 
@@ -689,7 +882,9 @@ test "t" =
 		t.Run(tt.name, func(t *testing.T) {
 			resetModuleCache()
 			srcRoot, cleanup := setupUserModule(t, map[string]string{
-				"Boxes": "export type Box a = Box a\n\nimpl Show (Box a) where\n    show _ = \"box\"\n",
+				"Traits": traits,
+				"Maker":  maker,
+				"Boxes":  "export type Box a = Box a\n\nimpl Show (Box a) where\n    show _ = \"box\"\n",
 			})
 			defer cleanup()
 			exprs, err := parser.Parse(strings.TrimPrefix(tt.code, "\n"))

@@ -97,6 +97,7 @@ func (tc *checker) checkExpr(expr ast.Expr, want expected) error {
 		return tc.expect(e, want, ty)
 
 	case ast.StringInterp:
+		tc.runsImpl("Show")
 		for _, part := range e.Parts {
 			if _, err := tc.infer(part); err != nil {
 				return err
@@ -204,7 +205,7 @@ func (tc *checker) use(name string, b *binding) (types.Type, error) {
 			}
 		}
 	}
-	if b.makesCells {
+	if tc.canMakeCells(b) {
 		tc.cells = true
 	}
 	return tc.instantiate(b), nil

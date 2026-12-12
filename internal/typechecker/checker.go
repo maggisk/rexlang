@@ -25,6 +25,7 @@
 //	unify.go       making types equal, and the traits types must have
 //	impls.go       impls
 //	requirements.go which traits type variables need
+//	cells.go       why an actor has one type of message
 //	usage.go       what the values of a type are made of
 //	errors.go      error messages
 package typechecker
@@ -55,6 +56,7 @@ type checker struct {
 	signed      []signedDefinition // those with one
 	methods     []checkedMethod    // of impls
 	unfinished  []unfinishedType
+	cellTraits  map[string]bool // traits of which an impl can create cells, see cells.go
 	localTypes  map[string]bool
 	localTraits map[string]bool
 	srcRoot     string // src/ directory of the module, or ""
@@ -74,7 +76,7 @@ type frame struct {
 	fields   []*fieldUse  // fields of records of a type that is not known yet
 	numbers  []*types.Var // what has to be a number
 	compared []comparison // what is compared with == or <
-	cells    bool         // something mentioned that makes cells. See binding
+	cells    bool         // a name was mentioned that can create cells, see cells.go
 }
 
 // fresh returns a type that is not known yet.
@@ -127,7 +129,7 @@ func (tc *checker) checkModule(exprs []ast.Expr, why purpose) error {
 	if err := tc.declareImpls(top.impls); err != nil {
 		return err
 	}
-	groups, err := tc.groupDefinitions(top)
+	groups, err := tc.groupDefinitions()
 	if err != nil {
 		return err
 	}

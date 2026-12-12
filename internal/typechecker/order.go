@@ -28,6 +28,7 @@ type definition struct {
 	line     int
 	exported bool
 	sig      *signature
+	mentions []string // the names that the body uses, for one at top level
 }
 
 // label returns what to call a definition in an error message.
@@ -282,6 +283,21 @@ func inOrder(n int) []int {
 // necessarily what the name on its own stands for.
 const memberPrefix = ":"
 
+// traitPrefix marks a trait among the names used, for an operator that stands
+// for a method.
+const traitPrefix = "="
+
+// traitOfOperator returns the trait that gives an operator its meaning, or "".
+func traitOfOperator(op string) string {
+	switch op {
+	case "Eq", "Neq":
+		return "Eq"
+	case "Lt", "Gt", "Leq", "Geq":
+		return "Ord"
+	}
+	return ""
+}
+
 // namesUsed returns the names an expression uses from outside, in the order in
 // which it first uses them. A name from a module is written Alias.name.
 func namesUsed(e ast.Expr) []string {
@@ -356,6 +372,9 @@ func (u *useCollector) expr(expr ast.Expr) {
 	case ast.Binop:
 		u.expr(e.Left)
 		u.expr(e.Right)
+		if trait := traitOfOperator(e.Op); trait != "" {
+			u.use(traitPrefix + trait)
+		}
 	case ast.If:
 		u.expr(e.Cond)
 		u.expr(e.ThenExpr)
@@ -397,6 +416,7 @@ func (u *useCollector) expr(expr ast.Expr) {
 	case ast.TupleLit:
 		u.exprs(e.Items)
 	case ast.StringInterp:
+		u.use(traitPrefix + "Show")
 		u.exprs(e.Parts)
 	case ast.TaggedTemplate:
 		u.use(e.Tag)

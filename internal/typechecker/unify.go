@@ -197,9 +197,6 @@ func (tc *checker) require(trait string, ty types.Type) *clash {
 		if inst == nil {
 			return &clash{kind: missingInstance, trait: trait, a: t}
 		}
-		if inst.makesCells {
-			tc.cells = true
-		}
 		if inst.open() {
 			tc.required = append(tc.required, requirement{trait: trait, ty: t, line: tc.line})
 			return nil

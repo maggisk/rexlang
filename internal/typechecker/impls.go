@@ -220,12 +220,9 @@ func (tc *checker) checkImplMethod(inst *instance, m ast.ImplMethod) error {
 	if err := tc.finishFrame(); err != nil {
 		return err
 	}
-	// Callers rely on nothing being created before a method has all arguments
-	if given := parameters(m.Body); given < arrows(scheme.Ty) || given == 0 {
-		if v := tc.sharedByUses(m.Body, want, given); v != nil {
-			return errorAt(m.Line, "in %s, method '%s' starts an actor, or uses something that does, before it has all its arguments. Its uses would share that actor, which works with one type, but %s can be any type. Write out the parameters of '%s'",
-				checked.impl, m.Name, v.Rigid, m.Name)
-		}
+	if v := tc.sharedVariable(m.Body, want); v != nil {
+		return errorAt(m.Line, "in %s, method '%s' starts an actor, or uses something that does, before it has all its arguments. Its uses would share that actor, which works with one type, but %s can be any type. Write out the parameters of '%s'",
+			checked.impl, m.Name, v.Rigid, m.Name)
 	}
 	tc.methods = append(tc.methods, checked)
 	return nil
@@ -292,5 +289,6 @@ func (tc *checker) inferTypeMember(e ast.TypeMember) (types.Type, error) {
 	if c := tc.unify(self, target); c != nil {
 		return nil, tc.explain(c, expected{ty: self}, target, e)
 	}
+	tc.runsImpl(found[0])
 	return ty, nil
 }

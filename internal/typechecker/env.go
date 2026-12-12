@@ -17,7 +17,8 @@ type binding struct {
 	todo   bool   // when it is the builtin todo
 
 	// An expression that mentions the name can create something like an actor: a
-	// place that accepts and hands out values of one type. See define.go.
+	// place that accepts and hands out values of one type. Ask canMakeCells. See
+	// cells.go.
 	makesCells bool
 
 	// The traits that its variables need are not all known yet, because the
@@ -103,11 +104,6 @@ type Trait struct {
 type traitMethod struct {
 	name   string
 	scheme types.Scheme
-
-	// What it returns can accept something of a type variable, or contains the
-	// parameter of the trait. Either way, an impl can hand out a cell.
-	makesCells   bool
-	returnsParam bool
 }
 
 func (t *Trait) method(name string) (traitMethod, bool) {

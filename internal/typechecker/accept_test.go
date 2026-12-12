@@ -502,7 +502,7 @@ least = map (smaller 1)
 			want: map[string]string{"shown": "Show a => [a] -> [String]", "sorted": "Ord a => [a] -> [a]"},
 		},
 		{
-			name: "functions that use actors but do not hand them out stay general",
+			name: "functions that start actors and values that only hand something out stay general",
 			code: `
 import Std:Parallel (pmap)
 import Std:Process (spawn)
@@ -512,19 +512,21 @@ log _ =
     let _ = spawn \_ -> ()
     in ()
 
-pairs =
-    let
-        _ = log "x"
-        f = pmap (\x -> (x, x))
-    in (f [1], f [2])
+pairs = pmap (\x -> (x, x))
 
-describe =
+describe x =
     let _ = log "x"
-    in \x -> x
+    in x
+
+nothing =
+    let _ = log "x"
+    in []
 
 a = (describe 1, describe "x")
+b = (1 :: nothing, "x" :: nothing)
+c = pairs [1]
 `,
-			want: map[string]string{"describe": "a -> a"},
+			want: map[string]string{"describe": "a -> a", "nothing": "[a]", "pairs": "[Int] -> [(Int, Int)]"},
 		},
 		{
 			name: "applying functions without actors stays general",

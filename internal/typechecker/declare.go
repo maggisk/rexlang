@@ -284,14 +284,11 @@ func (tc *checker) declareExternals(decls []ast.ExternalDecl) error {
 		if err != nil {
 			return atLine(err, d.Line)
 		}
-		// A host function has all the parameters that its type shows
-		parameters := arrows(scheme.Ty)
-		accepts := tc.handsOutCells(scheme.Ty, parameters)
-		if accepts && parameters == 0 {
+		if _, _, isFunction := types.SplitFun(scheme.Ty); !isFunction && len(tc.accepted(scheme.Ty)) > 0 {
 			return errorAt(d.Line, "'%s' is one value, but its type %s lets every use choose another type for what it accepts. Write a particular type, or make it a function that creates one",
 				d.Name, types.SchemeToString(scheme))
 		}
-		tc.globals[d.Name] = &binding{scheme: scheme, makesCells: accepts}
+		tc.globals[d.Name] = &binding{scheme: scheme, makesCells: tc.givesAccess(scheme.Ty)}
 	}
 	return nil
 }
@@ -339,17 +336,8 @@ func (tc *checker) declareTrait(d ast.TraitDecl) error {
 		if own := (types.Constraint{Trait: d.Name, Var: d.Param}); !slices.Contains(scheme.Constraints, own) {
 			scheme.Constraints = append(scheme.Constraints, own)
 		}
-		returned := after(scheme.Ty, arrows(scheme.Ty))
-		accepted := tc.accepted(returned)
-		delete(accepted, types.TVar{Name: d.Param})
-		method := traitMethod{
-			name:         m.Name,
-			scheme:       scheme,
-			makesCells:   len(accepted) > 0,
-			returnsParam: slices.Contains(namedVariables(returned), d.Param),
-		}
-		trait.Methods = append(trait.Methods, method)
-		tc.globals[m.Name] = &binding{scheme: scheme, trait: d.Name, makesCells: method.makesCells}
+		trait.Methods = append(trait.Methods, traitMethod{name: m.Name, scheme: scheme})
+		tc.globals[m.Name] = &binding{scheme: scheme, trait: d.Name, makesCells: hasOtherVariables(scheme, d.Param)}
 	}
 	return nil
 }
