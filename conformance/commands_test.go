@@ -249,6 +249,60 @@ func TestCheckPackageThatImportsItself(t *testing.T) {
 	}
 }
 
+// TestLibraryWithMain covers a library in which main is a function like any
+// other, as the one for <main> in an HTML library. Only a program starts with
+// main.
+func TestLibraryWithMain(t *testing.T) {
+	t.Parallel()
+	library := `%s
+main : [String] -> String -> String
+main children footer =
+    match children
+        when [child|_] ->
+            "<main>" ++ child ++ "</main>" ++ footer
+        when [] ->
+            footer
+
+test "main" =
+    assert main ["text"] "!" == "<main>text</main>!"
+`
+	files := map[string]string{
+		"rex.toml":        "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n",
+		"src/Html.rex":    fmt.Sprintf(library, "export"),
+		"src/Private.rex": fmt.Sprintf(library, ""),
+		"src/Main.rex": `import Html as H
+import Std:IO (println)
+
+export
+main _ =
+    let _ = println (H.main ["text"] "!")
+    in 0
+`,
+	}
+	const wrong = "main must have type"
+	tests := []struct {
+		args   string
+		exit   int
+		output string
+	}{
+		{"--test src/Html.rex", 0, "1 passed"},
+		{"check", 0, ""},
+		{"--types src/Private.rex", 0, "main : [String] -> String -> String"},
+		{"src/Main.rex", 0, "<main>text</main>!"},
+		{"--types src/Html.rex", 1, wrong},
+		{"src/Html.rex", 1, wrong},
+		{"build src/Html.rex", 1, wrong},
+		{"--compile --target=browser src/Html.rex", 1, wrong},
+	}
+	problem := ""
+	for _, tt := range tests {
+		if _, r := command(t, files, strings.Fields(tt.args)...); r.exit != tt.exit || !strings.Contains(r.stdout+r.stderr, tt.output) {
+			problem += fmt.Sprintf("rex %s: want exit %d and %q\n%s\n", tt.args, tt.exit, tt.output, r)
+		}
+	}
+	check(t, "commands/library-with-main", "native", problem)
+}
+
 func TestFormatKeepsMultilineStrings(t *testing.T) {
 	t.Parallel()
 	source := "text =\n    \"\"\"\nimport b\nimport a\n\n\n\n\ttabbed   \n\"\"\"\n"

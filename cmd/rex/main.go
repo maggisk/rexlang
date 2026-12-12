@@ -434,7 +434,7 @@ func runCheck() {
 			os.Exit(1)
 		}
 
-		if _, err := checkTypes(exprs, string(source), path, srcDir); err != nil {
+		if _, err := checkTypes(exprs, string(source), path, srcDir, false); err != nil {
 			os.Exit(1)
 		}
 
@@ -931,7 +931,7 @@ func showTypes(path string) {
 		printErr("Indentation error", err)
 		os.Exit(1)
 	}
-	typeEnv, err := checkTypes(exprs, source, path, srcRoot)
+	typeEnv, err := checkTypes(exprs, source, path, srcRoot, exportsMain(exprs))
 	if err != nil {
 		os.Exit(1)
 	}
@@ -988,7 +988,7 @@ func graphFile(path string) {
 		printErr("Indentation error", err)
 		os.Exit(1)
 	}
-	if _, err := checkTypes(exprs, source, path, srcRoot); err != nil {
+	if _, err := checkTypes(exprs, source, path, srcRoot, false); err != nil {
 		os.Exit(1)
 	}
 
@@ -1056,7 +1056,7 @@ func compileToIR(source, path string, testMode bool, srcRoot string) (*ir.Progra
 	done()
 
 	done = compileTiming.phase("Typecheck")
-	typeEnv, err := checkTypes(exprs, source, path, srcRoot)
+	typeEnv, err := checkTypes(exprs, source, path, srcRoot, !testMode)
 	done()
 	if err != nil {
 		return nil, nil, nil, err // already printed
@@ -1115,9 +1115,27 @@ func stdlibModuleName(path string) string {
 	return strings.TrimSuffix(filepath.Base(path), ".rex")
 }
 
-// checkTypes checks the types of a program and prints the errors and warnings.
-func checkTypes(exprs []ast.Expr, source, path, srcRoot string) (typechecker.TypeEnv, error) {
-	typeEnv, warnings, err := typechecker.CheckProgram(exprs, srcRoot)
+// exportsMain reports whether a file looks like a program.
+func exportsMain(exprs []ast.Expr) bool {
+	return slices.ContainsFunc(exprs, func(e ast.Expr) bool {
+		switch e := e.(type) {
+		case ast.Let:
+			return e.Name == "main" && e.Exported
+		case ast.Export:
+			return slices.Contains(e.Names, "main")
+		}
+		return false
+	})
+}
+
+// checkTypes checks the types of a file and prints the errors and warnings. A
+// program is a file that is going to run, where main has to fit.
+func checkTypes(exprs []ast.Expr, source, path, srcRoot string, program bool) (typechecker.TypeEnv, error) {
+	check := typechecker.CheckFile
+	if program {
+		check = typechecker.CheckProgram
+	}
+	typeEnv, warnings, err := check(exprs, srcRoot)
 	if err != nil {
 		if te, ok := err.(*types.TypeError); ok && te.File == "" {
 			te.File, te.Source = path, source
@@ -1502,7 +1520,7 @@ func compileJSFile(path string, outDir string) {
 		os.Exit(1)
 	}
 
-	typeEnv, err := checkTypes(exprs, source, path, srcRoot)
+	typeEnv, err := checkTypes(exprs, source, path, srcRoot, true)
 	if err != nil {
 		os.Exit(1)
 	}

@@ -46,6 +46,7 @@ type Warning struct {
 // checker holds the state of checking one module.
 type checker struct {
 	base *Module // what every module can use: the Prelude
+	top  *topLevel
 	declarations
 	globals     map[string]*binding
 	impls       []*instance        // those of this module
@@ -90,13 +91,22 @@ func (tc *checker) lookup(name string) *binding {
 	return tc.globals[name]
 }
 
-// checkModule checks the declarations of a module, and if it is a program
-// instead of an import, also main and the tests.
-func (tc *checker) checkModule(exprs []ast.Expr, asProgram bool) error {
+// purpose says what a module is checked for.
+type purpose int
+
+const (
+	forImport  purpose = iota // by another module, which does not see its tests
+	forFile                   // on its own
+	forProgram                // to run it: it starts with main
+)
+
+// checkModule checks the declarations of a module.
+func (tc *checker) checkModule(exprs []ast.Expr, why purpose) error {
 	top, err := collect(exprs)
 	if err != nil {
 		return err
 	}
+	tc.top = top
 	for _, imp := range top.imports {
 		if err := tc.importModule(imp, func(name string, b *binding) { tc.globals[name] = b }); err != nil {
 			return atLine(err, imp.Line)
@@ -133,10 +143,12 @@ func (tc *checker) checkModule(exprs []ast.Expr, asProgram bool) error {
 			}
 		}
 	}
-	if asProgram {
-		if err := tc.checkMain(top); err != nil {
+	if why == forProgram {
+		if err := tc.checkMain(); err != nil {
 			return err
 		}
+	}
+	if why != forImport {
 		for _, test := range top.tests {
 			if err := tc.checkTest(test); err != nil {
 				return atLine(err, test.Line)
@@ -151,12 +163,12 @@ func (tc *checker) checkModule(exprs []ast.Expr, asProgram bool) error {
 
 // checkMain checks the function that a program starts with, if it has one. The
 // command that runs the program makes sure that it does.
-func (tc *checker) checkMain(top *topLevel) error {
-	i := slices.IndexFunc(top.definitions, func(d *definition) bool { return d.name == "main" })
+func (tc *checker) checkMain() error {
+	i := slices.IndexFunc(tc.top.definitions, func(d *definition) bool { return d.name == "main" })
 	if i < 0 {
 		return nil
 	}
-	main := top.definitions[i]
+	main := tc.top.definitions[i]
 	if _, ok := main.body.(ast.Fun); !ok {
 		return errorAt(main.line, "main has to be a function, because the program starts by calling it: main args = ...")
 	}
@@ -183,9 +195,20 @@ func (tc *checker) typeEnv() TypeEnv {
 	return env
 }
 
-// CheckProgram checks the types of a program. srcRoot is the src/ directory
+// CheckProgram checks the types of a file that is going to run, so if it has a
+// main function, that has to be one to start with. srcRoot is the src/ directory
 // that its modules are in, or "".
 func CheckProgram(exprs []ast.Expr, srcRoot string) (TypeEnv, []Warning, error) {
+	return checkFile(exprs, srcRoot, forProgram)
+}
+
+// CheckFile checks the types of a file that can be a library. A function called
+// main is nothing special there.
+func CheckFile(exprs []ast.Expr, srcRoot string) (TypeEnv, []Warning, error) {
+	return checkFile(exprs, srcRoot, forFile)
+}
+
+func checkFile(exprs []ast.Expr, srcRoot string, why purpose) (TypeEnv, []Warning, error) {
 	tc, err := newChecker(srcRoot)
 	if err != nil {
 		return nil, nil, err
@@ -193,7 +216,7 @@ func CheckProgram(exprs []ast.Expr, srcRoot string) (TypeEnv, []Warning, error) 
 	if isPrelude(exprs, tc.base) {
 		tc = checkerOn(builtins(), srcRoot)
 	}
-	err = tc.checkModule(exprs, true)
+	err = tc.checkModule(exprs, why)
 	slices.SortStableFunc(tc.warnings, func(a, b Warning) int { return a.Line - b.Line })
 	if err != nil {
 		return nil, tc.warnings, err

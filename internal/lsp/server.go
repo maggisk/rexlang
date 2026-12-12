@@ -258,7 +258,7 @@ func (s *server) diagnose(text string) []diagnostic {
 	}
 
 	// Typecheck
-	_, warnings, err := typechecker.CheckProgram(exprs, "")
+	_, warnings, err := typechecker.CheckFile(exprs, "")
 	if err != nil {
 		diags = append(diags, errorToDiag(err, 1))
 	}

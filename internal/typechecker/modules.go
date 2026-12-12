@@ -191,7 +191,7 @@ func checkSource(name string, source moduleSource) (*Module, error) {
 	} else if tc, err = newChecker(source.srcRoot); err != nil {
 		return nil, err
 	}
-	if err := tc.checkModule(exprs, false); err != nil {
+	if err := tc.checkModule(exprs, forImport); err != nil {
 		return nil, err
 	}
 	return tc.asModule(exprs), nil
