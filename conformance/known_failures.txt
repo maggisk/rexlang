@@ -5,6 +5,7 @@
 #
 # Kinds of checks:
 #   area/name            a case under cases/, or a check in commands_test.go
+#   Std:Module.name      using one export of a stdlib module
 #   path/File.rex: name  one test block of that file, compiled for the browser
 
 # Step 1: the type checker
@@ -121,6 +122,49 @@ internal/stdlib/rexfiles/Stream.rex: takeWhile | browser | 2 | does not load: 'r
 internal/stdlib/rexfiles/Stream.rex: toList | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
 internal/stdlib/rexfiles/Stream.rex: zip | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
 internal/stdlib/rexfiles/Stream.rex: zipWith | browser | 2 | does not load: 'repeat' clashes with a function of the generated runtime
+
+# Step 2: one front end (stdlib exports)
+
+Std:DateTime.add | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.DateTimeParts | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.days | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.diff | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.Duration | both | 2 | type names are not exported
+Std:DateTime.format | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.formatLocal | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.Friday | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.fromLocalParts | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.fromMillis | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.fromParts | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.hours | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.Instant | both | 2 | type names are not exported
+Std:DateTime.milliseconds | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.minutes | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.Monday | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.now | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.parse | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.Saturday | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.seconds | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.sub | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.Sunday | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.Thursday | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.toLocalParts | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.toMillis | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.toMilliseconds | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.toParts | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.toSeconds | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.Tuesday | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.Wednesday | native | 2 | instances call helpers that are undefined in the generated code
+Std:DateTime.Weekday | both | 2 | type names are not exported
+Std:DateTime.weekday | native | 2 | instances call helpers that are undefined in the generated code
+Std:Js.JsRef | browser | 2 | type names are not exported
+Std:Json.Json | both | 2 | type names are not exported
+Std:Map.Map | both | 2 | type names are not exported
+Std:Maybe.Maybe | both | 2 | type names are not exported
+Std:Random.Rng | both | 2 | type names are not exported
+Std:Result.Result | both | 2 | type names are not exported
+Std:Result.RuntimeError | both | 2 | type names are not exported
+Std:Stream.Stream | both | 2 | type names are not exported
 
 # Step 3: backends on the typed program
 
@@ -276,6 +320,47 @@ internal/stdlib/rexfiles/String.rex: dedent preserves relative indentation | bro
 internal/stdlib/rexfiles/String.rex: dedent removes common indentation | browser | 3 | lines adds an empty line after a final line break
 internal/stdlib/rexfiles/String.rex: padLeft | browser | 3 | pads with the whole text instead of its first character
 internal/stdlib/rexfiles/String.rex: padRight | browser | 3 | pads with the whole text instead of its first character
+
+# Step 3: backends on the typed program (stdlib exports)
+
+Std:Bitwise.bitAnd | browser | 3 | no JavaScript version
+Std:Bitwise.bitNot | browser | 3 | no JavaScript version
+Std:Bitwise.bitOr | browser | 3 | no JavaScript version
+Std:Bitwise.bitXor | browser | 3 | no JavaScript version
+Std:Bitwise.shiftLeft | browser | 3 | no JavaScript version
+Std:Bitwise.shiftRight | browser | 3 | no JavaScript version
+Std:DateTime.formatLocal | browser | 3 | no JavaScript version
+Std:DateTime.fromLocalParts | browser | 3 | no JavaScript version
+Std:DateTime.now | browser | 3 | no JavaScript version
+Std:DateTime.toLocalParts | browser | 3 | no JavaScript version
+Std:Env.getEnv | browser | 3 | no JavaScript version
+Std:Env.getEnvOr | browser | 3 | no JavaScript version
+Std:Http.Server.httpServe | browser | 3 | compiles, though browsers cannot offer it
+Std:Http.Server.serve | browser | 3 | compiles, though browsers cannot offer it
+Std:Js.jsNull | browser | 3 | its placeholder runs
+Std:List.sort | browser | 3 | no JavaScript version
+Std:List.sortBy | browser | 3 | no JavaScript version
+Std:List.sortWith | browser | 3 | no JavaScript version
+Std:Net.tcpAccept | browser | 3 | compiles, though browsers cannot offer it
+Std:Net.tcpClose | browser | 3 | compiles, though browsers cannot offer it
+Std:Net.tcpCloseListener | browser | 3 | compiles, though browsers cannot offer it
+Std:Net.tcpConnect | browser | 3 | compiles, though browsers cannot offer it
+Std:Net.tcpListen | browser | 3 | compiles, though browsers cannot offer it
+Std:Net.tcpRead | browser | 3 | compiles, though browsers cannot offer it
+Std:Net.tcpWrite | browser | 3 | compiles, though browsers cannot offer it
+Std:Parallel.numCPU | browser | 3 | no JavaScript version
+Std:Process.monitor | browser | 3 | no JavaScript version
+Std:Process.receiveTimeout | browser | 3 | no JavaScript version
+Std:Random.randomBool | browser | 3 | no JavaScript version
+Std:Random.randomFloat | browser | 3 | no JavaScript version
+Std:Random.randomInt | browser | 3 | no JavaScript version
+Std:Random.rngBool | browser | 3 | no JavaScript version
+Std:Random.rngFloat | browser | 3 | no JavaScript version
+Std:Random.rngFromSystem | browser | 3 | no JavaScript version
+Std:Random.rngInt | browser | 3 | no JavaScript version
+Std:Random.rngMake | browser | 3 | no JavaScript version
+Std:Random.shuffle | browser | 3 | no JavaScript version
+Std:Result.try | browser | 3 | no JavaScript version
 
 # Step 4: derived instances
 
