@@ -430,6 +430,12 @@ f : Int -> Int
 f n = g (x + n)
 g n = n
 x = f 1`, 4, []string{"x is defined through itself", "x -> f -> x"}},
+		{"a constant from itself inside a function", `
+type Parser = Parser (Int -> Int)
+run p n =
+    match p
+        when Parser f -> f n
+down = Parser (\n -> if n == 0 then 0 else run down (n - 1))`, 5, []string{"the constant down is defined through itself: down -> down", "not even inside a function", "down _ = ...", "down ()"}},
 		{"a list of itself", `
 import Std:List (map)
 xs = 1 :: map (\x -> x + 1) xs`, 2, []string{"xs -> xs"}},

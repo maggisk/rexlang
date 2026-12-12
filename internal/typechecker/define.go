@@ -1,6 +1,7 @@
 package typechecker
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -55,9 +56,10 @@ func (tc *checker) groupDefinitions(top *topLevel) ([][]*definition, error) {
 	return groups, nil
 }
 
-// checkCycles rejects constants that are defined through themselves, such as
-// x = f 1 with f n = x + n: there is no value to start with. Functions can use
-// each other freely. uses holds the numbers of the definitions that each uses.
+// checkCycles rejects constants that are defined through themselves. For
+// x = f 1 with f n = x + n there is no value to start with. For a constant that
+// only mentions itself inside of a function there would be, but the Go backend
+// cannot create it. uses holds the numbers of the definitions that each uses.
 func checkCycles(defs []*definition, uses [][]int) error {
 	for _, component := range components(inOrder(len(defs)), uses) {
 		for _, start := range component {
@@ -69,8 +71,12 @@ func checkCycles(defs []*definition, uses [][]int) error {
 				for i, j := range cycle {
 					names[i] = defs[j].label()
 				}
-				return errorAt(defs[start].line, "%s is defined through itself: %s. Only functions can do that, since %s needs its value right away",
-					names[0], strings.Join(names, " -> "), names[0])
+				advice := ""
+				if defs[start].pattern == "" {
+					advice = fmt.Sprintf(". Give it a parameter: %s _ = ..., and write %s () where you use it", names[0], names[0])
+				}
+				return errorAt(defs[start].line, "the constant %s is defined through itself: %s. A constant cannot mention itself, not even inside a function%s",
+					names[0], strings.Join(names, " -> "), advice)
 			}
 		}
 	}
