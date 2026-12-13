@@ -53,7 +53,9 @@ impl Show T [a] (Show a)
         \x -> let rec texts : [String] -> T a -> [String] =
             \done -> \v -> match v
                 when Leaf -> "Leaf" :: done
-                when (Node a1 a2 a3) -> texts (interp(" ", a2 {Show a}, " ") :: (texts ("Node " :: done) a1)) a3
+                when (Node a1 a2 a3) -> let before : [String] =
+                    texts ("Node " :: done) a1
+                in texts (interp(" ", a2 {Show a}, " ") :: before) a3
         in joinReversed "" (texts [] x)
 `},
 		// What has the type itself comes last, also if it stands first
