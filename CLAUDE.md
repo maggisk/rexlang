@@ -369,7 +369,7 @@ Html (VDOM types, elements, attributes, events, renderToString, diffing/patching
 
 - [x] `rex fmt` v1 — line-level formatter (trailing whitespace, tabs→spaces, blank line normalization, import sorting). No AST parsing.
 - [ ] `rex fmt` v2 — AST-based formatter. Requires CST (concrete syntax tree) that preserves comments. Rewrites: chained `let/in` → let-block, enforce newlines after `->` / `then` / `else`, normalize indentation depth, break long pipe chains. Blocked on parser preserving comments (attach to adjacent AST nodes like Go's `ast.CommentGroup`).
-- [x] `rex lsp` v1 — minimal LSP server with diagnostics (errors and todo warnings), also for files that import packages or unsaved files. No hover/completion/go-to-def yet.
+- [x] `rex lsp` v1 — minimal LSP server with diagnostics (errors and todo warnings), also for files that import packages or unsaved files. A change checks all open files again. An error in an imported module stands at the import that leads there. No hover/completion/go-to-def yet.
 
 ### Before going public
 

@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -20,15 +22,15 @@ import (
 
 // Run starts the LSP server on stdin/stdout.
 func Run() {
-	s := &server{
-		docs: make(map[string]string),
-	}
-	s.serve(os.Stdin, os.Stdout)
+	newServer().serve(os.Stdin, os.Stdout)
 }
 
 type server struct {
-	docs map[string]string // URI → content
+	docs      map[string]string // the open files: URI → content
+	published map[string]string // what the editor shows for them
 }
+
+func newServer() *server { return &server{docs: map[string]string{}, published: map[string]string{}} }
 
 // ---------------------------------------------------------------------------
 // JSON-RPC 2.0 types
@@ -150,7 +152,7 @@ func (s *server) handle(msg *jsonrpcMessage, out io.Writer) {
 		}
 		json.Unmarshal(msg.Params, &params)
 		s.docs[params.TextDocument.URI] = params.TextDocument.Text
-		s.publishDiagnostics(out, params.TextDocument.URI, params.TextDocument.Text)
+		s.checkAll(out, params.TextDocument.URI)
 
 	case "textDocument/didChange":
 		var params struct {
@@ -165,7 +167,7 @@ func (s *server) handle(msg *jsonrpcMessage, out io.Writer) {
 		if len(params.ContentChanges) > 0 {
 			text := params.ContentChanges[len(params.ContentChanges)-1].Text
 			s.docs[params.TextDocument.URI] = text
-			s.publishDiagnostics(out, params.TextDocument.URI, text)
+			s.checkAll(out, params.TextDocument.URI)
 		}
 
 	case "textDocument/didSave":
@@ -175,9 +177,7 @@ func (s *server) handle(msg *jsonrpcMessage, out io.Writer) {
 			} `json:"textDocument"`
 		}
 		json.Unmarshal(msg.Params, &params)
-		if text, ok := s.docs[params.TextDocument.URI]; ok {
-			s.publishDiagnostics(out, params.TextDocument.URI, text)
-		}
+		s.checkAll(out, params.TextDocument.URI)
 
 	case "textDocument/didClose":
 		var params struct {
@@ -187,8 +187,9 @@ func (s *server) handle(msg *jsonrpcMessage, out io.Writer) {
 		}
 		json.Unmarshal(msg.Params, &params)
 		delete(s.docs, params.TextDocument.URI)
-		// Clear diagnostics
-		s.publishDiagnostics(out, params.TextDocument.URI, "")
+		s.publish(out, params.TextDocument.URI, nil)
+		delete(s.published, params.TextDocument.URI)
+		s.checkAll(out, "")
 
 	case "textDocument/hover":
 		var id interface{}
@@ -219,16 +220,39 @@ type diagPos struct {
 	Character int `json:"character"`
 }
 
-func (s *server) publishDiagnostics(out io.Writer, uri string, text string) {
-	var diags []diagnostic
-
-	if text != "" {
-		diags = s.diagnose(uri)
+// checkAll checks all open files, because a change in one can make another one
+// right or wrong. The editor hears about the file that changed, and about others
+// if there is something new.
+func (s *server) checkAll(out io.Writer, changed string) {
+	contents := map[string]string{}
+	for uri, text := range s.docs {
+		if path, ok := pathOf(uri); ok {
+			contents[path] = text
+		}
 	}
+	uris := slices.Sorted(maps.Keys(s.docs))
+	slices.SortStableFunc(uris, func(a, b string) int {
+		switch changed {
+		case a:
+			return -1
+		case b:
+			return 1
+		}
+		return 0
+	})
+	for _, uri := range uris {
+		diags := diagnose(uri, contents)
+		if uri == changed || s.published[uri] != fmt.Sprint(diags) {
+			s.publish(out, uri, diags)
+		}
+	}
+}
+
+func (s *server) publish(out io.Writer, uri string, diags []diagnostic) {
+	s.published[uri] = fmt.Sprint(diags)
 	if diags == nil {
 		diags = []diagnostic{} // empty array, not null
 	}
-
 	writeMessage(out, map[string]interface{}{
 		"jsonrpc": "2.0",
 		"method":  "textDocument/publishDiagnostics",
@@ -239,18 +263,12 @@ func (s *server) publishDiagnostics(out io.Writer, uri string, text string) {
 	})
 }
 
-// diagnose checks an open file. Other open files count with what is in the
-// editor, saved or not.
-func (s *server) diagnose(uri string) []diagnostic {
+// diagnose checks an open file. Open files count with what is in the editor,
+// saved or not, which contents holds by path.
+func diagnose(uri string, contents map[string]string) []diagnostic {
 	path, ok := pathOf(uri)
 	if !ok {
 		return nil
-	}
-	contents := map[string]string{}
-	for other, text := range s.docs {
-		if p, ok := pathOf(other); ok {
-			contents[p] = text
-		}
 	}
 	_, target := modules.SplitTarget(path)
 	if target == "" {
@@ -259,11 +277,11 @@ func (s *server) diagnose(uri string) []diagnostic {
 	r, err := compile.Check(compile.Options{Path: path, Target: target, For: compile.Editing, Contents: contents})
 	var diags []diagnostic
 	if err != nil {
-		diags = append(diags, toDiagnostic(diag.Of(err), path))
+		diags = append(diags, inFile(diag.Of(err), path, r.Source))
 	}
 	for _, w := range r.Warnings {
 		if w.Path == path {
-			diags = append(diags, toDiagnostic(w, path))
+			diags = append(diags, inFile(w, path, r.Source))
 		}
 	}
 	return diags
@@ -278,17 +296,23 @@ func pathOf(uri string) (string, bool) {
 	return filepath.FromSlash(u.Path), true
 }
 
-// toDiagnostic translates what is wrong for the editor. If it is in another
-// file, the message says where.
-func toDiagnostic(d *diag.Diagnostic, path string) diagnostic {
+// inFile translates what is wrong for the editor that shows a file. If it is in
+// another file, the message says where, and stands at the import that leads there.
+func inFile(d *diag.Diagnostic, path string, program *modules.Program) diagnostic {
 	severity := 1
 	if d.Severity == diag.Warning {
 		severity = 2
 	}
-	if d.Path != path && d.File != "" {
-		return diagnostic{Range: lineRange(0), Severity: severity, Message: fmt.Sprintf("%s, line %d: %s", d.File, d.Line, d.Msg)}
+	if d.Path == path || d.File == "" {
+		return diagnostic{Range: lineRange(d.Line), Severity: severity, Message: d.Msg}
 	}
-	return diagnostic{Range: lineRange(d.Line), Severity: severity, Message: d.Msg}
+	line := 0
+	if m := program.ModuleOf(path); m != nil {
+		if file, n := m.Locate(m.ImportOf(d.Path)); file.Path == path {
+			line = n
+		}
+	}
+	return diagnostic{Range: lineRange(line), Severity: severity, Message: fmt.Sprintf("%s, line %d: %s", d.File, d.Line, d.Msg)}
 }
 
 func lineRange(line int) diagRange {

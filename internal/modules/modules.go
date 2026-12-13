@@ -11,6 +11,7 @@ package modules
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
@@ -189,6 +190,44 @@ func importsOf(decls []ast.Expr, inTests bool) []ast.Import {
 		}
 	}
 	return imports
+}
+
+// ImportOf returns the line of the first import in a module that leads to a file
+// of another one, directly or through others, or 0 if there is none.
+func (m *Module) ImportOf(path string) int {
+	seen := map[*Module]bool{}
+	var leadsThere func(m *Module) bool
+	leadsThere = func(m *Module) bool {
+		if m == nil || seen[m] {
+			return false
+		}
+		seen[m] = true
+		if slices.ContainsFunc(m.Files, func(f *File) bool { return f.Path == path }) {
+			return true
+		}
+		for _, imported := range m.Imports {
+			if leadsThere(imported) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, imp := range append(importsOf(m.Decls, false), importsOf(m.Decls, true)...) {
+		if leadsThere(m.Imports[imp.Module]) {
+			return imp.Line
+		}
+	}
+	return 0
+}
+
+// ModuleOf returns the module that a file is part of, or nil.
+func (p *Program) ModuleOf(path string) *Module {
+	for _, m := range p.Modules {
+		if slices.ContainsFunc(m.Files, func(f *File) bool { return f.Path == path }) {
+			return m
+		}
+	}
+	return nil
 }
 
 func hasExternals(decls []ast.Expr) bool {

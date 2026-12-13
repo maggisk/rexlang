@@ -52,13 +52,14 @@ type moduleKey struct {
 
 const importError = "Import error"
 
-// Load loads a program. An error is a *diag.Diagnostic.
+// Load loads a program. An error is a *diag.Diagnostic. Then the program has the
+// modules that were found until then, in any order and without what is missing.
 func Load(config Config) (*Program, error) {
 	cwd := config.Dir
 	if cwd == "" {
 		var err error
 		if cwd, err = os.Getwd(); err != nil {
-			return nil, diag.Of(err)
+			return &Program{Target: config.Target}, diag.Of(err)
 		}
 	}
 	std := &Package{Name: symbol.StdPackage}
@@ -71,11 +72,14 @@ func Load(config Config) (*Program, error) {
 		listings: map[string]map[string]bool{},
 		modules:  map[moduleKey]*Module{},
 	}
+	incomplete := func() *Program {
+		return &Program{Target: config.Target, Modules: slices.Collect(maps.Values(l.modules))}
+	}
 	var entries []*Module
 	for _, name := range config.Entries {
 		m, err := l.entry(name)
 		if err != nil {
-			return nil, err
+			return incomplete(), err
 		}
 		entries = append(entries, m)
 	}
@@ -84,7 +88,7 @@ func Load(config Config) (*Program, error) {
 	l.forTests = true
 	for _, m := range entries {
 		if err := l.imports(m, true); err != nil {
-			return nil, err
+			return incomplete(), err
 		}
 	}
 	p := &Program{Target: config.Target, Modules: l.order, Entries: entries}
@@ -163,11 +167,12 @@ func (l *loader) filesNextTo(path, name string) []*File {
 	return files
 }
 
-// load returns a module of a package, with everything it imports.
+// load returns a module of a package, with everything it imports. If there is an
+// error, the module can be incomplete or nil.
 func (l *loader) load(pkg *Package, path string) (*Module, error) {
 	if m := l.modules[moduleKey{pkg, path}]; m != nil {
 		if i := slices.Index(l.loading, m); i >= 0 {
-			return nil, l.circular(append(slices.Clone(l.loading[i:]), m))
+			return m, l.circular(append(slices.Clone(l.loading[i:]), m))
 		}
 		return m, nil
 	}
@@ -194,14 +199,14 @@ func (l *loader) loadFiles(pkg *Package, path string, files []*File) (*Module, e
 	}
 	l.modules[moduleKey{pkg, path}] = m
 	if err := m.parse(); err != nil {
-		return nil, err
+		return m, err
 	}
 	if hasExternals(m.Decls) {
 		m.Companion, m.CompanionName = l.companion(pkg, path)
 	}
 	l.loading = append(l.loading, m)
 	if err := l.imports(m, false); err != nil {
-		return nil, err
+		return m, err
 	}
 	l.loading = l.loading[:len(l.loading)-1]
 	l.order = append(l.order, m)
@@ -215,13 +220,13 @@ func (l *loader) imports(m *Module, inTests bool) error {
 			continue
 		}
 		imported, err := l.imported(m, imp)
+		m.Imports[imp.Module] = imported
 		if err != nil {
 			if d, ok := err.(*diag.Diagnostic); ok && d.File != "" {
 				return err // in another file
 			}
 			return m.Report(&diag.Diagnostic{Kind: importError, Msg: err.Error(), Line: imp.Line})
 		}
-		m.Imports[imp.Module] = imported
 	}
 	return nil
 }
