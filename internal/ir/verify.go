@@ -568,7 +568,7 @@ func (v *verifier) callee(c Callee) types.Type {
 	switch f := v.funcs[c.Sym]; {
 	case c.Of != nil:
 		slot, ok := v.slots[c.Sym]
-		if d := v.dicts[c.Of]; d != nil && d.trait() == symbol.Num && c.Sym.IsStd("Math", "fromInt") {
+		if isFromInt(c.Sym) {
 			for _, m := range v.program.Tree.Modules {
 				for _, e := range m.Externals {
 					if e.Sym == c.Sym {

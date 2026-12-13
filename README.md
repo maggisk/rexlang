@@ -339,7 +339,7 @@ impl Describable Int where
     describe n = "the number " ++ show n
 ```
 
-The prelude provides `Eq`, `Ord`, `Show`, and `Ordering` with instances for `Int`, `Float`, `String`, `Bool`, lists, tuples, `Maybe`, and `Result`.
+The prelude provides `Eq`, `Ord`, `Show`, and `Ordering` with instances for `Int`, `Float`, `String`, `Bool`, `()`, lists, tuples of up to six values, `Maybe`, `Result` and `Map`.
 
 Trait constraints are tracked at compile time. When a function uses a trait method on a polymorphic value, the constraint is inferred automatically and propagated to callers:
 

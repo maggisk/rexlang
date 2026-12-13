@@ -268,12 +268,16 @@ func (l *lowerer) known(v *core.Var) (int, bool) {
 			return l.params[l.impls[by.Impl].Methods[methodIndex(by.Impl, v.Sym)]], true
 		}
 		return l.slots[v.Sym], true
-	case v.Sym.Kind == symbol.Builtin:
+	case v.Sym.Kind == symbol.Builtin, isFromInt(v.Sym):
 		return 1, true
 	}
 	n, ok := l.params[v.Sym]
 	return n, ok
 }
+
+// isFromInt reports whether something is fromInt of Std:Math. It is declared as an external,
+// but works like a method of Num.
+func isFromInt(s *symbol.Symbol) bool { return s.Kind == symbol.External && s.IsStd("Math", "fromInt") }
 
 func methodIndex(impl *core.Impl, method *symbol.Symbol) int {
 	return slices.IndexFunc(impl.Methods, func(b *core.Binding) bool { return b.Sym == method })
@@ -287,7 +291,9 @@ func (l *lowerer) callee(v *core.Var) (Callee, bool) {
 	}
 	c := Callee{Sym: v.Sym, Types: v.Types, Params: n}
 	evidence := v.Evidence
-	if v.Sym.Kind == symbol.External { // host code does not get any
+	if isFromInt(v.Sym) {
+		c.Of, evidence = l.dicts.of(evidence[0], l), nil
+	} else if v.Sym.Kind == symbol.External { // host code does not get any
 		evidence = nil
 	}
 	if v.Sym.Kind == symbol.Method {
@@ -502,7 +508,7 @@ func (l *lowerer) expr(expr core.Expr) Expr {
 	case *core.Tuple:
 		return l.atoms(e.Items, func(items []Atom) Expr { return EComplex{C: CTuple{Items: items, Ty: e.Ty}} })
 	case *core.Interp:
-		return l.atoms(e.Parts, func(parts []Atom) Expr { return EComplex{C: CStringInterp{Parts: parts}} })
+		return l.atoms(e.Parts, func(parts []Atom) Expr { return l.shown(e, parts, 0) })
 	case *core.Record:
 		values := make([]core.Expr, len(e.Fields))
 		for i, f := range e.Fields {
@@ -542,6 +548,25 @@ func (l *lowerer) expr(expr core.Expr) Expr {
 		return l.atom(e.Expr, func(a Atom) Expr { return EComplex{C: CAssert{Expr: a, At: l.at(int(e.At.Line))}} })
 	}
 	panic(fmt.Sprintf("unknown expression %T", expr))
+}
+
+// shown lowers a string of which the parts have been evaluated. Those from a certain number
+// on still have to be shown by the impls for their types.
+func (l *lowerer) shown(e *core.Interp, parts []Atom, from int) Expr {
+	for i := from; i < len(parts); i++ {
+		if e.Shows[i] == nil {
+			continue
+		}
+		ty := e.Parts[i].Type()
+		show := e.Shows[i].(*core.ByImpl).Impl.Methods[0].Sym
+		callee, _ := l.callee(&core.Var{Sym: show, Types: []types.Type{ty}, Evidence: e.Shows[i : i+1]})
+		text := l.fresh("t")
+		call := CCall{Callee: callee, Args: []Atom{parts[i]}, Ty: types.TString}
+		parts = slices.Clone(parts)
+		parts[i] = AVar{Sym: text, Ty: types.TString}
+		return ELet{Sym: text, Scheme: types.Scheme{Ty: types.TString}, Bind: call, Body: l.shown(e, parts, i+1)}
+	}
+	return EComplex{C: CStringInterp{Parts: parts}}
 }
 
 // recordOf returns the record type that the type of a record is.

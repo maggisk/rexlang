@@ -407,6 +407,7 @@ func (g *goGen) cexpr(c ir.CExpr) string {
 		}
 		return list
 	case ir.CTuple:
+		g.tuples[len(c.Items)] = true
 		return fmt.Sprintf("Tuple%d{%s}", len(c.Items), strings.Join(g.atoms(c.Items), ", "))
 	case ir.CStringInterp:
 		return g.interp(c)
@@ -693,6 +694,7 @@ func (g *goGen) pattern(value string, pat ir.Pattern, conditions []string, bindi
 		inside(value+".(*RexList).Head", p.Head)
 		inside("any("+value+".(*RexList).Tail)", p.Tail)
 	case ir.PTuple:
+		g.tuples[len(p.Pats)] = true
 		for i, item := range p.Pats {
 			inside(fmt.Sprintf("%s.(Tuple%d).F%d", value, len(p.Pats), i), item)
 		}

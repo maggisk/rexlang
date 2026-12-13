@@ -24,18 +24,6 @@ export function sqrt(n) {
     return Math.sqrt(n);
 }
 
-export function abs(n) {
-    return Math.abs(n);
-}
-
-export function min(a, b) {
-    return a < b ? a : b;
-}
-
-export function max(a, b) {
-    return a > b ? a : b;
-}
-
 export function pow(base, exp) {
     return Math.pow(base, exp);
 }

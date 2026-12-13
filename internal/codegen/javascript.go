@@ -395,7 +395,10 @@ func (g *jsGen) emitRuntimeHelpers() string {
 function $print(v) { console.log($display(v)); }`)
 	b.WriteString(`
 function $showInt(v) { return String(v); }
-function $showFloat(v) { return String(v); }
+function $showFloat(v) {
+  if (Object.is(v, -0)) return "-0.0";
+  return Number.isInteger(v) && Math.abs(v) < 1e21 ? v + ".0" : String(v);
+}
 function $not(v) { return !v; }
 `)
 	errorMsg := `typeof msg === "string" ? msg : $display(msg)`

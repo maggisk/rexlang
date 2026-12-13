@@ -268,7 +268,9 @@ func TestVerifyCatchesEveryChange(t *testing.T) {
 				}
 			case []core.Evidence:
 				for j := range x {
-					try(v, "evidence", field.Index(j), nil)
+					if x[j] != nil {
+						try(v, "evidence", field.Index(j), nil)
+					}
 					for _, e := range []core.Evidence{core.Number{Type: symbol.String}, core.NoValue{Trait: symbol.Num}, core.Given{Constraint: types.Constraint{Trait: p.Entries[0].Traits[0].Sym, Param: other}}} {
 						try(v, "evidence", field.Index(j), e)
 					}

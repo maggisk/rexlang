@@ -6,6 +6,7 @@ package codegen
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -125,6 +126,7 @@ func newGoGen(testMode bool) *goGen {
 		records:   map[*symbol.Symbol]*goRecordInfo{},
 		traits:    map[*symbol.Symbol]*goTrait{},
 		impls:     map[*ir.Impl]string{},
+		tuples:    map[int]bool{},
 		testMode:  testMode,
 	}
 }
@@ -172,7 +174,8 @@ type goGen struct {
 	traits    map[*symbol.Symbol]*goTrait
 	impls     map[*ir.Impl]string // the struct that is the dictionary of an impl
 	constants []ir.DConst
-	loops     []goLoop // around this place
+	loops     []goLoop     // around this place
+	tuples    map[int]bool // the sizes of tuples that occur
 
 	// test mode support
 	testMode  bool
@@ -248,6 +251,11 @@ func (g *goGen) emit(prog *ir.Program) (string, error) {
 		}
 	}
 	g.emitConstants()
+	for _, size := range slices.Sorted(maps.Keys(g.tuples)) {
+		if size > 4 { // the runtime has the others
+			out.WriteString(goTuple(size))
+		}
+	}
 
 	// Emit Go main()
 	if g.testMode {
@@ -439,6 +447,16 @@ func emitGoTypes(types []ir.DType, names map[*symbol.Symbol]goTypeNames) string 
 		b.WriteString("}\n\n")
 	}
 	return b.String()
+}
+
+// goTuple returns the type of tuples of a certain size.
+func goTuple(size int) string {
+	fields := make([]string, size)
+	for i := range fields {
+		fields[i] = fmt.Sprintf("F%d", i)
+	}
+	return fmt.Sprintf("\ntype Tuple%d struct{ %s any }\n\nfunc (t Tuple%d) rexItems() []any { return []any{t.%s} }\n",
+		size, strings.Join(fields, ", "), size, strings.Join(fields, ", t."))
 }
 
 // emitTypeNames gives values a method that returns what their constructor is

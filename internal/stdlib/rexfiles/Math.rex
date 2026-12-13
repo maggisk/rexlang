@@ -2,6 +2,11 @@
 
 export external toFloat : Int -> Float
 
+-- | Make a number of any type from an Int, so that a function for all numbers can use
+--   constants: fromInt 0 is 0 or 0.0. There is no host code for this one. The compiler knows
+--   how each type of number does it.
+export external fromInt : Num a => Int -> a
+
 export external round : Float -> Int
 
 export external floor : Float -> Int
@@ -11,12 +16,6 @@ export external ceiling : Float -> Int
 export external truncate : Float -> Int
 
 export external sqrt : Float -> Float
-
-export external abs : Num a => a -> a
-
-export external min : Num a => a -> a -> a
-
-export external max : Num a => a -> a -> a
 
 export external pow : Float -> Float -> Float
 
@@ -44,6 +43,57 @@ export external e : Float
 
 
 -- # Derived
+
+
+-- | A number without its sign.
+--
+--     abs (-2) == 2
+--
+export
+abs : Num a => a -> a
+abs x =
+    if x < -x then
+        -x
+    else
+        x
+
+test "abs" =
+    assert (abs (-2) == 2)
+    assert (abs 2.5 == 2.5)
+
+
+-- | The smaller of two numbers.
+--
+--     min 1 2 == 1
+--
+export
+min : Num a => a -> a -> a
+min x y =
+    if y < x then
+        y
+    else
+        x
+
+test "min" =
+    assert (min 1 2 == 1)
+    assert (min 2.5 1.5 == 1.5)
+
+
+-- | The larger of two numbers.
+--
+--     max 1 2 == 2
+--
+export
+max : Num a => a -> a -> a
+max x y =
+    if y > x then
+        y
+    else
+        x
+
+test "max" =
+    assert (max 1 2 == 2)
+    assert (max 2.5 1.5 == 2.5)
 
 
 -- | Restrict a value to a given range.

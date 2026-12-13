@@ -1,6 +1,8 @@
 package core
 
 import (
+	"slices"
+
 	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
@@ -156,10 +158,14 @@ type (
 	}
 
 	// Interp is a string with ${...}. Parts are the texts and the values between
-	// them, which can have any type.
+	// them, which can have any type. Shows proves Show for the type of each part, if its
+	// type tells how to show it (ShownByType), and is nil for the others: a String stands
+	// there as it is, and for the rest the runtime looks at the value. That is so until
+	// every type can have an impl of Show (plan step 4).
 	Interp struct {
 		Node
 		Parts []Expr
+		Shows []Evidence
 	}
 	// Assert stops the program if an expression is false. Its own type is ().
 	Assert struct {
@@ -167,6 +173,28 @@ type (
 		Expr Expr
 	}
 )
+
+// ShownByType reports whether a part of an Interp is shown by the impl of Show for its type.
+// That is so for types that consist of what is built into the language, and that have an
+// impl, which tuples of any size do not.
+func ShownByType(ty types.Type, hasImpl func(types.Target) bool) bool {
+	var inside func(types.Type) bool
+	inside = func(ty types.Type) bool {
+		con, ok := ty.(types.TCon)
+		if !ok {
+			return false
+		}
+		switch con.Sym {
+		case symbol.Never:
+			return true
+		case symbol.Int, symbol.Float, symbol.String, symbol.Bool, symbol.Unit, symbol.List, symbol.Tuple:
+			return hasImpl(con.Target()) && !slices.ContainsFunc(con.Args, func(arg types.Type) bool { return !inside(arg) })
+		}
+		return false
+	}
+	con, _ := ty.(types.TCon)
+	return con.Sym != symbol.Never && con.Sym != symbol.String && inside(ty)
+}
 
 type Arm struct {
 	Pat  Pattern

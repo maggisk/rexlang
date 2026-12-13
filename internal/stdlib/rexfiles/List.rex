@@ -1,3 +1,7 @@
+-- Most functions here build their result from the end, or build it the other way round and
+-- then reverse it. That takes no stack, so lists can be as long as memory allows.
+
+import Std:Math (fromInt)
 import Std:Maybe (Maybe, Just, Nothing)
 
 
@@ -11,11 +15,7 @@ import Std:Maybe (Maybe, Just, Nothing)
 export
 length : [a] -> Int
 length lst =
-    match lst
-        when [] ->
-            0
-        when [_|t] ->
-            1 + length t
+    foldl (\n _ -> n + 1) 0 lst
 
 test "length" =
     assert (length [] == 0)
@@ -112,15 +112,9 @@ test "last" =
 export
 init : [a] -> Maybe [a]
 init lst =
-    match lst
-        when [_] ->
-            Just []
-        when [h|t] ->
-            match init t
-                when Just rest ->
-                    Just (h :: rest)
-                when Nothing ->
-                    Nothing
+    match reverse lst
+        when [_|rest] ->
+            Just (reverse rest)
         when [] ->
             Nothing
 
@@ -179,11 +173,7 @@ test "foldl" =
 export
 foldr : (a -> b -> b) -> b -> [a] -> b
 foldr f acc lst =
-    match lst
-        when [] ->
-            acc
-        when [h|t] ->
-            f h (foldr f acc t)
+    foldl (\result x -> f x result) acc (reverse lst)
 
 test "foldr" =
     assert ([1, 2, 3] |> foldr (\x acc -> x :: acc) [] |> head == Just 1)
@@ -216,12 +206,14 @@ test "foldl1" =
 --     sum [1, 2, 3, 4, 5] == 15
 --
 export
-sum : [Int] -> Int
+sum : Num a => [a] -> a
 sum lst =
-    foldl (\acc x -> acc + x) 0 lst
+    foldl (\acc x -> acc + x) (fromInt 0) lst
 
 test "sum" =
     assert (sum [1, 2, 3, 4, 5] == 15)
+    assert (sum [1.5, 2.5] == 4.0)
+    assert (sum [] == 0)
 
 
 -- | Multiply all numbers in a list.
@@ -229,12 +221,14 @@ test "sum" =
 --     product [1, 2, 3, 4] == 24
 --
 export
-product : [Int] -> Int
+product : Num a => [a] -> a
 product lst =
-    foldl (\acc x -> acc * x) 1 lst
+    foldl (\acc x -> acc * x) (fromInt 1) lst
 
 test "product" =
     assert (product [1, 2, 3, 4] == 24)
+    assert (product [1.5, 2.0] == 3.0)
+    assert (product [] == 1)
 
 
 -- | Determine if any elements satisfy the predicate.
@@ -321,10 +315,13 @@ test "minimum" =
 export
 repeat : Int -> a -> [a]
 repeat n x =
-    if n <= 0 then
-        []
-    else
-        x :: repeat (n - 1) x
+    let rec go acc left =
+        if left <= 0 then
+            acc
+        else
+            go (x :: acc) (left - 1)
+    in
+    go [] n
 
 test "repeat" =
     assert (sum (repeat 5 1) == 5)
@@ -338,10 +335,13 @@ test "repeat" =
 export
 range : Int -> Int -> [Int]
 range start stop =
-    if start >= stop then
-        []
-    else
-        start :: range (start + 1) stop
+    let rec go acc end =
+        if start >= end then
+            acc
+        else
+            go (end - 1 :: acc) (end - 1)
+    in
+    go [] stop
 
 test "range" =
     assert (sum (range 1 6) == 15)
@@ -358,11 +358,14 @@ test "range" =
 export
 map : (a -> b) -> [a] -> [b]
 map f lst =
-    match lst
-        when [] ->
-            []
-        when [h|t] ->
-            f h :: map f t
+    let rec go acc xs =
+        match xs
+            when [] ->
+                reverse acc
+            when [h|t] ->
+                go (f h :: acc) t
+    in
+    go [] lst
 
 test "map" =
     assert ([1, 2, 3] |> map (\x -> x * 2) |> sum == 12)
@@ -375,14 +378,14 @@ test "map" =
 export
 indexedMap : (Int -> a -> b) -> [a] -> [b]
 indexedMap f lst =
-    let rec go i xs =
+    let rec go i acc xs =
         match xs
             when [] ->
-                []
+                reverse acc
             when [h|t] ->
-                f i h :: go (i + 1) t
+                go (i + 1) (f i h :: acc) t
     in
-    go 0 lst
+    go 0 [] lst
 
 test "indexedMap" =
     assert ([10, 20, 30] |> indexedMap (\i x -> i) |> sum == 3)
@@ -395,14 +398,14 @@ test "indexedMap" =
 export
 filter : (a -> Bool) -> [a] -> [a]
 filter pred lst =
-    match lst
-        when [] ->
-            []
-        when [h|t] ->
-            if pred h then
-                h :: filter pred t
-            else
-                filter pred t
+    let rec go acc xs =
+        match xs
+            when [] ->
+                reverse acc
+            when [h|t] ->
+                go (if pred h then h :: acc else acc) t
+    in
+    go [] lst
 
 test "filter" =
     assert ([1, 2, 3, 4, 5] |> filter (\x -> x > 2) |> length == 3)
@@ -415,15 +418,18 @@ test "filter" =
 export
 filterMap : (a -> Maybe b) -> [a] -> [b]
 filterMap f lst =
-    match lst
-        when [] ->
-            []
-        when [h|t] ->
-            match f h
-                when Just v ->
-                    v :: filterMap f t
-                when Nothing ->
-                    filterMap f t
+    let rec go acc xs =
+        match xs
+            when [] ->
+                reverse acc
+            when [h|t] ->
+                match f h
+                    when Just v ->
+                        go (v :: acc) t
+                    when Nothing ->
+                        go acc t
+    in
+    go [] lst
 
 test "filterMap" =
     assert ([1, 2, 3, 4] |> filterMap (\x -> if x > 2 then Just (x * 10) else Nothing) == [30, 40])
@@ -437,14 +443,15 @@ test "filterMap" =
 export
 reverse : [a] -> [a]
 reverse lst =
-    let rec go acc xs =
-        match xs
-            when [] ->
-                acc
-            when [h|t] ->
-                go (h :: acc) t
-    in
-    go [] lst
+    reverseOnto [] lst
+
+-- | Put the elements of a list in front of another one, the last one first.
+reverseOnto acc lst =
+    match lst
+        when [] ->
+            acc
+        when [h|t] ->
+            reverseOnto (h :: acc) t
 
 test "reverse" =
     assert ([1, 2, 3] |> reverse |> head == Just 3)
@@ -460,11 +467,7 @@ test "reverse" =
 export
 append : [a] -> [a] -> [a]
 append lst1 lst2 =
-    match lst1
-        when [] ->
-            lst2
-        when [h|t] ->
-            h :: append t lst2
+    reverseOnto lst2 (reverse lst1)
 
 test "append" =
     assert (length (append [1, 2] [3, 4]) == 4)
@@ -505,15 +508,7 @@ test "flatMap" =
 export
 zip : [a] -> [b] -> [(a, b)]
 zip xs ys =
-    match xs
-        when [] ->
-            []
-        when [x|xrest] ->
-            match ys
-                when [] ->
-                    []
-                when [y|yrest] ->
-                    (x, y) :: zip xrest yrest
+    zipWith (\x y -> (x, y)) xs ys
 
 test "zip" =
     let pairs = zip [1, 2, 3] [4, 5, 6]
@@ -527,16 +522,15 @@ test "zip" =
 --
 export
 zipWith : (a -> b -> c) -> [a] -> [b] -> [c]
-zipWith f xs ys =
-    match xs
-        when [] ->
-            []
-        when [x|xrest] ->
-            match ys
-                when [] ->
-                    []
-                when [y|yrest] ->
-                    f x y :: zipWith f xrest yrest
+zipWith f lst1 lst2 =
+    let rec go acc xs ys =
+        match (xs, ys)
+            when ([x|xrest], [y|yrest]) ->
+                go (f x y :: acc) xrest yrest
+            when _ ->
+                reverse acc
+    in
+    go [] lst1 lst2
 
 test "zipWith" =
     assert (zipWith (\a b -> a + b) [1, 2, 3] [10, 20, 30] == [11, 22, 33])
@@ -574,13 +568,18 @@ test "unzip" =
 export
 intersperse : a -> [a] -> [a]
 intersperse sep lst =
+    let rec go acc xs =
+        match xs
+            when [] ->
+                reverse acc
+            when [h|t] ->
+                go (h :: sep :: acc) t
+    in
     match lst
         when [] ->
             []
-        when [_] ->
-            lst
         when [h|t] ->
-            h :: sep :: intersperse sep t
+            go [h] t
 
 test "intersperse" =
     assert ([1, 2, 3] |> intersperse 0 |> sum == 6)
@@ -593,12 +592,15 @@ test "intersperse" =
 --
 export
 interleave : [a] -> [a] -> [a]
-interleave xs ys =
-    match xs
-        when [] ->
-            ys
-        when [h|t] ->
-            h :: interleave ys t
+interleave lst1 lst2 =
+    let rec go acc xs ys =
+        match xs
+            when [] ->
+                reverseOnto ys acc
+            when [h|t] ->
+                go (h :: acc) ys t
+    in
+    go [] lst1 lst2
 
 test "interleave" =
     assert (interleave [1, 2, 3] [10, 20] == [1, 10, 2, 20, 3])
@@ -618,14 +620,17 @@ test "interleave" =
 export
 take : Int -> [a] -> [a]
 take n lst =
-    if n == 0 then
-        []
-    else
-        match lst
-            when [] ->
-                []
-            when [h|t] ->
-                h :: take (n - 1) t
+    let rec go acc left xs =
+        if left == 0 then
+            reverse acc
+        else
+            match xs
+                when [] ->
+                    reverse acc
+                when [h|t] ->
+                    go (h :: acc) (left - 1) t
+    in
+    go [] n lst
 
 test "take" =
     assert ([1, 2, 3, 4] |> take 2 |> sum == 3)
@@ -658,14 +663,8 @@ test "drop" =
 export
 takeWhile : (a -> Bool) -> [a] -> [a]
 takeWhile pred lst =
-    match lst
-        when [] ->
-            []
-        when [h|t] ->
-            if pred h then
-                h :: takeWhile pred t
-            else
-                []
+    let (taken, _) = span pred lst
+    in taken
 
 test "takeWhile" =
     assert ([1, 2, 3, 4] |> takeWhile (\x -> x < 3) == [1, 2])

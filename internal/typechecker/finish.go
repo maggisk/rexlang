@@ -393,6 +393,14 @@ func (f *finisher) expr(expr core.Expr) {
 		}
 	case *core.Interp:
 		f.exprs(e.Parts)
+		show := f.tc.source.Prelude.Show
+		hasImpl := func(target types.Target) bool { return f.tc.instances[instanceKey{show, target}] != nil }
+		e.Shows = make([]core.Evidence, len(e.Parts))
+		for i, part := range e.Parts {
+			if core.ShownByType(part.Type(), hasImpl) {
+				e.Shows[i] = f.evidence(show, part.Type(), part)
+			}
+		}
 	case *core.Assert:
 		f.expr(e.Expr)
 	default:

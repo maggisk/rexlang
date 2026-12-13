@@ -63,30 +63,39 @@ func (p *program) mentionedBy(b *core.Binding) *mentioned {
 			}
 		}
 	}
-	core.Walk(b.Body, func(e core.Expr) bool {
-		v, ok := e.(*core.Var)
-		if !ok {
-			return true
+	method := func(s *symbol.Symbol, of core.Evidence) {
+		switch by := of.(type) {
+		case *core.ByImpl:
+			i := slices.IndexFunc(by.Impl.Methods, func(b *core.Binding) bool { return b.Sym == s })
+			if method := by.Impl.Methods[i]; first(method) {
+				m.names = append(m.names, method)
+			}
+			evidence(by.Needs)
+		case core.Given:
+			if first(s) {
+				m.methods = append(m.methods, s)
+			}
 		}
-		rest := v.Evidence
-		if v.Sym.Kind == symbol.Method {
-			switch by := v.Evidence[0].(type) {
-			case *core.ByImpl:
-				i := slices.IndexFunc(by.Impl.Methods, func(b *core.Binding) bool { return b.Sym == v.Sym })
-				if method := by.Impl.Methods[i]; first(method) {
-					m.names = append(m.names, method)
-				}
-				evidence(by.Needs)
-			case core.Given:
-				if first(v.Sym) {
-					m.methods = append(m.methods, v.Sym)
+	}
+	core.Walk(b.Body, func(e core.Expr) bool {
+		switch e := e.(type) {
+		case *core.Interp:
+			for _, show := range e.Shows {
+				if by, ok := show.(*core.ByImpl); ok {
+					method(by.Impl.Methods[0].Sym, by)
 				}
 			}
-			rest = rest[1:]
-		} else if d := p.trees[v.Sym]; d != nil && first(d) {
-			m.names = append(m.names, d)
+		case *core.Var:
+			if e.Sym.Kind == symbol.Method {
+				method(e.Sym, e.Evidence[0])
+				evidence(e.Evidence[1:])
+				break
+			}
+			if d := p.trees[e.Sym]; d != nil && first(d) {
+				m.names = append(m.names, d)
+			}
+			evidence(e.Evidence)
 		}
-		evidence(rest)
 		return true
 	})
 	return m

@@ -36,6 +36,11 @@ func Verify(p *Program) (err error) {
 	for i, m := range p.Modules {
 		v.Module, v.current = i, m
 		v.declarations(m)
+		for _, t := range m.Traits {
+			if t.Sym.IsStd(symbol.PreludePath, "Show") {
+				v.show = t.Sym
+			}
+		}
 	}
 	if len(v.problems) > 0 { // what follows relies on the declarations
 		return v.result()
@@ -95,6 +100,7 @@ type verifier struct {
 	steps   map[*symbol.Symbol]int  // the number of the step that defines something
 	at      int                     // the number of this step
 	within  diag.Span               // the expression that this one is in
+	show    *symbol.Symbol          // the trait Show
 
 	problems []string
 }
@@ -608,8 +614,18 @@ func (v *verifier) expr(expr Expr) {
 
 	case *Interp:
 		is(types.TString)
-		for _, p := range e.Parts {
+		if len(e.Shows) != len(e.Parts) {
+			v.fail(e, "%d pieces of evidence for %d parts", len(e.Shows), len(e.Parts))
+			return
+		}
+		for i, p := range e.Parts {
 			part(p, same(p), "part")
+			hasImpl := func(target types.Target) bool { return v.show != nil && v.Impl(v.show, target) != nil }
+			if shown := ShownByType(p.Type(), hasImpl); shown != (e.Shows[i] != nil) {
+				v.fail(p, "evidence for how to show it: %v", e.Shows[i])
+			} else if shown {
+				v.check(p, v.Proves(e.Shows[i], v.show, p.Type()))
+			}
 		}
 	case *Assert:
 		is(types.TUnit)

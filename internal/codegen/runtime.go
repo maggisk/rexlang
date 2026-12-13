@@ -6,6 +6,7 @@ const runtimeSource = `package main
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"reflect"
 	"runtime"
@@ -45,6 +46,10 @@ func rexArgs() *RexList {
 type Tuple2 struct{ F0, F1 any }
 type Tuple3 struct{ F0, F1, F2 any }
 type Tuple4 struct{ F0, F1, F2, F3 any }
+
+func (t Tuple2) rexItems() []any { return []any{t.F0, t.F1} }
+func (t Tuple3) rexItems() []any { return []any{t.F0, t.F1, t.F2} }
+func (t Tuple4) rexItems() []any { return []any{t.F0, t.F1, t.F2, t.F3} }
 
 // ---------------------------------------------------------------------------
 // Equality
@@ -153,11 +158,7 @@ func rex_display(v any) string {
 	case int64:
 		return strconv.FormatInt(val, 10)
 	case float64:
-		s := strconv.FormatFloat(val, 'g', -1, 64)
-		if !strings.Contains(s, ".") && !strings.Contains(s, "e") && !strings.Contains(s, "E") {
-			s += ".0"
-		}
-		return s
+		return rexFloatText(val)
 	case string:
 		return val
 	case bool:
@@ -170,10 +171,12 @@ func rex_display(v any) string {
 			parts = append(parts, rex_display(l.Head))
 		}
 		return "[" + strings.Join(parts, ", ") + "]"
-	case Tuple2:
-		return "(" + rex_display(val.F0) + ", " + rex_display(val.F1) + ")"
-	case Tuple3:
-		return "(" + rex_display(val.F0) + ", " + rex_display(val.F1) + ", " + rex_display(val.F2) + ")"
+	case interface{ rexItems() []any }: // a tuple
+		var parts []string
+		for _, item := range val.rexItems() {
+			parts = append(parts, rex_display(item))
+		}
+		return "(" + strings.Join(parts, ", ") + ")"
 	default:
 		// The value of a constructor, with its arguments in F0, F1, ...
 		named, ok := val.(interface{ rexName() string })
@@ -200,9 +203,27 @@ func rex_showInt(v any) any {
 }
 
 func rex_showFloat(v any) any {
-	s := strconv.FormatFloat(v.(float64), 'g', -1, 64)
-	// Ensure floats always have a decimal point (e.g., "1" → "1.0")
-	if !strings.Contains(s, ".") && !strings.Contains(s, "e") && !strings.Contains(s, "E") {
+	return rexFloatText(v.(float64))
+}
+
+// rexFloatText returns a Float as text: the shortest one that stands for the same number,
+// with a decimal point or an exponent so that it looks like no Int. Very large and very
+// small numbers have an exponent, from the same size on as in JavaScript.
+func rexFloatText(f float64) string {
+	size := math.Abs(f)
+	switch {
+	case math.IsNaN(f):
+		return "NaN"
+	case math.IsInf(f, 1):
+		return "Infinity"
+	case math.IsInf(f, -1):
+		return "-Infinity"
+	case size >= 1e21 || size < 1e-6 && size > 0:
+		s := strconv.FormatFloat(f, 'e', -1, 64)
+		return strings.Replace(strings.Replace(s, "e-0", "e-", 1), "e+0", "e+", 1)
+	}
+	s := strconv.FormatFloat(f, 'f', -1, 64)
+	if !strings.Contains(s, ".") {
 		s += ".0"
 	}
 	return s

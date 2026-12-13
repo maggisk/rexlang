@@ -254,7 +254,7 @@ main _ = a 0
 	}
 	var got []string
 	ir.Definitions(prog, func(s *symbol.Symbol, _ func(func(*symbol.Symbol))) { got = append(got, s.Name) })
-	if want := "effect a b main helper"; strings.Join(got, " ") != want {
+	if want := "joinPairs joinReversed joinInOrder effect a b main helper"; strings.Join(got, " ") != want {
 		t.Errorf("kept %v, want %s", got, want)
 	}
 	got = nil

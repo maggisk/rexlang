@@ -93,7 +93,11 @@ size m =
 export
 isEmpty : Map k v -> Bool
 isEmpty m =
-    m == Empty
+    match m
+        when Empty ->
+            true
+        when _ ->
+            false
 
 
 -- | Look up a key, returning Just value or Nothing.
@@ -532,6 +536,33 @@ test "findMin and findMax" =
     assert (findMax m == Just (3, 30))
     assert (findMin empty == Nothing)
     assert (findMax empty == Nothing)
+
+
+-- # Instances
+
+
+-- What counts is what is in a map. The same entries can make different trees.
+
+impl Show (Map k v) where
+    show m =
+        "Map " ++ show (toList m)
+
+impl Eq (Map k v) where
+    eq m1 m2 =
+        size m1 == size m2 && eq (toList m1) (toList m2)
+
+impl Ord (Map k v) where
+    compare m1 m2 =
+        compare (toList m1) (toList m2)
+
+test "instances" =
+    let ab = fromList [(1, "a"), (2, "b")]
+    let ba = fromList [(2, "b"), (1, "a")]
+    assert (show ab == "Map [(1, a), (2, b)]")
+    assert (eq ab ba)
+    assert (eq ab (remove 1 ab) |> not)
+    assert (compare ab ba == EQ)
+    assert (compare (remove 2 ab) ab == LT)
 
 
 -- # Predicates
