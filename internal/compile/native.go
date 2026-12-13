@@ -20,7 +20,7 @@ import (
 	"github.com/maggisk/rexlang/internal/manifest"
 )
 
-// Files holds the contents of generated files by name.
+// Files holds the contents of generated files by name, which can have folders.
 type Files map[string]string
 
 // Go returns the files of the program as a Go module.
@@ -209,7 +209,11 @@ func runGo(dir string, args ...string) error {
 
 func (f Files) write(dir string) error {
 	for name, text := range f {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0644); err != nil {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, []byte(text), 0644); err != nil {
 			return err
 		}
 	}

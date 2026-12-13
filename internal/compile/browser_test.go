@@ -1,0 +1,109 @@
+package compile
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// node runs a JavaScript program in a directory and returns what it prints.
+func node(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Errorf("node %s: %v", strings.Join(args, " "), err)
+	}
+	return string(out)
+}
+
+// Companion files are part of the program in every kind of module, with the
+// generated files that they import.
+func TestModuleKinds(t *testing.T) {
+	files := map[string]string{
+		"rex.toml": "[package]\nname = \"app\"\n",
+		"src/Shapes.rex": `import Std:Maybe (Maybe)
+
+export type Shape = Circle Int | Dot
+
+export external parse : String -> Maybe Shape
+
+export external sizes : Shape -> [Int]
+`,
+		"src/Shapes.mjs": `// import { x } from "./somewhere.mjs"
+import {
+    just as some,
+    nothing,
+    arrayToList,
+} from './rex_prelude.mjs';
+import * as Types from "./Shapes.types.mjs";
+
+const parsers = { dot: () => Types.Dot };
+
+export function parse(text) {
+    const n = Number(text);
+    return Number.isInteger(n) ? some(Types.Circle(n)) : text in parsers ? some(parsers[text]()) : nothing;
+}
+
+export const sizes = (shape) => arrayToList(shape.$tag === "Circle" ? [shape._0] : []);
+`,
+		"src/Main.rex": `import Std:IO (println)
+import Std:Maybe (Just, Nothing)
+import Shapes (Circle, Dot, parse, sizes)
+
+text s =
+    match parse s
+        when Just (Circle n) ->
+            "circle ${n} ${sizes (Circle n)}"
+        when Just Dot ->
+            "dot"
+        when Nothing ->
+            "nothing"
+
+export
+main _ =
+    let _ = println "${text "3"}, ${text "dot"}, ${text "x"}"
+    in 0
+`,
+	}
+	const want = "circle 3 [3], dot, nothing\n"
+	for _, tt := range []struct {
+		mode, file string
+		args       []string
+	}{
+		{"esm", "Main.mjs", []string{"Main.mjs"}},
+		{"cjs", "Main.cjs", []string{"-e", `require("./Main.cjs").main()`}},
+		{"global", "Main.js", []string{"Main.js"}},
+		{"global:App", "Main.js", []string{"Main.js"}},
+	} {
+		dir := project(t, files)
+		r := check(t, filepath.Join(dir, "src/Main.rex"), "browser")
+		out := filepath.Join(dir, "out")
+		if err := r.BuildJavaScript(out, tt.mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(out, "Main.mjs"), filepath.Join(out, tt.file)); err != nil {
+			t.Fatal(err)
+		}
+		if got := node(t, out, tt.args...); got != want {
+			t.Errorf("%s: %s", tt.mode, got)
+		}
+	}
+
+	// Other files exist only next to an ES module
+	files["src/Shapes.mjs"] = "import { helper } from \"./helper.mjs\";\n" + files["src/Shapes.mjs"]
+	dir := project(t, files)
+	for _, mode := range []string{"cjs", "global"} {
+		err := check(t, filepath.Join(dir, "src/Main.rex"), "browser").BuildJavaScript(filepath.Join(dir, "out"), mode)
+		if err == nil || !strings.Contains(err.Error(), `import { helper } from "./helper.mjs"`) || !strings.Contains(err.Error(), "--module=esm") {
+			t.Errorf("%s: %v", mode, err)
+		}
+	}
+}

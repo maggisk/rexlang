@@ -14,40 +14,6 @@ import (
 	"github.com/maggisk/rexlang/internal/types"
 )
 
-// JSCompanion is a JavaScript file that implements the externals of a module.
-type JSCompanion struct {
-	Module   *symbol.Module
-	Filename string // next to the compiled program
-	Source   string
-}
-
-// JSCompanions returns the companion files that a program needs. sourceOf returns
-// the text of the one that a module has, or "".
-func JSCompanions(prog *ir.Program, sourceOf func(*symbol.Module) string) []JSCompanion {
-	taken := map[string]bool{"main.mjs": true, "rex_prelude.mjs": true, "rex_tests.mjs": true}
-	var companions []JSCompanion
-	for _, d := range prog.Decls {
-		ext, ok := d.(ir.DExternal)
-		if !ok || jsFunctionFor(ext.Sym) != nil || slices.ContainsFunc(companions, func(c JSCompanion) bool { return c.Module == ext.Sym.Module }) {
-			continue
-		}
-		m := ext.Sym.Module
-		source := sourceOf(m)
-		if source == "" {
-			continue
-		}
-		// Files of two modules can have the same name. Some file systems do
-		// not tell uppercase from lowercase.
-		name := m.Path[strings.LastIndex(m.Path, ".")+1:]
-		if taken[strings.ToLower(name)+".mjs"] {
-			name = modulePath(m, ".", true)
-		}
-		taken[strings.ToLower(name)+".mjs"] = true
-		companions = append(companions, JSCompanion{Module: m, Filename: name + ".mjs", Source: source})
-	}
-	return companions
-}
-
 // EmitJS converts an IR program to JavaScript source code (browser target).
 func EmitJS(prog *ir.Program, companions []JSCompanion, moduleMode string) (string, error) {
 	return newJsGen(companions, moduleMode, false).emit(prog)
@@ -241,12 +207,12 @@ func (g *jsGen) emit(prog *ir.Program) (string, error) {
 	}
 
 	// Phase 3: wrap in module format
-	return g.wrapModule(body.String(), start), nil
+	return g.wrapModule(body.String(), start)
 }
 
 // wrapModule wraps the emitted JS body in the appropriate module format. start is
 // the expression that runs the program.
-func (g *jsGen) wrapModule(body, start string) string {
+func (g *jsGen) wrapModule(body, start string) (string, error) {
 	if len(g.wrappers) > 0 {
 		body = strings.Join(g.wrappers, "\n") + "\n\n" + body
 	}
@@ -263,10 +229,11 @@ func (g *jsGen) wrapModule(body, start string) string {
 		if !g.testMode {
 			fmt.Fprintf(&b, "\nexport function main() { return %s; }\nmain();\n", start)
 		}
-		return b.String()
+		return b.String(), nil
 
 	case "cjs":
-		return fmt.Sprintf("\"use strict\";\n\n%s%s\nmodule.exports = { main: () => %s };\n", g.inlineCompanions(), body, start)
+		companions, err := g.inlineCompanions()
+		return fmt.Sprintf("\"use strict\";\n\n%s%s\nmodule.exports = { main: () => %s };\n", companions, body, start), err
 
 	default:
 		// global or global:Name — IIFE mode
@@ -274,8 +241,9 @@ func (g *jsGen) wrapModule(body, start string) string {
 		if rest, ok := strings.CutPrefix(mode, "global:"); ok {
 			name = rest
 		}
+		companions, err := g.inlineCompanions()
 		return fmt.Sprintf("const %s = (() => {\n\"use strict\";\n\n%s%s\nreturn { main: () => %s };\n})();\n%s.main();\n",
-			name, g.inlineCompanions(), body, start, name)
+			name, companions, body, start, name), err
 	}
 }
 
@@ -286,18 +254,6 @@ func (imp companionImport) list(as string) string {
 		parts[i] = f + as + imp.names[i]
 	}
 	return strings.Join(parts, ", ")
-}
-
-// inlineCompanions returns the companion files as part of the program. Each has
-// a scope of its own, so that their names cannot clash.
-func (g *jsGen) inlineCompanions() string {
-	var b strings.Builder
-	for i, imp := range g.imports {
-		source := strings.ReplaceAll(g.companions[i].Source, "export function ", "function ")
-		source = strings.ReplaceAll(source, "export const ", "const ")
-		fmt.Fprintf(&b, "const { %s } = (() => {\n%s\nreturn { %s };\n})();\n\n", imp.list(": "), source, strings.Join(imp.functions, ", "))
-	}
-	return b.String()
 }
 
 // ---------------------------------------------------------------------------

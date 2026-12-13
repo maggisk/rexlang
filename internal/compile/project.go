@@ -6,7 +6,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -112,7 +111,7 @@ func (p *Project) CheckJavaScript() ([]string, error) {
 			problems = append(problems, text)
 			continue
 		}
-		exported := exportsOf(m.Source.Companion.Text)
+		exported := codegen.JSExports(m.Source.Companion.Text)
 		var missing string
 		for _, e := range m.Externals {
 			if !slices.Contains(exported, e.Name) {
@@ -154,16 +153,4 @@ func writeGenerated(path, text string) error {
 		return errorf("cannot write %s: %v", path, err)
 	}
 	return nil
-}
-
-var jsExport = regexp.MustCompile(`export\s+(?:function|const)\s+(\w+)`)
-
-// exportsOf returns the names that a JavaScript file exports as functions or
-// constants.
-func exportsOf(text string) []string {
-	var names []string
-	for _, m := range jsExport.FindAllStringSubmatch(text, -1) {
-		names = append(names, m[1])
-	}
-	return names
 }

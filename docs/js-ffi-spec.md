@@ -495,13 +495,19 @@ If no companion exists, behavior depends on the builtin:
 1. Compile all Rex code into `Main.mjs` (all modules inlined, as today).
 2. For each module of which the program uses externals from a companion:
    - Copy the companion `.mjs` to the output directory. If two modules have
-     companions of the same name, the second one is called `pkg.Module.mjs`.
-   - If the companion imports `./Module.types.mjs`, generate that file too.
+     companions of the same name, as `Foo.Util` and `Bar.Util` do, the second one
+     goes to a folder of its own: `pkg.Bar.Util/Util.mjs`.
+   - Generate `rex_prelude.mjs` next to it, and `Module.types.mjs` if it imports
+     that.
    - Emit an `import` of the functions that are used at the top of `Main.mjs`.
      They get names of their own there, so companions can export the same names.
    - Emit curried wrappers: `const Mod$name = (a0) => (a1) => ...;`
-3. Copy `rex_prelude.mjs` to the output directory.
-4. Generate `index.html` with `<script type="module" src="Main.mjs">`.
+3. Generate `index.html` with `<script type="module" src="Main.mjs">`.
+
+With `--module=cjs` or `--module=global` everything is in one file, also the
+companions. Those can then only import the two generated files, with
+`import { a, b as c } from` or `import * as Name from`, and have to export each
+function where it is defined. Anything else is a compile error.
 
 ---
 

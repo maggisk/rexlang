@@ -494,6 +494,27 @@ main _ =
     in 0
 `,
 		}, out: "[1, 2, 3] Cons 1 Nil\n[0, 1, 2]\nlist list own\n"},
+		{id: "companion-files-with-one-file-name", files: map[string]string{
+			"app/src/Foo/Util.rex": "export type Shape = Circle Int | Dot\n\nimpl Show Shape where\n    show s =\n        match s\n            when Circle n ->\n                \"circle ${n}\"\n            when Dot ->\n                \"dot\"\n\nexport external make : Int -> Shape\n",
+			"app/src/Foo/Util.go":  "package app\n\nfunc app_Foo_Util_make(n int64) any { return Rex_Shape_Circle{F0: n} }\n",
+			"app/src/Foo/Util.mjs": "import { Circle } from \"./Util.types.mjs\";\nimport { cons } from \"./rex_prelude.mjs\";\n\nexport function make(n) { return Circle(n); }\n",
+			"app/src/Bar/Util.rex": "export type Color = Red Int | Blue\n\nimpl Show Color where\n    show c =\n        match c\n            when Red n ->\n                \"red ${n}\"\n            when Blue ->\n                \"blue\"\n\nexport external make : Int -> Color\n",
+			"app/src/Bar/Util.go":  "package app\n\nfunc app_Bar_Util_make(n int64) any { return Rex_Color_Red{F0: n} }\n",
+			"app/src/Bar/Util.mjs": "import { cons, listToArray } from \"./rex_prelude.mjs\";\nimport { Red } from \"./Util.types.mjs\";\n\nexport function make(n) { return Red(listToArray(cons(n, null))[0]); }\n",
+			"app/src/Sub/Main.rex": "export external twice : Int -> Int\n",
+			"app/src/Sub/Main.go":  "package app\n\nfunc app_Sub_Main_twice(n int64) int64 { return n * 2 }\n",
+			"app/src/Sub/Main.mjs": "export function twice(n) { return n * 2; }\n",
+			"app/src/Main.rex": `import Std:IO (println)
+import Foo.Util as F
+import Bar.Util as B
+import Sub.Main (twice)
+
+export
+main _ =
+    let _ = println "${show (F.make 1)} ${show (B.make (twice 1))}"
+    in 0
+`,
+		}, out: "circle 1 red 2\n"},
 		{id: "two-companion-files-with-one-type-name", files: map[string]string{
 			"other/rex.toml":      "[package]\nname = \"other\"\n",
 			"other/src/Value.rex": value,
