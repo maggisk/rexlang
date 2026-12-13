@@ -12,9 +12,10 @@ import (
 // enough of JavaScript for that.
 
 // jsCode reports for each byte of a JavaScript file whether it is code, and not
-// part of a comment, a string or a regular expression.
-func jsCode(source string) []bool {
-	code := make([]bool, len(source))
+// part of a comment, a string or a regular expression. From the byte sure on it can
+// be wrong, because only a parser could know.
+func jsCode(source string) (code []bool, sure int) {
+	code, sure = make([]bool, len(source)), len(source)
 	inTemplate := false
 	var braces []int // for each ${ around this place: how many { are open in it
 	word := ""       // the last word or sign, which tells a division from a regular expression
@@ -52,9 +53,12 @@ func jsCode(source string) []bool {
 		case c == '"' || c == '\'':
 			i, word = endOfJSString(source, i), "\""
 			continue
-		case c == '/' && startsJSRegexp(word):
+		case c == '/' && startsJSRegexp(word) && endOfJSRegexp(source, i) > 0:
 			i, word = endOfJSRegexp(source, i), "\""
 			continue
+		case c == '/' && word == ")" && endOfJSRegexp(source, i) > 0:
+			// (a) / b / c or if (a) /b/.test(c)
+			sure = min(sure, i)
 		case c == '`':
 			inTemplate = true
 			i++
@@ -72,7 +76,8 @@ func jsCode(source string) []bool {
 		}
 		code[i] = true
 		if !unicode.IsSpace(rune(c)) {
-			if isJSWord(c) && i > 0 && code[i-1] && isJSWord(source[i-1]) {
+			follows := i > 0 && code[i-1] // without a space
+			if follows && isJSWord(c) && isJSWord(source[i-1]) || follows && (c == '+' || c == '-') && word == string(c) {
 				word += string(c)
 			} else {
 				word = string(c)
@@ -80,15 +85,15 @@ func jsCode(source string) []bool {
 		}
 		i++
 	}
-	return code
+	return code, sure
 }
 
 func isJSWord(c byte) bool {
 	return c >= 0x80 || c == '_' || c == '$' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
 }
 
-// startsJSRegexp reports whether a / after a word or sign starts a regular
-// expression. After a value it is a division.
+// startsJSRegexp reports whether a / after a word or sign can start a regular
+// expression. After a value it is a division, and ++ and -- belong to one.
 func startsJSRegexp(before string) bool {
 	if before == "" {
 		return true
@@ -96,7 +101,7 @@ func startsJSRegexp(before string) bool {
 	if isJSWord(before[0]) {
 		return slices.Contains([]string{"return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "else", "do", "instanceof", "yield", "await"}, before)
 	}
-	return !strings.Contains(")]\"`", before)
+	return !slices.Contains([]string{")", "]", "\"", "`", "++", "--"}, before)
 }
 
 // endOfJSString returns where the string that starts at i ends.
@@ -113,7 +118,8 @@ func endOfJSString(source string, i int) int {
 	return len(source)
 }
 
-// endOfJSRegexp does the same for a regular expression.
+// endOfJSRegexp does the same for a regular expression. It returns 0 if there is no
+// end on the line, so that it is not one.
 func endOfJSRegexp(source string, i int) int {
 	inClass := false // a / between [ and ] does not end it
 	for i++; i < len(source); i++ {
@@ -124,21 +130,23 @@ func endOfJSRegexp(source string, i int) int {
 			inClass = true
 		case c == ']':
 			inClass = false
-		case c == '/' && !inClass, c == '\n':
+		case c == '/' && !inClass:
 			return i + 1
+		case c == '\n':
+			return 0
 		}
 	}
-	return len(source)
+	return 0
 }
 
 // replaceJSCode replaces the matches of a regular expression that start with code.
-// replace gets a match with its groups.
-func replaceJSCode(source string, re *regexp.Regexp, replace func(groups []string) string) string {
-	code := jsCode(source)
+// replace gets a match with its groups. What may be code counts if unsure says so.
+func replaceJSCode(source string, re *regexp.Regexp, unsure bool, replace func(groups []string) string) string {
+	code, sure := jsCode(source)
 	var b strings.Builder
 	end := 0
 	for _, at := range re.FindAllStringSubmatchIndex(source, -1) {
-		if at[0] < len(code) && !code[at[0]] {
+		if at[0] < len(code) && !code[at[0]] && !(unsure && at[0] >= sure) {
 			continue
 		}
 		groups := make([]string, len(at)/2)
