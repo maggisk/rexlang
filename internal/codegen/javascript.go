@@ -865,7 +865,7 @@ func (g *jsGen) emitCExprStmt(c ir.CExpr, isReturn bool) error {
 // assertStmt fails on anything but true, so a defect that yields undefined
 // cannot pass for a successful assertion.
 func (g *jsGen) assertStmt(c ir.CAssert) string {
-	return fmt.Sprintf(`if (%s !== true) throw new Error("assert failed at line %d");`, g.atomStr(c.Expr), c.Line)
+	return fmt.Sprintf(`if (%s !== true) throw new Error(%s);`, g.atomStr(c.Expr), jsString("assert failed at "+c.At))
 }
 
 func (g *jsGen) emitCExprInline(c ir.CExpr) error {

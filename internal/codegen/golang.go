@@ -854,7 +854,7 @@ func (g *goGen) emitCExprStmt(c ir.CExpr, isReturn bool) error {
 	case ir.CAssert:
 		g.wn("if !(any(")
 		g.emitAtom(c.Expr)
-		fmt.Fprintf(g.buf, ").(bool)) { panic(\"assert failed at line %d\") }\n", c.Line)
+		fmt.Fprintf(g.buf, ").(bool)) { panic(%q) }\n", "assert failed at "+c.At)
 		return nil
 
 	default:
@@ -960,7 +960,7 @@ func (g *goGen) emitCExprInline(c ir.CExpr) error {
 		// As inline expression, wrap in IIFE
 		g.buf.WriteString("func() any { if !(any(")
 		g.emitAtom(c.Expr)
-		fmt.Fprintf(g.buf, ").(bool)) { panic(\"assert failed at line %d\") }; return nil }()", c.Line)
+		fmt.Fprintf(g.buf, ").(bool)) { panic(%q) }; return nil }()", "assert failed at "+c.At)
 		return nil
 	}
 	return fmt.Errorf("unknown cexpr type: %T", c)

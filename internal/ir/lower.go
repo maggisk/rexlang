@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/modules"
 	"github.com/maggisk/rexlang/internal/resolve"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
@@ -22,9 +23,9 @@ type Options struct {
 // Lower turns a resolved and checked program into IR. Everything comes after
 // what it uses, as far as possible.
 func Lower(p *resolve.Program, options Options) (*Program, error) {
-	l := &lowerer{Options: options}
-	prog := &Program{}
 	entry := p.Entries[0]
+	l := &lowerer{Options: options, entry: entry.Source}
+	prog := &Program{}
 	for _, m := range p.Modules {
 		if m.Source.ForTests && !options.Tests {
 			continue
@@ -36,6 +37,7 @@ func Lower(p *resolve.Program, options Options) (*Program, error) {
 	if !options.Tests {
 		prog.Main = entry.Main()
 	} else {
+		l.source = entry.Source
 		for _, t := range entry.Tests {
 			body, err := l.lowerExprList(t.Body)
 			if err != nil {
@@ -51,7 +53,19 @@ func Lower(p *resolve.Program, options Options) (*Program, error) {
 // lowerer holds the state of lowering a program.
 type lowerer struct {
 	Options
-	decls []Decl
+	entry  *modules.Module
+	source *modules.Module // of the module that is being lowered
+	decls  []Decl
+}
+
+// at says where a line of the module is. Only the file that the program starts
+// with goes without its name.
+func (l *lowerer) at(line int) string {
+	file, n := l.source.Locate(line)
+	if file == l.entry.Files[0] {
+		return fmt.Sprintf("line %d", n)
+	}
+	return fmt.Sprintf("line %d of %s", n, file.Name)
 }
 
 // fresh returns a new variable that the source does not have.
@@ -79,6 +93,7 @@ func Types(m *resolve.Module) []DType {
 }
 
 func (l *lowerer) module(m *resolve.Module) error {
+	l.source = m.Source
 	for _, t := range Types(m) {
 		l.decls = append(l.decls, t)
 	}
@@ -359,7 +374,7 @@ func (l *lowerer) lowerExpr(expr ast.Expr) (Expr, error) {
 	// --- Assert ---
 	case ast.Assert:
 		return l.normalize(e.Expr, func(a Atom) (Expr, error) {
-			return EComplex{C: CAssert{Expr: a, Line: e.Line}}, nil
+			return EComplex{C: CAssert{Expr: a, At: l.at(e.Line)}}, nil
 		})
 
 	default:

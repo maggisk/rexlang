@@ -281,6 +281,30 @@ func TestBrowserRunnerUsesOverlayFiles(t *testing.T) {
 	}
 }
 
+// A failed assert says where it is, also if that is another file than the one
+// that was asked for.
+func TestRunnerSaysWhereAssertsAre(t *testing.T) {
+	check := "\nexport\ncheck x =\n    let _ = assert (x == 1)\n    in ()\n"
+	files := map[string]string{
+		"src/Foo.rex":         "import Lib (check)\n\nhere x =\n    let _ = assert x\n    in ()\n\ntest \"base\" =\n    assert false\n\ntest \"helper\" =\n    here false\n\ntest \"module\" =\n    check 2\n",
+		"src/Foo.browser.rex": "\ntest \"overlay\" =\n    assert false\n",
+		"src/Foo.native.rex":  "\ntest \"overlay\" =\n    assert false\n",
+		"src/Lib.rex":         check,
+		"src/Web.browser.rex": "test \"only\" =\n    assert false\n",
+	}
+	dir := writeFiles(t, files)
+	for _, target := range []string{"native", "browser"} {
+		got := rex(t, dir, "--test", "--target="+target, "src/Foo.rex")
+		want := "FAIL: base — assert failed at line 8\nFAIL: helper — assert failed at line 4\nFAIL: module — assert failed at line 4 of src/Lib.rex\nFAIL: overlay — assert failed at line 3 of src/Foo." + target + ".rex\n"
+		if got.stderr != want {
+			t.Errorf("%s: got\n%swant\n%s", target, got.stderr, want)
+		}
+	}
+	if got := rex(t, dir, "--test", "src/Web.browser.rex"); got.stderr != "FAIL: only — assert failed at line 2\n" {
+		t.Errorf("%+v", got)
+	}
+}
+
 func TestBrowserRunnerWithoutNode(t *testing.T) {
 	dir := writeFiles(t, map[string]string{"a.rex": "test \"t\" =\n    assert true\n"})
 	t.Setenv("PATH", t.TempDir())

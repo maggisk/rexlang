@@ -186,10 +186,10 @@ func (CList) cexprNode()         {}
 func (CTuple) cexprNode()        {}
 func (CStringInterp) cexprNode() {}
 
-// CAssert checks that an expression is true, panicking with a line number if not.
+// CAssert checks that an expression is true, panicking with where it is if not.
 type CAssert struct {
 	Expr Atom
-	Line int
+	At   string // "line 3", or "line 3 of src/Text.rex"
 }
 
 func (CAssert) cexprNode() {}
