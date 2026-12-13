@@ -226,6 +226,10 @@ func (tc *checker) checkImplMethod(inst *instance, m ast.ImplMethod) error {
 	if tree.Body, err = tc.check(m.Body, expected{want, why}); err != nil {
 		return err
 	}
+	if use := tc.usesItself(inst, tree.Body); use != "" {
+		return errorAt(m.Line, "in %s, '%s' uses %s for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: every type has one that does that",
+			checked.impl, m.Name, use)
+	}
 	index := slices.IndexFunc(inst.trait.Methods, func(other traitMethod) bool { return other.sym == method.sym })
 	checked.tree, inst.tree.Methods[index] = tree, tree
 	if err := tc.finishFrame(); err != nil {
@@ -242,6 +246,58 @@ func (tc *checker) checkImplMethod(inst *instance, m ast.ImplMethod) error {
 	}
 	tc.methods = append(tc.methods, checked)
 	return nil
+}
+
+// usesItself looks for an operator or a ${...} in a method of an impl that means the impl itself,
+// for the same values, and that runs each time. It returns how that is written, or "". This
+// was right as long as == looked at what is in values: eq a b = a == b.
+func (tc *checker) usesItself(inst *instance, body core.Expr) string {
+	var params []*symbol.Symbol
+	for lambda, ok := body.(*core.Lambda); ok; lambda, ok = body.(*core.Lambda) {
+		params, body = append(params, lambda.Param), lambda.Body
+	}
+	isParam := func(e core.Expr) bool {
+		v, ok := e.(*core.Var)
+		return ok && slices.Contains(params, v.Sym)
+	}
+	var find func(core.Expr) string
+	first := func(exprs ...core.Expr) string {
+		for _, e := range exprs {
+			if found := find(e); found != "" {
+				return found
+			}
+		}
+		return ""
+	}
+	find = func(expr core.Expr) string {
+		switch e := expr.(type) {
+		case *core.Binary:
+			if tc.traitOfOperator(e.Op) == inst.trait.Sym && isParam(e.Left) && isParam(e.Right) && !core.ComparesDirectly(e.Op, inst.tree.Scheme.Ty) {
+				return "(" + ast.BinopSym[e.Op] + ")"
+			}
+			return first(e.Left, e.Right)
+		case *core.Interp:
+			if inst.trait.Sym == tc.source.Prelude.Show && slices.ContainsFunc(e.Parts, isParam) {
+				return "${...}"
+			}
+			return first(e.Parts...)
+		case *core.If:
+			return find(e.Cond)
+		case *core.Match:
+			return find(e.Scrutinee)
+		case *core.Let:
+			for _, b := range e.Group.Bindings {
+				if found := find(b.Body); found != "" {
+					return found
+				}
+			}
+			return find(e.Body)
+		case *core.App:
+			return first(e.Func, e.Arg)
+		}
+		return ""
+	}
+	return find(body)
 }
 
 // rigid returns a variable that stands for any type, as written in a signature.

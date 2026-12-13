@@ -228,6 +228,13 @@ func TestNoImpl(t *testing.T) {
 		{"an impl for a type of the standard library", "import Std:Maybe (Maybe)\n\nimpl Eq (Maybe a) where\n    eq _ _ = true",
 			"an impl of Eq for Maybe a can only be in Std:Maybe, the module of the type. The derived impl could already be in use there, and a program must not compare a type in two ways. To compare it in another way, put it into a type of your own", 3},
 		{"an impl for a built-in type", "impl Show Int where\n    show _ = \"\"", "Int already has an impl of Show, as all built-in types do, so there cannot be another one", 1},
+		// These worked as long as == and ${...} looked at what is in a value
+		{"an impl that is ==", "type T = T Int\n\nimpl Eq T where\n    eq a b = a == b",
+			"in impl Eq T, 'eq' uses (==) for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: every type has one that does that", 4},
+		{"an impl that starts with <", "type T = T Int\n\nimpl Ord T where\n    compare a b = if not (b < a) then LT else GT",
+			"in impl Ord T, 'compare' uses (<) for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: every type has one that does that", 4},
+		{"an impl that is a string", "type T a = T a\n\nimpl Show (T a) where\n    show x =\n        let y = \"<${x}>\"\n        in y",
+			"in impl Show T, 'show' uses ${...} for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: every type has one that does that", 4},
 
 		// What is in ${...}
 		{"a part of a string", "x =\n    \"a ${1} ${next} b\"", "no Show instance for type Int -> Int, because functions cannot be shown", 2},
@@ -248,6 +255,22 @@ func TestNoImpl(t *testing.T) {
 				t.Errorf("reported on line %d, want %d", line, tt.line)
 			}
 		})
+	}
+}
+
+// TestImplsThatUseOperators has impls with operators for something else than the impl itself, or
+// that do not get there each time.
+func TestImplsThatUseOperators(t *testing.T) {
+	for _, code := range []string{
+		"impl Eq T where\n    eq a b = compare a b == EQ",
+		"impl Ord T where\n    compare a b = if a == b then EQ else LT",
+		"impl Show T where\n    show x = if eq x x then \"\" else \"${x}\"",
+		"impl Show T where\n    show x = \n        match x\n            when T n rest -> \"${n} ${rest}\"\n            when End -> \"\"",
+		"impl Eq T where\n    eq a b = \n        match (a, b)\n            when (T m x, T n y) -> m == n && x == y\n            when _ -> false",
+	} {
+		if _, err := checkWith(nil, "type T = T Int T | End\n\n"+code+"\n"); err != nil {
+			t.Errorf("%v\n%s", err, code)
+		}
 	}
 }
 
