@@ -40,3 +40,26 @@ shown : (L.Show a, Show a) => a -> (built-in Int, String)
 		}
 	}
 }
+
+// What nothing in a module decides is shown as _, with or without a test that uses
+// it in some way.
+func TestTypesThatNothingDecides(t *testing.T) {
+	const module = `import Std:Process (spawn, send)
+
+idle = spawn \_ -> ()
+
+idleFor n = (idle, n + 1)
+
+empty = []
+`
+	const want = "idle : Pid _\nidleFor : Int -> (Pid _, Int)\nempty : [a]\n"
+	dir := writeFiles(t, map[string]string{
+		"a.rex": module,
+		"b.rex": module + "\ntest \"t\" =\n    let _ = idleFor 1\n    assert empty == [1]\n",
+	})
+	for _, file := range []string{"a.rex", "b.rex"} {
+		if r := rex(t, dir, "--types", file); r.stdout != want {
+			t.Errorf("%s:\n%s%s", file, r.stdout, r.stderr)
+		}
+	}
+}

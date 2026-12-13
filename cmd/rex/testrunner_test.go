@@ -13,6 +13,7 @@ import (
 // The test binary doubles as the rex command, so these tests drive the real
 // command line without building it separately.
 func TestMain(m *testing.M) {
+	os.Setenv("REX_VERIFY", "1") // rex checks its own work, see compile.verifies
 	if os.Getenv("REX_TEST_AS_CLI") == "1" {
 		main()
 		os.Exit(0)

@@ -308,6 +308,36 @@ two = (put (f ()) 1, put (f ()) TWO, put (g ()) 1, put (g ()) "")
 	}
 }
 
+// An impl without parameters must not create an actor for its own type parameters:
+// for types it must not matter whether it is evaluated again for each use.
+func TestImplsThatAreActors(t *testing.T) {
+	for impl, want := range map[string]string{
+		"impl Cell Int where\n    cell = start ()":                                               "",
+		"impl Cell (Box a) where\n    cell = start ()":                                           "in impl Cell Box, method 'cell' starts an actor",
+		"impl New (Box a) where\n    new u = Box (start u)":                                      "",
+		"impl New (Box a) where\n    new =\n        let b = Box (start ())\n        in \\_ -> b": "in impl New Box, method 'new' starts an actor",
+	} {
+		_, err := checkWith(nil, `
+import Std:Process (Pid, spawn)
+
+type Box a = Box (Pid a)
+
+trait Cell t where
+    cell : Pid t
+
+trait New t where
+    new : () -> t
+
+start : () -> Pid a
+start _ = spawn \_ -> ()
+
+`+impl+"\n")
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s\ngot %v", impl, err)
+		}
+	}
+}
+
 // TestExternalsThatGiveAccess checks which externals count as creating cells.
 func TestExternalsThatGiveAccess(t *testing.T) {
 	tests := []struct {

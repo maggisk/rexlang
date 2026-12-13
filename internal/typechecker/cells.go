@@ -114,9 +114,9 @@ import (
 // known, and so is the impl.
 //
 // A method can also be a constant, as in cell : Pid t, or have an impl without
-// parameters. This relies on such a method being evaluated again wherever it is
-// mentioned, even for one and the same impl. If impl Cell (Box a) kept the value of
-// its cell, all uses would share it, with any type for a.
+// parameters. If that can create cells, checkImplMethod also requires that its type
+// accepts nothing of the impl's own type parameters. So for types it would not
+// matter if an impl kept the value for all that mention it.
 
 // cellSource says what makes it possible that cells are created: an impl, such as
 // Show Dice, or if that is "" the code itself. It is nil if nothing does.
