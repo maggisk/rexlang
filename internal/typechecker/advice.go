@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/resolve"
 	"github.com/maggisk/rexlang/internal/symbol"
@@ -26,17 +27,20 @@ import (
 // suggests it if the error is gone then. That costs time, but only after an error.
 
 // advise returns an error in a module with better advice, if there is any. tc is the
-// checker that found it, and tested says that it is in a test.
-func (p *program) advise(tc *checker, err error, starts, tested bool) error {
+// checker that found it, also if it is in a test.
+func (p *program) advise(tc *checker, err error, starts bool) error {
 	d := diag.Of(err)
 	if tc.explained == nil || d.Msg != tc.explained.Msg {
 		return err // this one has its own advice
 	}
-	before := maps.Clone(p.bindings)
-	hint := p.adviseSignature(tc, d, starts, tested)
-	if hint == "" && tested {
-		hint = p.adviseDeciding(tc, d, before, starts)
+	// What is found out on the way must not get into the result
+	tries := *p
+	tries.tree, tries.bindings, tries.types, tries.known = &core.Program{}, maps.Clone(p.bindings), maps.Clone(p.types), maps.Clone(p.known)
+	hint := tries.adviseSignature(tc, d, starts)
+	if hint == "" {
+		hint = tries.adviseDeciding(tc, d, starts)
 	}
+	p.checks = tries.checks
 	if hint != "" {
 		better := *d
 		better.Msg = strings.TrimSuffix(d.Msg, tc.hinted) + hint
@@ -45,29 +49,72 @@ func (p *program) advise(tc *checker, err error, starts, tested bool) error {
 	return err
 }
 
+// mostTries limits how often a module is checked to find out which constants matter.
+// That is enough to find one among a hundred. What is left when it runs out helps too,
+// but not all of it may be needed.
+const mostTries = 16
+
+// mostNames is how many of them a message names.
+const mostNames = 3
+
 // gone reports whether an error is not there any more after a change. Another one can
 // be there instead.
 func gone(before *diag.Diagnostic, now error) bool {
 	return now == nil || diag.Of(now).Line != before.Line
 }
 
+// test returns the test that is being checked, or nil.
+func (tc *checker) test() *resolve.Test {
+	if i := tc.current - len(tc.uses); i >= 0 {
+		return tc.module.Tests[i]
+	}
+	return nil
+}
+
+// used returns what the definition, impl or test that is being checked uses, directly
+// and through others, and itself. Nothing else can matter for its types.
+func (tc *checker) used() map[int]bool {
+	found, queue := map[int]bool{tc.current: true}, []int(nil)
+	if test := tc.test(); test != nil {
+		index := map[*symbol.Symbol]int{}
+		for _, d := range tc.definitions {
+			index[d.sym] = d.number
+		}
+		for _, e := range test.Body {
+			queue = append(queue, resolve.Uses(e, index)...)
+		}
+	} else {
+		queue = append(queue, tc.uses[tc.current]...)
+	}
+	for len(queue) > 0 {
+		i := queue[len(queue)-1]
+		if queue = queue[:len(queue)-1]; !found[i] {
+			found[i] = true
+			queue = append(queue, tc.uses[i]...)
+		}
+	}
+	return found
+}
+
 // adviseSignature looks for constants that should have a general type, with
 // constraints. A signature can say so, if they create no actors.
-func (p *program) adviseSignature(tc *checker, d *diag.Diagnostic, starts, tested bool) string {
+func (p *program) adviseSignature(tc *checker, d *diag.Diagnostic, starts bool) string {
 	var changed []*definition
+	used := tc.used()
 	for _, h := range tc.held {
-		if !h.cells {
+		if !h.cells && used[h.in] {
 			changed = append(changed, h.def)
 		}
 	}
-	var trial *checker
+	tries := 0
 	helps := func(defs []*definition) bool {
+		tries++
 		open := map[*symbol.Symbol]bool{}
 		for _, def := range defs {
 			open[def.sym] = true
 		}
-		var err error
-		if trial, err = p.check(tc.module, starts, open); err == nil && tested {
+		trial, err := p.check(tc.module, starts, open)
+		if err == nil && tc.test() != nil {
 			err = trial.checkTests()
 		}
 		return gone(d, err)
@@ -76,8 +123,8 @@ func (p *program) adviseSignature(tc *checker, d *diag.Diagnostic, starts, teste
 		return ""
 	}
 	// Leave out what does not matter, first many at once
-	for size := (len(changed) + 1) / 2; size > 0; size /= 2 {
-		for i := 0; i < len(changed); {
+	for size := (len(changed) + 1) / 2; size > 0 && tries < mostTries; size /= 2 {
+		for i := 0; i < len(changed) && tries < mostTries; {
 			if fewer := slices.Delete(slices.Clone(changed), i, min(i+size, len(changed))); len(fewer) > 0 && helps(fewer) {
 				changed = fewer
 			} else {
@@ -85,7 +132,7 @@ func (p *program) adviseSignature(tc *checker, d *diag.Diagnostic, starts, teste
 			}
 		}
 	}
-	helps(changed)
+	helps(changed) // this one is the last, for the types
 
 	var parameters, own, plain []*definition // what to do with it
 	var needs []*symbol.Symbol
@@ -114,11 +161,15 @@ func (p *program) adviseSignature(tc *checker, d *diag.Diagnostic, starts, teste
 	slices.SortFunc(needs, compareSymbols)
 	code := types.Printer{In: tc.module.Names()}.Code()
 	signatures := ""
-	for _, def := range slices.Concat(plain, own) {
+	shown := slices.Concat(plain, own)
+	for _, def := range shown[:min(len(shown), mostNames)] {
 		if p.bindings[def.sym] == nil { // the other error came before it
 			return ""
 		}
 		signatures += signatureOf(def, code.Scheme(p.bindings[def.sym].scheme))
+	}
+	if len(shown) > mostNames {
+		signatures += "\n    ..."
 	}
 	if len(code.Nameless()) > 0 { // no signature would work
 		parameters, plain, own = slices.Concat(parameters, plain, own), nil, nil
@@ -145,9 +196,14 @@ func (p *program) adviseSignature(tc *checker, d *diag.Diagnostic, starts, teste
 
 // subject lists definitions at the start of a sentence, with one of two verbs.
 func subject(defs []*definition, one, more string) string {
-	names := make([]string, len(defs))
-	for i, d := range defs {
-		names[i] = "'" + d.sym.Name + "'"
+	names := make([]string, min(len(defs), mostNames))
+	for i := range names {
+		names[i] = "'" + defs[i].sym.Name + "'"
+	}
+	if more := len(defs) - len(names); more == 1 {
+		names = append(names, "another one")
+	} else if more > 1 {
+		names = append(names, fmt.Sprintf("%d others", more))
 	}
 	verb := one
 	if len(defs) > 1 {
@@ -166,9 +222,9 @@ func signatureOf(d *definition, ty string) string {
 }
 
 // adviseDeciding looks for definitions with a type that only the failing test decides.
-// before has what is known about the types without it.
-func (p *program) adviseDeciding(tc *checker, d *diag.Diagnostic, before map[*symbol.Symbol]*binding, starts bool) string {
-	if tc.testing == nil {
+func (p *program) adviseDeciding(tc *checker, d *diag.Diagnostic, starts bool) string {
+	test := tc.test()
+	if test == nil {
 		return ""
 	}
 	trial := p.again(tc)
@@ -179,7 +235,7 @@ func (p *program) adviseDeciding(tc *checker, d *diag.Diagnostic, before map[*sy
 	for i, u := range trial.unfinished {
 		open[i] = unknowns(u.binding.scheme.Ty)
 	}
-	if _, err := trial.checkTest(tc.testing); !gone(d, err) {
+	if _, err := trial.checkTest(test); !gone(d, err) {
 		return ""
 	}
 	code := types.Printer{In: tc.module.Names()}.Code()
@@ -199,7 +255,7 @@ func (p *program) adviseDeciding(tc *checker, d *diag.Diagnostic, before map[*sy
 		scheme.Ty = types.Resolve(scheme.Ty)
 		complete = complete && len(unknowns(scheme.Ty)) == 0
 		own = own || u.def.isPart()
-		kinds = append(kinds, fmt.Sprintf("of '%s' is %s", u.def.sym.Name, tc.print.Scheme(before[u.def.sym].scheme)))
+		kinds = append(kinds, fmt.Sprintf("of '%s' is %s", u.def.sym.Name, tc.print.Scheme(tc.bindings[u.def.sym].scheme)))
 		signatures += signatureOf(u.def, code.Scheme(scheme))
 	}
 	if len(kinds) == 0 {
@@ -228,12 +284,21 @@ func (d *definition) isPart() bool {
 // check checks a module without its tests. The constants in open get a general type
 // with constraints, as if a signature said so.
 func (p *program) check(m *resolve.Module, starts bool, open map[*symbol.Symbol]bool) (*checker, error) {
-	tc := p.checker(m)
-	tc.open = open
-	err := tc.checkModule(starts)
-	if err == errCheckAgain {
-		tc = p.again(tc)
-		err = tc.checkModule(starts)
+	check := func(ignoreMain bool) (*checker, error) {
+		tc := p.checker(m)
+		tc.open, tc.ignoreMain = open, ignoreMain
+		err := tc.checkModule(starts)
+		if err == errCheckAgain {
+			tc = p.again(tc)
+			err = tc.checkModule(starts)
+		}
+		return tc, err
+	}
+	tc, err := check(false)
+	if err != nil && tc.usedMain {
+		// Only the end of the module is left then. Its main looked like one that starts a
+		// program, but nothing starts with it, so the module can do without that
+		return check(true)
 	}
 	return tc, err
 }
@@ -242,8 +307,7 @@ func (p *program) check(m *resolve.Module, starts bool, open map[*symbol.Symbol]
 // the impls of the module need.
 func (p *program) again(first *checker) *checker {
 	tc := p.checker(first.module)
-	tc.open = first.open
-	tc.needsKnown = true
+	tc.open, tc.ignoreMain, tc.needsKnown = first.open, first.ignoreMain, true
 	for _, inst := range first.impls {
 		tc.needs[instanceKey{inst.trait.Sym, inst.target}] = inst.needs
 	}

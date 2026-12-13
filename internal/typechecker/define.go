@@ -17,6 +17,7 @@ import (
 // definition is one name = body, at top level or local.
 type definition struct {
 	sym      *symbol.Symbol
+	number   int    // of those at top level
 	pattern  string // for the value of a pattern at top level: the pattern
 	body     ast.Expr
 	line     int
@@ -145,6 +146,7 @@ func shortestCycle(start int, uses [][]int) []int {
 // checkGroup checks the definitions of a group and makes their types known.
 func (tc *checker) checkGroup(group []*definition) error {
 	tc.startFrame()
+	tc.current = group[0].number
 	if group[0].sig != nil {
 		return tc.checkSigned(group[0])
 	}
@@ -558,6 +560,7 @@ func (tc *checker) finishTypes() error {
 		}
 	}
 	for _, u := range tc.unfinished {
+		tc.current = u.def.number
 		ty := u.binding.scheme.Ty
 		if left := unknowns(ty); len(left) > 0 && u.def.exported {
 			s := tc.print.Types(ty, left[0])

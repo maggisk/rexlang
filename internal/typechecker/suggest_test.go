@@ -1,12 +1,14 @@
 package typechecker
 
 import (
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/diag"
 )
 
@@ -329,5 +331,58 @@ func TestNoSuggestionWorks(t *testing.T) {
 		if _, err := checkWith(library, code); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "\n\n") {
 			t.Errorf("want %q, got %v", want, err)
 		}
+	}
+}
+
+// Trying out advice takes a bounded number of checks, however many constants there are,
+// and a message names only a few. What was tried does not get into the result.
+func TestAdviceIsBounded(t *testing.T) {
+	const start = "import Std:Map (Map, fromList, insert)\n\nsame m = m\n\nc0 = fromList []\n\n"
+	constants := func(n int, body func(i int) string) string {
+		var b strings.Builder
+		for i := 1; i < n; i++ {
+			fmt.Fprintf(&b, "c%d = %s\n\n", i, body(i))
+		}
+		return b.String()
+	}
+	chain := func(i int) string { return fmt.Sprintf("same c%d", i-1) }
+	alone := func(int) string { return "fromList []" }
+	uses := func(i int) string { return fmt.Sprintf("a = insert 1 1 c%d\n\nb = insert \"a\" 1 c%d\n", i, i) }
+	for _, tt := range []struct {
+		name, code string
+		want       string
+		most       int // checks
+	}{
+		{"all matter", constants(200, chain) + uses(199), "'c0', 'c1', 'c2' and 197 others have one type for all uses, because the type needs Ord and the value is only worked out once. Give 'c0', 'c1', 'c2' and 197 others a signature to work it out for each use:\n\n    c0 : Ord a => Map a b\n    c1 : Ord a => Map a b\n    c2 : Ord a => Map a b\n    ...", mostTries + 2},
+		{"four matter", constants(4, chain) + uses(3), "'c0', 'c1', 'c2' and another one have one type", mostTries},
+		{"one of many that have nothing to do with it", constants(200, alone) + uses(100), "'c100' has one type for all uses", 3},
+		{"one of many that are used", constants(60, alone) + "all = (c59, " + strings.Join(strings.Fields(strings.Repeat("c1 c2 c3 c4 c5 c6 c7 c8 ", 1)), ", ") + ")\n\na = insert 1 1 c5\n\nb = (all, insert \"a\" 1 c5)\n", "'c5' has one type for all uses", mostTries},
+		{"none of many", constants(200, alone) + "b = 1 + \"a\"\n", "(+) works on Int and Float", 0},
+		{"in a test", constants(200, alone) + "f k = insert k 1 c100\n\ntest \"t\" =\n    let a = f 1\n    assert true\n", "'c100' has one type for all uses", 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := resolved(nil, start+tt.code)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := Check(p, nil)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("want %s\ngot %v", tt.want, err)
+			}
+			if result.checks > tt.most+len(p.Modules) {
+				t.Errorf("it took %d checks, and the program has %d modules", result.checks, len(p.Modules))
+			}
+			seen := map[*core.Module]bool{}
+			names := map[string]bool{}
+			for _, m := range result.Program.Modules {
+				if seen[m] || names[m.ID.String()] {
+					t.Errorf("%s is in the program twice", m.ID)
+				}
+				seen[m], names[m.ID.String()] = true, true
+			}
+			if len(result.Program.Entries) > 1 {
+				t.Errorf("%d entries", len(result.Program.Entries))
+			}
+		})
 	}
 }

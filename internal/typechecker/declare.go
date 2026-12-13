@@ -217,7 +217,7 @@ func paramsIn(ty types.Type) []*types.Param {
 // declareSignatures resolves the signatures of the definitions in a module.
 func (tc *checker) declareSignatures(defs []*resolve.Definition) error {
 	for _, def := range defs {
-		d := &definition{sym: def.Sym, pattern: def.Pattern, body: def.Body, line: def.Line, exported: def.Exported}
+		d := &definition{sym: def.Sym, number: len(tc.definitions), pattern: def.Pattern, body: def.Body, line: def.Line, exported: def.Exported}
 		if s := def.Signature; s != nil {
 			scheme, err := tc.resolveSignature(s.Type)
 			if err != nil {

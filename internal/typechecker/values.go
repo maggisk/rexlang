@@ -183,6 +183,7 @@ type heldBack struct {
 	def   *definition
 	needs []*symbol.Symbol
 	cells bool // it can create actors
+	in    int  // what it is or is in, see checker.current
 }
 
 // keepOneType finds the variables in the type of a definition that must not become
@@ -207,7 +208,7 @@ func (tc *checker) keepOneType(d *definition, ty types.Type) {
 		needs = append(needs, v.Traits...)
 	}
 	if len(needs) > 0 {
-		tc.held = append(tc.held, heldBack{d, needs, cells})
+		tc.held = append(tc.held, heldBack{d, needs, cells, tc.current})
 	}
 	if cells {
 		for v := range tc.accepted(ty) {

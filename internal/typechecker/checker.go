@@ -53,10 +53,11 @@ type Result struct {
 	// one is not finished, but nobody here can do something about the rest.
 	Warnings []*diag.Diagnostic
 	// Program is the typed program. After an error it only has the modules that
-	// come before it.
+	// come before it. The entry modules are complete if the error is in a test.
 	Program *core.Program
 
 	bindings map[*symbol.Symbol]*binding
+	checks   int // how often a module was checked, for tests
 }
 
 // Check checks the types of a program. If one of the entry modules is going to
@@ -71,6 +72,7 @@ func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, erro
 		known:    map[*resolve.Module]knowledge{},
 	}
 	result := &Result{Program: prog.tree, bindings: prog.bindings}
+	defer func() { result.checks = prog.checks }()
 	warn := func(tc *checker) {
 		slices.SortStableFunc(tc.warnings, func(a, b *diag.Diagnostic) int { return a.Line - b.Line })
 		for _, w := range tc.warnings {
@@ -89,7 +91,7 @@ func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, erro
 		}
 		warn(tc)
 		if err != nil {
-			return result, m.Source.Report(prog.advise(tc, err, startsHere, false))
+			return result, m.Source.Report(prog.advise(tc, err, startsHere))
 		}
 	}
 	// Tests can use modules that use the tested one
@@ -98,7 +100,7 @@ func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, erro
 		warn(tc)
 		if err != nil {
 			startsHere := starts != nil && starts(tc.module)
-			return result, tc.module.Source.Report(prog.advise(tc, err, startsHere, true))
+			return result, tc.module.Source.Report(prog.advise(tc, err, startsHere))
 		}
 	}
 	return result, nil
@@ -111,6 +113,7 @@ type program struct {
 	bindings map[*symbol.Symbol]*binding  // of everything at top level
 	types    map[*symbol.Symbol]*TypeInfo // also the built-in ones
 	known    map[*resolve.Module]knowledge
+	checks   int // how often a module was checked
 }
 
 // checker holds the state of checking one module.
@@ -144,11 +147,16 @@ type checker struct {
 	print        types.Printer // prints types for the reader of the module
 	withField    map[string][]*TypeInfo
 
-	// The last error that can be due to something else in the module, the hint that it
-	// ends with, and the test that was checked last. See advice.go
+	// What is being checked: the number of a definition, or after those of an impl, as in
+	// uses, or after those of a test
+	current int
+	// The last error that can be due to something else in the module, and the hint that
+	// it ends with. See advice.go
 	explained *diag.Diagnostic
 	hinted    string
-	testing   *resolve.Test
+
+	usedMain   bool // main counts as something that can start a program, see checkMain
+	ignoreMain bool // it must not
 
 	lastID int32
 	line   int  // of the expression that is being checked
@@ -184,6 +192,7 @@ type local struct {
 // checker returns the checker for a module. The modules it imports have been
 // checked.
 func (p *program) checker(m *resolve.Module) *checker {
+	p.checks++
 	tc := &checker{
 		program:      p,
 		module:       m,
@@ -257,12 +266,16 @@ func (tc *checker) checkDefinitions(starts bool) error {
 			return err
 		}
 	}
-	for _, inst := range tc.impls {
+	for i, inst := range tc.impls {
+		tc.current = len(tc.definitions) + i
 		for _, m := range inst.decl.Methods {
 			if err := tc.checkImplMethod(inst, m); err != nil {
 				return diag.AtLine(err, m.Line)
 			}
 		}
+	}
+	if tc.ignoreMain {
+		return nil
 	}
 	return tc.checkMain(starts)
 }
@@ -286,8 +299,8 @@ func (tc *checker) checkTests() error {
 	if len(tc.module.Tests) == 0 {
 		return nil
 	}
-	for _, test := range tc.module.Tests {
-		tc.testing = test
+	for i, test := range tc.module.Tests {
+		tc.current = len(tc.uses) + i
 		tree, err := tc.checkTest(test)
 		if err != nil {
 			return diag.AtLine(err, test.Line)
@@ -300,7 +313,8 @@ func (tc *checker) checkTests() error {
 // checkMain makes the main of a module a function from List String to Int, if it can
 // be one. That can decide the type of something that main uses. If the program starts
 // with it, it has to be one. Otherwise it is a function like any other, but the module
-// means the same.
+// means the same. If the module turns out to be wrong in that case, main must not be the
+// reason, see program.check.
 func (tc *checker) checkMain(starts bool) error {
 	i := slices.IndexFunc(tc.definitions, func(d *definition) bool { return d.sym == tc.module.Main() })
 	if i < 0 {
@@ -322,7 +336,7 @@ func (tc *checker) checkMain(starts bool) error {
 		for i := range args {
 			args[i] = tc.fresh()
 		}
-		tc.attempt(want, types.Substitute(b.scheme.Ty, b.scheme.Params, args))
+		tc.usedMain = tc.attempt(want, types.Substitute(b.scheme.Ty, b.scheme.Params, args)) == nil
 		return nil
 	}
 	ty, args := tc.instantiate(b)

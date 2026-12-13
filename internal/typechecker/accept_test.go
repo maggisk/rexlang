@@ -882,6 +882,62 @@ type Secret = Secret
 	if _, err := Check(p, func(*resolve.Module) bool { return true }); err == nil || !strings.Contains(err.Error(), "main must have type List String -> Int, got Only a => a -> Int") {
 		t.Errorf("got %v", err)
 	}
+	// A main that could start a program, if [String] had an impl that only shows late.
+	// It is no reason to reject a library, whatever the function is called
+	const late = `
+import Std:Process (spawn, send, receive)
+
+trait Size a where
+    size : a -> Int
+
+impl Size Int where
+    size n = n
+
+type Box a = Box a
+
+impl Size (Box a) where
+    size b =
+        match b
+            when Box x ->
+                size x
+
+sink = spawn \me -> size (Box (receive me))
+
+NAME x = let _ = send sink x in 0
+
+test "t" =
+    assert true
+`
+	for _, name := range []string{"main", "go"} {
+		for _, starts := range []bool{false, true} {
+			p, err := resolved(nil, strings.Replace(late, "NAME", name, 1))
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := Check(p, func(*resolve.Module) bool { return starts })
+			if starts && name == "main" {
+				if err == nil || !strings.Contains(err.Error(), "no Size instance for type [String]") {
+					t.Errorf("it starts with main: got %v", err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+				continue
+			}
+			if got := types.SchemeToString((&checkedProgram{result, p.Entries[0]}).typeOf(t, "sink")); got != "Pid _" {
+				t.Errorf("%s: sink : %s", name, got)
+			}
+		}
+	}
+	// Then another error is not about main either
+	p, err = resolved(nil, strings.Replace(late, "NAME", "main", 1)+"\nexport\nother = spawn \\_ -> ()\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Check(p, nil); err == nil || !strings.Contains(err.Error(), "the type of 'other' is not fully known") {
+		t.Errorf("got %v", err)
+	}
 	// Imported
 	library := map[string]string{"Lib": "import Std:Process (spawn, send)\n\nexport\nsink = spawn \\_ -> ()\n\nmain args = let _ = send sink args in 0\n"}
 	if _, err := checkWith(library, "import Lib (sink)\n\nimport Std:Process (send)\n\na = send sink [\"x\"]\n"); err != nil {
