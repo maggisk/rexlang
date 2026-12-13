@@ -45,7 +45,9 @@ import (
 
 // Result is what the checker found out about a program.
 type Result struct {
-	// Warnings are about the entry modules.
+	// Warnings are about the entry modules and the other ones of the project. For
+	// modules of other packages they only say when a todo is left: a program with
+	// one is not finished, but nobody here can do something about the rest.
 	Warnings []*diag.Diagnostic
 
 	bindings map[*symbol.Symbol]*binding
@@ -74,7 +76,9 @@ func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, erro
 	warn := func(tc *checker) {
 		slices.SortStableFunc(tc.warnings, func(a, b *diag.Diagnostic) int { return a.Line - b.Line })
 		for _, w := range tc.warnings {
-			result.Warnings = append(result.Warnings, tc.module.Source.Report(w))
+			if w.Todo || tc.module.ID.Own || tc.module.Source.Entry {
+				result.Warnings = append(result.Warnings, tc.module.Source.Report(w))
+			}
 		}
 	}
 	var entries []*checker
@@ -85,9 +89,7 @@ func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, erro
 			entries = append(entries, tc)
 			continue
 		}
-		if m.Source.Entry {
-			warn(tc)
-		}
+		warn(tc)
 		if err != nil {
 			return result, m.Source.Report(err)
 		}

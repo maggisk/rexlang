@@ -43,7 +43,16 @@ func fail(err error) {
 	os.Exit(1)
 }
 
+// printedWarnings keeps a warning from being printed again when several files
+// that are tested import the same module.
+var printedWarnings = map[string]bool{}
+
 func printWarning(d *diag.Diagnostic) {
+	key := fmt.Sprintf("%s:%d: %s", d.File, d.Line, d.Msg)
+	if printedWarnings[key] {
+		return
+	}
+	printedWarnings[key] = true
 	where := d.File
 	if d.Line > 0 {
 		where = fmt.Sprintf("%s:%d", d.File, d.Line)

@@ -550,7 +550,7 @@ Use `todo` as a placeholder for unfinished code. It type-checks as any type but 
 handle x = todo "implement error handling"
 ```
 
-The compiler warns whenever `todo` appears. `rex file.rex` allows it (dev mode), but `rex build`, `rex --test`, and `rex --compile` reject it — so `todo` can't slip into production builds.
+The compiler warns whenever `todo` appears, also in a module or package that the program imports. `rex file.rex` allows it (dev mode), but `rex build`, `rex --test`, and `rex --compile` reject it — so `todo` can't slip into production builds.
 
 ### Comments
 
