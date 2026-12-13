@@ -477,6 +477,61 @@ func TestInitMakesUpAName(t *testing.T) {
 	}
 }
 
+// In a program, - is a minus. So a package called lib-a is imported as lib_a.
+func TestPackageWithMinus(t *testing.T) {
+	f := newFolders(t, map[string]string{
+		"lib-a/rex.toml":      "[package]\nname = \"lib-a\"\n",
+		"lib-a/src/Page.rex":  "import Text as T\nimport lib_a:Text (text)\n\nexport\npage = text ++ T.text\n",
+		"lib-a/src/Text.rex":  "export\ntext = \"hi\"\n\nhidden = 1\n",
+		"other-b/src/B.rex":   "export\nb = \"b\"\n",
+		"my-app/rex.toml":     "[package]\nname = \"my-app\"\n",
+		"my-app/src/Main.rex": "import Std:IO (println)\nimport lib_a:Page (page)\nimport other_b:B (b)\n\nexport\nmain _ =\n    let _ = println (page ++ b)\n    in 0\n",
+		"my-app/run.rex":      "import Std:IO (println)\nimport my_app:Own (own)\n\nexport\nmain _ =\n    let _ = println own\n    in 0\n",
+		"my-app/src/Own.rex":  "export\nown = \"own\"\n",
+	})
+	f.commit("lib-a", "v1")
+	app := f.path("my-app")
+	if r := rex(t, app, "install", "../lib-a", "v1"); r.exit != 0 || !strings.Contains(r.stdout, "Added lib_a = ") || !strings.Contains(r.stdout, "lib_a@v1 ... ok") {
+		t.Errorf("by address: %+v", r)
+	}
+	if r := rex(t, app, "install", "../other-b"); r.exit != 0 || !strings.Contains(r.stdout, "Added other_b = ") {
+		t.Errorf("by path: %+v", r)
+	}
+	for file, want := range map[string]string{"src/Main.rex": "hihib\n", "run.rex": "own\n"} {
+		if r := rex(t, app, file); r.stdout != want {
+			t.Errorf("%s: %+v", file, r)
+		}
+	}
+	f.write("my-app/src/Bad.rex", "import lib_a:Text (hidden)\n")
+	if r := rex(t, app, "--types", "src/Bad.rex"); !strings.Contains(r.stderr, "'hidden' is not exported by module 'lib_a:Text'") {
+		t.Errorf("%+v", r)
+	}
+
+	// The error shows what to write, and that works
+	for _, tt := range []struct{ file, text, line string }{
+		{"rex.toml", "[package]\nname = \"my-app\"\n\n[dependencies]\nother_b = { path = \"../other-b\" }\n", "lib-a = { path = \"../lib-a\" }"},
+		{"rex.toml", "[package]\nname = \"my-app\"\n\n[dependencies]\nother_b = { path = \"../other-b\" }\n", "lib-a = { git = \"../lib-a\", ref = \"v1\" }"},
+		{"rex.local.toml", "[overrides]\n", "lib-a = { path = \"../lib-a\" }"},
+	} {
+		before := f.read("my-app/" + tt.file)
+		f.write("my-app/"+tt.file, tt.text+tt.line+"\n")
+		r := rex(t, app, "src/Main.rex")
+		line := strings.Replace(tt.line, "lib-a", "lib_a", 1)
+		if r.exit != 1 || !strings.Contains(r.stderr, tt.file) || !strings.Contains(r.stderr, "\n    "+line+"\n") {
+			t.Errorf("%s: %+v", tt.line, r)
+		}
+		f.write("my-app/"+tt.file, tt.text+line+"\n")
+		if r := rex(t, app, "src/Main.rex"); r.stdout != "hihib\n" {
+			t.Errorf("%s: %+v", line, r)
+		}
+		if strings.HasPrefix(before, "[") {
+			f.write("my-app/"+tt.file, before)
+		} else if err := os.Remove(f.path("my-app/" + tt.file)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // Every command reads rex.toml, so each finds these.
 func TestProblemsInManifests(t *testing.T) {
 	tests := []struct{ name, text, want string }{

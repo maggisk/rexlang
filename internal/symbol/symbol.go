@@ -6,6 +6,8 @@
 // nothing in the compiler compares names any more.
 package symbol
 
+import "strings"
+
 // Module identifies a module of a program. There is one *Module for each.
 type Module struct {
 	// Package is Std for the standard library, the name that a package has in
@@ -29,7 +31,7 @@ func (m *Module) String() string {
 	if m.Own || m.Package == "" {
 		return m.Path
 	}
-	return m.Package + ":" + m.Path
+	return strings.ReplaceAll(m.Package, "-", "_") + ":" + m.Path // see manifest.Key
 }
 
 // IsStd reports whether this is the module of the standard library with the

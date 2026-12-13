@@ -86,10 +86,10 @@ func (m *Manifest) check() error {
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(m.Deps)) {
-		if err := CheckName(name); err != nil {
+		if err := checkKey("dependencies", name, m.Deps[name]); err != nil {
 			return err
 		}
-		if name == m.Package.Name {
+		if name == Key(m.Package.Name) {
 			return fmt.Errorf("the dependency '%s' has the name of the package itself, which import %s:Module already means. Give one of them another name", name, name)
 		}
 		if err := CheckGit(m.Deps[name].Git, m.Deps[name].Ref); err != nil {
@@ -112,6 +112,26 @@ func CheckName(name string) error {
 	}
 	if !packageName.MatchString(name) {
 		return fmt.Errorf("'%s' cannot be the name of a package. A name has letters (a-z), digits, - and _, and starts with a letter", name)
+	}
+	return nil
+}
+
+// Key returns what programs call a package with a name, and so its key in
+// [dependencies]. A name can have a -, but in a program that is a minus.
+func Key(name string) string { return strings.ReplaceAll(name, "-", "_") }
+
+// checkKey checks the name of a dependency in a table. For a name with a - it
+// shows the line to write.
+func checkKey(table, name string, dep Dependency) error {
+	if err := CheckName(name); err != nil {
+		return err
+	}
+	if key := Key(name); key != name {
+		line := fmt.Sprintf("%s = { path = %q }", key, dep.Path)
+		if dep.Git != "" {
+			line = fmt.Sprintf("%s = { git = %q, ref = %q }", key, dep.Git, dep.Ref)
+		}
+		return fmt.Errorf("no program can import '%s', because - is a minus there. Write it with _ instead:\n\n    [%s]\n    %s\n\nThen import %s:Module works", name, table, line, key)
 	}
 	return nil
 }
@@ -152,7 +172,7 @@ func Overrides(dir string) (map[string]string, error) {
 	paths := map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(local.Overrides)) {
 		dep := local.Overrides[name]
-		if err := CheckName(name); err != nil {
+		if err := checkKey("overrides", name, Dependency{Path: dep.Path}); err != nil {
 			return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "rex.local.toml"), err)
 		}
 		if dep.Path == "" {

@@ -436,7 +436,7 @@ import mylib:Parser (parse, fromString)
 import utils:Helpers as H
 ```
 
-The name of a package has letters (a-z), digits, `-` and `_`, and starts with a letter. To import from it, the name cannot contain `-`.
+The name of a package has letters (a-z), digits, `-` and `_`, and starts with a letter. Since `-` is a minus in a program, the others write `_` for it: the package `lib-a` is `lib_a` in their `[dependencies]` and in `import lib_a:Text`.
 
 Git dependencies are cloned to `rex_modules/`. If that fails, the version you had stays. Path dependencies resolve directly. Use `rex.local.toml` (gitignored) to override git deps with local paths during development.
 

@@ -164,7 +164,8 @@ func (l *loader) projectOf(entry string) (*Package, string, error) {
 		if script.deps == nil {
 			script.deps = map[string]manifest.ResolvedDep{}
 		}
-		script.deps[project.Name] = manifest.ResolvedDep{Name: project.Name, Path: project.Dir}
+		key := manifest.Key(project.Name)
+		script.deps[key] = manifest.ResolvedDep{Name: key, Path: project.Dir}
 	}
 	if src := filepath.Join(l.cwd, "src"); inside(src, entry) {
 		script.Src = src
@@ -254,7 +255,7 @@ func (l *loader) dependency(from *Package, name string) (*Package, error) {
 	switch {
 	case name == symbol.StdPackage:
 		return l.std, nil
-	case name == from.Name:
+	case name == manifest.Key(from.Name):
 		return from, nil
 	}
 	dep, ok := from.deps[name]

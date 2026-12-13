@@ -80,7 +80,7 @@ func addPathDep(projectRoot, path string) error {
 	if _, err := os.Stat(filepath.Join(absPath, "src")); err != nil {
 		return fmt.Errorf("%s has no src/ directory", absPath)
 	}
-	name, err := nameOf(absPath, filepath.Base(absPath))
+	key, err := keyFor(absPath, filepath.Base(absPath))
 	if err != nil {
 		return err
 	}
@@ -88,10 +88,10 @@ func addPathDep(projectRoot, path string) error {
 	if err != nil {
 		relPath = absPath
 	}
-	if err := addDep(projectRoot, name, manifest.Dependency{Path: relPath}); err != nil {
+	if err := addDep(projectRoot, key, manifest.Dependency{Path: relPath}); err != nil {
 		return err
 	}
-	fmt.Printf("Added %s = { path = \"%s\" }\n", name, relPath)
+	fmt.Printf("Added %s = { path = \"%s\" }\n", key, relPath)
 	return nil
 }
 
@@ -108,38 +108,38 @@ func addGitDep(projectRoot, url, ref string) error {
 		return err
 	}
 	base := strings.TrimSuffix(strings.TrimRight(url, "/"), ".git")
-	name, err := nameOf(dir, strings.TrimPrefix(base[strings.LastIndexAny(base, "/:")+1:], "rex-"))
+	key, err := keyFor(dir, strings.TrimPrefix(base[strings.LastIndexAny(base, "/:")+1:], "rex-"))
 	if err != nil {
 		return err
 	}
-	if err := addDep(projectRoot, name, manifest.Dependency{Git: url, Ref: ref}); err != nil {
+	if err := addDep(projectRoot, key, manifest.Dependency{Git: url, Ref: ref}); err != nil {
 		return err
 	}
-	fmt.Printf("Added %s = { git = \"%s\", ref = \"%s\" }\n", name, url, ref)
+	fmt.Printf("Added %s = { git = \"%s\", ref = \"%s\" }\n", key, url, ref)
 	return installAllDeps(projectRoot)
 }
 
-// nameOf returns what the package in a directory is called: what its rex.toml
-// says, or else something like the name of the place it is from.
-func nameOf(dir, place string) (string, error) {
+// keyFor returns what the project is going to call the package in a directory:
+// what its rex.toml says, or else something like the name of the place it is from.
+func keyFor(dir, place string) (string, error) {
 	if _, err := os.Stat(filepath.Join(dir, "rex.toml")); err == nil {
 		m, err := manifest.Read(dir)
 		if err != nil {
 			return "", err
 		}
 		if m.Package.Name != "" {
-			return m.Package.Name, nil
+			return manifest.Key(m.Package.Name), nil
 		}
 	}
 	name := manifest.NameFor(place)
 	if name == "" {
 		return "", fmt.Errorf("the package has no name, and '%s' is not one either. Give it one in its rex.toml, as in:\n\n[package]\nname = \"text\"", place)
 	}
-	return name, nil
+	return manifest.Key(name), nil
 }
 
 // addDep writes a dependency to the rex.toml of the project.
-func addDep(projectRoot, name string, dep manifest.Dependency) error {
+func addDep(projectRoot, key string, dep manifest.Dependency) error {
 	path := filepath.Join(projectRoot, "rex.toml")
 	m := &manifest.Manifest{}
 	if _, err := os.Stat(path); err == nil {
@@ -147,13 +147,13 @@ func addDep(projectRoot, name string, dep manifest.Dependency) error {
 			return err
 		}
 	}
-	if name == m.Package.Name {
-		return fmt.Errorf("the package is called %s, like this project. One of them needs another name", name)
+	if key == manifest.Key(m.Package.Name) {
+		return fmt.Errorf("the package is called %s, like this project. One of them needs another name", m.Package.Name)
 	}
 	if m.Deps == nil {
 		m.Deps = map[string]manifest.Dependency{}
 	}
-	m.Deps[name] = dep
+	m.Deps[key] = dep
 	var text bytes.Buffer
 	if err := toml.NewEncoder(&text).Encode(m); err != nil {
 		return fmt.Errorf("cannot write %s: %w", path, err)
