@@ -19,6 +19,7 @@ actors/receive-in-if | browser | 3 | receive gives undefined unless it is the wh
 actors/receive-from-another-actor | both | 3 | reads the mailbox of the caller instead, which can hold values of another type
 data/print-does-not-end-the-line | browser | 3 | print ends the line
 numbers/divide-by-zero | browser | 3 | gives Infinity
+numbers/divide-by-zero-without-a-use | browser | 3 | gives Infinity
 numbers/modulo-by-zero | browser | 3 | gives NaN
 numbers/overflow-in-a-constant | native | 3 | Go build error
 stdlib/bitwise | browser | 3 | no JavaScript version

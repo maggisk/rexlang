@@ -638,6 +638,13 @@ f x =
         kept = error "y"
     in 1
 
+-- division by zero stops the program
+divided x =
+    let
+        unused = 1 / x
+        rest = 1 % x
+    in 1
+
 sort : Ord a => [a] -> [a]
 sort xs = xs
 
@@ -649,6 +656,10 @@ main _ = 0
 
 f [a] = \x -> let _ [b] = error[b]("x")
 in let _ [c] = error[c]("y")
+in 1
+
+divided = \x -> let _ = 1 Div x
+in let _ = 1 Mod x
 in 1
 
 main [a] = \_ -> 0`
