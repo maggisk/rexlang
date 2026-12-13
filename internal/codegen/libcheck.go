@@ -7,6 +7,9 @@ package codegen
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"maps"
 	"slices"
 	"strings"
@@ -43,6 +46,10 @@ func rex__apply(f any, arg any) any { return f.(func(any) any)(arg) }
 // GenerateLibTypes returns the contents of a <Module>.types.go file for each
 // module of a library, given its types, or "" for one without any. They have the names and the
 // form that companion files find in a program. known is as in GenerateLibRuntime.
+//
+// Only a module with a companion file needs its file. The types of others are not made for companion
+// files: their fields have the types that the compiler likes best. These can be in another Go package,
+// because each directory of the library is one.
 func GenerateLibTypes(pkgName string, modules [][]ir.DType, known []ir.DType) ([]string, error) {
 	all := append(slices.Concat(modules...), known...)
 	if err := checkPublicTypes(all); err != nil {
@@ -56,6 +63,41 @@ func GenerateLibTypes(pkgName string, modules [][]ir.DType, known []ir.DType) ([
 		}
 	}
 	return files, nil
+}
+
+// IsLibTypes reports whether a file is one that GenerateLibTypes made, now or in an earlier version. It is
+// if there is nothing else in it than types and numbers that are called Rex_..., the methods that say which
+// constructor a type is for, and no comment.
+func IsLibTypes(text string) bool {
+	file, err := parser.ParseFile(token.NewFileSet(), "", text, parser.ParseComments)
+	if err != nil || len(file.Comments) > 0 || len(file.Decls) == 0 {
+		return false
+	}
+	isOurs := func(name *ast.Ident) bool { return strings.HasPrefix(name.Name, "Rex_") }
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if d.Recv == nil || !strings.HasPrefix(d.Name.Name, "tagRex_") {
+				return false
+			}
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				switch s := spec.(type) {
+				case *ast.TypeSpec:
+					if !isOurs(s.Name) {
+						return false
+					}
+				case *ast.ValueSpec:
+					if d.Tok != token.CONST || slices.ContainsFunc(s.Names, func(n *ast.Ident) bool { return !isOurs(n) }) {
+						return false
+					}
+				default: // an import
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 // GenerateJSPrelude returns the contents of rex_prelude.mjs — runtime helpers

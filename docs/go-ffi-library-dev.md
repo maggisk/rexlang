@@ -35,19 +35,23 @@ Generated files are committed to the repo (like `go.sum` or protobuf stubs).
 This means Go LSP works immediately after clone — no setup step needed.
 CI verifies freshness: `rex check && git diff --exit-code`.
 
-**1. `<Module>.types.go`** — per-module, generated next to `<Module>.rex`
+**1. `<Module>.types.go`** — for each module with a companion file and types, next to `<Module>.rex`
 
 Contains Go struct/interface definitions for types with explicit `type`
-declarations (ADTs and records) in that Rex module. Same shapes the codegen
-emits for a program (`codegen/gotypes.go`).
+declarations (ADTs and records) in that Rex module. They have the same names and shapes
+as in a program (`codegen/gotypes.go`).
 
-Types of a module with a companion file have fields of type `any`, whatever the
-Rex type is — matching the app build exactly. What is in there has the Go type of
+Their fields have the type `any`, whatever the
+Rex type is. What is in there has the Go type of
 its Rex type: an `int64` for an Int, a `*RexList` for a list. So companion code uses
 type assertions: `row.Name.(string)`. Records are structs, and other types are an
-interface with a struct for each constructor. Types of modules without a companion
-file are not meant for companion code: they have fields with real types, can be
-pointers or numbers, and their form can change.
+interface with a struct for each constructor.
+
+A module without a companion file gets none. Its types are not meant for companion code: in a
+program they have fields with real types, can be pointers or numbers, and their form can change. If
+a companion file has to look into a type, declare that type in a module with a companion file, which
+is one with externals. Earlier versions wrote a `.types.go` for every module with types. `rex check` removes
+those of other modules, unless something is in them that rex did not write.
 
 Phantom/opaque-handle types like `Connection` that appear in `external`
 signatures but have no `type` declaration are NOT generated — they're `any`
@@ -146,7 +150,7 @@ cd rex-db && rex check
 1. Rex type-check all `.rex` files. **Abort on failure** — generated types
    would be garbage from a partially-checked program.
 2. Generate `rex_runtime.go` in each directory containing companions
-3. Generate `<Module>.types.go` for each module with `type` declarations
+3. Generate `<Module>.types.go` for each module with a companion file and `type` declarations
 4. Generate `go.mod` at library root from `[go.requires]`
 5. Run `go mod tidy` (fetches third-party Go deps)
 6. Run `go build ./src/...` to verify compilation
@@ -266,7 +270,8 @@ A companion may need types from OTHER modules in the same library.
 E.g., a `Query.go` companion that references types from `Db.rex`.
 
 Since all companions in `src/` share one Go package, all `*.types.go` files
-are visible to all companions in the same directory. This works naturally.
+are visible to all companions in the same directory. So this works if the other module
+has a companion file too. Otherwise it has no `*.types.go`, see above.
 
 For nested modules (`src/Http/Server.go` needing types from `src/Db.rex`):
 this doesn't work because Go treats subdirectories as separate packages.

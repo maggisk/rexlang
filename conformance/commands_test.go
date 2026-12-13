@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -809,6 +810,83 @@ main _ =
 // TestLibraryWithMain covers a library in which main is a function like any
 // other, as the one for <main> in an HTML library. Only a program starts with
 // main.
+// Go files in another directory are another Go package. So rex check only writes the types of a module
+// for its companion file: those of other modules have fields of types that this package does not know.
+func TestCheckLibraryInSeveralDirectories(t *testing.T) {
+	t.Parallel()
+	// What earlier versions wrote for the modules without a companion file
+	color := `package lib
+
+type Rex_lib__Model__Types__Color uint8
+
+const (
+	Rex_lib__Model__Types__Color__Red Rex_lib__Model__Types__Color = 0
+	Rex_lib__Model__Types__Color__Green Rex_lib__Model__Types__Color = 1
+)
+
+type Rex_lib__Model__Types__Grid struct {
+	cells_0 *RexList
+	at_1 Tuple2
+}
+
+`
+	tagged := `package lib
+
+type Rex_lib__Old__Kind interface{ tagRex_lib__Old__Kind() int }
+
+type Rex_lib__Old__Kind__New struct{}
+func (Rex_lib__Old__Kind__New) tagRex_lib__Old__Kind() int { return 0 }
+
+type Rex_lib__Old__Kind__Named struct {
+	F0 any
+}
+func (Rex_lib__Old__Kind__Named) tagRex_lib__Old__Kind() int { return 1 }
+
+`
+	// These are not from rex
+	own := map[string]string{
+		"src/Help.types.go":  "package lib\n\n// Rex_Help is written by hand.\ntype Rex_Help struct{}\n",
+		"src/Tools.types.go": "package lib\n\nfunc tool() int { return 1 }\n",
+		"src/Other.types.go": "package lib\n\ntype Rex_Other struct{}\n\ntype other struct{}\n",
+	}
+	files := map[string]string{
+		"rex.toml":            "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n",
+		"src/Db.rex":          "import Model.Types (Grid, Color)\n\nexport type Row = { color : Color, grid : Grid }\n\nexport external count : Grid -> Int\n\nexport external first : Int -> Row\n",
+		"src/Db.go":           "package lib\n\nfunc lib_Db_count(grid any) int64 { return 1 }\n\nfunc lib_Db_first(n int64) any { return Rex_Row{} }\n",
+		"src/Page.rex":        "import Model.Types (Color)\n\nexport type Page = { color : Color }\n",
+		"src/Model/Types.rex": "export type Color = Red | Green\n\nexport type Grid = { cells : [Int], at : (Int, Int) }\n",
+		"src/Model/Store.rex": "export type Entry = Entry String\n\nexport external load : String -> [Entry]\n",
+		"src/Model/Store.go":  "package lib\n\nfunc lib_Model_Store_load(name string) *RexList { return &RexList{Head: Rex_Entry_Entry{F0: name}} }\n",
+		"src/Old.rex":         "export type Kind = New | Named String\n",
+		"src/Help.rex":        "export type Help = Help\n",
+		"src/Tools.rex":       "export type Tool = Tool\n",
+		"src/Other.rex":       "export type Other = Other\n",
+
+		"src/Model/Types.types.go": color,
+		"src/Old.types.go":         tagged,
+	}
+	maps.Copy(files, own)
+	dir, r := command(t, files, "check")
+	if r.exit != 0 || !strings.Contains(r.stdout, "Go compilation passed") {
+		t.Errorf("a correct library fails the check\n%s", r)
+	}
+	for _, name := range []string{"src/Db.types.go", "src/Model/Store.types.go", "src/rex_runtime.go", "src/Model/rex_runtime.go"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("%s is missing", name)
+		}
+	}
+	for _, name := range []string{"src/Page.types.go", "src/Model/Types.types.go", "src/Old.types.go"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			t.Errorf("there is a %s", name)
+		}
+	}
+	for name, text := range own {
+		if got, _ := os.ReadFile(filepath.Join(dir, name)); string(got) != text {
+			t.Errorf("%s is changed or gone", name)
+		}
+	}
+}
+
 func TestLibraryWithMain(t *testing.T) {
 	t.Parallel()
 	library := `%s

@@ -93,9 +93,17 @@ func (p *Project) CheckGo() (bool, error) {
 		return true, errorf("%v", err)
 	}
 	for i, m := range p.Program.Entries {
-		if files[i] != "" {
-			if err := writeGenerated(nextTo(m, ".types.go"), files[i]); err != nil {
+		path := nextTo(m, ".types.go")
+		if files[i] != "" && m.Source.Companion != nil {
+			if err := writeGenerated(path, files[i]); err != nil {
 				return true, err
+			}
+			continue
+		}
+		// Other modules had one earlier, and it could be out of date or not compile
+		if text, err := os.ReadFile(path); err == nil && codegen.IsLibTypes(string(text)) {
+			if err := os.Remove(path); err != nil {
+				return true, errorf("cannot remove %s: %v", path, err)
 			}
 		}
 	}
