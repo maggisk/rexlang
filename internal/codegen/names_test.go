@@ -1,6 +1,7 @@
 package codegen
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/maggisk/rexlang/internal/ir"
@@ -95,5 +96,13 @@ func TestFieldNames(t *testing.T) {
 			t.Errorf("%s and %s are both called %s", name, other, got)
 		}
 		seen[got] = name
+	}
+}
+
+func TestJSTypesOfRecordWithReservedNames(t *testing.T) {
+	record := &symbol.Symbol{Name: "Attr", Module: &symbol.Module{Path: "Html"}}
+	got := GenerateJSTypes("Html", []ir.DType{{Sym: record, Record: record, Fields: []string{"class", "id"}}})
+	if want := "export function Attr(class_, id) {\n    return { class: class_, id };\n}\n"; !strings.Contains(got, want) {
+		t.Errorf("got %s", got)
 	}
 }

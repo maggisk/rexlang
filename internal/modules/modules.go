@@ -32,8 +32,6 @@ type Program struct {
 	// Packages holds the packages that the modules are from, without the
 	// standard library.
 	Packages []*Package
-	// Root is the directory of the rex.toml that applies, or "".
-	Root string
 }
 
 // Module is one module with its source.

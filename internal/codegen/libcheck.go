@@ -145,9 +145,27 @@ func GenerateJSTypes(moduleName string, types []ir.DType) string {
 		if t.Record == nil {
 			continue
 		}
-		fields := strings.Join(t.Fields, ", ")
+		params, fields := make([]string, len(t.Fields)), make([]string, len(t.Fields))
+		for i, name := range t.Fields {
+			params[i], fields[i] = name, name
+			if jsReserved[name] { // a field can be called class, a parameter cannot
+				params[i] = name + "_"
+				fields[i] = name + ": " + params[i]
+			}
+		}
 		fmt.Fprintf(&b, "// record %s\n", t.Sym.Name)
-		fmt.Fprintf(&b, "export function %s(%s) {\n    return { %s };\n}\n\n", t.Sym.Name, fields, fields)
+		fmt.Fprintf(&b, "export function %s(%s) {\n    return { %s };\n}\n\n", t.Sym.Name, strings.Join(params, ", "), strings.Join(fields, ", "))
 	}
 	return b.String()
+}
+
+// jsReserved holds the words that cannot be the name of a parameter.
+var jsReserved = map[string]bool{
+	"arguments": true, "await": true, "break": true, "case": true, "catch": true, "class": true, "const": true,
+	"continue": true, "debugger": true, "default": true, "delete": true, "do": true, "else": true, "enum": true,
+	"eval": true, "export": true, "extends": true, "false": true, "finally": true, "for": true, "function": true,
+	"if": true, "implements": true, "import": true, "in": true, "instanceof": true, "interface": true, "let": true,
+	"new": true, "null": true, "package": true, "private": true, "protected": true, "public": true, "return": true,
+	"static": true, "super": true, "switch": true, "this": true, "throw": true, "true": true, "try": true,
+	"typeof": true, "var": true, "void": true, "while": true, "with": true, "yield": true,
 }

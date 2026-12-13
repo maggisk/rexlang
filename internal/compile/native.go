@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/maggisk/rexlang/internal/codegen"
-	"github.com/maggisk/rexlang/internal/symbol"
+	"github.com/maggisk/rexlang/internal/manifest"
 )
 
 // Files holds the contents of generated files by name.
@@ -48,20 +48,19 @@ func (r *Result) Go() (Files, error) {
 		if file == nil {
 			continue // go build says what is missing
 		}
-		// Go gives names such as x_test.go and x_windows.go a meaning
-		name := strings.ToLower(companionFileName(m)) + "_rex.go"
-		files[name] = goPackageMain(file.Text)
+		// Go gives names such as x_test.go and x_windows.go a meaning, so they end
+		// with something else. Some file systems ignore case
+		name := strings.ToLower(notInNames.ReplaceAllString(strings.TrimPrefix(m.Package+"_"+m.Path, "_"), "_"))
+		for files[name+"_rex.go"] != "" {
+			name += "_"
+		}
+		files[name+"_rex.go"] = goPackageMain(file.Text)
 	}
 	return files, nil
 }
 
-func companionFileName(m *symbol.Module) string {
-	name := m.Path
-	if m.Package != "" {
-		name = m.Package + "_" + name
-	}
-	return regexp.MustCompile(`\W`).ReplaceAllString(name, "_")
-}
+// notInNames matches what the names of generated files do not contain.
+var notInNames = regexp.MustCompile(`\W`)
 
 // goMod returns a go.mod file.
 func goMod(module string, requires map[string]string) string {
@@ -114,15 +113,16 @@ func (r *Result) UseNative(use func(binary string) error) error {
 }
 
 func (r *Result) buildNative(files Files) (string, error) {
-	root := r.Source.Root
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	root := manifest.FindProjectRoot(cwd)
 	if root == "" {
-		var err error
-		if root, err = os.Getwd(); err != nil {
-			return "", err
-		}
+		root = cwd
 	}
 	cache := filepath.Join(root, ".cache", "rex-build")
-	program := regexp.MustCompile(`\W`).ReplaceAllString(r.Entry.ID.Path, "_")
+	program := notInNames.ReplaceAllString(r.Entry.ID.Path, "_")
 	if r.For == Tests {
 		program += "-tests"
 	}

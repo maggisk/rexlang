@@ -87,7 +87,7 @@ func Load(config Config) (*Program, error) {
 			return nil, err
 		}
 	}
-	p := &Program{Target: config.Target, Modules: l.order, Entries: entries, Root: l.root}
+	p := &Program{Target: config.Target, Modules: l.order, Entries: entries}
 	p.Prelude = l.modules[moduleKey{std, symbol.PreludePath}]
 	for _, m := range l.order {
 		if pkg := m.Package; !pkg.isStd() && !slices.Contains(p.Packages, pkg) {

@@ -10,6 +10,7 @@ package compile
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -105,6 +106,8 @@ func checkHasMain(m *resolve.Module) error {
 		return m.Source.Report(diag.Errorf(typeError, 0, "no main function — add 'export main args = ...'"))
 	case main.Module != m.ID:
 		return m.Source.Report(diag.Errorf(typeError, 0, "a program starts with the main of its own file, but here main is the one of %s. Do not import it, but define it here, as in: export main args = ...", main.Module))
+	case main.Kind != symbol.Value:
+		return m.Source.Report(diag.Errorf(typeError, main.Line, "main has to be a function, because the program starts by calling it: main args = ..."))
 	}
 	return nil
 }
@@ -175,12 +178,14 @@ func (r *Result) companionOf(m *symbol.Module) *modules.File {
 }
 
 // goRequires returns the Go modules that companion files need, with their
-// versions. The package of the entry comes last, so it decides.
+// versions. What the project itself says counts more than what packages say.
 func (r *Result) goRequires() map[string]string {
 	requires := map[string]string{}
-	for _, p := range r.Source.Packages {
-		for mod, version := range p.Requires {
-			requires[mod] = version
+	for _, own := range []bool{false, true} {
+		for _, p := range r.Source.Packages {
+			if p.Own == own {
+				maps.Copy(requires, p.Requires)
+			}
 		}
 	}
 	return requires

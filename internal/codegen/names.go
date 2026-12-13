@@ -167,7 +167,7 @@ func checkPublicTypes(prog *ir.Program, language string) error {
 			continue
 		}
 		if other := first[t.Sym.Name]; other != nil {
-			return fmt.Errorf("the modules %s and %s both have a type called %s. Both also have a companion file in %s, and those know the type only by this name. Rename one of the types",
+			return fmt.Errorf("the modules %s and %s both have a type called %s. Companion files in %s know a type by that name alone, so a program cannot have both. Rename one of them",
 				other.Module, t.Sym.Module, t.Sym.Name, language)
 		}
 		first[t.Sym.Name] = t.Sym
