@@ -35,6 +35,23 @@ func (p *checkedProgram) typeOf(t *testing.T, name string) types.Scheme {
 	return types.Scheme{}
 }
 
+// binding returns a definition of the main module in the typed program.
+func (p *checkedProgram) binding(t *testing.T, name string) *core.Binding {
+	t.Helper()
+	for _, step := range p.Program.Entries[0].Steps {
+		if step.Group == nil {
+			continue
+		}
+		for _, b := range step.Group.Bindings {
+			if b.Sym.Name == name {
+				return b
+			}
+		}
+	}
+	t.Fatalf("there is no %s", name)
+	return nil
+}
+
 // checkWith checks a program that is going to run. library holds the sources of
 // its other modules by name.
 func checkWith(library map[string]string, code string) (*checkedProgram, error) {

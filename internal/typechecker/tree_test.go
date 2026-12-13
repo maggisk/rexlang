@@ -429,7 +429,7 @@ log _ =
 		{"or nothing", "x = [make ()]", false, 0, "which impl of Make 'make' needs"},
 		{"a local one", "y n =\n    let x = make ()\n    in x + x + n", false, 0, ""},
 		{"a local one with two types", "y _ =\n    let x = make ()\n    in (x + 1, x ++ \"\")", false, 2, "(++) requires String, got Int"},
-		{"a constraint that only the impl shows", "x = unbox (make ())\n\ny = (x + 1, x ++ \"\")", false, 0, "the constant 'x' has the type a, and needs Make a, but nothing says what a is. Each use could choose another type, and there is only one value. Give it a parameter: x _ = ..., and write x () where you use it"},
+		{"a constraint that only the impl shows", "x = unbox (make ())\n\ny = (x + 1, x ++ \"\")", false, 2, "(++) requires String, got Int"},
 		{"the same with a parameter", "x _ = unbox (make ())\n\ny = (x () + 1, x () ++ \"\")", false, 0, ""},
 		{"the same with a signature", "x : Make a => a\nx = unbox (make ())\n\ny = (x + 1, x ++ \"\")", true, 0, ""},
 
@@ -438,9 +438,9 @@ log _ =
 		{"an actor, and the uses agree", "x =\n    let _ = log \"\"\n    in \\_ -> make ()\n\ny = x () + 1", false, 0, ""},
 		{"an actor, and nothing that needs an impl", "x =\n    let _ = log \"\"\n    in []\n\ny = (x == [1], x == [\"\"])", false, 0, ""},
 		{"an actor, and a signature", "x : Make a => [a]\nx =\n    let _ = log \"\"\n    in [make ()]", false, 0, "the signature of 'x' says that a can be any type with Make. Then 'x' is worked out again for each use, and each starts an actor of its own"},
-		{"an actor, and a constraint that only the impl shows", "x =\n    let _ = log \"\"\n    in \\_ -> unbox (make ())\n\ny = (x () + 1, x () ++ \"\")", false, 0, "the constant 'x' has the type () -> a, and needs Make a"},
-		{"an actor of an impl", "trait Cell a where\n    cell : Pid a\n\nimpl Cell Int where\n    cell = spawn \\_ -> ()\n\nimpl Cell String where\n    cell = spawn \\_ -> ()\n\nx = cell\n\ny = (send x 1, send x \"\")", false, 11, "argument 2 of 'send' must be Int, but this is String"},
-		{"an actor of an impl for each use", "trait Cell a where\n    cell : Pid a\n\nimpl Cell Int where\n    cell = spawn \\_ -> ()\n\nimpl Cell String where\n    cell = spawn \\_ -> ()\n\nx = 1\n\ny = (send cell 1, send cell \"\")", false, 0, ""},
+		{"an actor, and a constraint that only the impl shows", "x =\n    let _ = log \"\"\n    in \\_ -> unbox (make ())\n\ny = (x () + 1, x () ++ \"\")", false, 4, "(++) requires String, got Int"},
+		{"an actor of an impl", "trait Cell a where\n    cell : Pid a\n\nimpl Cell Int where\n    cell = spawn1\n\nimpl Cell String where\n    cell = spawn2\n\nspawn1 = spawn \\_ -> ()\n\nspawn2 = spawn \\_ -> ()\n\nx = cell\n\ny = (send x 1, send x \"\")", false, 15, "argument 2 of 'send' must be Int, but this is String"},
+		{"an actor of an impl for each use", "trait Cell a where\n    cell : Pid a\n\nimpl Cell Int where\n    cell = spawn1\n\nimpl Cell String where\n    cell = spawn2\n\nspawn1 = spawn \\_ -> ()\n\nspawn2 = spawn \\_ -> ()\n\nx = 1\n\ny = (send cell 1, send cell \"\")", false, 0, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			p, err := checkWith(nil, start+tt.code+"\n")

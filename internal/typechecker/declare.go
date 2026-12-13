@@ -226,6 +226,7 @@ func (tc *checker) declareSignatures(defs []*resolve.Definition) error {
 			d.sig = &signature{scheme: scheme, line: s.Line}
 		}
 		tc.definitions = append(tc.definitions, d)
+		tc.definitionOf[d.sym] = d
 	}
 	return nil
 }

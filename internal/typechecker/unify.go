@@ -194,9 +194,8 @@ func (tc *checker) require(trait *symbol.Symbol, ty types.Type) *clash {
 		if inst == nil {
 			return &clash{kind: missingInstance, trait: trait, a: t}
 		}
-		if inst.open() {
+		if inst.open() { // it can need more than is known yet
 			tc.required = append(tc.required, requirement{trait: trait, ty: t, line: tc.line})
-			return nil
 		}
 		for _, n := range inst.needs {
 			if c := tc.require(n.trait, t.Args[n.argument]); c != nil {

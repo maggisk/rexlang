@@ -23,6 +23,10 @@ type definition struct {
 	exported bool
 	sig      *signature
 	tree     *core.Binding // at top level
+
+	// It is a constant that is worked out once, so its type has no constraints. See
+	// keepOneType
+	hasOneType bool
 }
 
 // label returns what to call a definition in an error message.
@@ -31,12 +35,6 @@ func (d *definition) label() string {
 		return d.pattern
 	}
 	return d.sym.Name
-}
-
-// isConstant reports whether a definition has no parameters.
-func (d *definition) isConstant() bool {
-	_, isFunction := d.body.(ast.Fun)
-	return !isFunction
 }
 
 // usesOf returns which of the definitions each of them uses, by number.
@@ -81,7 +79,7 @@ func (tc *checker) groupDefinitions() ([][]*definition, error) {
 			d := defs[j]
 			group[i] = d
 			if d.sig != nil {
-				tc.bindings[d.sym] = &binding{scheme: d.sig.scheme, constant: d.isConstant()}
+				tc.bindings[d.sym] = &binding{scheme: d.sig.scheme, parameters: d.parameters(), body: d.body}
 			}
 		}
 		groups = append(groups, group)
@@ -185,18 +183,14 @@ func (tc *checker) checkSigned(d *definition) error {
 	if err := tc.finishFrame(); err != nil {
 		return diag.AtLine(err, d.line)
 	}
-	through := ""
-	if tc.cells != nil && tc.cells.impl != "" {
-		through = " (through the impl " + tc.cells.impl + ")"
-	}
 	if v := tc.sharedVariable(d.body, ty, nil); v != nil {
 		return errorAt(d.sig.line, "the signature of '%s' says that %s can be any type, but '%s' is one actor, or something that uses one%s, and an actor works with one type. Write that type instead of %s. If '%s' is a function that starts actors, write out its parameters",
-			d.label(), v.Rigid, d.label(), through, v.Rigid, d.label())
+			d.label(), v.Rigid, d.label(), tc.cells.through(), v.Rigid, d.label())
 	}
 	if len(scheme.Constraints) > 0 && tc.cells != nil && !tc.isValue(d.body) {
 		c := scheme.Constraints[0]
 		return errorAt(d.sig.line, "the signature of '%s' says that %s can be any type with %s. Then '%s' is worked out again for each use, and each starts an actor of its own, because '%s' is one, or something that uses one%s. Write a type instead of %s. If each use should have its own, say so with a parameter: %s _ = ..., and write %s () where you use it",
-			d.label(), c.Param.Name, tc.print.Symbols(c.Trait)[0], d.label(), d.label(), through, c.Param.Name, d.label(), d.label())
+			d.label(), c.Param.Name, tc.print.Symbols(c.Trait)[0], d.label(), d.label(), tc.cells.through(), c.Param.Name, d.label(), d.label())
 	}
 	tc.signed = append(tc.signed, signedDefinition{d, vars})
 	return nil
@@ -244,9 +238,7 @@ func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*bind
 		return nil, nil, err
 	}
 	for i, d := range defs {
-		if !tc.isValue(d.body) {
-			tc.keepOneType(tys[i])
-		}
+		tc.keepOneType(d, tys[i])
 	}
 	bindings := tc.generalize(tys)
 	if tc.level == 0 {
@@ -259,7 +251,7 @@ func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*bind
 		for _, v := range mentions[i] {
 			v.Types = slices.Clone(b.inside)
 		}
-		b.makesCells, b.constant = tc.cells, defs[i].isConstant()
+		b.makesCells, b.parameters = tc.cells, defs[i].parameters()
 		if len(b.scheme.Params) > 0 {
 			tc.inferred = append(tc.inferred, inferredDefinition{defs[i], b})
 		}
@@ -268,41 +260,6 @@ func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*bind
 	tc.cells = outerCells
 	tc.noteCells(inner)
 	return bindings, trees, nil
-}
-
-// keepOneType finds the variables in the type of a constant that must not become
-// general, although they belong to it alone: all its uses share one value. It is
-// for constants that are worked out, and not just written down.
-func (tc *checker) keepOneType(ty types.Type) {
-	if tc.cells != nil { // see cells.go
-		for v := range tc.accepted(ty) {
-			tc.lower(v, tc.level)
-		}
-	}
-	if !tc.mayKeepConstraints(ty, tc.cells) {
-		for _, v := range unknowns(ty) {
-			if len(v.Traits) > 0 {
-				tc.lower(v, tc.level)
-			}
-		}
-	}
-}
-
-// mayKeepConstraints reports whether a constant without a signature can have a
-// type with constraints, such as Show a => a -> String for describe = pretty 1.
-//
-// Such a constant has no value before it is known which impls a use has. So it is
-// worked out for each use, and everything that it does happens again. For something
-// that looks like a function, that is what one expects. But in
-//
-//	let line = parse (readLine ())
-//	in line + line
-//
-// a line has to be read once, so line has one type. A signature can still ask for
-// the other meaning, as in empty : Ord a => Set a. Nothing that creates actors
-// can have it: each use would get an actor of its own.
-func (tc *checker) mayKeepConstraints(ty types.Type, cells *cellSource) bool {
-	return cells == nil && isCon(ty, symbol.Fun)
 }
 
 // generalize turns the types of definitions into types that hold for every

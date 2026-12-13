@@ -2,6 +2,7 @@ package typechecker
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -22,6 +23,16 @@ import (
 // At the end of the module, when all types are known, solveRequirements follows
 // the requirements until nothing is added: the least that every variable needs.
 // The result does not depend on the order in which anything was checked.
+//
+// There is one exception. A constant that is worked out once has no constraints (see
+// values.go), so its type is not general in a variable that needs a trait. If only an
+// impl of the module shows that it does, it is too late for that. Then the module is
+// checked once more, and what its impls need is known from the start, as it is for the
+// impls of other modules. Definitions come after those that they use, so this time
+// every constraint is known when it matters.
+
+// errCheckAgain asks for that. Nobody sees it.
+var errCheckAgain = errors.New("check the module again")
 
 // requirement says that a type must have a trait. If from is set, it says that
 // the type must have every trait that this variable turns out to need: ty is
@@ -188,26 +199,23 @@ func (tc *checker) finishRequirements() error {
 			}
 		}
 	}
-	for _, d := range tc.inferred {
-		// What was known about constraints while the definition was inferred is taken
-		// care of, see keepOneType. Only an impl of this module can add some later
-		if b := d.binding; len(b.scheme.Constraints) > 0 && !tc.mayKeepConstraints(b.scheme.Ty, b.makesCells) && !tc.isValue(d.def.body) {
-			c := b.scheme.Constraints[0]
-			s := tc.print.Types(b.scheme.Ty, c.Param)
-			problems = append(problems, errorAt(d.def.line, "the constant '%s' has the type %s, and needs %s %s, but nothing says what %s is. Each use could choose another type, and there is only one value. Give it a parameter: %s _ = ..., and write %s () where you use it",
-				d.def.label(), s[0], tc.print.Symbols(c.Trait)[0], s[1], s[1], d.def.label(), d.def.label()))
-		}
-	}
-	if len(problems) > 0 {
-		return first(problems)
-	}
-	for _, inst := range tc.impls {
-		needs := &inst.tree.Scheme
+	open := slices.DeleteFunc(slices.Clone(tc.impls), func(inst *instance) bool { return !inst.open() })
+	for _, inst := range open { // none if this is about the tests
+		inst.needs = nil // from the first time, if the module is checked again
 		for i, v := range inst.vars {
 			for _, trait := range s.unmet(v, nil) {
 				inst.needs = append(inst.needs, need{trait, i})
-				needs.Constraints = append(needs.Constraints, types.Constraint{Trait: trait, Param: needs.Params[i]})
 			}
+		}
+	}
+	late := func(d inferredDefinition) bool { return d.def.hasOneType && len(d.binding.scheme.Constraints) > 0 }
+	if !tc.needsKnown && slices.ContainsFunc(tc.inferred, late) {
+		return errCheckAgain
+	}
+	for _, inst := range open {
+		scheme := &inst.tree.Scheme
+		for _, n := range inst.needs {
+			scheme.Constraints = append(scheme.Constraints, types.Constraint{Trait: n.trait, Param: scheme.Params[n.argument]})
 		}
 	}
 	tc.required, tc.inferred = nil, nil

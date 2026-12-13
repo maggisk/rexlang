@@ -229,8 +229,12 @@ type Binding struct {
 	Body   Expr
 	// PerUse says that there is no one value to keep: Body is evaluated for each
 	// use, because it is no function but depends on the evidence of the use. An
-	// example is empty : Ord a => Set a. Evaluating such a binding never creates
-	// an actor, unless the binding is a method of an impl.
+	// example is empty : Ord a => Set a.
+	//
+	// If the binding has no signature and is no method, evaluating Body does nothing
+	// that anybody could notice, apart from the time that it takes (typechecker/values.go).
+	// With a signature it can do anything, and a use is one more time. It starts an
+	// actor only if an impl does that which the module of the binding does not know.
 	PerUse bool
 }
 

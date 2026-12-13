@@ -3,6 +3,7 @@ package typechecker
 import (
 	"maps"
 
+	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
@@ -10,9 +11,15 @@ import (
 
 // binding is the type of something that a name can stand for.
 type binding struct {
-	scheme   types.Scheme
-	ctor     *Ctor // when it is a constructor
-	constant bool  // when it is a definition without parameters
+	scheme types.Scheme
+	ctor   *Ctor // when it is a constructor
+
+	// For a definition: how many parameters it has in the source. A constant, which
+	// has none, can be worked out again for each use. repeats says that this does
+	// something. If body is set, it is not known yet. See values.go
+	parameters int
+	body       ast.Expr
+	repeats    bool
 
 	// An expression that mentions the name can create something like an actor: a
 	// place that accepts and hands out values of one type. See cells.go.

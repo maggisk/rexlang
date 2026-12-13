@@ -35,9 +35,16 @@ import (
 //
 // If the type of x keeps a constraint, such as Ord a => Set a, then x has no value
 // before it is known which impls a use has. So e is evaluated again for each use
-// (core.Binding.PerUse). That makes it safe for x to have any type, because no two
-// uses share anything. But with an e that creates cells, each use would silently get
-// one of its own, so the rule does not allow that.
+// (core.Binding.PerUse, see values.go). That makes it safe for x to have any type,
+// because no two uses share anything. But with an e that creates cells, each use
+// would silently get one of its own, so the rule does not allow that: without a
+// signature x gets one type, and a signature with a constraint is an error. The same
+// goes for a method of an impl that has no parameters, which is evaluated for each
+// mention too (checkImplMethod).
+//
+// That only leaves cells of impls that the module of x does not know. If x is once,
+// with once : New t => () -> t, a use can bring an impl of New that creates one. Then
+// each use of x has cells of its own, as above.
 //
 // From here on, x has no constraints, and e is evaluated once for all uses.
 //
@@ -114,13 +121,20 @@ import (
 // known, and so is the impl.
 //
 // A method can also be a constant, as in cell : Pid t, or have an impl without
-// parameters. If that can create cells, checkImplMethod also requires that its type
-// accepts nothing of the impl's own type parameters. So for types it would not
-// matter if an impl kept the value for all that mention it.
+// parameters. Such an impl must not create cells itself, but it can mention a constant
+// that does, so it is safe whether its value is kept or not.
 
 // cellSource says what makes it possible that cells are created: an impl, such as
 // Show Dice, or if that is "" the code itself. It is nil if nothing does.
 type cellSource struct{ impl string }
+
+// through names the impl for an error message, if it is one.
+func (c *cellSource) through() string {
+	if c.impl == "" {
+		return ""
+	}
+	return " (through the impl " + c.impl + ")"
+}
 
 // cellsByType says whether a function without visible code can create cells: if
 // it can hand out something that accepts values of a type variable. It has all the
@@ -315,45 +329,31 @@ func (tc *checker) sharedByMethod(inst *instance, body ast.Expr, ty types.Type) 
 	return tc.sharedVariable(body, ty, inst.vars)
 }
 
-// isValue reports whether evaluating an expression does nothing.
+// isValue reports whether evaluating an expression can create no cells. It only looks
+// at the expression itself: a call can always create some.
 func (tc *checker) isValue(expr ast.Expr) bool {
-	other := func(e ast.Expr) bool { return !tc.isValue(e) }
-	switch e := expr.(type) {
-	case ast.Fun, ast.IntLit, ast.FloatLit, ast.StringLit, ast.BoolLit, ast.UnitLit:
-		return true
-	case ast.Var:
-		b := tc.lookup(e.Sym)
-		if b == nil {
-			b = tc.general[e.Sym] // at the end of the module
+	return isBuilt(expr, func(head ast.Expr, args int) bool {
+		v, ok := head.(ast.Var)
+		if !ok {
+			method, err := tc.methodOf(head.(ast.TypeMember))
+			return err == nil && args == 0 && arity(method.scheme.Ty) > 0
 		}
-		if b == nil || len(b.scheme.Constraints) == 0 {
+		if v.Sym.Kind == symbol.Constructor {
+			return true
+		}
+		b := tc.lookup(v.Sym)
+		switch {
+		case args > 0:
+			return false
+		case v.Sym.Kind == symbol.Method:
+			// This evaluates what an impl has for it. If that is no function, it can
+			// create cells. See checkImplMethod for those that are one
+			return arity(b.scheme.Ty) > 0
+		case b == nil || b.parameters > 0:
 			return true
 		}
 		// A constant with constraints is worked out where it is mentioned. With an
-		// impl that nobody knew where it was defined, that can create cells. A method
-		// is like that too, but checkImplMethod takes care of cells
-		creates := func(c types.Constraint) bool { return tc.cellTraits[c.Trait] != nil }
-		return isCon(b.scheme.Ty, symbol.Fun) && !(b.constant && slices.ContainsFunc(b.scheme.Constraints, creates))
-	case ast.ListLit:
-		return !slices.ContainsFunc(e.Items, other)
-	case ast.TupleLit:
-		return !slices.ContainsFunc(e.Items, other)
-	case ast.RecordCreate:
-		return !slices.ContainsFunc(e.Fields, func(f ast.RecordFieldExpr) bool { return other(f.Value) })
-	case ast.App:
-		for {
-			if other(e.Arg) {
-				return false
-			}
-			switch f := e.Func.(type) {
-			case ast.App:
-				e = f
-			case ast.Var:
-				return f.Sym.Kind == symbol.Constructor
-			default:
-				return false
-			}
-		}
-	}
-	return false
+		// impl that nobody knew where it was defined, that can create cells
+		return !slices.ContainsFunc(b.scheme.Constraints, func(c types.Constraint) bool { return tc.cellTraits[c.Trait] != nil })
+	})
 }

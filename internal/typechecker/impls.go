@@ -94,7 +94,7 @@ func (tc *checker) declareImpl(d ast.ImplDecl) error {
 	if len(missing) > 0 {
 		return errorAt(0, "impl %s %s is missing: %s", d.TraitName, name, strings.Join(missing, ", "))
 	}
-	inst := &instance{trait: trait, target: target, decl: d}
+	inst := &instance{trait: trait, target: target, decl: d, needs: tc.needs[key]}
 	inst.tree = &core.Impl{Trait: d.Trait, Target: target, Scheme: types.Scheme{Ty: con}, Methods: make([]*core.Binding, len(trait.Methods)), Line: d.Line}
 	for _, arg := range con.Args {
 		p := arg.(*types.Param)
@@ -229,6 +229,11 @@ func (tc *checker) checkImplMethod(inst *instance, m ast.ImplMethod) error {
 		return errorAt(m.Line, "in %s, method '%s' starts an actor, or uses something that does, before it has all its arguments. Its uses would share that actor, which works with one type, but %s can be any type. Write out the parameters of '%s'",
 			checked.impl, m.Name, v.Rigid, m.Name)
 	}
+	if _, isFunction := m.Body.(ast.Fun); !isFunction && tc.cells != nil && !tc.isValue(m.Body) {
+		shared := m.Name + "Of" + inst.target.Type.Name
+		return errorAt(m.Line, "in %s, method '%s' is worked out again for each use, and each starts an actor of its own, because it is one, or something that uses one%s. To share one, start it in a definition, %s = ..., and write %s = %s here. If each use should have its own, give '%s' a parameter in the trait",
+			checked.impl, m.Name, tc.cells.through(), shared, m.Name, shared, m.Name)
+	}
 	tc.methods = append(tc.methods, checked)
 	return nil
 }
@@ -267,13 +272,12 @@ func (tc *checker) exampleOfMember(method *symbol.Symbol) string {
 // Type:member
 // ---------------------------------------------------------------------------
 
-// inferTypeMember finds the method that Type:member stands for: the one of the
-// only trait that has a method with that name and an impl for the type.
-func (tc *checker) inferTypeMember(e ast.TypeMember) (*core.Var, error) {
+// methodOf finds the method that Type:member stands for: the one of the only trait
+// that has a method with that name and an impl for the type.
+func (tc *checker) methodOf(e ast.TypeMember) (method traitMethod, err error) {
 	form := e.TypeName + ":" + e.Member
-	info := tc.types[e.Sym]
-	if info.Kind == aliasType {
-		return nil, errorAt(e.Line, "'%s' is a type alias — use the concrete type name in '%s'", e.TypeName, form)
+	if tc.types[e.Sym].Kind == aliasType {
+		return method, errorAt(e.Line, "'%s' is a type alias — use the concrete type name in '%s'", e.TypeName, form)
 	}
 	var providing, defining []*symbol.Symbol
 	for s, trait := range tc.traits {
@@ -299,14 +303,24 @@ func (tc *checker) inferTypeMember(e ast.TypeMember) (*core.Var, error) {
 	slices.SortFunc(defining, compareSymbols)
 	switch {
 	case len(defining) == 0:
-		return nil, errorAt(e.Line, "unknown member '%s' in '%s' — no trait in scope defines a method '%s'", e.Member, form, e.Member)
+		return method, errorAt(e.Line, "unknown member '%s' in '%s' — no trait in scope defines a method '%s'", e.Member, form, e.Member)
 	case len(providing) == 0:
-		return nil, errorAt(e.Line, "no impl provides '%s' — trait %s defines '%s' but has no impl for type %s", form, strings.Join(tc.print.Symbols(defining...), " or "), e.Member, e.TypeName)
+		return method, errorAt(e.Line, "no impl provides '%s' — trait %s defines '%s' but has no impl for type %s", form, strings.Join(tc.print.Symbols(defining...), " or "), e.Member, e.TypeName)
 	case len(providing) > 1:
-		return nil, errorAt(e.Line, "'%s' is ambiguous — traits %s both define '%s' with an impl for %s", form, joinAnd(tc.print.Symbols(providing...)), e.Member, e.TypeName)
+		return method, errorAt(e.Line, "'%s' is ambiguous — traits %s both define '%s' with an impl for %s", form, joinAnd(tc.print.Symbols(providing...)), e.Member, e.TypeName)
 	}
-	trait := tc.traits[providing[0]]
-	method, _ := trait.method(e.Member)
+	method, _ = tc.traits[providing[0]].method(e.Member)
+	return method, nil
+}
+
+// inferTypeMember returns Type:member as a mention of the method, with the type as it
+// is written.
+func (tc *checker) inferTypeMember(e ast.TypeMember) (*core.Var, error) {
+	method, err := tc.methodOf(e)
+	if err != nil {
+		return nil, err
+	}
+	info := tc.types[e.Sym]
 	args := make([]types.Type, len(info.Params))
 	for i := range args {
 		args[i] = tc.fresh()
@@ -317,6 +331,6 @@ func (tc *checker) inferTypeMember(e ast.TypeMember) (*core.Var, error) {
 	if c := tc.unify(self, target); c != nil {
 		return nil, tc.explain(c, expected{ty: self}, target, e)
 	}
-	tc.mentionsTrait(trait.Sym)
+	tc.mentionsTrait(method.sym.Owner)
 	return &core.Var{Node: node(ty, e.At), Sym: method.sym, Types: vars, ByType: true}, nil
 }

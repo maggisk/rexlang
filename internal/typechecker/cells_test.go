@@ -279,7 +279,7 @@ two = (put (f ()) 1, put (f ()) TWO, put (g ()) 1, put (g ()) "")
 		shared bool // the function always returns the same actor
 	}{
 		{"new", false},
-		{"Cell:new", true}, // the rule does not look closer at this form
+		{"Cell:new", false},
 		{"again", false},
 		{`\u -> again u`, false},
 		{`\u -> once u`, false}, // worked out for each call
@@ -308,11 +308,14 @@ two = (put (f ()) 1, put (f ()) TWO, put (g ()) 1, put (g ()) "")
 	}
 }
 
-// An impl without parameters must not create an actor for its own type parameters:
-// for types it must not matter whether it is evaluated again for each use.
+// An impl without parameters must not create an actor: each mention would start one.
 func TestImplsThatAreActors(t *testing.T) {
 	for impl, want := range map[string]string{
-		"impl Cell Int where\n    cell = start ()":                                               "",
+		"impl Cell Int where\n    cell = start ()":                                     "in impl Cell Int, method 'cell' is worked out again for each use, and each starts an actor of its own, because it is one, or something that uses one. To share one, start it in a definition, cellOfInt = ..., and write cell = cellOfInt here. If each use should have its own, give 'cell' a parameter in the trait",
+		"impl Cell Int where\n    cell = cellOfInt\n\ncellOfInt = start ()":            "",
+		"impl New Int where\n    new =\n        let _ = start ()\n        in \\_ -> 1": "in impl New Int, method 'new' is worked out again for each use",
+		"impl New Int where\n    new =\n        let _ = 2\n        in \\_ -> 1":        "",
+		"impl New [a] where\n    new =\n        let _ = new2 ()\n        in \\_ -> []\n\nnew2 _ = Int:new ()\n\nimpl New Int where\n    new _ =\n        let _ = start ()\n        in 1": "in impl New List, method 'new' is worked out again for each use, and each starts an actor of its own, because it is one, or something that uses one (through the impl New Int)",
 		"impl Cell (Box a) where\n    cell = start ()":                                           "in impl Cell Box, method 'cell' starts an actor",
 		"impl New (Box a) where\n    new u = Box (start u)":                                      "",
 		"impl New (Box a) where\n    new =\n        let b = Box (start ())\n        in \\_ -> b": "in impl New Box, method 'new' starts an actor",

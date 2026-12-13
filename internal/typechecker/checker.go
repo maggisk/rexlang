@@ -27,6 +27,7 @@
 //	unify.go       making types equal, and the traits types must have
 //	impls.go       impls
 //	requirements.go which traits type variables need
+//	values.go      constants, and what working them out does
 //	finish.go      the typed tree: final types, and which impls each use needs
 //	cells.go       why an actor has one type of message
 //	usage.go       what the values of a type are made of
@@ -80,7 +81,17 @@ func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, erro
 	var entries []*checker
 	for _, m := range p.Modules {
 		tc := prog.checker(m)
-		err := tc.checkModule(starts != nil && m.Source.Entry && starts(m))
+		startsHere := starts != nil && m.Source.Entry && starts(m)
+		err := tc.checkModule(startsHere)
+		if err == errCheckAgain {
+			first := tc
+			tc = prog.checker(m)
+			tc.needsKnown = true
+			for _, inst := range first.impls {
+				tc.needs[instanceKey{inst.trait.Sym, inst.target}] = inst.needs
+			}
+			err = tc.checkModule(startsHere)
+		}
 		if err == nil && m.Source.Entry {
 			entries = append(entries, tc)
 			continue
@@ -116,19 +127,23 @@ type checker struct {
 	module *resolve.Module
 	knowledge
 
-	definitions []*definition
-	uses        [][]int                        // what the definitions and impls use, see resolve.Module.Uses
-	impls       []*instance                    // those of this module
-	required    []requirement                  // see requirements.go, also for the next three
-	inferred    []inferredDefinition           // without a signature and with type parameters
-	signed      []signedDefinition             // those with one
-	methods     []checkedMethod                // of impls
-	unfinished  []unfinishedType               // see finishTypes
-	ownTree     *core.Module                   // see finish.go, also for the next two
-	general     map[*symbol.Symbol]*binding    // local definitions with type parameters
-	loose       []looseTree                    // what is in no definition
-	cellTraits  map[*symbol.Symbol]*cellSource // traits of which an impl can create cells, see cells.go
-	warnings    []*diag.Diagnostic
+	definitions  []*definition
+	definitionOf map[*symbol.Symbol]*definition // the same, by name
+	uses         [][]int                        // what the definitions and impls use, see resolve.Module.Uses
+	impls        []*instance                    // those of this module
+	required     []requirement                  // see requirements.go, also for the next three
+	inferred     []inferredDefinition           // without a signature and with type parameters
+	signed       []signedDefinition             // those with one
+	methods      []checkedMethod                // of impls
+	unfinished   []unfinishedType               // see finishTypes
+	needsKnown   bool                           // the module is checked again, see requirements.go
+	needs        map[instanceKey][]need         // what its impls need, as far as it is known before
+	held         []*heldBack                    // see keepOneType
+	ownTree      *core.Module                   // see finish.go, also for the next two
+	general      map[*symbol.Symbol]*binding    // local definitions with type parameters
+	loose        []looseTree                    // what is in no definition
+	cellTraits   map[*symbol.Symbol]*cellSource // traits of which an impl can create cells, see cells.go
+	warnings     []*diag.Diagnostic
 
 	// The types that have a name here, and the records among them by field name.
 	// See recordsWith
@@ -176,7 +191,9 @@ func (p *program) checker(m *resolve.Module) *checker {
 		program:      p,
 		module:       m,
 		knowledge:    builtinKnowledge.clone(),
+		definitionOf: map[*symbol.Symbol]*definition{},
 		general:      map[*symbol.Symbol]*binding{},
+		needs:        map[instanceKey][]need{},
 		typesInScope: m.TypesInScope(),
 		print:        types.Printer{In: m.Names()},
 		uses:         m.Uses(),
@@ -250,6 +267,11 @@ func (tc *checker) checkModule(starts bool) error {
 	if err := tc.finishRequirements(); err != nil {
 		return err
 	}
+	for _, d := range tc.definitions { // others can only ask for the result
+		if b := tc.bindings[d.sym]; b != nil {
+			tc.isQuiet(b)
+		}
+	}
 	tc.addTree()
 	tc.known[m] = tc.knowledge.clone()
 	return nil
@@ -281,7 +303,7 @@ func (tc *checker) checkMain(starts bool) error {
 		return nil
 	}
 	main := tc.definitions[i]
-	if main.isConstant() {
+	if main.parameters() == 0 {
 		if !starts {
 			return nil
 		}
