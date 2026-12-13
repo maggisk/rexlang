@@ -131,6 +131,20 @@ total n =
     let rec go i = if i == 0 then total (n - 1) else if n == 0 then i else go (i - 1)
     in go n
 
+-- step is also used as a value, so it exists twice, with all that is in it
+stepped : Show a => Int -> a -> String
+stepped n x =
+    let step y =
+        let
+            pairs = [[], []]
+            text z = show (z, y)
+        in
+        let rec again i z = if text z == "" then show pairs else if i == 0 then stepped (n - 1) y else again (i - 1) z
+        in if show ([1] :: pairs) == "" then show (["a"] :: pairs) else again 2 [n]
+    in if n == 0 then show x else if n == 3 then same step x else step x
+
+same f = f
+
 arithmetic x y = [x + y, x - y, x * y, x / y, -x]
 
 -- two constraints each, so that their order matters: a method, functions that use each
@@ -155,7 +169,7 @@ local z =
         and down n a b = if n == 0 then (if compare a a == EQ then "e" else "n") else up (n - 1) b a
     in both 1 "a" ++ both "a" 1 ++ up 3 1 "a" ++ down 2 "b" 1 ++ shows 1
 
-twos = local "" ++ ping 3 1 "a" ++ two 1 "x" 2 ++ rounds 1 "" 2 "" ++ nest 2 1 ++ back 1 2 ++ partly 1 ++ show (more 2)
+twos = stepped 5 1 ++ local "" ++ ping 3 1 "a" ++ two 1 "x" 2 ++ rounds 1 "" 2 "" ++ nest 2 1 ++ back 1 2 ++ partly 1 ++ show (more 2)
 
 -- needs twos, but only through the impl
 late = show (Place "x" 1.0) ++ list (Place "x" 1.0) ++ show (sumOf 1 + sumOf true)
@@ -442,7 +456,20 @@ func TestVerifyCatchesMistakes(t *testing.T) {
 		"a dictionary is made in each round instead of once": {func(p *ir.Program) {
 			f := function(p, "rounds")
 			f.Body = ir.ELetDict{DictDef: f.Entry[0], Body: f.Body}
-		}, "which exists already"},
+			f.Entry = f.Entry[1:]
+		}, "is made in each round, but stays the same"},
+		"a dictionary is made in a function that does not get what it depends on": {func(p *ir.Program) {
+			f := function(p, "nest")
+			f.Body = steps(f.Body, func(e ir.Expr) ir.Expr {
+				if d, ok := e.(ir.ELetDict); ok {
+					s := symbol.NewLocal("f", diag.Span{})
+					ty := types.TFun(types.TInt, types.TString)
+					d.Body = ir.EAtom{A: ir.AString{}}
+					return ir.ELet{Sym: s, Scheme: types.Scheme{Ty: ty}, Bind: ir.CLambda{Params: []ir.Param{{Sym: symbol.NewLocal("_", diag.Span{}), Ty: types.TInt}}, Body: d, Ty: ty}, Body: ir.EAtom{A: ir.AString{}}}
+				}
+				return e
+			})
+		}, "depends on nothing that the function gets which makes it"},
 		"a dictionary that changes is made once": {func(p *ir.Program) {
 			f := function(p, "nest")
 			f.Body = steps(f.Body, func(e ir.Expr) ir.Expr {
@@ -501,6 +528,26 @@ func TestVerifyCatchesMistakes(t *testing.T) {
 				return e
 			})
 		}, "a tail call of forth is no jump"},
+		"a circle of tail calls": {func(p *ir.Program) {
+			f := function(p, "stepped")
+			e := f.Body.(ir.EFuncs)
+			step := e.Groups[0].Funcs[0]
+			e.Groups = e.Groups[:1]
+			e.Body = steps(e.Body, func(e ir.Expr) ir.Expr {
+				if j, ok := e.(ir.EJump); ok && j.Sym.CopyOf == step.Sym {
+					j.Sym = step.Sym
+					return ir.EComplex{C: ir.CCall{Callee: j.Callee, Args: j.Args, Ty: j.Ty}}
+				}
+				return e
+			})
+			f.Body = e
+			for i, d := range p.Decls { // now it has no jumps
+				if d, ok := d.(ir.DFuncs); ok && d.Funcs[0] == f {
+					d.Loop, f.Dicts[0].Fixed = false, false
+					p.Decls[i] = d
+				}
+			}
+		}, "tail calls lead from step back to it, but are no jumps"},
 		"a jump out of the middle": {func(p *ir.Program) {
 			f := function(p, "nest")
 			f.Body = steps(f.Body, func(e ir.Expr) ir.Expr {

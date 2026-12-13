@@ -14,8 +14,9 @@ import (
 // promises: types fit together, names are defined where they are used, every definition
 // has the type that it has in the typed tree, functions get the dictionaries that their
 // constraints ask for, in that order, every dictionary is made once and has the methods of
-// the right impl, jumps stay in their loop, constants come after what they need, and no
-// definition mentions something that it does not mention in the typed tree. It does for the
+// the right impl, jumps stay in their loop and tail calls do not go in circles, constants
+// come after what they need, and no definition mentions something that it does not mention in
+// the typed tree. It does for the
 // IR what core.Verify does for the typed tree, and finds what went wrong between the two. It
 // returns the first problem of each definition.
 //
@@ -36,6 +37,9 @@ func Verify(p *Program) error {
 		bindings:  map[*symbol.Symbol]*core.Binding{},
 		bound:     map[*symbol.Symbol]bool{},
 		proved:    map[proof]bool{},
+		copied:    map[*types.Param]*types.Param{},
+		tailCalls: map[*symbol.Symbol][]*symbol.Symbol{},
+		around:    map[*symbol.Symbol]*symbol.Symbol{},
 	}
 	v.Module = len(p.Tree.Modules) // the modules are one program now
 	for _, m := range p.Tree.Modules {
@@ -61,7 +65,7 @@ func Verify(p *Program) error {
 			v.check(d.Impl.name(), func() { v.impl(d.Impl) })
 		case DDict:
 			v.check(d.Sym.Name, func() {
-				if v.made(d.DictDef) {
+				if v.made(d.DictDef).open {
 					fail("it depends on something, and is made as if it did not")
 				}
 			})
@@ -94,6 +98,7 @@ func Verify(p *Program) error {
 		}
 	}
 	v.order()
+	v.circles()
 	if p.Start != nil || p.Tree.Start != nil && !p.Tests {
 		v.check("start", func() {
 			if p.Start == nil || p.Tree.Start == nil || p.Start.Sym != p.Tree.Start.Sym {
@@ -129,7 +134,13 @@ type verifier struct {
 	inScope   []*symbol.Symbol                 // local variables that have one here
 	dictsHere []*symbol.Symbol                 // the same for dictionaries
 	proved    map[proof]bool
-	loop      *loopInfo // that this is at the end of, or nil
+	copied    map[*types.Param]*types.Param // what stands for those of the typed tree in a copy
+	in        *Func                         // the innermost function. It is nil in a lambda
+	loop      *loopInfo                     // that this is at the end of, or nil
+	// The functions that are called at the end of each function, and not by a jump
+	tailCalls map[*symbol.Symbol][]*symbol.Symbol
+	callers   []*symbol.Symbol                  // the keys of this, in order
+	around    map[*symbol.Symbol]*symbol.Symbol // the function at the end of which a local one is defined
 	problems  []error
 }
 
@@ -138,15 +149,17 @@ type verifier struct {
 type dictInfo struct {
 	def   *DictDef
 	given types.Constraint
-	open  bool // it depends on one that was passed
-	fixed bool // it is the same in all rounds of the loop
+	open  bool  // it depends on one that was passed
+	of    *Func // the function that makes it or gets it, or nil
+	fixed bool  // it is the same in all rounds of that function
 }
 
 // loopInfo is what is known about the group of functions that is being checked. One without
 // functions stands for a function that nothing can jump to.
 type loopInfo struct {
 	*FuncGroup
-	outer *loopInfo // of the function that this one is joined to
+	of    *symbol.Symbol // the function that is being checked, or the one that it is joined to
+	outer *loopInfo      // of the function that this one is joined to
 	// entering says that this is not about the functions of the group, but about what comes
 	// before: the body of the EFuncs that they are in
 	entering bool
@@ -178,6 +191,9 @@ func (v *verifier) binds(g *core.Group) {
 		v.bindings[b.Sym] = b
 	}
 }
+
+// binding returns what the typed tree has for a definition, also for a copy of one.
+func (v *verifier) binding(s *symbol.Symbol) *core.Binding { return v.bindings[s.Original()] }
 
 type mistake struct{ error }
 
@@ -334,7 +350,11 @@ func (v *verifier) like(b *core.Binding, s *symbol.Symbol, scheme types.Scheme, 
 	if b == nil {
 		fail("the typed tree has no %s", s.Name)
 	}
-	if !sameScheme(scheme, b.Scheme) {
+	original := b.Scheme
+	if s.CopyOf != nil {
+		original = v.inCopy(original, scheme.Params)
+	}
+	if !sameScheme(scheme, original) {
 		fail("the type of %s, or the order of its type parameters and constraints, is not that of the typed tree", s.Name)
 	}
 	want, body := 0, b.Body
@@ -347,6 +367,28 @@ func (v *verifier) like(b *core.Binding, s *symbol.Symbol, scheme types.Scheme, 
 	if params != want {
 		fail("%s has %d parameters, and should have %d", s.Name, params, want)
 	}
+}
+
+// inCopy returns the type that a definition of the typed tree has in a copy. This has type
+// parameters of its own, and so does everything in it.
+func (v *verifier) inCopy(s types.Scheme, params []*types.Param) types.Scheme {
+	if len(s.Params) != len(params) {
+		fail("a copy has %d type parameters instead of %d", len(params), len(s.Params))
+	}
+	for i, p := range s.Params {
+		v.copied[p] = params[i]
+	}
+	replace := func(leaf types.Type) types.Type {
+		if p, ok := leaf.(*types.Param); ok && v.copied[p] != nil {
+			return v.copied[p]
+		}
+		return leaf
+	}
+	constraints := slices.Clone(s.Constraints)
+	for i, c := range constraints {
+		constraints[i].Param = replace(c.Param).(*types.Param)
+	}
+	return types.Scheme{Params: params, Constraints: constraints, Ty: types.Map(s.Ty, replace)}
 }
 
 // lacks returns how many arguments an expression still needs before anything happens. It is
@@ -439,6 +481,9 @@ func (v *verifier) group(g *FuncGroup, outer *loopInfo) *loopInfo {
 	}
 	loop := &loopInfo{FuncGroup: g, outer: outer, changed: map[*symbol.Symbol]bool{}}
 	for _, f := range g.Funcs {
+		if loop.of = f.Sym; g.Joined {
+			loop.of = outer.of
+		}
 		v.function(f, loop)
 	}
 	if g.Loop != (loop.jumps > 0) || len(g.Funcs) > 1 && !g.Loop && !g.Joined {
@@ -446,7 +491,7 @@ func (v *verifier) group(g *FuncGroup, outer *loopInfo) *loopInfo {
 	}
 	for _, f := range g.Funcs {
 		fixed := func(s *symbol.Symbol, is bool) {
-			if is != (g.Loop && !g.Joined && len(g.Funcs) == 1 && !loop.changed[s]) {
+			if is != (g.Loop && len(g.Funcs) == 1 && !loop.changed[s]) {
 				fail("Fixed is %v for %s", is, s.Name)
 			}
 		}
@@ -478,7 +523,7 @@ func (v *verifier) function(f *Func, loop *loopInfo) {
 		}
 		v.must(v.Own(b.Scheme.Params))
 	} else {
-		v.like(v.bindings[f.Sym], f.Sym, f.Scheme, len(f.Params))
+		v.like(v.binding(f.Sym), f.Sym, f.Scheme, len(f.Params))
 		v.must(v.Own(f.Scheme.Params))
 	}
 	if len(f.Dicts) != len(f.Scheme.Constraints) {
@@ -490,26 +535,24 @@ func (v *verifier) function(f *Func, loop *loopInfo) {
 		if d.Constraint != f.Scheme.Constraints[i] {
 			fail("%s gets its dictionaries in another order than its constraints", f.Sym.Name)
 		}
-		v.dict(d.Sym, &dictInfo{given: d.Constraint, open: true, fixed: d.Fixed})
+		v.dict(d.Sym, &dictInfo{given: d.Constraint, open: true, of: f, fixed: d.Fixed})
 	}
 	v.must(v.Valid(f.Scheme.Ty))
-	if len(f.Entry) > 0 && (!loop.Loop || loop.Joined || len(loop.Funcs) > 1) {
+	if len(f.Entry) > 0 && (!loop.Loop || len(loop.Funcs) > 1) {
 		fail("%s has no loop of its own, but makes dictionaries before it", f.Sym.Name)
 	}
+	outer, outerLoop := v.in, v.loop
+	v.in, v.loop = f, loop
 	for _, d := range f.Entry {
-		if !v.made(d) {
-			fail("%s does not depend on what the function gets", d.Sym.Name)
-		}
+		v.made(d)
 		if !v.dicts[d.Sym].fixed {
 			fail("%s is made once, but depends on what a jump changes", d.Sym.Name)
 		}
 	}
 	v.params(f.Params, f.Scheme.Ty, func(result types.Type) {
-		outer := v.loop
-		v.loop = loop
 		v.same("the result of "+f.Sym.Name, result, v.expr(f.Body))
-		v.loop = outer
 	})
+	v.in, v.loop = outer, outerLoop
 }
 
 // params gives the parameters of a function their types. inside gets the type of the result.
@@ -570,10 +613,11 @@ func (v *verifier) dict(s *symbol.Symbol, info *dictInfo) {
 	v.dictsHere = append(v.dictsHere, s)
 }
 
-// made checks how a dictionary is made, and reports whether it depends on one that was
-// passed. From then on it exists.
-func (v *verifier) made(d DictDef) bool {
-	info := &dictInfo{def: &d, fixed: true}
+// made checks how a dictionary is made, and where: if it depends on something, then in the
+// function that gets this. From then on it exists.
+func (v *verifier) made(d DictDef) *dictInfo {
+	info := &dictInfo{def: &d, of: v.in, fixed: true}
+	belongs := false
 	switch {
 	case d.Impl == nil:
 		if len(d.Needs) > 0 || !(d.Trait == symbol.Num && (d.Type == symbol.Int || d.Type == symbol.Float) || d.Trait != symbol.Num && d.Type == symbol.Never) {
@@ -598,7 +642,11 @@ func (v *verifier) made(d DictDef) bool {
 			fail("%s needs a dictionary of %s, and gets %s", d.Sym.Name, c.Trait.Name, need.Name)
 		}
 		info.open = info.open || n.open
-		info.fixed = info.fixed && (n.fixed || !n.open)
+		belongs = belongs || n.open && n.of == v.in
+		info.fixed = info.fixed && (n.fixed || n.of != v.in)
+	}
+	if info.open && !belongs {
+		fail("%s depends on nothing that the function gets which makes it, but on something outside", d.Sym.Name)
 	}
 	for s, other := range v.dicts {
 		if def := other.def; def != nil && def.Impl == d.Impl && def.Trait == d.Trait && def.Type == d.Type && slices.Equal(def.Needs, d.Needs) {
@@ -606,7 +654,7 @@ func (v *verifier) made(d DictDef) bool {
 		}
 	}
 	v.dict(d.Sym, info)
-	return info.open
+	return info
 }
 
 func (d *dictInfo) trait() *symbol.Symbol {
@@ -832,13 +880,20 @@ func (v *verifier) expr(expr Expr) types.Type {
 			if _, f := v.loop.find(call.Sym); f != nil {
 				fail("a tail call of %s is no jump", call.Sym.Name)
 			}
+			if v.loop != nil && v.loop.of != nil && call.Of == nil {
+				from := v.loop.of
+				if v.tailCalls[from] == nil {
+					v.callers = append(v.callers, from)
+				}
+				v.tailCalls[from] = append(v.tailCalls[from], call.Sym)
+			}
 		}
 		return v.cexpr(e.C, true)
 	case ELet:
 		if len(e.Scheme.Constraints) > 0 {
 			fail("%s depends on the use, but is no function", e.Sym.Name)
 		}
-		if b := v.bindings[e.Sym]; b != nil {
+		if b := v.binding(e.Sym); b != nil {
 			v.like(b, e.Sym, e.Scheme, 0)
 		}
 		v.general(e.Scheme, func() types.Type { return v.cexpr(e.Bind, false) })
@@ -851,7 +906,9 @@ func (v *verifier) expr(expr Expr) types.Type {
 					fail("%s is defined twice", f.Sym.Name)
 				}
 				v.funcs[f.Sym], v.joined[f.Sym] = f, g.Joined
-				v.bind(f.Sym, f.Scheme)
+				if v.bind(f.Sym, f.Scheme); v.loop != nil {
+					v.around[f.Sym] = v.loop.of
+				}
 			}
 		}
 		around := v.loop
@@ -864,13 +921,25 @@ func (v *verifier) expr(expr Expr) types.Type {
 			if i != len(e.Groups)-1 {
 				fail("%s is joined, but not last", g.Funcs[0].Sym.Name)
 			}
+			for _, f := range g.Funcs {
+				isCopied := func(original *Func) bool { return original.Sym == f.Sym.CopyOf }
+				for _, other := range e.Groups {
+					if i := slices.IndexFunc(other.Funcs, isCopied); i >= 0 && (other.Joined || len(other.Funcs[i].Params) != len(f.Params)) {
+						fail("%s is a copy of something that it cannot stand for", f.Sym.Name)
+					}
+				}
+			}
 			v.loop = v.group(g, around)
 			v.loop.entering = true
 		}
 		return v.expr(e.Body)
 	case ELetDict:
-		if !v.made(e.DictDef) {
+		d := v.made(e.DictDef)
+		if !d.open {
 			fail("%s depends on nothing, and would be made each time", e.Sym.Name)
+		}
+		if d.fixed {
+			fail("%s is made in each round, but stays the same", e.Sym.Name)
 		}
 		return v.expr(e.Body)
 	case EJump:
@@ -882,9 +951,10 @@ func (v *verifier) expr(expr Expr) types.Type {
 			fail("a jump to %s with %d arguments", e.Sym.Name, len(e.Args))
 		}
 		v.same("the result of a jump", e.Ty, v.call(e.Callee, e.Args))
-		if !loop.entering {
-			loop.jumps++
+		if loop.entering { // this is not one of its rounds
+			return e.Ty
 		}
+		loop.jumps++
 		for i, p := range to.Params {
 			if arg, ok := e.Args[i].(AVar); !ok || arg.Sym != p.Sym {
 				loop.changed[p.Sym] = true
@@ -981,10 +1051,10 @@ func (v *verifier) cexpr(c CExpr, last bool) types.Type {
 		v.must(v.Valid(c.Ty))
 		defer v.scope()()
 		v.params(c.Params, c.Ty, func(result types.Type) {
-			outer := v.loop
-			v.loop = &loopInfo{FuncGroup: &FuncGroup{}}
+			outer, outerLoop := v.in, v.loop
+			v.in, v.loop = nil, &loopInfo{FuncGroup: &FuncGroup{}}
 			v.same("the result of a lambda", result, v.expr(c.Body))
-			v.loop = outer
+			v.in, v.loop = outer, outerLoop
 		})
 		return c.Ty
 	case CRecord:
@@ -1116,6 +1186,41 @@ func (v *verifier) pattern(pat Pattern, ty types.Type) {
 		}
 	default:
 		fail("unknown pattern %T", pat)
+	}
+}
+
+// circles requires that no tail calls lead from a function back to it, except for jumps. So
+// a program that calls known functions at the end of others uses no more stack the longer it
+// runs. There is one exception: the calls of a function that is defined in mostCopies copies, by
+// the function around it (see loops.go).
+func (v *verifier) circles() {
+	const open, done = 1, 2
+	state := map[*symbol.Symbol]int{}
+	copies := func(s *symbol.Symbol) int {
+		n := 0
+		for ; s.CopyOf != nil; s = s.CopyOf {
+			n++
+		}
+		return n
+	}
+	var visit func(s *symbol.Symbol)
+	visit = func(s *symbol.Symbol) {
+		state[s] = open
+		for _, to := range v.tailCalls[s] {
+			switch {
+			case copies(to) >= mostCopies && v.around[to] == s, state[to] == done:
+			case state[to] == open:
+				fail("tail calls lead from %s back to it, but are no jumps", to.Name)
+			default:
+				visit(to)
+			}
+		}
+		state[s] = done
+	}
+	for _, s := range v.callers {
+		if state[s] == 0 {
+			v.check(s.Qualified(), func() { visit(s) })
+		}
 	}
 }
 

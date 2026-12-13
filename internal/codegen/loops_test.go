@@ -14,8 +14,9 @@ import (
 // a list that remembers the values of its round.
 //
 // One half of the programs only has calls at the end. They make so many that a program which
-// uses stack for them would stop, at least in JavaScript. The others also call functions
-// elsewhere and pass them on.
+// uses stack for them would stop, at least in JavaScript. Some of their local functions are
+// also used as a value, but only in a few rounds. The other programs call functions elsewhere
+// and pass them on in any round.
 func TestRandomLoops(t *testing.T) {
 	const programs = 60
 	var code, calls strings.Builder
@@ -247,7 +248,11 @@ func (g *loopGenerator) call(names loopNames, pad string) loopExpr {
 		fsCode = fmt.Sprintf("((\\z -> z * %s + (%s)) :: %s)", times, plus.code, names.fs)
 	}
 	code, add := fmt.Sprintf("%s (%s - 1) (%s) (%s) %s", f, names.n, a.code, b.code, fsCode), 0
-	if !g.onlyAtEnd {
+	if g.onlyAtEnd {
+		if strings.HasPrefix(f, "h") && g.Intn(3) == 0 {
+			code = fmt.Sprintf("if %s %% 10007 == 0 then passed %s else %s", names.n, code, code)
+		}
+	} else {
 		switch g.Intn(6) {
 		case 0:
 			code, add = code+" + 1", 1

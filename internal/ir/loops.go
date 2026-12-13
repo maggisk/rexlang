@@ -1,6 +1,7 @@
 package ir
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/maggisk/rexlang/internal/resolve"
@@ -12,8 +13,8 @@ import (
 //
 // If functions make tail calls of each other in a circle, also a single one of itself, they
 // become a FuncGroup with Loop. So a program that only recurses in this way needs no stack
-// for it. Other tail calls are calls like others: each leads to a function that cannot come
-// back this way, so they do not pile up.
+// for it. Other tail calls are calls like others: they do not lead back, so they do not pile
+// up.
 //
 // A local function that is only ever called at the end of the function around it is no
 // function at all then. It is Joined to it, and calling it is a jump. In
@@ -28,28 +29,53 @@ import (
 //	    in go 0 xs
 //
 // go becomes a loop in total. If go made tail calls of total, both would be part of one loop.
+//
+// If something else mentions go too, such as map (go 0) lists, it has to be a function. Then
+// total only has a tail call of it. That is fine if go does not lead back to total. If it
+// does, go exists twice: total has a copy that is joined to it, for the tail calls, and the
+// function is for everything else. Verify knows this: no tail calls of functions lead back
+// to where they started, with one exception. Functions in functions could double the code with
+// each level, so a copy in a copy in a copy has no copies: it calls the functions in it.
+//
+// And this is only about calls of functions that are known. If a circle goes through the
+// method of a dictionary, or through a function value, as in
+//
+//	count n acc = let next = count (n - 1) in next (acc + 1)
+//
+// it uses stack: what is called is not known here, or takes its arguments one by one.
 
 // It takes two walks. The first one finds out which functions call each other at their end,
 // and puts them into groups. The second one replaces the calls.
 
-// looper does the first walk.
+// looper does the first walk. It does not change the functions that it finds, but makes new
+// ones, so that it can still copy the old ones.
 type looper struct {
 	mentions map[*symbol.Symbol]int // how often each local function is mentioned
-	ends     map[*Func]tailCalls
+	ends     map[*symbol.Symbol]*ending
+	// Functions with the same number lead to each other with tail calls. It is not 0
+	circles map[*symbol.Symbol]int
+	copies  int // that this is in
 }
 
-// tailCalls says how often each function is called at the end of another one. It is nil for
+// mostCopies is how deep a copy can be in others. So the code that a function has in n others
+// can only grow with the third power of n, and not double n times.
+const mostCopies = 3
+
+// ending says how often each function is called at the end of another one. It is nil for
 // code that is not at the end of any.
-type tailCalls map[*symbol.Symbol]int
+type ending struct {
+	of    *symbol.Symbol // nil for a lambda
+	calls map[*symbol.Symbol]int
+}
 
 // topLoops finds the loops in the functions at top level.
 func topLoops(funcs []*Func) []*FuncGroup {
-	l := &looper{ends: map[*Func]tailCalls{}}
-	for _, f := range funcs {
-		l.countMentions(f.Body)
-		l.function(f)
+	l := newLooper(funcs)
+	done := make([]*Func, len(funcs))
+	for i, f := range funcs {
+		done[i] = l.function(f)
 	}
-	groups := l.groups(funcs)
+	groups := l.groups(done)
 	for _, g := range groups {
 		g.makeJumps()
 	}
@@ -58,13 +84,73 @@ func topLoops(funcs []*Func) []*FuncGroup {
 
 // loopsIn finds the loops in a constant or a test, which are no functions.
 func loopsIn(expr Expr) Expr {
-	l := &looper{ends: map[*Func]tailCalls{}}
-	l.countMentions(expr)
+	l := newLooper([]*Func{{Body: expr}})
 	return makeJumps(l.expr(expr, nil), nil)
 }
 
+// newLooper finds the circles in some functions and all local ones in them.
+func newLooper(funcs []*Func) *looper {
+	l := &looper{mentions: map[*symbol.Symbol]int{}, ends: map[*symbol.Symbol]*ending{}, circles: map[*symbol.Symbol]int{}}
+	number := map[*symbol.Symbol]int{}
+	var all []*Func
+	add := func(f *Func) {
+		number[f.Sym] = len(all)
+		all = append(all, f)
+	}
+	for _, f := range funcs {
+		l.countMentions(f.Body)
+		add(f)
+		walk(f.Body, func(e Expr) {
+			if e, ok := e.(EFuncs); ok {
+				for _, g := range e.Groups {
+					for _, f := range g.Funcs {
+						add(f)
+					}
+				}
+			}
+		})
+	}
+	calls := make([][]int, len(all))
+	for i, f := range all {
+		tailCalls(f.Body, func(to *symbol.Symbol) {
+			if j, ok := number[to]; ok {
+				calls[i] = append(calls[i], j)
+			}
+		})
+	}
+	for i, circle := range resolve.Components(resolve.InOrder(len(all)), calls) {
+		for _, j := range circle {
+			l.circles[all[j].Sym] = i + 1
+		}
+	}
+	return l
+}
+
+// tailCalls calls visit for each tail call of a function.
+func tailCalls(body Expr, visit func(*symbol.Symbol)) {
+	switch e := body.(type) {
+	case EComplex:
+		switch c := e.C.(type) {
+		case CCall:
+			visit(c.Sym)
+		case CIf:
+			tailCalls(c.Then, visit)
+			tailCalls(c.Else, visit)
+		case CMatch:
+			for _, arm := range c.Arms {
+				tailCalls(arm.Body, visit)
+			}
+		}
+	case ELet:
+		tailCalls(e.Body, visit)
+	case EFuncs:
+		tailCalls(e.Body, visit)
+	case ELetDict:
+		tailCalls(e.Body, visit)
+	}
+}
+
 func (l *looper) countMentions(expr Expr) {
-	l.mentions = map[*symbol.Symbol]int{}
 	Refs(expr, func(s *symbol.Symbol) {
 		if s.Kind == symbol.Local {
 			l.mentions[s]++
@@ -72,14 +158,17 @@ func (l *looper) countMentions(expr Expr) {
 	})
 }
 
-func (l *looper) function(f *Func) {
-	l.ends[f] = tailCalls{}
-	f.Body = l.expr(f.Body, l.ends[f])
+func (l *looper) function(f *Func) *Func {
+	end := &ending{of: f.Sym, calls: map[*symbol.Symbol]int{}}
+	l.ends[f.Sym] = end
+	done := *f
+	done.Body = l.expr(f.Body, end)
+	return &done
 }
 
 // expr looks at an expression that stands at the end of a function, for which it counts
 // the calls in end, or anywhere else if that is nil.
-func (l *looper) expr(expr Expr, end tailCalls) Expr {
+func (l *looper) expr(expr Expr, end *ending) Expr {
 	switch e := expr.(type) {
 	case EComplex:
 		e.C = l.cexpr(e.C, end)
@@ -88,18 +177,31 @@ func (l *looper) expr(expr Expr, end tailCalls) Expr {
 		e.Bind, e.Body = l.cexpr(e.Bind, nil), l.expr(e.Body, end)
 		return e
 	case EFuncs:
-		var funcs []*Func
+		var before, funcs []*Func
 		for _, g := range e.Groups {
 			for _, f := range g.Funcs {
-				l.function(f)
-				funcs = append(funcs, f)
+				before = append(before, f)
+				funcs = append(funcs, l.function(f))
 			}
 		}
 		e.Body = l.expr(e.Body, end)
 		joined := l.joined(funcs, end)
-		e.Groups = l.groups(slices.DeleteFunc(funcs, func(f *Func) bool { return joined != nil && slices.Contains(joined.Funcs, f) }))
-		if joined != nil {
-			e.Groups = append(e.Groups, joined)
+		group := &FuncGroup{Joined: true}
+		var rest []*Func
+		for i, f := range funcs {
+			switch {
+			case joined[f.Sym]:
+				group.Funcs = append(group.Funcs, f)
+				continue
+			case end != nil && l.copies < mostCopies && l.circles[f.Sym.Original()] == l.circles[end.of.Original()]:
+				group.Funcs = append(group.Funcs, l.copy(before[i]))
+			}
+			rest = append(rest, f)
+		}
+		e.Groups = l.groups(rest)
+		if len(group.Funcs) > 0 {
+			e.Groups = append(e.Groups, group)
+			l.join(e, end)
 		}
 		return e
 	case ELetDict:
@@ -109,11 +211,11 @@ func (l *looper) expr(expr Expr, end tailCalls) Expr {
 	return expr
 }
 
-func (l *looper) cexpr(c CExpr, end tailCalls) CExpr {
+func (l *looper) cexpr(c CExpr, end *ending) CExpr {
 	switch c := c.(type) {
 	case CCall:
 		if end != nil {
-			end[c.Sym]++
+			end.calls[c.Sym]++
 		}
 	case CIf:
 		c.Then, c.Else = l.expr(c.Then, end), l.expr(c.Else, end)
@@ -125,7 +227,7 @@ func (l *looper) cexpr(c CExpr, end tailCalls) CExpr {
 		}
 		return c
 	case CLambda:
-		c.Body = l.expr(c.Body, tailCalls{})
+		c.Body = l.expr(c.Body, &ending{calls: map[*symbol.Symbol]int{}})
 		return c
 	case CBlock:
 		c.Body = l.expr(c.Body, nil)
@@ -135,38 +237,70 @@ func (l *looper) cexpr(c CExpr, end tailCalls) CExpr {
 }
 
 // joined returns the local functions that are only called at the end of the code after
-// them, for which end has the calls, or at the end of each other. It is nil if there are
-// none.
-func (l *looper) joined(funcs []*Func, end tailCalls) *FuncGroup {
+// them, for which end has the calls, or at the end of each other.
+func (l *looper) joined(funcs []*Func, end *ending) map[*symbol.Symbol]bool {
+	joined := map[*symbol.Symbol]bool{}
 	if end == nil {
-		return nil
+		return joined
 	}
-	joined := slices.Clone(funcs)
+	for _, f := range funcs {
+		joined[f.Sym] = true
+	}
 	for more := true; more; {
+		more = false
 		calls := map[*symbol.Symbol]int{}
-		for _, to := range joined {
-			calls[to.Sym] = end[to.Sym]
-			for _, from := range joined {
-				calls[to.Sym] += l.ends[from][to.Sym]
+		for to := range joined {
+			calls[to] = end.calls[to]
+			for from := range joined {
+				calls[to] += l.ends[from].calls[to]
 			}
 		}
-		before := len(joined)
-		joined = slices.DeleteFunc(joined, func(f *Func) bool { return calls[f.Sym] != l.mentions[f.Sym] })
-		more = len(joined) < before
-	}
-	if len(joined) == 0 {
-		return nil
-	}
-	g := &FuncGroup{Funcs: joined, Joined: true}
-	for _, from := range joined {
-		for _, to := range joined {
-			g.Loop = g.Loop || l.ends[from][to.Sym] > 0
-		}
-		for s, n := range l.ends[from] { // now these are at the end of the function around them
-			end[s] += n
+		for s, n := range calls {
+			if n != l.mentions[s] {
+				delete(joined, s)
+				more = true
+			}
 		}
 	}
-	return g
+	return joined
+}
+
+// copy returns a copy of a local function that will be joined to the one around it.
+func (l *looper) copy(f *Func) *Func {
+	l.copies++
+	defer func() { l.copies-- }()
+	copied := copyOf(f)
+	l.countMentions(copied.Body)
+	return l.function(copied)
+}
+
+// join completes the group of an EFuncs that is joined to another function, for which end has
+// the calls.
+func (l *looper) join(e EFuncs, end *ending) {
+	group, to := e.Groups[len(e.Groups)-1], e.jumpTo()
+	for _, f := range group.Funcs {
+		for s, n := range l.ends[f.Sym].calls { // now these are at the end of the function around it
+			end.calls[s] += n
+			group.Loop = group.Loop || to[s] != nil
+		}
+	}
+}
+
+// jumpTo says for each function of which the tail calls become jumps what they jump to: the
+// function itself if it is joined, or its copy.
+func (e EFuncs) jumpTo() map[*symbol.Symbol]*symbol.Symbol {
+	to, copies := map[*symbol.Symbol]*symbol.Symbol{}, map[*symbol.Symbol]*symbol.Symbol{}
+	for _, f := range e.joined() {
+		to[f.Sym], copies[f.Sym.CopyOf] = f.Sym, f.Sym
+	}
+	for _, g := range e.Groups {
+		for _, f := range g.Funcs {
+			if copied := copies[f.Sym]; copied != nil {
+				to[f.Sym] = copied
+			}
+		}
+	}
+	return to
 }
 
 // groups puts functions together that jump to each other.
@@ -177,7 +311,7 @@ func (l *looper) groups(funcs []*Func) []*FuncGroup {
 	}
 	calls := make([][]int, len(funcs))
 	for i, f := range funcs {
-		for s := range l.ends[f] {
+		for s := range l.ends[f.Sym].calls {
 			if j, ok := number[s]; ok {
 				calls[i] = append(calls[i], j)
 			}
@@ -199,10 +333,10 @@ func (l *looper) groups(funcs []*Func) []*FuncGroup {
 
 // makeJumps replaces the calls in a group that is not joined to another function.
 func (g *FuncGroup) makeJumps() {
-	to := map[*symbol.Symbol]bool{}
+	to := map[*symbol.Symbol]*symbol.Symbol{}
 	if g.Loop {
 		for _, f := range g.Funcs {
-			to[f.Sym] = true
+			to[f.Sym] = f.Sym
 		}
 	}
 	for _, f := range g.Funcs {
@@ -214,9 +348,9 @@ func (g *FuncGroup) makeJumps() {
 }
 
 // makeJumps makes jumps of the calls of some functions in an expression. to has those that a
-// jump can go to from here. It is nil if this is not the end of a function.
-func makeJumps(expr Expr, to map[*symbol.Symbol]bool) Expr {
-	inside := func(c CExpr, to map[*symbol.Symbol]bool) CExpr {
+// jump can go to from here, see EFuncs.jumpTo. It is nil if this is not the end of a function.
+func makeJumps(expr Expr, to map[*symbol.Symbol]*symbol.Symbol) Expr {
+	inside := func(c CExpr, to map[*symbol.Symbol]*symbol.Symbol) CExpr {
 		switch c := c.(type) {
 		case CIf:
 			c.Then, c.Else = makeJumps(c.Then, to), makeJumps(c.Else, to)
@@ -228,7 +362,7 @@ func makeJumps(expr Expr, to map[*symbol.Symbol]bool) Expr {
 			}
 			return c
 		case CLambda:
-			c.Body = makeJumps(c.Body, map[*symbol.Symbol]bool{})
+			c.Body = makeJumps(c.Body, map[*symbol.Symbol]*symbol.Symbol{})
 			return c
 		case CBlock:
 			c.Body = makeJumps(c.Body, nil)
@@ -238,7 +372,8 @@ func makeJumps(expr Expr, to map[*symbol.Symbol]bool) Expr {
 	}
 	switch e := expr.(type) {
 	case EComplex:
-		if c, ok := e.C.(CCall); ok && to[c.Sym] {
+		if c, ok := e.C.(CCall); ok && to[c.Sym] != nil {
+			c.Callee.Sym = to[c.Sym]
 			return EJump{Callee: c.Callee, Args: c.Args, Ty: c.Ty}
 		}
 		e.C = inside(e.C, to)
@@ -252,11 +387,12 @@ func makeJumps(expr Expr, to map[*symbol.Symbol]bool) Expr {
 				g.makeJumps()
 				continue
 			}
-			for _, f := range g.Funcs {
-				to[f.Sym] = true
-			}
+			maps.Copy(to, e.jumpTo())
 			for _, f := range g.Funcs {
 				f.Body = makeJumps(f.Body, to)
+			}
+			if g.Loop && len(g.Funcs) == 1 {
+				g.Funcs[0].findFixed()
 			}
 		}
 		e.Body = makeJumps(e.Body, to)
@@ -269,7 +405,8 @@ func makeJumps(expr Expr, to map[*symbol.Symbol]bool) Expr {
 }
 
 // findFixed finds out what is the same in all rounds of a function that only jumps to
-// itself. Dictionaries that depend on nothing else are made before the first round.
+// itself, or also back to the one that it is joined to. Dictionaries that depend on nothing
+// else are made before the first round.
 func (f *Func) findFixed() {
 	for i := range f.Dicts {
 		f.Dicts[i].Fixed = true

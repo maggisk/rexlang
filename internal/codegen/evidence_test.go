@@ -936,6 +936,8 @@ count n f = if n == 0 then 0 else let _ = f n in count (n - 1) f
 		{"only on one path", "g : Show a => Int -> a -> String\ng n x = if n == 1 then text [x] else if n == 2 then text (x, x) else show x\n\nx = count 100 (\\n -> g n n)", 2},
 		{"in a loop that keeps its impls", "g : Show a => Int -> a -> String\ng n x = if n == 0 then \"\" else let _ = text [x] in g (n - 1) x\n\nx = g 100 1", 1},
 		{"in a loop that does not", "g : Show a => Int -> a -> String\ng n x = if n == 0 then show x else g (n - 1) [x]\n\nx = g 10 1", 10},
+		{"in a local loop with a constraint of its own", "g xs =\n    let rec go ys n =\n        match ys\n            when [] ->\n                n\n            when [y|rest] ->\n                if text [y] == \"\" then 0 else go rest (n + 1)\n    in go xs 0\n\nx = g [1, 2, 3, 4, 5]", 1},
+		{"in one that a loop starts again", "g i xs =\n    let rec go ys n =\n        match ys\n            when [] ->\n                if i == 0 then n else g (i - 1) xs\n            when [y|rest] ->\n                if text [y] == \"\" then 0 else go rest (n + 1)\n    in go xs 0\n\nx = g 9 [1, 2, 3, 4, 5]", 10},
 		{"parts that two of them need", "g : Show a => a -> String\ng x = text [(x, x)] ++ text ([(x, x)], (x, x))\n\nx = count 10 (\\n -> g n)", 30},
 	} {
 		js := compileJSCode(t, start+tt.code+"\n\nused _ = 0\n\nmain _ = used x\n")

@@ -42,8 +42,11 @@
 //     function, with the dictionaries that this needs. Otherwise Callee.Of is the
 //     dictionary that has the method. A dictionary exists only for this, and to be passed on.
 //   - A dictionary that depends on no parameter is made once, as a DDict. Any other is made
-//     by the function whose dictionaries it depends on: at most once for each call, and not
-//     on a path that does not need it (ELetDict).
+//     by the function whose dictionaries it depends on, at most once for each call or jump: as
+//     late as possible, but not in a closure, which could run many times (ELetDict). If it is
+//     the same in all rounds of a loop of one function, it is made before the first one
+//     (Func.Entry). So a path makes some that it does not need: what a closure needs that
+//     nothing calls, and what only another round needs.
 //   - Arithmetic on a type parameter uses a dictionary of Num. Its operations are part of the
 //     runtime of each backend, and so are fromInt of Std:Math and the two dictionaries.
 //   - What nothing decides has the type Never. Its dictionaries (DictDef.Impl is nil) have
@@ -58,7 +61,10 @@
 // calls are EJumps. The backends make one loop of them, so that no jump uses stack. A
 // jump gives all parameters their new values at once, and a closure keeps the values of
 // its round. A local function that is only called like that is part of the function around
-// it (FuncGroup.Joined), so it can jump to that one too.
+// it (FuncGroup.Joined), so it can jump to that one too. If it is also used in another way, it
+// can exist twice, as a part and as a function (symbol.Symbol.CopyOf). So the tail calls of
+// known functions never go in circles, but for functions that are in three copies already.
+// loops.go says more.
 //
 // # Constants
 //
@@ -391,7 +397,8 @@ type Impl struct {
 }
 
 // Param is a parameter. Fixed says that every jump passes on the value that it has, so a
-// loop does not have to change it.
+// loop does not have to change it. That only counts jumps from inside of the loop: if a
+// function is Joined, those that start it give the first value.
 type Param struct {
 	Sym   *symbol.Symbol // its name is _ if nothing mentions it
 	Ty    types.Type
@@ -411,7 +418,8 @@ type DictParam struct {
 // If it is Joined, these are no functions of their own, but parts of the one around them.
 // They are only mentioned by jumps, from the end of EFuncs.Body and from each other, and can
 // jump to what the function around them can jump to. Loop then says that they jump to each
-// other. No more than one group of an EFuncs is Joined, and that is the last one.
+// other. No more than one group of an EFuncs is Joined, and that is the last one. Some can be
+// copies of functions in the other groups.
 type FuncGroup struct {
 	Funcs  []*Func
 	Loop   bool

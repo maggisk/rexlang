@@ -69,6 +69,24 @@ type Symbol struct {
 	// At is where its name stands there. It is only known for definitions,
 	// parameters and what patterns bind.
 	At diag.Span
+	// CopyOf is what a local name is a copy of, in code that the IR has more than once. That
+	// can be a copy itself.
+	CopyOf *Symbol
+}
+
+// Copy returns another symbol for a local name.
+func Copy(s *Symbol) *Symbol {
+	copied := *s
+	copied.CopyOf = s
+	return &copied
+}
+
+// Original returns what a symbol is a copy of, or a copy of a copy, or else the symbol.
+func (s *Symbol) Original() *Symbol {
+	for s != nil && s.CopyOf != nil {
+		s = s.CopyOf
+	}
+	return s
 }
 
 // NewLocal returns a symbol for something that only part of a definition sees. at

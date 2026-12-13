@@ -35,8 +35,11 @@ func keep(prog *Program, queue []*symbol.Symbol, unnamed bool) *Program {
 		case DConst:
 			uses[d.Sym] = func(r refs) { r.expr(d.Body) }
 		case DFuncs:
-			for _, f := range d.Funcs { // they jump to each other, so all or none are used
-				uses[f.Sym] = func(r refs) { r.group(&d.FuncGroup) }
+			// They jump to each other, so all or none are used. The first one has what all use
+			first := d.Funcs[0].Sym
+			uses[first] = func(r refs) { r.group(&d.FuncGroup) }
+			for _, f := range d.Funcs[1:] {
+				uses[f.Sym] = func(r refs) { r.name(first) }
 			}
 		case DDict:
 			uses[d.Sym] = func(r refs) { r.dict(d.DictDef) }

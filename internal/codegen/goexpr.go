@@ -193,7 +193,27 @@ func (g *goGen) emitJoined(body ir.Expr, group *ir.FuncGroup) {
 	}
 	g.loops = g.loops[:len(g.loops)-1]
 	l.enter = ""
+	for i, f := range group.Funcs {
+		g.emitParams(l, i, true)
+		for _, d := range f.Entry {
+			g.emitNewDict(d)
+		}
+	}
 	g.emitLoop(l, group.Loop)
+}
+
+// emitParams gives the parameters of a function in a loop their values for this turn. Those
+// that stay the same get them before the first one.
+func (g *goGen) emitParams(l *loop, i int, fixed bool) {
+	for j, p := range paramsOf(l.funcs[i]) {
+		if next := l.next[i][j]; next != "" && p.sym.Name != "_" && p.fixed == fixed {
+			g.w("%s := %s", g.local(p.sym), next)
+			g.w("_ = %s", g.local(p.sym))
+			if fixed {
+				l.next[i][j] = ""
+			}
+		}
+	}
 }
 
 // emitLoop emits the functions of a loop. If they do not jump to each other, only one of
@@ -209,12 +229,7 @@ func (g *goGen) emitLoop(l *loop, repeats bool) {
 			} else if l.which != "" {
 				g.w("case %d:", i)
 			}
-			for j, p := range paramsOf(f) {
-				if next := l.next[i][j]; next != "" && p.sym.Name != "_" {
-					g.w("%s := %s", g.local(p.sym), next)
-					g.w("_ = %s", g.local(p.sym))
-				}
-			}
+			g.emitParams(l, i, false)
 			g.emitExpr(f.Body, toReturn)
 		}
 		if l.which != "" {

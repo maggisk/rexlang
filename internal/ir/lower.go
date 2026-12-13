@@ -442,10 +442,21 @@ func bind(value Expr, let ELet) Expr {
 	case EFuncs:
 		v.Body = bind(v.Body, let)
 		return v
+	default: // functions make dictionaries later, see makeFunction, and there are no jumps yet
+		panic(fmt.Sprintf("a let of %T", value))
 	}
-	if result, ok := let.Body.(EAtom); ok { // let x = f y in x ends with the call
-		if v, ok := result.A.(AVar); ok && v.Sym == let.Sym && len(let.Scheme.Params) == 0 {
-			return EComplex{C: let.Bind}
+	// let x = f y in x ends with the call of f. If the type of x is general, the types in the
+	// value become those that this use has
+	if result, ok := let.Body.(EAtom); ok {
+		if v, ok := result.A.(AVar); ok && v.Sym == let.Sym {
+			value := Expr(EComplex{C: let.Bind})
+			if block, ok := let.Bind.(CBlock); ok {
+				value = block.Body
+			}
+			if len(v.Types) > 0 {
+				value = withTypes(value, let.Scheme.Params, v.Types)
+			}
+			return value
 		}
 	}
 	return let

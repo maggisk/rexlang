@@ -636,7 +636,7 @@ match try (\_ -> 10 / 0)
         0
 ```
 
-- **Deep recursion** — a function that calls itself at its end is a loop and needs no stack, and neither do functions that call each other there. Other recursion uses the stack: some millions of calls are fine in a native binary, some thousands in JavaScript.
+- **Deep recursion** — a function that calls itself at its end is a loop and needs no stack, and neither do functions that call each other there. Other recursion uses the stack: some millions of calls are fine in a native binary, some thousands in JavaScript. That includes calls for which the compiler does not know the function: a trait method for a type parameter, as in `step x` with `x : a`, and a value, as in `let next = count (n - 1) in next acc`.
 - **Full mailboxes** — in a native binary an actor's mailbox holds 1024 messages. After that `send` waits until the actor reads one.
 - **`==` in a polymorphic function** — `same x y = x == y` accepts functions, because `==` does not ask for `Eq` yet. Trait methods and what uses them, such as `sort`, do ask: `sort [(\x -> x)]` is a compile error.
 - **Reading another actor's mailbox** — `receive pid` always reads the mailbox of the actor that calls it, whatever `pid` is. Only pass it your own.

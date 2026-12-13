@@ -1,6 +1,8 @@
 package ir_test
 
 import (
+	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -244,7 +246,7 @@ a x = b x
 
 b x = a x
 
-main _ = a 0
+main _ = b 0
 `,
 		"Lib": "export\nused x = x\n",
 	})
@@ -274,6 +276,28 @@ main _ = a 0
 	}
 	if want := "trait Show, impl T, List:show, T:show, Show_T"; strings.Join(got, ", ") != want {
 		t.Errorf("kept %s, want %s", strings.Join(got, ", "), want)
+	}
+}
+
+// What is in a loop of many functions is only looked at once. Like the test for the checker
+// (size_test.go there), this compares how much is allocated.
+func TestShakeGrowsWithSize(t *testing.T) {
+	allocated := func(n int) float64 {
+		var code strings.Builder
+		for i := range n {
+			fmt.Fprintf(&code, "f%d n = if n == 0 then %d else f%d (n - 1)\n\n", i, i, (i+1)%n)
+		}
+		code.WriteString("main _ = f0 1\n")
+		prog := ir.Lower(checked(t, map[string]string{"Main": code.String()}), false)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		ir.Shake(prog)
+		runtime.ReadMemStats(&after)
+		return float64(after.TotalAlloc - before.TotalAlloc)
+	}
+	small, large := allocated(500), allocated(2000)
+	if large/small > 6 {
+		t.Errorf("a loop of four times as many functions takes %.1f times as much", large/small)
 	}
 }
 
@@ -613,6 +637,79 @@ both [a] (Talk a) = \{Talk_a} a -> let _t = Talk_a.talk[a](a)
 in let _t = f[Int](1)
 in _t _t
 `},
+		{"a local function that is also a value exists twice, if a tail call of it leads back", `
+twice f = f
+
+count n =
+    let step m =
+        if m == 0 then
+            "done"
+        else
+            count (m - 1)
+    in
+    if n == 3 then
+        twice step n
+    else
+        step n
+`, `
+loop count = \n -> let step = \m -> let _t = m Eq 0
+in if _t then
+    "done"
+else
+    let _t = m Sub 1
+in count(_t)
+let joined step = \m -> let _t = m Eq 0
+in if _t then
+    "done"
+else
+    let _t = m Sub 1
+in jump count(_t)
+in let _t = n Eq 3
+in if _t then
+    let _t = twice[Int -> String](step)
+in _t n
+else
+    jump step(n)
+`},
+		{"a joined function makes a dictionary once", `
+text x = show x
+
+labels xs =
+    let rec go ys n =
+        match ys
+            when [] ->
+                n
+            when [y|r] ->
+                go r (n ++ text [y])
+    in go xs ""
+`, `
+labels [a] (Show a) = \{Show_a} xs -> let joined loop go [b] (Show b) = \{Show_b!} ys n -> dict Show_List = impl Show List{Show_b}
+in match ys
+  when [] ->
+    n
+  when [y | r] ->
+    let _t = [y]
+in let _t = text[[b]]{Show_List}(_t)
+in let _t = n Concat _t
+in jump go[b]{Show_b}(r, _t)
+in jump go[a]{Show_a}(xs, "")
+`},
+		{"a let that ends with its own name, and a general type", `
+fill : Int -> [a]
+fill n =
+    if n == 0 then
+        []
+    else
+        let r = fill (n - 1)
+        in r
+`, `
+loop fill [a] = \n -> let _t = n Eq 0
+in if _t then
+    []
+else
+    let _t = n Sub 1
+in jump fill[a](_t)
+`},
 	} {
 		got := ir.ProgramToString(lowerCode(t, tt.code))
 		for _, want := range strings.Split(strings.TrimSpace(tt.want), "\n\n") {
@@ -665,5 +762,26 @@ in 1
 main [a] = \_ -> 0`
 	if got := ir.ProgramToString(prog); got != want {
 		t.Errorf("got\n%s", got)
+	}
+}
+
+// A function that is also a value can exist twice in each copy of the function around it. With
+// many in each other that must not double the code each time.
+func TestCopiesAreLimited(t *testing.T) {
+	const depth = 12
+	code := "twice f = f\n\nf0 n0 =\n"
+	for i := 1; i <= depth; i++ {
+		pad := strings.Repeat(" ", i*2)
+		code += fmt.Sprintf("%slet f%d n%d =\n", pad, i, i)
+	}
+	code += strings.Repeat(" ", depth*2+2) + "f0 n1\n"
+	for i := depth; i > 0; i-- {
+		pad := strings.Repeat(" ", i*2)
+		code += fmt.Sprintf("%sin if n%d == 0 then twice f%d 1 else f%d 2\n", pad, i-1, i, i)
+	}
+	prog := lowerCode(t, code)
+	n := strings.Count(ir.ProgramToString(prog), fmt.Sprintf("= \\n%d ->", depth))
+	if want := 1 + 12 + 66 + 220; n != want {
+		t.Errorf("the innermost function is there %d times, want %d", n, want)
 	}
 }
