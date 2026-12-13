@@ -1,6 +1,10 @@
 package typechecker
 
 import (
+	"fmt"
+	"maps"
+	"math/rand"
+	"slices"
 	"strings"
 	"testing"
 
@@ -300,4 +304,232 @@ both f x = "${f x}"
 			t.Errorf("%s : %s, want %s", name, got, want)
 		}
 	}
+}
+
+// TestNeedsOfRandomDerivedImpls compares what derived impls need with the same worked out by the
+// test. The types contain each other, with other arguments, and some have impls in the source
+// that need other traits than their own. Whether the types are in the same module makes no
+// difference, and neither does the order of the declarations.
+func TestNeedsOfRandomDerivedImpls(t *testing.T) {
+	possible, impossible := 0, 0
+	for seed := range int64(400) {
+		g := randomNeeds(rand.New(rand.NewSource(seed)))
+		decls := g.declarations()
+		var asks, wrong []string
+		want := map[string]string{}
+		for i := range g.types {
+			for trait := range deriveTraits {
+				name := fmt.Sprintf("ask%s%d", deriveTraits[trait], i)
+				method := []string{"show v", "eq v v", "compare v v"}[trait]
+				ask := fmt.Sprintf("%s v =\n    let _ = is%d v\n    in %s\n", name, i, method)
+				if g.lacks[trait][i] {
+					wrong = append(wrong, ask)
+					continue
+				}
+				asks = append(asks, ask)
+				want[name] = g.scheme(trait, i)
+			}
+		}
+		possible, impossible = possible+len(asks), impossible+len(wrong)
+		check := func(library map[string]string, code string) {
+			t.Helper()
+			p, err := checkWith(library, code)
+			if err != nil {
+				t.Fatalf("seed %d: %v\n%s", seed, err, strings.Join(decls, "\n")+code)
+			}
+			for name, want := range want {
+				if got := types.SchemeToString(p.typeOf(t, name)); got != want {
+					t.Fatalf("seed %d: %s : %s\nwant %s\n%s", seed, name, got, want, strings.Join(decls, "\n"))
+				}
+			}
+		}
+		for range 3 {
+			all := slices.Concat(decls, asks)
+			g.Shuffle(len(all), func(i, j int) { all[i], all[j] = all[j], all[i] })
+			check(nil, strings.Join(all, "\n"))
+		}
+		exported := map[string]string{"Types": strings.ReplaceAll("\n"+strings.Join(decls, "\n"), "\ntype ", "\nexport type ")}
+		imports := "import Types ("
+		for i := range g.types {
+			imports += fmt.Sprintf("T%d, is%d, ", i, i)
+			exported["Types"] += fmt.Sprintf("\nexport is%d\n", i)
+		}
+		imports = strings.TrimSuffix(imports, ", ") + ")\n"
+		check(exported, imports+strings.Join(asks, "\n"))
+		for _, ask := range wrong {
+			for _, err := range []error{typecheck(strings.Join(decls, "\n") + "\n" + ask), func() error { _, err := checkWith(exported, imports+ask); return err }()} {
+				if err == nil || !strings.Contains(err.Error(), " has no ") || !strings.Contains(err.Error(), " a function") {
+					t.Fatalf("seed %d: got %v\n%s\n%s", seed, err, strings.Join(decls, "\n"), ask)
+				}
+			}
+		}
+	}
+	if possible < 3000 || impossible < 200 {
+		t.Errorf("too little was tested: %d impls, and %d that cannot be", possible, impossible)
+	}
+}
+
+var deriveTraits = []string{"Show", "Eq", "Ord"}
+
+// partType is a type in a value: a, b, a list, a pair, a function or Ti x y.
+type partType struct {
+	kind string // a, b, Int, list, pair, function or type
+	of   int    // the i of Ti
+	args []partType
+}
+
+func (p partType) String() string {
+	switch p.kind {
+	case "list":
+		return "[" + p.args[0].String() + "]"
+	case "pair":
+		return "(" + p.args[0].String() + ", " + p.args[1].String() + ")"
+	case "function":
+		return "(Int -> Int)"
+	case "type":
+		return fmt.Sprintf("(T%d %s %s)", p.of, p.args[0], p.args[1])
+	}
+	return p.kind
+}
+
+// paramNeed is a trait that a or b has to have.
+type paramNeed struct{ trait, param int }
+
+type randomTypes struct {
+	*rand.Rand
+	types [][]partType // what is in a value
+	// What the impls in the source need, by trait and type, or nil
+	written [3][]map[paramNeed]bool
+	// What all need, and whether one is missing because of a function
+	needs [3][]map[paramNeed]bool
+	lacks [3][]bool
+}
+
+func randomNeeds(r *rand.Rand) *randomTypes {
+	g := &randomTypes{Rand: r}
+	n := 1 + r.Intn(5)
+	var part func(depth int) partType
+	part = func(depth int) partType {
+		kind := []string{"a", "b", "Int", "type", "type", "type", "list", "pair"}[r.Intn(8)]
+		if depth == 0 && kind != "a" && kind != "b" {
+			kind = "Int"
+		}
+		if r.Intn(25) == 0 {
+			kind = "function"
+		}
+		p := partType{kind: kind, of: r.Intn(n)}
+		for range map[string]int{"type": 2, "list": 1, "pair": 2}[kind] {
+			p.args = append(p.args, part(depth-1))
+		}
+		return p
+	}
+	for range n {
+		parts := make([]partType, r.Intn(4))
+		for i := range parts {
+			parts[i] = part(2)
+		}
+		g.types = append(g.types, parts)
+	}
+	for trait := range deriveTraits {
+		for range n {
+			var needs map[paramNeed]bool
+			if r.Intn(4) == 0 {
+				needs = map[paramNeed]bool{}
+				for range r.Intn(3) {
+					needs[paramNeed{r.Intn(3), r.Intn(2)}] = true
+				}
+			}
+			g.written[trait] = append(g.written[trait], needs)
+			g.needs[trait] = append(g.needs[trait], map[paramNeed]bool{})
+			g.lacks[trait] = append(g.lacks[trait], false)
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for trait := range deriveTraits {
+			for i := range g.types {
+				before, lacked := len(g.needs[trait][i]), g.lacks[trait][i]
+				if g.written[trait][i] != nil {
+					g.needs[trait][i] = g.written[trait][i]
+				} else {
+					for _, p := range g.types[i] {
+						g.follow(trait, p, g.needs[trait][i], &g.lacks[trait][i])
+					}
+				}
+				changed = changed || len(g.needs[trait][i]) != before || g.lacks[trait][i] != lacked
+			}
+		}
+	}
+	return g
+}
+
+// follow adds what a part of a value needs to have a trait.
+func (g *randomTypes) follow(trait int, p partType, needs map[paramNeed]bool, lacks *bool) {
+	switch p.kind {
+	case "a", "b":
+		needs[paramNeed{trait, int(p.kind[0] - 'a')}] = true
+	case "function":
+		*lacks = *lacks || deriveTraits[trait] != "Show"
+	case "list", "pair":
+		for _, arg := range p.args {
+			g.follow(trait, arg, needs, lacks)
+		}
+	case "type":
+		*lacks = *lacks || g.lacks[trait][p.of]
+		for need := range maps.Clone(g.needs[trait][p.of]) {
+			g.follow(need.trait, p.args[need.param], needs, lacks)
+		}
+	}
+}
+
+// scheme returns the type of a function that uses an impl.
+func (g *randomTypes) scheme(trait, i int) string {
+	var constraints []string
+	for param := range 2 {
+		for _, name := range []string{"Eq", "Ord", "Show"} { // sorted
+			if g.needs[trait][i][paramNeed{slices.Index(deriveTraits, name), param}] {
+				constraints = append(constraints, fmt.Sprintf("%s %c", name, 'a'+param))
+			}
+		}
+	}
+	ty := fmt.Sprintf("T%d a b -> %s", i, []string{"String", "Bool", "Ordering"}[trait])
+	switch len(constraints) {
+	case 0:
+		return ty
+	case 1:
+		return constraints[0] + " => " + ty
+	}
+	return "(" + strings.Join(constraints, ", ") + ") => " + ty
+}
+
+func (g *randomTypes) declarations() []string {
+	decls := []string{
+		"useShow x = show x == \"\"\n",
+		"useEq x = eq x x\n",
+		"useOrd x = compare x x == EQ\n",
+	}
+	for i, parts := range g.types {
+		// The impls in the source need something to use a and b for
+		ty := fmt.Sprintf("type T%d a b = N%d", i, i)
+		for _, p := range parts {
+			ty += " " + p.String()
+		}
+		decls = append(decls, ty+"\n", fmt.Sprintf("is%d : T%d a b -> ()\nis%d _ = ()\n", i, i, i))
+		for trait, name := range deriveTraits {
+			if g.written[trait][i] == nil {
+				continue
+			}
+			uses := ""
+			for need := range 6 {
+				if g.written[trait][i][paramNeed{need / 2, need % 2}] {
+					uses += fmt.Sprintf("use%s (get%c%d v) && ", deriveTraits[need/2], "AB"[need%2], i)
+				}
+			}
+			decls = append(decls, fmt.Sprintf("impl %s (T%d a b) where\n    %s v%s = if %strue then %s else %s\n", name, i,
+				[]string{"show", "eq", "compare"}[trait], []string{"", " _", " _"}[trait], uses,
+				[]string{`""`, "true", "EQ"}[trait], []string{`"-"`, "false", "LT"}[trait]))
+		}
+		decls = append(decls, fmt.Sprintf("getA%d : T%d a b -> a\ngetA%d _ = error \"\"\n", i, i, i), fmt.Sprintf("getB%d : T%d a b -> b\ngetB%d _ = error \"\"\n", i, i, i))
+	}
+	return decls
 }
