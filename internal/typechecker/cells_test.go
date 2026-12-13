@@ -316,14 +316,24 @@ func TestImplsThatAreActors(t *testing.T) {
 		"impl New Int where\n    new =\n        let _ = start ()\n        in \\_ -> 1": "in impl New Int, method 'new' is worked out again for each use",
 		"impl New Int where\n    new =\n        let _ = 2\n        in \\_ -> 1":        "",
 		"impl New [a] where\n    new =\n        let _ = new2 ()\n        in \\_ -> []\n\nnew2 _ = Int:new ()\n\nimpl New Int where\n    new _ =\n        let _ = start ()\n        in 1": "in impl New List, method 'new' is worked out again for each use, and each starts an actor of its own, because it is one, or something that uses one (through the impl New Int)",
-		"impl Cell (Box a) where\n    cell = start ()":                                           "in impl Cell Box, method 'cell' starts an actor",
-		"impl New (Box a) where\n    new u = Box (start u)":                                      "",
-		"impl New (Box a) where\n    new =\n        let b = Box (start ())\n        in \\_ -> b": "in impl New Box, method 'new' starts an actor",
+		"impl Cell (Box a) where\n    cell = start ()": "in impl Cell Box, method 'cell' starts an actor",
+		// They start nothing before they have their argument
+		"impl All Int where\n    all = pmap (\\n -> n + 1)":                                                "",
+		"impl All Int where\n    all = pmap next\n\nnext n = n + 1":                                        "",
+		"impl All Int where\n    all = later 1\n\nlater n xs =\n    let _ = start ()\n    in n :: xs":      "",
+		"impl All Int where\n    all = now 1\n\nnow n =\n    let _ = start ()\n    in \\xs -> n :: xs":     "in impl All Int, method 'all' is worked out again for each use",
+		"impl All Int where\n    all = pmap (now 1)\n\nnow n =\n    let _ = start ()\n    in \\x -> n + x": "in impl All Int, method 'all' is worked out again for each use",
+		"impl New (Box a) where\n    new u = Box (start u)":                                                "",
+		"impl New (Box a) where\n    new =\n        let b = Box (start ())\n        in \\_ -> b":           "in impl New Box, method 'new' starts an actor",
 	} {
 		_, err := checkWith(nil, `
 import Std:Process (Pid, spawn)
+import Std:Parallel (pmap)
 
 type Box a = Box (Pid a)
+
+trait All t where
+    all : [t] -> [t]
 
 trait Cell t where
     cell : Pid t

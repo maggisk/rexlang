@@ -229,7 +229,7 @@ func (tc *checker) checkImplMethod(inst *instance, m ast.ImplMethod) error {
 		return errorAt(m.Line, "in %s, method '%s' starts an actor, or uses something that does, before it has all its arguments. Its uses would share that actor, which works with one type, but %s can be any type. Write out the parameters of '%s'",
 			checked.impl, m.Name, v.Rigid, m.Name)
 	}
-	if _, isFunction := m.Body.(ast.Fun); !isFunction && tc.cells != nil && !tc.isValue(m.Body) {
+	if _, isFunction := m.Body.(ast.Fun); !isFunction && tc.cells != nil && !tc.isValue(m.Body) && !tc.doesNothing(m.Body) {
 		shared := m.Name + "Of" + inst.target.Type.Name
 		return errorAt(m.Line, "in %s, method '%s' is worked out again for each use, and each starts an actor of its own, because it is one, or something that uses one%s. To share one, start it in a definition, %s = ..., and write %s = %s here. If each use should have its own, give '%s' a parameter in the trait",
 			checked.impl, m.Name, tc.cells.through(), shared, m.Name, shared, m.Name)

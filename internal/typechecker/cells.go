@@ -42,6 +42,13 @@ import (
 // goes for a method of an impl that has no parameters, which is evaluated for each
 // mention too (checkImplMethod).
 //
+// A method like renderAll = pmap f is not meant by that, although it mentions pmap,
+// which starts actors. The call lacks an argument, so evaluating it runs no code at all
+// (doesNothing), and the actors only come with the call that has all of them. Nobody
+// expects to share those. This is only about who gets an actor of his own. Which types
+// its users can have is another question, and for that pmap f still counts as something
+// that can create cells: sharedByMethod does not ask whether an argument is missing.
+//
 // That only leaves cells of impls that the module of x does not know. If x is once,
 // with once : New t => () -> t, a use can bring an impl of New that creates one. Then
 // each use of x has cells of its own, as above.
@@ -121,8 +128,11 @@ import (
 // known, and so is the impl.
 //
 // A method can also be a constant, as in cell : Pid t, or have an impl without
-// parameters. Such an impl must not create cells itself, but it can mention a constant
-// that does, so it is safe whether its value is kept or not.
+// parameters. Evaluating such an impl must not create cells. It can mention a constant
+// that does, or lack arguments for a call that would, as above. So it is safe whether
+// its value is kept or not. Only an impl that its module does not know can still create
+// a cell there, before its own method has all arguments, and for that sharedByMethod
+// requires that it accepts no type that a use can choose.
 
 // cellSource says what makes it possible that cells are created: an impl, such as
 // Show Dice, or if that is "" the code itself. It is nil if nothing does.

@@ -3,7 +3,6 @@ package typechecker
 import (
 	"maps"
 
-	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
@@ -16,9 +15,8 @@ type binding struct {
 
 	// For a definition: how many parameters it has in the source. A constant, which
 	// has none, can be worked out again for each use. repeats says that this does
-	// something. If body is set, it is not known yet. See values.go
+	// something, see values.go
 	parameters int
-	body       ast.Expr
 	repeats    bool
 
 	// An expression that mentions the name can create something like an actor: a
@@ -137,19 +135,35 @@ type instanceKey struct {
 type knowledge struct {
 	traits    map[*symbol.Symbol]*Trait
 	instances map[instanceKey]*instance
+	// The methods of which some impl does something before it has all arguments, with
+	// the number of arguments that it takes for that. See findEarly
+	early map[*symbol.Symbol]int
 }
 
 func newKnowledge() knowledge {
-	return knowledge{map[*symbol.Symbol]*Trait{}, map[instanceKey]*instance{}}
+	return knowledge{map[*symbol.Symbol]*Trait{}, map[instanceKey]*instance{}, map[*symbol.Symbol]int{}}
 }
 
 func (k knowledge) clone() knowledge {
-	return knowledge{maps.Clone(k.traits), maps.Clone(k.instances)}
+	return knowledge{maps.Clone(k.traits), maps.Clone(k.instances), maps.Clone(k.early)}
 }
 
 func (k knowledge) add(other knowledge) {
 	maps.Copy(k.traits, other.traits)
 	maps.Copy(k.instances, other.instances)
+	for method, args := range other.early {
+		k.noteEarly(method, args)
+	}
+}
+
+// noteEarly notes that an impl of a method does something once it has that many
+// arguments. It reports whether that was not known.
+func (k knowledge) noteEarly(method *symbol.Symbol, args int) bool {
+	if known, ok := k.early[method]; ok && known <= args {
+		return false
+	}
+	k.early[method] = args
+	return true
 }
 
 // ---------------------------------------------------------------------------

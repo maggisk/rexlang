@@ -68,42 +68,91 @@ func isBuilt(expr ast.Expr, harmless mention) bool {
 // no difference how often that happens. Apart from values, these are calls that lack
 // arguments: of a definition that has more parameters, of an external, or of a method.
 //
-// An impl of a method can do something before it has all its arguments. That is left
-// out of account: it is how methods like pretty 1 become functions.
+// An impl of a method can do something before it has all its arguments, as in
+//
+//	pretty n =
+//	    let _ = println "once?"
+//	    in \x -> ...
+//
+// Then pretty 1 does something if this impl is known here, whatever the type is. Other
+// modules can have such an impl too, and then it happens for each use.
 func (tc *checker) doesNothing(expr ast.Expr) bool {
 	return isBuilt(expr, func(head ast.Expr, args int) bool {
 		v, ok := head.(ast.Var)
 		if !ok {
 			method, err := tc.methodOf(head.(ast.TypeMember))
-			return err == nil && args < arity(method.scheme.Ty)
+			return err == nil && args < tc.takes(method.sym, method.scheme.Ty)
 		}
 		b := tc.lookup(v.Sym)
 		switch v.Sym.Kind {
 		case symbol.Constructor:
 			return true
-		case symbol.Method, symbol.External, symbol.Builtin:
-			takes := arity(b.scheme.Ty)
-			return args < takes || args == 0 && v.Sym.Kind == symbol.External
+		case symbol.Method:
+			return args < tc.takes(v.Sym, b.scheme.Ty)
+		case symbol.External, symbol.Builtin:
+			return args == 0 || args < arity(b.scheme.Ty)
 		}
-		if d := tc.definitionOf[v.Sym]; b == nil && d != nil {
-			// An unsigned definition that was not looked at yet, in the body of a signed one
-			return args < d.parameters() || args == 0
+		if d := tc.definitionOf[v.Sym]; b == nil && d != nil { // not inferred yet
+			return args == 0 || args < d.parameters()
 		}
-		if b == nil {
-			return args == 0 // a parameter
+		if args > 0 {
+			return b != nil && args < b.parameters // otherwise a parameter, or a constant that is a function
 		}
-		return args < b.parameters || args == 0 && (b.parameters > 0 || tc.isQuiet(b))
+		// A constant with constraints is worked out here, with impls that its own
+		// module may not have known
+		return b == nil || !b.repeats && !slices.ContainsFunc(b.scheme.Constraints, func(c types.Constraint) bool { return tc.hasEarly(c.Trait) })
 	})
 }
 
-// isQuiet reports whether mentioning a constant does nothing. If it has constraints,
-// that works it out. Without a signature, it only has them if that does nothing.
-func (tc *checker) isQuiet(b *binding) bool {
-	if b.body != nil {
-		body := b.body
-		b.body, b.repeats = nil, len(b.scheme.Constraints) > 0 && !tc.doesNothing(body)
+// takes returns how many arguments a method can be given until some impl that is known
+// here does something.
+func (tc *checker) takes(method *symbol.Symbol, ty types.Type) int {
+	if args, ok := tc.early[method]; ok {
+		return args
 	}
-	return !b.repeats
+	return arity(ty)
+}
+
+// hasEarly reports whether a trait has an impl that does something before a method has
+// all its arguments.
+func (tc *checker) hasEarly(trait *symbol.Symbol) bool {
+	for method := range tc.early {
+		if method.Owner == trait {
+			return true
+		}
+	}
+	return false
+}
+
+// findEarly finds the methods of the module's impls that do something before they have
+// all their arguments, and the constants with a signature that do something each time
+// that they are worked out. They can mention each other, so it repeats until there are
+// no more of them.
+func (tc *checker) findEarly() {
+	for more := true; more; {
+		more = false
+		for _, d := range tc.definitions {
+			if b := tc.bindings[d.sym]; b != nil && d.parameters() == 0 && len(b.scheme.Constraints) > 0 && !b.repeats && !tc.doesNothing(d.body) {
+				b.repeats, more = true, true
+			}
+		}
+		for _, inst := range tc.impls {
+			for _, m := range inst.decl.Methods {
+				method, _ := inst.trait.method(m.Name)
+				args, all, body := 0, arity(method.scheme.Ty), m.Body
+				for fun, ok := body.(ast.Fun); ok; fun, ok = body.(ast.Fun) {
+					args, body = args+1, fun.Body
+				}
+				// Now it evaluates the body, which can be a function that needs more
+				for args < all && tc.doesNothing(body) {
+					args, body = args+1, ast.App{Func: body, Arg: ast.UnitLit{}}
+				}
+				if args < all && tc.noteEarly(method.sym, args) {
+					more = true
+				}
+			}
+		}
+	}
 }
 
 // arity returns how many arguments a function of a type takes, as far as the type
@@ -127,7 +176,9 @@ func (d *definition) parameters() int {
 	return n
 }
 
-// heldBack is a constant that has one type because the type needs traits.
+// heldBack is a constant with a type that is not general because it needs traits. At top
+// level, that can also be because it shares its type with another such constant, as in
+// b = a. Then both need a signature to become general.
 type heldBack struct {
 	def   *definition
 	needs []*symbol.Symbol
@@ -141,16 +192,19 @@ func (tc *checker) keepOneType(d *definition, ty types.Type) {
 		return
 	}
 	cells := tc.cells != nil && !tc.isValue(d.body)
-	if !cells && tc.doesNothing(d.body) {
-		return
-	}
-	d.hasOneType = true
+	d.hasOneType = cells || !tc.doesNothing(d.body)
 	var needs []*symbol.Symbol
 	for _, v := range unknowns(ty) {
-		if len(v.Traits) > 0 {
-			needs = append(needs, v.Traits...)
-			tc.lower(v, tc.level)
+		if len(v.Traits) == 0 {
+			continue
 		}
+		own := v.Level > tc.level
+		if own && d.hasOneType {
+			tc.lower(v, tc.level)
+		} else if own || tc.level > 0 {
+			continue // it is general, or the type of something else decides it
+		}
+		needs = append(needs, v.Traits...)
 	}
 	if len(needs) > 0 {
 		tc.held = append(tc.held, heldBack{d, needs, cells})

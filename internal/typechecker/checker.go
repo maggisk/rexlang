@@ -275,11 +275,6 @@ func (tc *checker) finish() error {
 	if err := tc.finishRequirements(); err != nil {
 		return err
 	}
-	for _, d := range tc.definitions { // others can only ask for the result
-		if b := tc.bindings[d.sym]; b != nil {
-			tc.isQuiet(b)
-		}
-	}
 	tc.addTree()
 	tc.known[tc.module] = tc.knowledge.clone()
 	return nil

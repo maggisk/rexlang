@@ -79,12 +79,13 @@ func (tc *checker) groupDefinitions() ([][]*definition, error) {
 			d := defs[j]
 			group[i] = d
 			if d.sig != nil {
-				tc.bindings[d.sym] = &binding{scheme: d.sig.scheme, parameters: d.parameters(), body: d.body}
+				tc.bindings[d.sym] = &binding{scheme: d.sig.scheme, parameters: d.parameters()}
 			}
 		}
 		groups = append(groups, group)
 	}
 	tc.findCellMakers(nil)
+	tc.findEarly()
 	return groups, nil
 }
 
@@ -254,6 +255,7 @@ func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*bind
 			v.Types = slices.Clone(b.inside)
 		}
 		b.makesCells, b.parameters = tc.cells, defs[i].parameters()
+		b.repeats = tc.open[defs[i].sym] && !tc.doesNothing(defs[i].body)
 		if len(b.scheme.Params) > 0 {
 			tc.inferred = append(tc.inferred, inferredDefinition{defs[i], b})
 		}

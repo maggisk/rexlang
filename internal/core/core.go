@@ -245,11 +245,11 @@ type Binding struct {
 	// example is empty : Ord a => Set a.
 	//
 	// If the binding has no signature and is no method, evaluating Body does nothing
-	// that anybody could notice, apart from the time that it takes, and from an impl
-	// that does something before it has all arguments of a method (see values.go in
-	// package typechecker). With a signature it can do anything, and does so for each
-	// use. It only starts an actor if an impl does that the module of the binding does
-	// not know.
+	// that anybody could notice, apart from the time that it takes (see values.go in
+	// package typechecker). With a signature, or as a method, it can do anything, and
+	// does so for each use, but it starts no actors. Both can only be different with an
+	// impl that the module of the binding does not know, if that does something before
+	// its method has all arguments.
 	PerUse bool
 }
 

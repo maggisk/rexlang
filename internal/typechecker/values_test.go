@@ -13,7 +13,7 @@ import (
 func TestConstantsWithAnEffect(t *testing.T) {
 	const start = `
 import Std:IO (println, readLine)
-import Library (tag, plain)
+import Library (tag, plain, fromLibrary, Delayed, delayed)
 
 type Pair a b = { left : a, right : b }
 
@@ -27,6 +27,38 @@ impl Form Int where
 
 impl Form String where
     form _ _ = ""
+
+trait Early a where
+    early : String -> a -> String
+    soon : a -> String
+    late : String -> Int -> Int -> a -> String
+    quiet : a -> String
+    around : a -> String
+
+impl Early Int where
+    early _ _ = ""
+    soon _ = ""
+    late _ _ _ _ = ""
+    quiet = showInt
+    around = log "a"
+
+impl Early String where
+    early name =
+        let _ = println name
+        in \x -> name ++ x
+    soon =
+        let _ = println "soon"
+        in \x -> x
+    late a b c = early a
+    quiet = log "a"
+    around = quiet
+
+type Own = Own
+
+impl Delayed Own where
+    delayed n =
+        let _ = println "delayed"
+        in \x -> show n
 
 connect host =
     let _ = println host
@@ -60,6 +92,16 @@ tag =
 export
 plain : Show a => a -> String
 plain = show
+
+export trait Delayed a where
+    delayed : Int -> a -> String
+
+impl Delayed Int where
+    delayed _ _ = ""
+
+export
+fromLibrary : Delayed a => a -> String
+fromLibrary = delayed 1
 `}
 	for _, tt := range []struct {
 		code    string
@@ -81,7 +123,7 @@ plain = show
 		{`x = run (log "a")`, true},
 		{`x = plain`, true}, // it has a signature, but its body is a method
 		{"own : Show a => a -> String\nown = log \"a\"\n\nx = own", true},
-		{"-- The order does not matter\nx = own\n\nown : Show a => a -> String\nown = early\n\nearly = log \"a\"", true},
+		{"-- The order does not matter\nx = own\n\nown : Show a => a -> String\nown = other\n\nother = log \"a\"", true},
 
 		{"x =\n    let name = readLine \"name? \"\n    in \\v -> name ++ show v", false},
 		{`x = log (connect "db")`, false},
@@ -101,9 +143,28 @@ plain = show
 		{"own : Show a => a -> String\nown = setUp \"a\"\n\nx = own", false},
 		{"x = own\n\nown : Show a => a -> String\nown = setUp \"a\"", false},
 		{"own : Show a => a -> String\nown = tag\n\nx = log (own \"a\")", false},
+
+		// A method does nothing yet if no impl that is known here would
+		{`x = early "a"`, false}, // the impl for String prints after one argument
+		{`x = early`, true},
+		{`x = soon`, false}, // the impl for String prints before all
+		{`x = late "a"`, true},
+		{`x = late "a" 1`, true},
+		{`x = late "a" 1 2`, false}, // here the one for String calls early
+		{`x = quiet`, true},
+		{`x = around`, true},
+		{"own : Early a => a -> String\nown = early \"a\"\n\nx = own", false},
+		{`x = fromLibrary`, false}, // it does not print with the impls of the library
 	} {
 		t.Run(tt.code, func(t *testing.T) {
+			// If nothing decides its one type, that can be an error
+			undecided := func(err error) bool {
+				return !tt.nothing && err != nil && strings.Contains(err.Error(), "cannot tell which impl")
+			}
 			p, err := checkWith(library, start+tt.code+"\n\nuse _ = x\n")
+			if undecided(err) {
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -229,6 +229,7 @@ func TestSuggestionsWork(t *testing.T) {
 		{"two uses in one line", "greet =\n    let name = \"a\"\n    in \\x -> name ++ show x\n\na = greet 1 ++ greet \"\"\n", ""},
 		{"it says so where a signature is too general", empty + "count : Ord a => a -> Map a Int\ncount x = insert x 1 empty\n\na = insert 1 1 empty\n", ""},
 		{"one through another", empty + "also = id empty\n\nid x = x\n\na = insert 1 2 also\n\nb = insert \"a\" 2 also\n", ""},
+		{"one through another, which does something", "greet =\n    let name = \"a\"\n    in \\x -> name ++ show x\n\nhello = greet\n\na = (hello 1, hello \"\")\n", ""},
 		{"only one of two", empty + "other = fromList []\n\na = insert 1 2 empty\n\nb = insert 1 2 other\n\nc = insert \"a\" 2 empty\n", ""},
 		{"a test needs another type", empty + "a = insert 1 2 empty\n\ntest \"t\" =\n    let b = insert \"a\" 2 empty\n    assert true\n", ""},
 		{"only tests use it", empty + "test \"t\" =\n    let b = insert \"a\" 2 empty\n    assert true\n", ""},
