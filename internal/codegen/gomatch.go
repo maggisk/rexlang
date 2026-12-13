@@ -41,7 +41,6 @@ func (g *goGen) emitMatch(c ir.CMatch, to goDest) {
 	} else {
 		value.code = g.fresh()
 		g.w("var %s %s = %s", value.code, value.ty, g.as(c.Scrutinee, value.ty))
-		g.declared(value.code)
 	}
 	for i := range rows {
 		rows[i].parts[0].value = value
