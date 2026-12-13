@@ -42,6 +42,11 @@ import (
 // goes for a method of an impl that has no parameters, which is evaluated for each
 // mention too (checkImplMethod).
 //
+// In the compiled program, such an x is a function that gets the impls of the use, and
+// mentioning x calls it. The impls are passed in dictionaries (package ir), and many uses can
+// share one of those. That shares nothing else: a dictionary only has functions in it, and a
+// method without parameters is one of them, which is called for each mention.
+//
 // A method like renderAll = pmap f is not meant by that, although it mentions pmap,
 // which starts actors. The call lacks an argument, so evaluating it runs no code at all
 // (doesNothing), and the actors only come with the call that has all of them. Nobody

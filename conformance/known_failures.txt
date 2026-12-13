@@ -17,9 +17,7 @@ actors/mailbox-has-no-limit | native | 3 | blocks after 1024 unread messages
 actors/receive-in-helper | browser | 3 | receive gives undefined unless it is the whole value of a let
 actors/receive-in-if | browser | 3 | receive gives undefined unless it is the whole value of a let
 actors/receive-from-another-actor | both | 3 | reads the mailbox of the caller instead, which can hold values of another type
-data/match-on-unit | native | 3 | Go build error: the value that is matched is not used
 data/print-does-not-end-the-line | browser | 3 | print ends the line
-data/println-returns-its-argument | browser | 3 | println returns ()
 numbers/divide-by-zero | browser | 3 | gives Infinity
 numbers/modulo-by-zero | browser | 3 | gives NaN
 numbers/overflow-in-a-constant | native | 3 | Go build error
@@ -28,7 +26,7 @@ show/interpolation-uses-show-impl | both | 3 | interpolation ignores the impl
 stdlib/bitwise | browser | 3 | no JavaScript version
 stdlib/datetime | browser | 3 | the same, and now has no JavaScript version
 stdlib/datetime-leap-day | browser | 3 | shows 2024-03-00: DateTime.rex:122 divides by 1461 instead of 1460
-stdlib/datetime-leap-day | native | 3 | does not build until stdlib/datetime does; then as in the browser
+stdlib/datetime-leap-day | native | 3 | as in the browser
 stdlib/env | browser | 3 | no JavaScript version
 stdlib/json | native | 3 | sorts the keys and prints 1 as 1.0. The tests in Json.rex:104-115 and 156 expect 1.0 and have to change with stringify
 stdlib/list-sort | browser | 3 | no JavaScript version

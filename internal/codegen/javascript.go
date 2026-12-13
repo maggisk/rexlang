@@ -394,8 +394,8 @@ func (g *jsGen) emitRuntimeHelpers() string {
 `)
 
 	// Builtins
-	b.WriteString(`function $println(v) { console.log($display(v)); }
-function $print(v) { console.log($display(v)); }`)
+	b.WriteString(`function $println(v) { console.log($display(v)); return v; }
+function $print(v) { console.log($display(v)); return v; }`)
 	b.WriteString(`
 function $showInt(v) { return String(v); }
 function $showFloat(v) {

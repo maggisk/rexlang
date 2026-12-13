@@ -130,7 +130,7 @@ double 4              -- 8
 double 1.75           -- 3.5
 ```
 
-`Num` is built in. It stands for `Int` and `Float`, and other types cannot join. A whole number such as `1` is always an `Int`, so write `1.0` for a `Float`, or convert with `toFloat` from `Std:Math`. `%` works on `Int` only.
+`Num` is built in. It stands for `Int` and `Float`, and other types cannot join. A whole number such as `1` is always an `Int`, so write `1.0` for a `Float`, or convert with `toFloat` from `Std:Math`. A function for all numbers can use `fromInt` there: `fromInt 0` is whatever zero its caller needs. `%` works on `Int` only.
 
 ### Bindings and functions
 
@@ -655,7 +655,7 @@ IO operations like `readFile` and `getEnv` don't crash — they return `Result` 
 | `Std:Json` | `parse` (String → Result Json String), `stringify` (Json → String), `encodeNull`, `encodeBool`, `encodeNum`, `encodeStr`, `encodeArr`, `encodeObj`, `getField`; `type Json = JNull \| JBool Bool \| JStr String \| JNum Float \| JArr [Json] \| JObj [(String, Json)]` |
 | `Std:Json.Decode` | Elm-style decoder combinators: `decodeString`, `field`, `at`, `index`, `string`, `int`, `float`, `bool`, `null`, `list`, `dict`, `map`, `map2`, `decode`, `with`, `andThen`, `oneOf`, `maybe`, `succeed`, `fail`; structured `DecodeError` record with path tracking; `errorToString` |
 | `Std:String` | `length`, `toUpper`, `toLower`, `trim`, `split`, `join`, `toString`, `contains`, `startsWith`, `endsWith`, `isEmpty`, `charAt`, `substring`, `indexOf`, `replace`, `take`, `drop`, `repeat`, `padLeft`, `padRight`, `words`, `lines`, `charCode`, `fromCharCode`, `parseInt`, `parseFloat`, `dedent` |
-| `Std:Math` | `abs`, `min`, `max`, `pow`, `sqrt`, trig, `log`, `exp`, `pi`, `e`, `clamp`, `degrees`, `radians`, `logBase` |
+| `Std:Math` | `fromInt`, `toFloat`, `abs`, `min`, `max`, `pow`, `sqrt`, trig, `log`, `exp`, `pi`, `e`, `clamp`, `degrees`, `radians`, `logBase` |
 | `Std:IO` | `print`, `println`, `readLine`, `fileExists`; `readFile`, `writeFile`, `appendFile`, `listDir` (return `Result`) |
 | `Std:Env` | `getEnv` (returns `Maybe`), `getEnvOr` |
 | `Std:Process` | `spawn`, `send`, `receive`, `receiveTimeout`, `call`, `monitor` — actor-model concurrency with typed messages |

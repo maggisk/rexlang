@@ -656,8 +656,8 @@ func (g *goGen) emitMatch(c ir.CMatch, to goDest) {
 	for i, arm := range c.Arms {
 		conditions, bindings := g.pattern(scrutinee, arm.Pat, nil, nil)
 		switch {
-		case len(conditions) == 0 && i == 0:
-			// It always matches
+		case len(conditions) == 0 && i == 0: // it always matches
+			g.w("_ = %s", scrutinee) // the pattern may not look at it
 		case len(conditions) == 0:
 			g.w("} else {")
 		case i == 0:
