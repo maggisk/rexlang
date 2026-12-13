@@ -21,8 +21,6 @@ data/print-does-not-end-the-line | browser | 3 | print ends the line
 numbers/divide-by-zero | browser | 3 | gives Infinity
 numbers/modulo-by-zero | browser | 3 | gives NaN
 numbers/overflow-in-a-constant | native | 3 | Go build error
-show/interpolated-record | both | 3 | prints Card in Go, leaves out the type name in JavaScript
-show/interpolation-uses-show-impl | both | 3 | interpolation ignores the impl
 stdlib/bitwise | browser | 3 | no JavaScript version
 stdlib/datetime | browser | 3 | the same, and now has no JavaScript version
 stdlib/datetime-leap-day | browser | 3 | shows 2024-03-00: DateTime.rex:122 divides by 1461 instead of 1460
@@ -30,15 +28,12 @@ stdlib/datetime-leap-day | native | 3 | as in the browser
 stdlib/env | browser | 3 | no JavaScript version
 stdlib/json | native | 3 | sorts the keys and prints 1 as 1.0. The tests in Json.rex:104-115 and 156 expect 1.0 and have to change with stringify
 stdlib/list-sort | browser | 3 | no JavaScript version
-stdlib/map-equality | both | 3 | compares the trees, which depend on insertion order
 stdlib/parse-numbers | browser | 3 | parses the start of "4x"
 stdlib/random-from-a-seed | browser | 3 | no JavaScript version
 stdlib/random-system | browser | 3 | no JavaScript version
 stdlib/result-try | browser | 3 | no JavaScript version
 stdlib/result-try-modulo | both | 3 | reported as DivisionByZero in Go; no JavaScript version
 stdlib/round-half-away-from-zero | browser | 3 | rounds -2.5 to -2
-traits/operators-order-tuples-and-lists | both | 3 | tuples and lists always compare as equal
-traits/operators-use-eq-and-ord-impls | both | 3 | operators ignore the impls
 
 # Step 3: backends on the typed program (test blocks)
 
@@ -123,12 +118,17 @@ Std:Random.rngMake | browser | 3 | no JavaScript version
 Std:Random.shuffle | browser | 3 | no JavaScript version
 Std:Result.try | browser | 3 | no JavaScript version
 
-# Step 4: derived instances
+# Step 4: derived instances, and operators and interpolation that use impls
 
 derive/decode-what-was-encoded | both | 4 | no derived Encode and Decode
 derive/encode-plain-constructor | both | 4 | no derived Encode
 derive/order-constructors | both | 4 | no derived Ord
 derive/show-record | both | 4 | no derived Show
+show/interpolated-record | both | 4 | prints Card in Go, leaves out the type name in JavaScript
+show/interpolation-uses-show-impl | both | 4 | interpolation ignores the impl
+stdlib/map-equality | both | 4 | compares the trees, which depend on insertion order
+traits/operators-order-tuples-and-lists | both | 4 | tuples and lists always compare as equal
+traits/operators-use-eq-and-ord-impls | both | 4 | operators ignore the impls
 
 # Step 7: tooling
 

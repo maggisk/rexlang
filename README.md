@@ -534,12 +534,12 @@ Programs run with `./rex file.rex` need a `main` function that returns an exit c
 ```
 import Std:IO (println)
 
-main _ =
-    let _ = println "Hello, world!"
+main args =
+    let _ = println "Hello, ${args}!"
     in 0
 ```
 
-`main` must have type `List String -> Int`. Its argument is meant to be the command-line arguments, but they are not passed yet, so write `main _ = 0`.
+`main` must have type `List String -> Int`. It gets the command-line arguments: `./rex file.rex a b` prints `Hello, [a, b]!`. In a browser the list is empty. Write `main _ = 0` if you do not need them.
 
 Only declarations are allowed at the top level — bare expressions like `1 + 2` are rejected.
 
@@ -636,7 +636,7 @@ match try (\_ -> 10 / 0)
         0
 ```
 
-- **Deep recursion** — a function that calls itself at its end is a loop and needs no stack, and so do functions that call each other there. Other recursion uses the stack: some millions of calls are fine in a native binary, some thousands in JavaScript.
+- **Deep recursion** — a function that calls itself at its end is a loop and needs no stack, and neither do functions that call each other there. Other recursion uses the stack: some millions of calls are fine in a native binary, some thousands in JavaScript.
 - **Full mailboxes** — in a native binary an actor's mailbox holds 1024 messages. After that `send` waits until the actor reads one.
 - **`==` in a polymorphic function** — `same x y = x == y` accepts functions, because `==` does not ask for `Eq` yet. Trait methods and what uses them, such as `sort`, do ask: `sort [(\x -> x)]` is a compile error.
 - **Reading another actor's mailbox** — `receive pid` always reads the mailbox of the actor that calls it, whatever `pid` is. Only pass it your own.
@@ -758,7 +758,7 @@ make test                                        # everything; needs Node.js
 
 ### Compilation
 
-- [x] IR design (A-normal form) — pattern match compilation to decision trees
+- [x] IR (A-normal form) — calls with all arguments, traits as dictionaries and tail calls as loops, for both backends
 - [x] Go backend — `rex file.rex` compiles to Go, builds a native binary, and runs it; all stdlib and user modules supported; actors via goroutines
 - [x] JS backend — `--compile --target=browser` emits `Main.mjs` + `index.html`; actors via synchronous CPS; `Std:Js` FFI for browser APIs
 
