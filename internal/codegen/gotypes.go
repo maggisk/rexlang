@@ -316,6 +316,8 @@ func (v goValue) as(ty string) string {
 		panic(fmt.Sprintf("%s has the type %s, and not %s", v.code, v.ty, ty))
 	case ty == goList:
 		return "rexList(" + v.code + ")"
+	case ty == "float64": // it can be a product that a companion function put there, see binop
+		return "float64(" + v.code + ".(float64))"
 	}
 	return v.code + ".(" + ty + ")"
 }

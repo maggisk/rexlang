@@ -567,6 +567,48 @@ main _ =
     in 0
 `,
 		}, out: "() () [(), ()]\n[(), ()][()]\ntrue true ((), 1) ignored\ntrue true\ntrue [true] true false\n"},
+		// 0.1 * 0.3 is a little more than 0.03 before it is rounded. Go may add to it without rounding it, also
+		// if the product is worked out in another function (see numbers/products-are-rounded)
+		{id: "products-from-a-companion-file", files: map[string]string{
+			"app/src/Calc.rex": "import Std:Maybe (Maybe)\n\nexport external mul : Float -> Float -> Float\n\nexport external pair : Float -> Float -> (Float, Float)\n\nexport external some : Float -> Float -> Maybe Float\n\nexport external whole : Float -> Float -> a\n",
+			"app/src/Calc.go": `package app
+
+func app_Calc_mul(a, b float64) float64 { return a * b }
+
+func app_Calc_pair(a, b float64) any { return Tuple2{a * b, a} }
+
+func app_Calc_some(a, b float64) *float64 { x := a * b; return &x }
+
+func app_Calc_whole(a, b float64) any { return a * b }
+`,
+			"app/src/Calc.mjs": "export const mul = (a, b) => a * b;\nexport const pair = (a, b) => [a * b, a];\nexport const some = (a, b) => ({ $tag: \"Just\", _0: a * b });\nexport const whole = mul;\n",
+			"app/src/Main.rex": `import Std:IO (println)
+import Std:Maybe (Maybe, Just, Nothing)
+import Calc (mul, pair, some, whole)
+
+first : (Float, Float) -> Float
+first p =
+    match p
+        when (x, _) ->
+            x
+
+orZero : Maybe Float -> Float
+orZero m =
+    match m
+        when Just x ->
+            x
+        when Nothing ->
+            0.0
+
+sums : Float -> Float -> Float -> [Float]
+sums a b c = [mul a b + c, first (pair a b) + c, orZero (some a b) + c, whole a b + c]
+
+export
+main _ =
+    let _ = println "${sums 0.1 0.3 (-0.03)} ${mul 0.1 0.3}"
+    in 0
+`,
+		}, out: "[0.0, 0.0, 0.0, 0.0] 0.03\n"},
 		// The program itself only passes these on, or does not mention them at all
 		{id: "large-tuples-from-a-companion-file", files: map[string]string{
 			"app/src/Many.rex": `import Std:Maybe (Maybe)
