@@ -81,8 +81,11 @@ func (tc *checker) checkBinop(expr ast.Expr, want expected) (core.Expr, error) {
 		if c := tc.attempt(ty, rightType); c != nil {
 			return nil, tc.explain(c, expected{ty, because{kind: becauseCompared, name: sign, left: e.Left}}, rightType, e.Right)
 		}
-		tc.compared = append(tc.compared, comparison{e.Op, ty, e.Line})
-		tc.mentionsTrait(tc.traitOfOperator(e.Op))
+		trait := tc.traitOfOperator(e.Op)
+		if c := tc.ask(trait, ty, e); c != nil {
+			return nil, tc.explain(c, expected{ty: ty}, ty, e)
+		}
+		tc.mentionsTrait(trait)
 		return binary(types.TBool, left, right)
 
 	case "Cons":
@@ -140,30 +143,6 @@ func (tc *checker) traitOfOperator(op string) *symbol.Symbol {
 		return tc.source.Prelude.Eq
 	case "Lt", "Gt", "Leq", "Geq":
 		return tc.source.Prelude.Ord
-	}
-	return nil
-}
-
-// comparison is a use of == or <. Until the end of the definition, it may not
-// be known what is compared.
-type comparison struct {
-	op   string
-	ty   types.Type
-	line int
-}
-
-// checkComparisons rejects comparing functions, which have neither an order nor
-// a way to tell whether they are equal.
-func (tc *checker) checkComparisons() error {
-	for _, c := range tc.compared {
-		if !tc.containsFunction(c.ty) {
-			continue
-		}
-		trait := tc.print.Symbols(tc.traitOfOperator(c.op))[0]
-		if isCon(c.ty, symbol.Fun) {
-			return errorAt(c.line, "(%s) cannot compare functions: there is no %s instance for %s", ast.BinopSym[c.op], trait, tc.print.Type(c.ty))
-		}
-		return errorAt(c.line, "(%s) cannot compare values of type %s: they contain functions, which have no %s instance", ast.BinopSym[c.op], tc.print.Type(c.ty), trait)
 	}
 	return nil
 }

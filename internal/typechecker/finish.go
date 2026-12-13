@@ -382,6 +382,10 @@ func (f *finisher) expr(expr core.Expr) {
 		switch e.Op {
 		case "Add", "Sub", "Mul", "Div":
 			e.Evidence = f.evidence(symbol.Num, e.Ty, e)
+		default:
+			if trait := f.tc.traitOfOperator(e.Op); trait != nil {
+				e.Evidence = f.evidence(trait, e.Left.Type(), e)
+			}
 		}
 	case *core.Negate:
 		e.Ty = f.typ(e.Ty)

@@ -183,13 +183,12 @@ type checker struct {
 // frame is the state of checking one group of top-level definitions, impl method
 // or test.
 type frame struct {
-	locals   map[*symbol.Symbol]local
-	level    int32
-	fields   []*fieldUse  // fields of records of a type that is not known yet
-	numbers  []*types.Var // what has to be a number
-	compared []comparison // what is compared with == or <
-	asked    []asked      // what operators and strings need, see ask
-	cells    *cellSource  // a name was mentioned that can create cells, see cells.go
+	locals  map[*symbol.Symbol]local
+	level   int32
+	fields  []*fieldUse  // fields of records of a type that is not known yet
+	numbers []*types.Var // what has to be a number
+	asked   []asked      // what operators and strings need, see ask
+	cells   *cellSource  // a name was mentioned that can create cells, see cells.go
 }
 
 // startFrame starts with a new group, method or test.

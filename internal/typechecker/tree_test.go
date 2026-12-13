@@ -20,9 +20,9 @@ ping n x y = if n == 0 then show x else pong (n - 1) y x
 pong n a b = if n == 0 then (if compare a a == EQ then "e" else "n") else ping (n - 1) b a
 `, `
 let rec ping [a, b] (Show a, Ord b) : Int -> a -> b -> String =
-    \n -> \x -> \y -> if n == 0 then (show[a]{Show a} x) else (pong[b, a]{Ord b, Show a} (n -{Num Int} 1) y x)
+    \n -> \x -> \y -> if n =={Eq Int} 0 then (show[a]{Show a} x) else (pong[b, a]{Ord b, Show a} (n -{Num Int} 1) y x)
 and pong [a, b] (Ord a, Show b) : Int -> a -> b -> String =
-    \n -> \a -> \b -> if n == 0 then (if (compare[a]{Ord a} a a) == EQ then "e" else "n") else (ping[b, a]{Show b, Ord a} (n -{Num Int} 1) b a)
+    \n -> \a -> \b -> if n =={Eq Int} 0 then (if (compare[a]{Ord a} a a) =={Eq Ordering} EQ then "e" else "n") else (ping[b, a]{Show b, Ord a} (n -{Num Int} 1) b a)
 `},
 		{"two constraints on one type and one on another, three members", `
 a n x y = if n == 0 then show x else b (n - 1) y x
@@ -42,13 +42,13 @@ impl Show Bool2
     show : Bool2 -> String =
         \_ -> ""
 let pick [a] (Ord a) : a -> a =
-    \x -> if (compare[a]{Ord a} x x) == EQ then x else x
-let rec a [a, b] (Ord a, Show a, Ord b, Show b) : Int -> a -> b -> String =
-    \n -> \x -> \y -> if n == 0 then (show[a]{Show a} x) else (b[b, a]{Ord b, Show b, Ord a, Show a} (n -{Num Int} 1) y x)
-and b [a, b] (Ord a, Show a, Ord b, Show b) : Int -> a -> b -> String =
-    \n -> \x -> \y -> if n == 0 then ((show[Bool]{Show Bool} ((compare[b]{Ord b} y y) == EQ)) ++ (show[a]{Show a} x)) else (c[a, b]{Ord a, Show a, Ord b, Show b} (n -{Num Int} 1) x y)
-and c [a, b] (Ord a, Show a, Ord b, Show b) : Int -> a -> b -> String =
-    \n -> \x -> \y -> if x == x then (a[b, a]{Ord b, Show b, Ord a, Show a} n y (pick[a]{Ord a} x)) else ""
+    \x -> if (compare[a]{Ord a} x x) =={Eq Ordering} EQ then x else x
+let rec a [a, b] (Ord a, Show a, Eq b, Ord b, Show b) : Int -> a -> b -> String =
+    \n -> \x -> \y -> if n =={Eq Int} 0 then (show[a]{Show a} x) else (b[b, a]{Eq b, Ord b, Show b, Ord a, Show a} (n -{Num Int} 1) y x)
+and b [a, b] (Eq a, Ord a, Show a, Ord b, Show b) : Int -> a -> b -> String =
+    \n -> \x -> \y -> if n =={Eq Int} 0 then ((show[Bool]{Show Bool} ((compare[b]{Ord b} y y) =={Eq Ordering} EQ)) ++ (show[a]{Show a} x)) else (c[a, b]{Eq a, Ord a, Show a, Ord b, Show b} (n -{Num Int} 1) x y)
+and c [a, b] (Eq a, Ord a, Show a, Ord b, Show b) : Int -> a -> b -> String =
+    \n -> \x -> \y -> if x =={Eq a} x then (a[b, a]{Ord b, Show b, Eq a, Ord a, Show a} n y (pick[a]{Ord a} x)) else ""
 `},
 		{"a type that only one member has", `
 f n = g n []
@@ -58,7 +58,7 @@ g n xs = if n == 0 then show xs else f (n - 1)
 let rec f : Int -> String =
     \n -> g[_]{Show _} n []
 and g [a] (Show a) : Int -> [a] -> String =
-    \n -> \xs -> if n == 0 then (show[[a]]{Show List[a]{Show a}} xs) else (f (n -{Num Int} 1))
+    \n -> \xs -> if n =={Eq Int} 0 then (show[[a]]{Show List[a]{Show a}} xs) else (f (n -{Num Int} 1))
 `},
 		{"a number that only one member has", `
 f n = g n (error "")
@@ -66,9 +66,9 @@ f n = g n (error "")
 g n x = if n == 0 then x - x == x else f (n - 1)
 `, `
 let rec f : Int -> Bool =
-    \n -> g[Int]{Num Int} n (error[Int] "")
-and g [a] (Num a) : Int -> a -> Bool =
-    \n -> \x -> if n == 0 then ((x -{Num a} x) == x) else (f (n -{Num Int} 1))
+    \n -> g[Int]{Eq Int, Num Int} n (error[Int] "")
+and g [a] (Eq a, Num a) : Int -> a -> Bool =
+    \n -> \x -> if n =={Eq Int} 0 then ((x -{Num a} x) =={Eq a} x) else (f (n -{Num Int} 1))
 `},
 		{"constraints that are known late", `
 title x = label x
@@ -94,7 +94,7 @@ nested : (Show b, Ord a) => Int -> a -> b -> String
 nested n x y = if compare x x == EQ then show y else nested (n - 1) [x] (y, y)
 `, `
 let rec nested [a, b] (Show b, Ord a) : Int -> a -> b -> String =
-    \n -> \x -> \y -> if (compare[a]{Ord a} x x) == EQ then (show[b]{Show b} y) else (nested[[a], (b, b)]{Show Tuple2[b, b]{Show b, Show b}, Ord List[a]{Ord a}} (n -{Num Int} 1) [x] (y, y))
+    \n -> \x -> \y -> if (compare[a]{Ord a} x x) =={Eq Ordering} EQ then (show[b]{Show b} y) else (nested[[a], (b, b)]{Show Tuple2[b, b]{Show b, Show b}, Ord List[a]{Ord a}} (n -{Num Int} 1) [x] (y, y))
 `},
 		{"local definitions", `
 f x =
@@ -115,9 +115,9 @@ f x =
 `, `
 let f [a] (Show a) : a -> String =
     \x -> let rec even [b] (Show b) : Int -> b -> String =
-        \n -> \y -> if n == 0 then ((show[b]{Show b} y) ++ (show[a]{Show a} x)) else (odd[b]{Show b} (n -{Num Int} 1) y 0)
+        \n -> \y -> if n =={Eq Int} 0 then ((show[b]{Show b} y) ++ (show[a]{Show a} x)) else (odd[b]{Show b} (n -{Num Int} 1) y 0)
     and odd [c] (Show c) : Int -> c -> Int -> String =
-        \n -> \y -> \z -> if n == z then "" else (even[c]{Show c} (n -{Num Int} 1) y)
+        \n -> \y -> \z -> if n =={Eq Int} z then "" else (even[c]{Show c} (n -{Num Int} 1) y)
     in (even[String]{Show String} 3 "a") ++ (odd[a]{Show a} 3 x 0)
 `},
 		{"parts of let rec that do not use each other", `
@@ -131,7 +131,7 @@ let f [a] : a -> Int =
     \_ -> let one : Int =
         1
     in let rec g : Int -> Int =
-        \n -> if n == 0 then one else (g (n -{Num Int} one))
+        \n -> if n =={Eq Int} 0 then one else (g (n -{Num Int} one))
     in g 1
 `},
 		{"constants that keep a constraint", `
@@ -155,7 +155,7 @@ impl Pretty Int
     pretty [b] (Show b) : Int -> b -> String =
         \n -> \b -> (show[Int]{Show Int} n) ++ (show[b]{Show b} b)
 let order [a] (Ord a) : [a] -> [a] =
-    \xs -> if (compare[[a]]{Ord List[a]{Ord a}} xs []) == EQ then xs else []
+    \xs -> if (compare[[a]]{Ord List[a]{Ord a}} xs []) =={Eq Ordering} EQ then xs else []
 let least [a] (Ord a) : [a] = per use
     order[a]{Ord a} []
 let describe [a] (Show a) : a -> String = per use
@@ -206,7 +206,7 @@ let first [a] : [a] -> a =
         when _ -> error[a] ""
 impl Parse List [a] (Parse a)
     parse : String -> [a] =
-        \s -> [parse[a]{Parse a} s, if (parse[Int]{Parse Int} s) == 1 then (parse[a]{Parse a} s) else ((parse[[a]]{Parse List[a]{Parse a}} s) |> first[a])]
+        \s -> [parse[a]{Parse a} s, if (parse[Int]{Parse Int} s) =={Eq Int} 1 then (parse[a]{Parse a} s) else ((parse[[a]]{Parse List[a]{Parse a}} s) |> first[a])]
 impl Parse Pair [a, b] (Parse a, Parse b)
     parse : String -> Pair a b =
         \s -> Pair a b { one = parse[a]{Parse a} s, two = parse[b]{Parse b} s }
@@ -239,7 +239,7 @@ impl Both Int
         \a -> \b -> (a, b)
 impl Both List [a] (Show a)
     both [b] (Ord b) : [a] -> b -> ([a], b) =
-        \a -> \b -> (a, if if (show[[a]]{Show List[a]{Show a}} a) == "" then ((compare[b]{Ord b} b b) == EQ) else false then b else b)
+        \a -> \b -> (a, if if (show[[a]]{Show List[a]{Show a}} a) =={Eq String} "" then ((compare[b]{Ord b} b b) =={Eq Ordering} EQ) else false then b else b)
 let f [a] (Show a) : a -> ([a], Int) =
     \x -> both[[a], Int]{Both List[a]{Show a}, Ord Int} [x] 1
 `},
@@ -324,7 +324,7 @@ test t
         in let g [b] : b -> b =
             \x -> x
         in let _ : () =
-            assert ((f[[Float]]{Show List[Float]{Show Float}} [b]) == "")
+            assert ((f[[Float]]{Show List[Float]{Show Float}} [b]) =={Eq String} "")
         in let _ : Pid _ =
             worker
         in let last [c] (Show c) : c -> String =

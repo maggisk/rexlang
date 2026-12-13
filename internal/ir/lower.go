@@ -520,7 +520,7 @@ func (l *lowerer) expr(expr core.Expr) Expr {
 		})
 
 	case *core.Binary:
-		if slices.Contains(comparisons, e.Op) && e.Evidence != nil && !core.ComparesDirectly(e.Op, e.Left.Type()) {
+		if slices.Contains(comparisons, e.Op) && !core.ComparesDirectly(e.Op, e.Left.Type()) {
 			return l.expr(l.comparison(e))
 		}
 		return l.atom(e.Left, func(left Atom) Expr {

@@ -672,24 +672,11 @@ func (g *jsGen) binop(c ir.CBinop) string {
 	left, right, ty := g.atom(c.Left), g.atom(c.Right), ir.TypeOf(c.Left)
 	plain := func(op string) string { return fmt.Sprintf("(%s %s %s)", left, op, right) }
 	isFloat := isType(ty, symbol.Float)
-	isOrdered := isFloat || isType(ty, symbol.Int) || isType(ty, symbol.String) // < does what Rex does
 	arithmetic := func(op, method string) string {
 		if c.Num != nil {
 			return fmt.Sprintf("%s.%s(%s, %s)", g.dict(c.Num), method, left, right)
 		}
 		return plain(op)
-	}
-	equal := func(op, not string) string {
-		if isOrdered || isType(ty, symbol.Bool) {
-			return plain(op)
-		}
-		return fmt.Sprintf("%s$eq(%s, %s)", not, left, right)
-	}
-	compared := func(op string) string {
-		if isOrdered {
-			return plain(op)
-		}
-		return fmt.Sprintf("($compare(%s, %s) %s 0)", left, right, op)
 	}
 	switch c.Op {
 	case "Add":
@@ -706,17 +693,17 @@ func (g *jsGen) binop(c ir.CBinop) string {
 	case "Mod":
 		return plain("%")
 	case "Eq":
-		return equal("===", "")
+		return plain("===")
 	case "Neq":
-		return equal("!==", "!")
+		return plain("!==")
 	case "Lt":
-		return compared("<")
+		return plain("<")
 	case "Gt":
-		return compared(">")
+		return plain(">")
 	case "Leq":
-		return compared("<=")
+		return plain("<=")
 	case "Geq":
-		return compared(">=")
+		return plain(">=")
 	case "Concat":
 		return plain("+")
 	case "Cons":

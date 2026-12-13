@@ -341,7 +341,7 @@ List:parse [a] (Parse a) = \{Parse_a} s -> let _t = Parse_a.parse[a](s)
 in [_t]
 
 label [a, b] (Ord a, Show b) = \{Ord_a, Show_b} a b -> let _t = Ord_a.compare[a](a, a)
-in let _t = _t Eq EQ
+in let _t = Ordering:eq(_t, EQ)
 in if _t then
     Show_b.show[b](b)
 else

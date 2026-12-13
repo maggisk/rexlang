@@ -8,6 +8,10 @@ export type Ordering = LT | EQ | GT
 
 -- ## Eq trait
 
+-- x == y is eq x y, and x != y is the opposite. Every type has an impl that compares what is in
+-- its values, unless there is something in them that cannot be compared. The operators compare
+-- Int, Float, String and Bool themselves, which is what their impls here use.
+
 export trait Eq a where
     eq : a -> a -> Bool
 
@@ -26,6 +30,10 @@ impl Eq Bool where
 
 -- ## Ord trait
 
+-- x < y means that compare x y is LT, x <= y that it is not GT, and so on. Every type that can
+-- have one has an impl: constructors come in the order in which they are declared, and what is in
+-- a value counts from left to right. The operators compare Int, Float and String themselves.
+
 export trait Ord a where
     compare : a -> a -> Ordering
 
@@ -38,14 +46,24 @@ impl Ord Int where
         else
             GT
 
+-- | NaN is equal to itself here and comes after all other numbers, so that sorting and Std:Map
+-- work with it. Between two Floats the operators say something else: x < y, x > y, x <= y, x >= y
+-- and x == y are all false if one of them is NaN. Where they use compare, because a function is
+-- for any type or a Float is in another value, they say what it says. -0.0 and 0.0 are equal.
 impl Ord Float where
     compare x y =
         if x < y then
             LT
+        else if x > y then
+            GT
         else if x == y then
             EQ
-        else
+        else if x == x then
+            LT
+        else if y == y then
             GT
+        else
+            EQ
 
 impl Ord String where
     compare x y =
@@ -56,17 +74,20 @@ impl Ord String where
         else
             GT
 
+-- | false comes before true.
 impl Ord Bool where
     compare x y =
-        if x < y then
-            LT
-        else if x == y then
+        if x == y then
             EQ
-        else
+        else if x then
             GT
+        else
+            LT
 
 
 -- ## Show trait
+
+-- "${x}", print and println use show. Every type has an impl.
 
 export trait Show a where
     show : a -> String

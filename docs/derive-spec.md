@@ -270,8 +270,10 @@ left to right.
 of the operands. They always mean the traits of the Prelude, also in a module that has a
 trait called `Eq` itself. `x < y` is true if `compare x y` is `LT`, `x <= y` if it is not
 `GT`, and so on. Numbers and strings (and for `==` and `!=`, `Bool`) are compared directly,
-with the same result, except that NaN is neither smaller nor larger than a number nor
-equal to one, not even to itself. `compare` has to put it somewhere, see `impl Ord Float`.
+with the same result, except that a `Float` that is NaN is neither smaller nor larger than
+another one nor equal to it, not even to itself. `compare` has to put it somewhere: it is equal
+to itself and comes last. So that is what `<` says about two lists with NaN in them, or in a
+function for any type with `Ord`.
 
 **Interpolation.** `"${x}"` inserts a `String` as it is, and anything else as `show x`.
 

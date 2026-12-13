@@ -92,7 +92,7 @@ func randomGroups(r *rand.Rand) string {
 	for i, f := range functions {
 		decl := fmt.Sprintf("%s n a b c = if n == 0 then %s else %s\n", f, expr(2, []string{"a", "b", "c"}, functions), expr(3, []string{"a", "b", "c"}, functions))
 		if signed[i] {
-			traits := []string{"Show a", "Ord a", "Show b", "Ord b", "Show c", "Ord c", "Twice a", "Twice b", "Twice c"}
+			traits := []string{"Show a", "Eq a", "Ord a", "Show b", "Eq b", "Ord b", "Show c", "Eq c", "Ord c", "Twice a", "Twice b", "Twice c"}
 			r.Shuffle(len(traits), func(i, j int) { traits[i], traits[j] = traits[j], traits[i] })
 			decl = fmt.Sprintf("%s : (%s) => Int -> a -> b -> c -> String\n", f, strings.Join(traits, ", ")) + decl
 		}

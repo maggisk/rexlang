@@ -803,7 +803,7 @@ test "partition" =
 --     unique [1, 2, 1, 3, 2] == [1, 2, 3]
 --
 export
-unique : [a] -> [a]
+unique : Eq a => [a] -> [a]
 unique lst =
     let rec go acc xs =
         match xs
@@ -829,7 +829,7 @@ test "unique" =
 --     uniqueBy (\x -> x % 3) [1, 2, 3, 4, 5] == [1, 2, 3]
 --
 export
-uniqueBy : (a -> b) -> [a] -> [a]
+uniqueBy : Eq b => (a -> b) -> [a] -> [a]
 uniqueBy f lst =
     let rec go seen acc xs =
         match xs

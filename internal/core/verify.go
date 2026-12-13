@@ -541,7 +541,7 @@ func (v *verifier) expr(expr Expr) {
 		default:
 			v.fail(e, "unknown operator %s", e.Op)
 		}
-		if needs != nil && (needs == symbol.Num || e.Evidence != nil) { // TODO 4a.2
+		if needs != nil {
 			v.check(e, v.Proves(e.Evidence, needs, operand))
 		} else if e.Evidence != nil {
 			v.fail(e, "evidence that is not needed")

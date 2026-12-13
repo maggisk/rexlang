@@ -254,15 +254,19 @@ f t =
 		// --- Comparing ------------------------------------------------------
 		{"functions", `
 f = \x -> x + 1
-g = f == f`, 2, []string{"(==)", "Eq", "Int -> Int"}},
+g = f == f`, 2, []string{"no Eq instance for type Int -> Int, because functions cannot be compared"}},
 		{"values with functions", `
 type Handler = Handler String (Int -> Int)
 f : Handler -> [Handler] -> Bool
 f a b =
-    [(1, a)] < [(1, a)]`, 4, []string{"(<)", "[(Int, Handler)]", "functions", "Ord"}},
+    [(1, a)] < [(1, a)]`, 4, []string{"Handler has no Ord, because argument 2 of its constructor Handler is a function"}},
 		{"an argument with a function", `
 import Std:Maybe (Just, Nothing)
-f x = Just x == Just (\y -> y)`, 2, []string{"Maybe (a -> a)"}},
+f x = Just x == Just (\y -> y)`, 2, []string{"no Eq instance for type a -> a, because functions cannot be compared"}},
+		{"a function that is only known later", `
+f x y =
+    let same = x == y
+    in if same then x 1 else y 2`, 2, []string{"no Eq instance for type a -> b, because functions cannot be compared"}},
 
 		// --- Expressions ----------------------------------------------------
 		{"an unused value that is used", `
@@ -728,7 +732,7 @@ boxes = (box, box)`, 6, []string{"Box [Int]", "Box [String]"}},
 		{"comparing a type that grows and contains functions", `
 type Grow a = End | Grow a (Grow (a -> a))
 same : Grow Int -> Bool
-same g = g == g`, 3, []string{"Grow Int", "functions"}},
+same g = g == g`, 3, []string{"Grow Int has no Eq, because argument 2 of its constructor Grow contains a function"}},
 		{"an external that passes a list of cells to a function", `
 external type Cell a
 external withCells : a -> ([Cell a] -> b) -> b
@@ -822,7 +826,7 @@ x = if Yes then 1 else 2`, "if condition must be built-in Bool, got Main.Bool"},
 		{"own Ord", `
 trait Ord a where
     rank : a -> Int
-x = (\y -> y) < (\y -> y)`, "there is no Std:Prelude.Ord instance"},
+x = (\y -> y) < (\y -> y)`, "no Std:Prelude.Ord instance for type a -> a"},
 		{"main with an own Int", `
 type Int = One
 main _ = One`, "main must have type List String -> built-in Int, got a -> Int"},

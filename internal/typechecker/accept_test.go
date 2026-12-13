@@ -175,7 +175,7 @@ compareTwice x = x + x < x
 				"next":         "Int -> Int",
 				"negate":       "Num a => a -> a",
 				"modulo":       "Int -> Int -> Int",
-				"compareTwice": "Num a => a -> Bool",
+				"compareTwice": "(Num a, Ord a) => a -> Bool",
 			},
 		},
 		{
@@ -434,13 +434,45 @@ same x y = x == y
 tags : Tag (Int -> Int) -> Bool
 tags t = t == t
 
-pids : Pid (Int -> Int) -> Bool
+tasks : [Task] -> Bool
+tasks ts = ts == ts && ts <= ts
+
+smaller x y = [x] < [y]
+
+impl Eq (Pid2 a) where
+    eq _ _ = true
+
+external type Pid2 a
+
+pids : Pid2 (Int -> Int) -> Bool
 pids p = p == p
 
-tasks : [Task] -> Bool
-tasks ts = ts == ts
+-- The type of a local name is general too
+elem x xs =
+    let rec go ys =
+        match ys
+            when [y|rest] ->
+                y == x || go rest
+            when [] ->
+                false
+    in go xs
+
+remove key pairs =
+    match pairs
+        when [(k, v)|rest] ->
+            if k != key then (k, v) :: remove key rest else rest
+        when [] ->
+            []
+
+both x y = x == y && x < y
 `,
-			want: map[string]string{"same": "a -> a -> Bool"},
+			want: map[string]string{
+				"same":    "Eq a => a -> a -> Bool",
+				"smaller": "Ord a => a -> a -> Bool",
+				"elem":    "Eq a => a -> [a] -> Bool",
+				"remove":  "Eq a => a -> [(a, b)] -> [(a, b)]",
+				"both":    "(Eq a, Ord a) => a -> a -> Bool",
+			},
 		},
 
 		// --- Actors ---------------------------------------------------------

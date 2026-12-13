@@ -1054,6 +1054,9 @@ func (v *verifier) cexpr(c CExpr, last bool) types.Type {
 			return c.Ty
 		case "Eq", "Neq", "Lt", "Gt", "Leq", "Geq":
 			v.same("the result of "+c.Op, types.TBool, c.Ty)
+			if !core.ComparesDirectly(c.Op, left) {
+				fail("%s compares values of type %s without their impl", c.Op, types.TypeToString(left))
+			}
 		default:
 			fail("unknown operator %s", c.Op)
 		}

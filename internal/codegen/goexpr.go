@@ -572,8 +572,8 @@ func goLambda(params []string, result string) string {
 
 func (g *goGen) binop(c ir.CBinop) string {
 	ty := unboxedType(ir.TypeOf(c.Left))
+	// Go's operator does what the one of Rex does
 	typed := func(op string) string { return fmt.Sprintf("(%s %s %s)", g.as(c.Left, ty), op, g.as(c.Right, ty)) }
-	isDirect := ty == "int64" || ty == "float64" || ty == "string" // Go's operator does what Rex does
 	arithmetic := func(op, method string) string {
 		if c.Num != nil {
 			return fmt.Sprintf("%s.%s(%s, %s)", g.dict(c.Num), method, g.atom(c.Left), g.atom(c.Right))
@@ -583,18 +583,6 @@ func (g *goGen) binop(c ir.CBinop) string {
 			right = notConstant(right)
 		}
 		return fmt.Sprintf("(%s %s %s)", left, op, right)
-	}
-	equal := func(op, not string) string {
-		if isDirect || ty == "bool" {
-			return typed(op)
-		}
-		return fmt.Sprintf("%srex_eq(%s, %s)", not, g.atom(c.Left), g.atom(c.Right))
-	}
-	compared := func(op string) string {
-		if isDirect {
-			return typed(op)
-		}
-		return fmt.Sprintf("(rex_compare(%s, %s) %s 0)", g.atom(c.Left), g.atom(c.Right), op)
 	}
 	switch c.Op {
 	case "Add":
@@ -611,17 +599,17 @@ func (g *goGen) binop(c ir.CBinop) string {
 		}
 		return arithmetic("%", "")
 	case "Eq":
-		return equal("==", "")
+		return typed("==")
 	case "Neq":
-		return equal("!=", "!")
+		return typed("!=")
 	case "Lt":
-		return compared("<")
+		return typed("<")
 	case "Gt":
-		return compared(">")
+		return typed(">")
 	case "Leq":
-		return compared("<=")
+		return typed("<=")
 	case "Geq":
-		return compared(">=")
+		return typed(">=")
 	case "Concat":
 		return typed("+")
 	case "Cons":

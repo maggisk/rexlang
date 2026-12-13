@@ -341,10 +341,7 @@ func (tc *checker) finishFrame() error {
 }
 
 func (tc *checker) finishBody() error {
-	if err := tc.settleFields(true); err != nil {
-		return err
-	}
-	return tc.checkComparisons()
+	return tc.settleFields(true)
 }
 
 // finishNumbers makes numbers that nothing else decides an Int.

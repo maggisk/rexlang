@@ -61,66 +61,6 @@ func (t Tuple3) rexItems() []any { return []any{t.F0, t.F1, t.F2} }
 func (t Tuple4) rexItems() []any { return []any{t.F0, t.F1, t.F2, t.F3} }
 
 // ---------------------------------------------------------------------------
-// Equality
-// ---------------------------------------------------------------------------
-
-func rex_eq(a, b any) bool {
-	switch av := a.(type) {
-	case int64:
-		bv, ok := b.(int64); return ok && av == bv
-	case float64:
-		bv, ok := b.(float64); return ok && av == bv
-	case string:
-		bv, ok := b.(string); return ok && av == bv
-	case bool:
-		bv, ok := b.(bool); return ok && av == bv
-	case nil:
-		return b == nil
-	case *RexList:
-		bv, ok := b.(*RexList)
-		if !ok { return false }
-		if av == nil && bv == nil { return true }
-		if av == nil || bv == nil { return false }
-		return rex_eq(av.Head, bv.Head) && rex_eq(av.Tail, bv.Tail)
-	default:
-		return reflect.DeepEqual(a, b)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Comparison
-// ---------------------------------------------------------------------------
-
-func rex_compare(a, b any) int {
-	switch av := a.(type) {
-	case int64:
-		bv := b.(int64)
-		if av < bv { return -1 }
-		if av > bv { return 1 }
-		return 0
-	case float64:
-		bv := b.(float64)
-		if av < bv { return -1 }
-		if av > bv { return 1 }
-		return 0
-	case string:
-		bv := b.(string)
-		if av < bv { return -1 }
-		if av > bv { return 1 }
-		return 0
-	case bool:
-		bv := b.(bool)
-		ai, bi := 0, 0
-		if av { ai = 1 }
-		if bv { bi = 1 }
-		if ai < bi { return -1 }
-		if ai > bi { return 1 }
-		return 0
-	}
-	return 0
-}
-
-// ---------------------------------------------------------------------------
 // Numbers
 // ---------------------------------------------------------------------------
 

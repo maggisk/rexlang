@@ -65,8 +65,7 @@ type TypeInfo struct {
 	line   int  // where it is declared
 
 	// What its values are made of, in terms of Params. See analyzeTypes.
-	holdsFunction bool
-	uses          []usage
+	uses []usage
 }
 
 // Ctor is a constructor. Args is in terms of the Params of its type.
@@ -177,7 +176,7 @@ var builtinTypes = func() map[*symbol.Symbol]*TypeInfo {
 	for _, s := range []*symbol.Symbol{symbol.Int, symbol.Float, symbol.String, symbol.Bool, symbol.Unit, symbol.Never} {
 		infos[s] = &TypeInfo{Sym: s}
 	}
-	infos[symbol.List] = &TypeInfo{Sym: symbol.List, Params: []*types.Param{{Name: "a"}}, uses: []usage{gives | holds}}
+	infos[symbol.List] = &TypeInfo{Sym: symbol.List, Params: []*types.Param{{Name: "a"}}, uses: []usage{gives}}
 	return infos
 }()
 

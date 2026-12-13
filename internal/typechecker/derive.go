@@ -223,8 +223,7 @@ func partOf(c derive.Ctor, i int) (label, name string) {
 }
 
 // obstacleIn finds something in a type that has no impl of a trait, also if it is only a type
-// argument. If there is a derived impl that is impossible itself, it calls through for it
-// instead.
+// argument. If not, it calls through for the derived impls that are impossible themselves.
 func (s *requirementSolver) obstacleIn(trait *symbol.Symbol, ty types.Type, through func(*instance)) (types.TCon, *symbol.Symbol, bool) {
 	con, ok := ty.(types.TCon)
 	if !ok {
@@ -236,10 +235,6 @@ func (s *requirementSolver) obstacleIn(trait *symbol.Symbol, ty types.Type, thro
 			return types.TCon{}, nil, false
 		}
 		return con, trait, true
-	}
-	if s.impossible[inst] {
-		through(inst)
-		return types.TCon{}, nil, false
 	}
 	for i, arg := range con.Args {
 		needs := s.needs[inst.argument(i)]
@@ -253,6 +248,9 @@ func (s *requirementSolver) obstacleIn(trait *symbol.Symbol, ty types.Type, thro
 				return what, lacks, true
 			}
 		}
+	}
+	if s.impossible[inst] {
+		through(inst)
 	}
 	return types.TCon{}, nil, false
 }

@@ -50,7 +50,7 @@ export external e : Float
 --     abs (-2) == 2
 --
 export
-abs : Num a => a -> a
+abs : (Num a, Ord a) => a -> a
 abs x =
     if x > fromInt 0 then
         x
@@ -67,7 +67,7 @@ test "abs" =
 --     min 1 2 == 1
 --
 export
-min : Num a => a -> a -> a
+min : (Num a, Ord a) => a -> a -> a
 min x y =
     if y < x then
         y
@@ -84,7 +84,7 @@ test "min" =
 --     max 1 2 == 2
 --
 export
-max : Num a => a -> a -> a
+max : (Num a, Ord a) => a -> a -> a
 max x y =
     if y > x then
         y
@@ -102,7 +102,7 @@ test "max" =
 --     clamp 0 10 -3 == 0
 --
 export
-clamp : Num a => a -> a -> a -> a
+clamp : (Num a, Ord a) => a -> a -> a -> a
 clamp lo hi x =
     max lo (min hi x)
 

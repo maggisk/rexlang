@@ -16,7 +16,7 @@ import (
 // Names have a structure that keeps the kinds apart:
 //
 //	                 Go                            JavaScript
-//	runtime          rex_eq, RexList, Tuple2       $eq
+//	runtime          rex_not, RexList, Tuple2      $not
 //	definitions      rex_Std__List__map            Std$List$map
 //	types            Rex_Pages__Home__Msg          nowhere
 //	constructors     Rex_Pages__Home__Msg__Clicked only in $tag: "Clicked"

@@ -13,15 +13,11 @@ const (
 	gives      usage = 1 << iota // a value can hand out something of the argument type
 	takes                        // a value can accept something of the argument type
 	takesTaker                   // a value can accept something that takes something of it
-	holds                        // a value contains something of the argument type
-
-	// The bits that say how to get from a value to something of the argument type
-	passes = gives | takes | takesTaker
 )
 
 // flipped is the usage seen from the other side of an arrow.
 func (u usage) flipped() usage {
-	out := u &^ passes
+	out := usage(0)
 	if u&gives != 0 {
 		out |= takes
 	}
@@ -36,16 +32,13 @@ func (u usage) flipped() usage {
 func (u usage) through(inner usage) usage {
 	out := usage(0)
 	if inner&gives != 0 {
-		out |= u & passes
+		out |= u
 	}
 	if inner&takes != 0 {
-		out |= u.flipped() & passes
+		out |= u.flipped()
 	}
 	if inner&takesTaker != 0 {
-		out |= u.flipped().flipped() & passes
-	}
-	if inner&holds != 0 {
-		out |= u & holds
+		out |= u.flipped().flipped()
 	}
 	return out
 }
@@ -79,7 +72,7 @@ func (tc *checker) followTypes(infos []*TypeInfo) {
 		for _, info := range infos {
 			for _, ctor := range info.Ctors {
 				for _, arg := range ctor.Args {
-					hasFunction := tc.visitUsage(arg, gives|holds, func(leaf types.Type, u usage) {
+					tc.visitUsage(arg, gives, func(leaf types.Type, u usage) {
 						for i, p := range info.Params {
 							if leaf == types.Type(p) && info.uses[i]|u != info.uses[i] {
 								info.uses[i] |= u
@@ -87,10 +80,6 @@ func (tc *checker) followTypes(infos []*TypeInfo) {
 							}
 						}
 					})
-					if hasFunction && !info.holdsFunction {
-						info.holdsFunction = true
-						changed = true
-					}
 				}
 			}
 		}
@@ -98,30 +87,28 @@ func (tc *checker) followTypes(infos []*TypeInfo) {
 }
 
 // visitUsage calls visit for each variable in a type that its values depend on,
-// given how the type itself is used. It reports whether a value contains a
-// function, whatever the variables stand for.
-func (tc *checker) visitUsage(ty types.Type, u usage, visit func(types.Type, usage)) bool {
+// given how the type itself is used.
+func (tc *checker) visitUsage(ty types.Type, u usage, visit func(types.Type, usage)) {
 	con, ok := types.Prune(ty).(types.TCon)
 	if !ok {
 		visit(types.Prune(ty), u)
-		return false
+		return
 	}
-	function := false
 	argument := func(arg types.Type, u usage) {
-		if u&passes != 0 && tc.visitUsage(arg, u, visit) && u&holds != 0 {
-			function = true
+		if u != 0 {
+			tc.visitUsage(arg, u, visit)
 		}
 	}
 	switch con.Sym {
 	case symbol.Fun:
-		argument(con.Args[0], (u &^ holds).flipped())
-		argument(con.Args[1], u&^holds)
-		return true
+		argument(con.Args[0], u.flipped())
+		argument(con.Args[1], u)
+		return
 	case symbol.Tuple:
 		for _, arg := range con.Args {
 			argument(arg, u)
 		}
-		return function
+		return
 	}
 	info := tc.types[con.Sym]
 	if info == nil || info.Kind == externalType {
@@ -129,7 +116,7 @@ func (tc *checker) visitUsage(ty types.Type, u usage, visit func(types.Type, usa
 		for _, arg := range con.Args {
 			argument(arg, u.through(gives|takes))
 		}
-		return false
+		return
 	}
 	for i, arg := range con.Args {
 		if i >= len(info.uses) {
@@ -137,13 +124,6 @@ func (tc *checker) visitUsage(ty types.Type, u usage, visit func(types.Type, usa
 		}
 		argument(arg, u.through(info.uses[i]))
 	}
-	return function || info.holdsFunction
-}
-
-// containsFunction reports whether the values of a type contain a function, as
-// far as the type is known.
-func (tc *checker) containsFunction(ty types.Type) bool {
-	return tc.visitUsage(ty, gives|holds, func(types.Type, usage) {})
 }
 
 // accepted returns the variables in a type that its values can accept something

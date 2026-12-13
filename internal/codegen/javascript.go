@@ -343,29 +343,6 @@ func (g *jsGen) emitRuntimeHelpers() string {
 
 `)
 
-	// $eq: structural equality of two values of one type. Values from companion files can
-	// have a $type, which does not count.
-	b.WriteString(`function $eq(a, b) {
-  if (a === b) return true;
-  if (a == null || b == null) return a == b;
-  if (typeof a !== "object" || typeof b !== "object" || a.$tag !== b.$tag) return false;
-  if (Array.isArray(a) && a.length !== b.length) return false;
-  for (const k of Object.keys(a)) { if (k !== "$type" && !$eq(a[k], b[k])) return false; }
-  return true;
-}
-
-`)
-
-	// $compare: structural comparison
-	b.WriteString(`function $compare(a, b) {
-  if (typeof a === "number" && typeof b === "number") return a < b ? -1 : a > b ? 1 : 0;
-  if (typeof a === "string" && typeof b === "string") return a < b ? -1 : a > b ? 1 : 0;
-  if (typeof a === "boolean" && typeof b === "boolean") return (a ? 1 : 0) - (b ? 1 : 0);
-  return 0;
-}
-
-`)
-
 	b.WriteString(`function $listOf(items) {
   let list = null;
   for (let i = items.length - 1; i >= 0; i--) list = {$tag: "Cons", head: items[i], tail: list};

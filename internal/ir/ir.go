@@ -191,7 +191,8 @@ type CApp struct {
 }
 
 // CBinop is a binary operator: left op right. The type of the operands is that of
-// the atoms, and the same for both, except for Cons. If this is arithmetic and the type is a
+// the atoms, and the same for both, except for Cons. Those that compare are only for types that
+// need no impl for it (core.ComparesDirectly): the lowering calls the impls of the others. If this is arithmetic and the type is a
 // type parameter, Num is its dictionary, and otherwise nil.
 type CBinop struct {
 	Op    string
