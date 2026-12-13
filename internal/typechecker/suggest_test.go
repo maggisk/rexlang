@@ -52,10 +52,62 @@ func paste(t *testing.T, files map[string]string, err error) map[string]string {
 	done := func() { pasted = true }
 
 	if m := find(`Say it in a signature:\n\n    (\w+)( : .*)`); m != nil {
-		replace("Main", `(?m)^`+m[1]+` .*= .*$`, m[1]+m[2]+"\n"+regexp.MustCompile(`(?m)^`+m[1]+` .*= .*$`).FindString(files["Main"]))
+		definition := `(?m)^` + m[1] + ` .*=.*$`
+		replace("Main", definition, m[1]+m[2]+"\n"+regexp.MustCompile(definition).FindString(files["Main"]))
 		done()
 	}
 
+	// uses changes how a name is used, everywhere but where it is defined
+	uses := func(name, by string) {
+		now := strings.Split(files["Main"], "\n")
+		for i, line := range now {
+			if !regexp.MustCompile(`^\s*(let )?` + name + `( _)? [=:]`).MatchString(line) {
+				now[i] = regexp.MustCompile(`\b`+name+`\b`).ReplaceAllLiteralString(line, by)
+			}
+		}
+		files["Main"] = strings.Join(now, "\n")
+	}
+	if m := find(`Give '\w+'(?: and '\w+')* a signature to work it out for each use:\n((?:\n    \w+ : .*)+)`); m != nil {
+		for _, signature := range strings.Split(strings.TrimSpace(m[1]), "\n") {
+			signature = strings.TrimSpace(signature)
+			name := strings.Fields(signature)[0]
+			definition := regexp.MustCompile(`(?m)^` + name + ` =.*$`).FindString(files["Main"])
+			replace("Main", `(?m)^`+name+` =.*$`, signature+"\n"+definition)
+		}
+		done()
+	}
+	if m := find(`definition in place of the pattern[^\n]*:\n\n    ((\w+) : .*)\n    (\w+ = )\.\.\.`); m != nil {
+		pattern := regexp.MustCompile(`(?m)^let \((\w+), (\w+)\) = \((.*), (.*)\)$`).FindStringSubmatch(files["Main"])
+		value, other := pattern[3], pattern[2]+" = "+pattern[4]
+		if m[2] == pattern[2] {
+			value, other = pattern[4], pattern[1]+" = "+pattern[3]
+		}
+		replace("Main", `(?m)^let .*$`, m[1]+"\n"+m[3]+value+"\n\n"+other)
+		done()
+	}
+	if m := find(`(?:Give|, and) '(\w+)' a parameter to work it out for each use: (\w+ _ =) \.\.\., and write (\w+ \(\)) where you use it`); m != nil {
+		uses(m[1], m[3])
+		replace("Main", `\b`+m[1]+` =`, m[2])
+		done()
+	}
+	if m := find(`say so with a parameter, and write (\w+ \(\)) where you use it:\n\n    ((\w+) : .*)\n    (\w+ _ =) \.\.\.`); m != nil {
+		uses(m[3], m[1])
+		replace("Main", `(?m)^`+m[3]+` : .*$`, m[2])
+		replace("Main", `(?m)^`+m[3]+` =`, m[4])
+		done()
+	}
+	if m := find(`start it in a definition, (\w+) = \.\.\., and write (\w+) = (\w+) here`); m != nil {
+		value := strings.TrimSpace(strings.SplitN(lines[d.Line-1], "=", 2)[1])
+		lines[d.Line-1] = "    " + m[2] + " = " + m[3]
+		files["Main"] = strings.Join(lines, "\n") + "\n" + m[1] + " = " + value + "\n"
+		done()
+	}
+	if m := find(`Say it in a definition at top level and use that here, such as:\n\n    ((\w+) : .*)\n    (\w+ = (\S+))`); m != nil {
+		name := m[4][strings.LastIndex(m[4], ".")+1:]
+		lines[d.Line-1] = regexp.MustCompile(`([\w.]+[:.])?\b`+name+`\b`).ReplaceAllLiteralString(lines[d.Line-1], m[2])
+		files["Main"] = strings.Join(lines, "\n") + "\n" + m[1] + "\n" + m[3] + "\n"
+		done()
+	}
 	if m := find(`Change the signature to:\n\n    (\w+)( : .*)`); m != nil {
 		replace("Main", `(?m)^`+m[1]+` : .*$`, m[1]+m[2])
 		done()
@@ -96,7 +148,7 @@ func paste(t *testing.T, files map[string]string, err error) map[string]string {
 		replace("Main", `(?m)^f : .*$`, "f : "+m[1]+" -> Int")
 		done()
 	}
-	if m := find(`write Type:(\w+), such as ([\w.]+:\w+)`); m != nil {
+	if m := find(`[Ww]rite Type:(\w+), such as ([\w.]+:\w+)`); m != nil {
 		lines[d.Line-1] = regexp.MustCompile(`(\w+\.)?\b`+m[1]+`\b`).ReplaceAllLiteralString(lines[d.Line-1], m[2])
 		files["Main"] = strings.Join(lines, "\n")
 		done()
@@ -137,13 +189,16 @@ func TestSuggestionsWork(t *testing.T) {
 	library := map[string]string{
 		"A":      "export type Model = Model Int\n\nexport type P a = P a\n\nexport type Msg = Click Int | Other\n\nexport\nmodel = Model 1\n\nexport\np = P 1\n\nexport\nmsg = Other\n",
 		"B":      "export type Model = Model Int | None\n\nexport\nmodel = None\n\nexport\nsize = 1\n",
-		"Tr":     "export trait Sh a where\n    sh : a -> String\n\nexport\nshow2 x = show x\n\nexport\nsh2 x = sh x\n",
+		"Tr":     "export trait Sh a where\n    sh : a -> String\n\nimpl Sh Int where\n    sh _ = \"\"\n\nimpl Sh String where\n    sh s = s\n\nexport\nshow2 x = show x\n\nexport\nsh2 x = sh x\n",
 		"Deep/A": "export type Deep = Deep | Deeper\n\nexport\ndeep = Deep\n\nexport\nsize = 2\n",
 		"Part":   "export Part, One, Three\n\ntype Part = One | Two Int | Three\n",
 		"Pr":     "export trait Pretty a where\n    pretty : a -> b -> String\n",
 		"De":     "export type Own = Own\n\nimpl Show Own where\n    show _ = \"\"\n\nexport trait Default a where\n    def : a\n\nimpl Default Own where\n    def = Own\n",
 		"Both":   "export type Model = Model Int | None\n\nexport\nmodel = None\n",
 	}
+	library["Co"] = "export trait Codec a where\n    encode : a -> String\n    decode : String -> a\n\nimpl Codec Int where\n    encode n = showInt n\n    decode _ = 0\n\nimpl Codec [a] where\n    encode xs =\n        match xs\n            when [] ->\n                \"\"\n            when [x|_] ->\n                encode x\n    decode _ = []\n"
+	codec := strings.Replace(library["Co"], "export ", "", 1) + "\n"
+	const empty = "import Std:Map (Map, fromList, insert)\n\nempty = fromList []\n\n"
 	const ownShow = "trait Show a where\n    show : a -> Int\n\n"
 	for _, tt := range []struct {
 		name, code string
@@ -164,6 +219,32 @@ func TestSuggestionsWork(t *testing.T) {
 		{"in a test", "test \"t\" =\n    import Tr (sh)\n    let g x = sh x\n    assert true\n\nf : a -> String\nf x = show x\n", ""},
 		// Types that only a test would decide
 		{"what an actor gets", "import Std:Process (spawn, send)\n\nsink = spawn \\_ -> ()\n\ntest \"t\" =\n    let _ = send sink \"a\"\n    assert true\n", ""},
+		{"what one of two actors gets", "import Std:Process (spawn, send)\n\nfirst = spawn \\_ -> ()\n\nsecond = spawn \\_ -> ()\n\npair x y = y\n\ntest \"t\" =\n    let _ = send first (pair second \"x\")\n    assert true\n", ""},
+		{"what an actor gets, in several places", "import Std:Process (spawn, send, receive, call)\n\nstore =\n    spawn \\me ->\n        let rec loop last =\n            let (reply, msg) = receive me\n            in\n            let _ = send reply last\n            in loop [msg]\n        in loop []\n\nswap x = call store (\\me -> (me, x))\n\ntest \"t\" =\n    let a = swap 2\n    assert a == [1]\n", ""},
+		{"what an actor gets, with a type of the test", "import Std:Process (spawn, send)\n\nsink = spawn \\_ -> ()\n\ntest \"t\" =\n    import A (msg)\n    let _ = send sink msg\n    assert true\n", ""},
+		{"what an actor gets, and then another type", "import Std:Process (spawn, send)\n\nsink = spawn \\_ -> ()\n\ntest \"t\" =\n    let _ = send sink \"a\"\n    let _ = send sink 1\n    assert true\n", "argument 2 of 'send' must be String, but this is Int"},
+		// Constants that have one type
+		{"two uses", empty + "a = insert 1 2 empty\n\nb = insert \"a\" 2 empty\n", ""},
+		{"two uses, and the trait is not imported", "import Tr (sh)\n\nid x = x\n\nf = id sh\n\na _ = (f 1, f \"\")\n", ""},
+		{"two uses in one line", "greet =\n    let name = \"a\"\n    in \\x -> name ++ show x\n\na = greet 1 ++ greet \"\"\n", ""},
+		{"it says so where a signature is too general", empty + "count : Ord a => a -> Map a Int\ncount x = insert x 1 empty\n\na = insert 1 1 empty\n", ""},
+		{"one through another", empty + "also = id empty\n\nid x = x\n\na = insert 1 2 also\n\nb = insert \"a\" 2 also\n", ""},
+		{"only one of two", empty + "other = fromList []\n\na = insert 1 2 empty\n\nb = insert 1 2 other\n\nc = insert \"a\" 2 empty\n", ""},
+		{"a test needs another type", empty + "a = insert 1 2 empty\n\ntest \"t\" =\n    let b = insert \"a\" 2 empty\n    assert true\n", ""},
+		{"only tests use it", empty + "test \"t\" =\n    let b = insert \"a\" 2 empty\n    assert true\n", ""},
+		{"only tests use it, through a function", empty + "add k v = insert k v empty\n\ntest \"t\" =\n    let b = add \"a\" 2\n    assert true\n", ""},
+		{"a constraint that only an impl shows", "type Box a = Box a\n\nimpl Ord (Box a) where\n    compare p q =\n        match (p, q)\n            when (Box x, Box y) ->\n                compare x y\n\nsorted x = let _ = compare (Box x) (Box x) in [x]\n\nnone x = match sorted x when _ -> []\n\nid x = x\n\nf = id sorted\n\na = (f 1, f \"\")\n", ""},
+		{"other modules can use it", empty + "export empty\n", ""},
+		{"other modules can use what uses it", empty + "export\nadd k v = insert k v empty\n", ""},
+		{"a local one", "trait Make a where\n    make : () -> a\n\nimpl Make Int where\n    make _ = 1\n\nimpl Make String where\n    make _ = \"\"\n\ny _ =\n    let x = make ()\n    in (x + 1, x ++ \"\")\n", ""},
+		{"a local one in a test", "id x = x\n\ntest \"t\" =\n    let shown = id show\n    assert shown 1 == shown \"1\"\n", ""},
+		{"a name of a pattern", empty + "let (low, high) = (fromList [], 1)\n\na = insert 1 2 low\n\nb = insert \"a\" 2 low\n", ""},
+		{"the other name of a pattern", empty + "let (low, high) = (1, fromList [])\n\na = insert 1 2 high\n\ntest \"t\" =\n    let b = insert \"a\" 2 high\n    assert true\n", ""},
+		{"a name of a pattern that only a test uses", "import Std:Process (spawn, send)\n\nlet (low, high) = (1, spawn \\_ -> ())\n\ntest \"t\" =\n    let _ = send high \"a\"\n    assert true\n", ""},
+		// Constants that start actors
+		{"one for each use", "import Std:Process (spawn)\n\ntrait Make a where\n    make : () -> a\n\nimpl Make Int where\n    make _ = 1\n\nx : Make a => [a]\nx =\n    let _ = spawn (\\_ -> ())\n    in [make ()]\n\ny = x == [1]\n", ""},
+		{"one in an impl", "import Std:Process (Pid, spawn)\n\ntrait Cell a where\n    cell : Pid a\n\nimpl Cell Int where\n    cell = spawn \\_ -> ()\n", ""},
+		{"one in an impl for a tuple", "import Std:Process (Pid, spawn)\n\ntrait Cell a where\n    cell : ([a], Pid Int)\n\nimpl Cell (a, b) where\n    cell = ([], spawn (\\_ -> ()))\n", ""},
 		{"what an actor gets, through a function", "import A as A\nimport Std:Process (spawn, send)\n\nsink = spawn \\_ -> ()\n\nput x y = let _ = show x in send sink y\n\ntest \"t\" =\n    let _ = put 1 (A.Click 1)\n    assert true\n", ""},
 		// Types of methods
 		{"a method of a trait", "trait Pretty a where\n    pretty : a -> b -> String\n\ntype T = T\n\nimpl Pretty T where\n    pretty _ x = show x\n", ""},
@@ -196,6 +277,14 @@ func TestSuggestionsWork(t *testing.T) {
 		{"a method that only returns the type", "trait Default a where\n    def : a\n\nimpl Default Int where\n    def = 0\n\nx = def\n", ""},
 		{"and it is a hidden type", "type Int = Foo\n\ntrait Default a where\n    def : a\n\nimpl Default int where\n    def = 0\n\nx = def\n", ""},
 		{"and it has a name through its module", "import Std:Prelude as P\n\ntype Int = Foo\n\ntrait Default a where\n    def : a\n\nimpl Default int where\n    def = 0\n\nx = def\n", ""},
+		{"a method that needs another impl", codec + "x = encode []\n", ""},
+		{"a method for a type that needs another impl", codec + "x _ =\n    let y = List:encode []\n    in y\n", ""},
+		{"a method that needs another impl, in a pattern", codec + "let (one, two) = (encode [], 2)\n", ""},
+		{"a method that returns the type, in a pattern", codec + "let (one, two) = (decode \"\", 2)\n", ""},
+		{"a method that returns the type, in a local definition", codec + "x _ =\n    let y = decode \"\"\n    in 1\n", ""},
+		{"a method of another module that needs another impl", "import Co as C\n\nx = C.encode []\n", ""},
+		{"a type that needs two impls", "import Co (Codec, encode)\n\nf : (Codec a, Show a) => [a] -> String\nf xs = encode xs ++ show xs\n\ntype Aaa = Aaa\n\nimpl Codec Aaa where\n    encode _ = \"\"\n    decode _ = Aaa\n\nx = f []\n", ""},
+		{"a function that needs an impl, in a test", "import Co (Codec, encode)\n\nf x = encode [x] ++ \"\"\n\ng xs =\n    match xs\n        when [] ->\n            \"\"\n        when [x|_] ->\n            f x\n\ntest \"t\" =\n    assert g [] == \"\"\n", ""},
 		{"and the method takes other arguments", "trait Parse a where\n    parse : String -> a\n\nimpl Parse Int where\n    parse _ = 0\n\nx =\n    parse \"1\" |> show\n", ""},
 		{"a method that only returns the type, in a test", "test \"t\" =\n    import De (def)\n    assert show def == \"\"\n", ""},
 		{"in a test that imports the type", "type Int2 = Int2\n\ntest \"t\" =\n    import De as D\n    assert show D.def == \"\"\n", ""},

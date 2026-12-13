@@ -188,9 +188,11 @@ func (tc *checker) checkSigned(d *definition) error {
 			d.label(), v.Rigid, d.label(), tc.cells.through(), v.Rigid, d.label())
 	}
 	if len(scheme.Constraints) > 0 && tc.cells != nil && !tc.isValue(d.body) {
-		c := scheme.Constraints[0]
-		return errorAt(d.sig.line, "the signature of '%s' says that %s can be any type with %s. Then '%s' is worked out again for each use, and each starts an actor of its own, because '%s' is one, or something that uses one%s. Write a type instead of %s. If each use should have its own, say so with a parameter: %s _ = ..., and write %s () where you use it",
-			d.label(), c.Param.Name, tc.print.Symbols(c.Trait)[0], d.label(), d.label(), tc.cells.through(), c.Param.Name, d.label(), d.label())
+		c, withParameter := scheme.Constraints[0], scheme
+		withParameter.Ty = types.TFun(types.TUnit, scheme.Ty)
+		return errorAt(d.sig.line, "the signature of '%s' says that %s can be any type with %s. Then '%s' is worked out again for each use, and each starts an actor of its own, because '%s' is one, or something that uses one%s. Write a type instead of %s. If each use should have its own, say so with a parameter, and write %s () where you use it:\n\n    %s : %s\n    %s _ = ...",
+			d.label(), c.Param.Name, tc.print.Symbols(c.Trait)[0], d.label(), d.label(), tc.cells.through(), c.Param.Name, d.label(),
+			d.label(), tc.print.Code().Scheme(withParameter), d.label())
 	}
 	tc.signed = append(tc.signed, signedDefinition{d, vars})
 	return nil
@@ -557,8 +559,8 @@ func (tc *checker) finishTypes() error {
 		ty := u.binding.scheme.Ty
 		if left := unknowns(ty); len(left) > 0 && u.def.exported {
 			s := tc.print.Types(ty, left[0])
-			return errorAt(u.def.line, "the type of '%s' is not fully known: in %s, nothing says what %s is. Other modules could disagree about it, so add a signature that says it",
-				u.def.label(), s[0], s[1])
+			return tc.withHint(u.def.line, fmt.Sprintf("the type of '%s' is not fully known: in %s, nothing says what %s is. Other modules could disagree about it",
+				u.def.label(), s[0], s[1]), ", so add a signature that says it")
 		}
 	}
 	return nil

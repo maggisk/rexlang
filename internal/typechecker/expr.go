@@ -200,9 +200,6 @@ func (tc *checker) use(s *symbol.Symbol, at diag.Span) *core.Var {
 	}
 	b := tc.lookup(s)
 	tc.mentionsName(b)
-	if b.undecided != nil {
-		tc.undecided = b.undecided
-	}
 	ty, args := tc.instantiate(b)
 	v := &core.Var{Node: node(ty, at), Sym: s, Types: args}
 	if b.mentions != nil {

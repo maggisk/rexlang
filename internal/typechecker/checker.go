@@ -32,6 +32,7 @@
 //	cells.go       why an actor has one type of message
 //	usage.go       what the values of a type are made of
 //	errors.go      error messages
+//	advice.go      finding what to change when an error has its cause elsewhere
 package typechecker
 
 import (
@@ -80,25 +81,15 @@ func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, erro
 	}
 	var entries []*checker
 	for _, m := range p.Modules {
-		tc := prog.checker(m)
 		startsHere := starts != nil && m.Source.Entry && starts(m)
-		err := tc.checkModule(startsHere)
-		if err == errCheckAgain {
-			first := tc
-			tc = prog.checker(m)
-			tc.needsKnown = true
-			for _, inst := range first.impls {
-				tc.needs[instanceKey{inst.trait.Sym, inst.target}] = inst.needs
-			}
-			err = tc.checkModule(startsHere)
-		}
+		tc, err := prog.check(m, startsHere, nil)
 		if err == nil && m.Source.Entry {
 			entries = append(entries, tc)
 			continue
 		}
 		warn(tc)
 		if err != nil {
-			return result, m.Source.Report(err)
+			return result, m.Source.Report(prog.advise(tc, err, startsHere, false))
 		}
 	}
 	// Tests can use modules that use the tested one
@@ -106,7 +97,8 @@ func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, erro
 		err := tc.checkTests()
 		warn(tc)
 		if err != nil {
-			return result, tc.module.Source.Report(err)
+			startsHere := starts != nil && starts(tc.module)
+			return result, tc.module.Source.Report(prog.advise(tc, err, startsHere, true))
 		}
 	}
 	return result, nil
@@ -138,7 +130,8 @@ type checker struct {
 	unfinished   []unfinishedType               // see finishTypes
 	needsKnown   bool                           // the module is checked again, see requirements.go
 	needs        map[instanceKey][]need         // what its impls need, as far as it is known before
-	held         []*heldBack                    // see keepOneType
+	held         []heldBack                     // see keepOneType
+	open         map[*symbol.Symbol]bool        // constants that keep their constraints nevertheless, see advice.go
 	ownTree      *core.Module                   // see finish.go, also for the next two
 	general      map[*symbol.Symbol]*binding    // local definitions with type parameters
 	loose        []looseTree                    // what is in no definition
@@ -150,6 +143,12 @@ type checker struct {
 	typesInScope []*symbol.Symbol
 	print        types.Printer // prints types for the reader of the module
 	withField    map[string][]*TypeInfo
+
+	// The last error that can be due to something else in the module, the hint that it
+	// ends with, and the test that was checked last. See advice.go
+	explained *diag.Diagnostic
+	hinted    string
+	testing   *resolve.Test
 
 	lastID int32
 	line   int  // of the expression that is being checked
@@ -167,8 +166,6 @@ type frame struct {
 	numbers  []*types.Var // what has to be a number
 	compared []comparison // what is compared with == or <
 	cells    *cellSource  // a name was mentioned that can create cells, see cells.go
-	// What a test used of the module that has a type which nothing there decides
-	undecided *definition
 }
 
 // startFrame starts with a new group, method or test.
@@ -226,6 +223,15 @@ func (tc *checker) lookup(s *symbol.Symbol) *binding {
 // checkModule checks the declarations of a module. starts says that the program
 // starts with its main.
 func (tc *checker) checkModule(starts bool) error {
+	if err := tc.checkDefinitions(starts); err != nil {
+		return err
+	}
+	return tc.finish()
+}
+
+// checkDefinitions is the first part of that. After it, types that nothing has decided
+// are still open.
+func (tc *checker) checkDefinitions(starts bool) error {
 	m := tc.module
 	if err := tc.declareTypes(m.Types); err != nil {
 		return err
@@ -258,9 +264,11 @@ func (tc *checker) checkModule(starts bool) error {
 			}
 		}
 	}
-	if err := tc.checkMain(starts); err != nil {
-		return err
-	}
+	return tc.checkMain(starts)
+}
+
+// finish completes what was checked, now that everything is known.
+func (tc *checker) finish() error {
 	if err := tc.finishTypes(); err != nil {
 		return err
 	}
@@ -273,7 +281,7 @@ func (tc *checker) checkModule(starts bool) error {
 		}
 	}
 	tc.addTree()
-	tc.known[m] = tc.knowledge.clone()
+	tc.known[tc.module] = tc.knowledge.clone()
 	return nil
 }
 
@@ -284,6 +292,7 @@ func (tc *checker) checkTests() error {
 		return nil
 	}
 	for _, test := range tc.module.Tests {
+		tc.testing = test
 		tree, err := tc.checkTest(test)
 		if err != nil {
 			return diag.AtLine(err, test.Line)

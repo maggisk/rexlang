@@ -127,21 +127,17 @@ func (d *definition) parameters() int {
 	return n
 }
 
-// heldBack is a constant of which some type variables did not become general.
+// heldBack is a constant that has one type because the type needs traits.
 type heldBack struct {
 	def   *definition
-	local bool
+	needs []*symbol.Symbol
 	cells bool // it can create actors
-	// The variables, and the type that it would have otherwise. A signature can ask
-	// for that
-	vars    []types.Type
-	general types.Scheme
 }
 
 // keepOneType finds the variables in the type of a definition that must not become
 // general, although they belong to it alone, because all its uses share one value.
 func (tc *checker) keepOneType(d *definition, ty types.Type) {
-	if d.parameters() > 0 {
+	if d.parameters() > 0 || tc.open[d.sym] {
 		return
 	}
 	cells := tc.cells != nil && !tc.isValue(d.body)
@@ -149,42 +145,19 @@ func (tc *checker) keepOneType(d *definition, ty types.Type) {
 		return
 	}
 	d.hasOneType = true
-	var held []types.Type
-	general := tc.generalForm(ty)
+	var needs []*symbol.Symbol
 	for _, v := range unknowns(ty) {
-		if v.Rigid == "" && v.Level > tc.level && len(v.Traits) > 0 {
-			held = append(held, v)
+		if len(v.Traits) > 0 {
+			needs = append(needs, v.Traits...)
 			tc.lower(v, tc.level)
 		}
 	}
-	if len(held) > 0 {
-		tc.held = append(tc.held, &heldBack{d, tc.level > 0, cells, held, general})
+	if len(needs) > 0 {
+		tc.held = append(tc.held, heldBack{d, needs, cells})
 	}
 	if cells {
 		for v := range tc.accepted(ty) {
 			tc.lower(v, tc.level)
 		}
 	}
-}
-
-// generalForm returns a type as it would be if all variables of the current definition
-// became type parameters. It changes nothing.
-func (tc *checker) generalForm(ty types.Type) types.Scheme {
-	scheme := types.Scheme{}
-	params := map[*types.Var]*types.Param{}
-	scheme.Ty = types.Map(ty, func(leaf types.Type) types.Type {
-		v, ok := leaf.(*types.Var)
-		if !ok || v.Rigid != "" || v.Level <= tc.level {
-			return leaf
-		}
-		if params[v] == nil {
-			params[v] = &types.Param{}
-			scheme.Params = append(scheme.Params, params[v])
-			for _, trait := range slices.SortedFunc(slices.Values(v.Traits), compareSymbols) {
-				scheme.Constraints = append(scheme.Constraints, types.Constraint{Trait: trait, Param: params[v]})
-			}
-		}
-		return params[v]
-	})
-	return scheme
 }

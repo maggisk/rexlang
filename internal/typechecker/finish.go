@@ -3,6 +3,7 @@ package typechecker
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/core"
@@ -45,6 +46,10 @@ type finisher struct {
 	// whose place in memory tells types apart. Showing a Box (Box (Box Int)) can need
 	// Show and Ord of what is in it, for which each needs both again
 	found map[evidenceKey]*core.ByImpl
+	// The variables that are left in the types of top-level definitions, and the
+	// definition whose type says what the mention at hand needs. Both are for errors
+	left  map[*types.Var]*definition
+	asked *definition
 
 	// Errors. What is wrong with a method itself is in unclear, and goes first:
 	// in f 1 def it is def that needs a type, although f needs it too
@@ -67,13 +72,16 @@ type looseTree struct {
 // finishTrees completes everything that was checked since the last time. s says
 // what each variable needs.
 func (tc *checker) finishTrees(s *requirementSolver) error {
-	f := &finisher{tc: tc, s: s, stands: map[*types.Param]types.Type{}, found: map[evidenceKey]*core.ByImpl{}}
+	f := &finisher{tc: tc, s: s, stands: map[*types.Param]types.Type{}, found: map[evidenceKey]*core.ByImpl{}, left: map[*types.Var]*definition{}}
 	for _, u := range tc.unfinished {
-		ty := f.typ(u.binding.scheme.Ty)
-		u.binding.scheme.Ty = ty
-		if mentionsNever(ty) {
-			u.binding.undecided = u.def
+		for _, v := range unknowns(u.binding.scheme.Ty) {
+			if u.def.pattern == "" && !u.def.isPart() && f.left[v] == nil {
+				f.left[v] = u.def
+			}
 		}
+	}
+	for _, u := range tc.unfinished {
+		u.binding.scheme.Ty = f.typ(u.binding.scheme.Ty)
 	}
 	tc.unfinished = nil
 	for _, inst := range tc.impls {
@@ -160,7 +168,7 @@ func (f *finisher) typ(ty types.Type) types.Type {
 			t.Is = f.undecided(t)
 		}
 		final := f.typ(t.Is)
-		if len(f.stands) == 0 {
+		if len(f.stands) == 0 && !isCon(final, symbol.Never) { // see decidedBy
 			t.Is = final
 		}
 		return final
@@ -181,6 +189,17 @@ func (f *finisher) typ(ty types.Type) types.Type {
 		return types.Map(t, func(leaf types.Type) types.Type { return f.typ(leaf) })
 	}
 	return ty
+}
+
+// decidedBy returns the top-level definition whose type has a variable that nothing
+// decides, so that a signature can decide it, or nil.
+func (f *finisher) decidedBy(ty types.Type) *definition {
+	for v, ok := ty.(*types.Var); ok; v, ok = v.Is.(*types.Var) {
+		if d := f.left[v]; d != nil {
+			return d
+		}
+	}
+	return nil
 }
 
 // undecided returns what becomes of a variable that nothing decides.
@@ -246,19 +265,23 @@ func (t *Trait) takesValue() bool {
 // whichImpl reports that it matters which type something is, and nothing says it.
 func (f *finisher) whichImpl(trait *symbol.Symbol, at *core.Var) {
 	tc, name := f.tc, at.Sym.Name
-	problem := func(advice string) error {
-		return errorAt(int(at.At.Line), "cannot tell which impl of %s '%s' needs here: its type is %s, and nothing says what _ is. Say it in a signature%s",
-			tc.print.Symbols(trait)[0], name, tc.print.Type(at.Ty), advice)
+	isMethod := at.Sym.Kind == symbol.Method && at.Sym.Owner == trait
+	advice := ""
+	if isMethod && isCon(at.Types[0], symbol.Never) {
+		advice = fmt.Sprintf(". Write Type:%s%s", name, tc.exampleOfMember(at.Sym))
+		if f.asked != nil {
+			advice = fmt.Sprintf(". Say it in a signature of '%s', or write%s", f.asked.sym.Name, strings.TrimPrefix(advice, ". Write"))
+		}
+	} else {
+		advice = tc.exampleOfUse(at)
 	}
-	if at.Sym.Kind != symbol.Method || at.Sym.Owner != trait {
-		f.problems = append(f.problems, problem(""))
-		return
+	err := errorAt(int(at.At.Line), "cannot tell which impl of %s '%s' needs here: its type is %s, and nothing says what _ is%s",
+		tc.print.Symbols(trait)[0], name, tc.print.Type(at.Ty), advice)
+	if isMethod {
+		f.unclear = append(f.unclear, err)
+	} else {
+		f.problems = append(f.problems, err)
 	}
-	example := tc.exampleOfMember(at.Sym)
-	if example != "" {
-		example = ", or write Type:" + name + example
-	}
-	f.unclear = append(f.unclear, problem(example))
 }
 
 // evidenceFor returns the constraints of something for which a use has evidence.
@@ -290,6 +313,9 @@ func (f *finisher) expr(expr core.Expr) {
 		e.Ty = f.typ(e.Ty)
 		if len(e.Types) == 0 {
 			return
+		}
+		if f.asked = nil; len(f.left) > 0 {
+			f.asked = f.decidedBy(e.Types[0])
 		}
 		for i, ty := range e.Types {
 			e.Types[i] = f.typ(ty)

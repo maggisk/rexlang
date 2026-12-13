@@ -268,6 +268,60 @@ func (tc *checker) exampleOfMember(method *symbol.Symbol) string {
 	return best
 }
 
+// exampleOfUse says how to use something at a type of which a part is not known. In
+// encode [], nothing says what is in the list, and the impl of encode for lists has to
+// know. The example is for a type that has all impls which are needed.
+func (tc *checker) exampleOfUse(at *core.Var) string {
+	const general = ". Use a definition at top level here, with a signature that says it"
+	names := tc.module.Names() // of the top level, also for something in a test
+	uses := names.Alias(at.Sym)
+	if names.Meaning(at.Sym.Kind, at.Sym.Name) == at.Sym {
+		uses = at.Sym.Name
+	}
+	if uses == "" || len(paramsIn(at.Ty)) > 0 {
+		return general
+	}
+	best, needsImport := "", true
+	scheme := tc.lookup(at.Sym).scheme
+	for s, info := range tc.types {
+		if len(info.Params) > 0 || s == symbol.Never {
+			continue
+		}
+		known := func(ty types.Type) types.Type {
+			return withoutNever(ty, func() types.Type { return types.TCon{Sym: s} })
+		}
+		if slices.ContainsFunc(scheme.Constraints, func(c types.Constraint) bool {
+			return !tc.hasImpl(c.Trait, known(at.Types[slices.Index(scheme.Params, c.Param)]))
+		}) {
+			continue
+		}
+		code, name := types.Printer{In: names}.Code(), at.Sym.Name+s.Name
+		example := fmt.Sprintf(":\n\n    %s : %s\n    %s = %s", name, code.Type(known(at.Ty)), name, uses)
+		imports := code.Imports("and import what it needs")
+		if len(code.Nameless()) > 0 || imports != "" && !needsImport || names.Meaning(symbol.Value, name) != nil {
+			continue
+		}
+		example += imports
+		if better := imports == "" && needsImport; best == "" || better || example < best {
+			best, needsImport = example, imports != ""
+		}
+	}
+	if best == "" {
+		return general
+	}
+	return ". Say it in a definition at top level and use that here, such as" + best
+}
+
+// hasImpl reports whether a type without variables has an impl of a trait.
+func (tc *checker) hasImpl(trait *symbol.Symbol, ty types.Type) bool {
+	con, ok := ty.(types.TCon)
+	if !ok {
+		return false
+	}
+	inst := tc.instances[instanceKey{trait, con.Target()}]
+	return inst != nil && !slices.ContainsFunc(inst.needs, func(n need) bool { return !tc.hasImpl(n.trait, con.Args[n.argument]) })
+}
+
 // ---------------------------------------------------------------------------
 // Type:member
 // ---------------------------------------------------------------------------

@@ -37,8 +37,6 @@ type binding struct {
 	// and in those of the others in its group. All of these have the same type,
 	// which only becomes general afterwards.
 	mentions *[]*core.Var
-
-	undecided *definition // when nothing decides a part of the type, see finishTypes
 }
 
 // open reports whether some constraints can still be missing.

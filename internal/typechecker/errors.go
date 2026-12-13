@@ -139,17 +139,22 @@ func (tc *checker) explain(c *clash, want expected, found types.Type, e ast.Expr
 	default:
 		msg = fmt.Sprintf("type mismatch: expected %s, got %s", w, f)
 	}
-	return errorAt(ast.LineOf(e), "%s%s", msg, tc.hint(c, want, found, e, s[3], s[4]))
+	return tc.withHint(ast.LineOf(e), msg, tc.hint(c, want, found, e, s[3], s[4]))
+}
+
+// withHint returns an error that can have its cause somewhere else in the module. Then
+// other advice takes the place of the hint, see advice.go.
+func (tc *checker) withHint(line int, msg, hint string) error {
+	tc.explained = diag.Errorf("Type error", line, "%s%s", msg, hint)
+	tc.hinted = hint
+	return tc.explained
 }
 
 // hint adds what may help to solve a mismatch, or "". a and b are the parts of
 // the types that differ.
 func (tc *checker) hint(c *clash, want expected, found types.Type, e ast.Expr, a, b string) string {
-	switch {
-	case isCon(c.a, symbol.Never) && tc.undecided != nil:
-		return tc.hintUndecided(c.b)
-	case isCon(c.b, symbol.Never) && tc.undecided != nil:
-		return tc.hintUndecided(c.a)
+	if isCon(c.a, symbol.Never) || isCon(c.b, symbol.Never) {
+		return ".\nNothing in the module says what _ is, and a module does not depend on its tests. Say it in a signature"
 	}
 	switch c.kind {
 	case tooGeneral:
@@ -179,23 +184,6 @@ func (tc *checker) hint(c *clash, want expected, found types.Type, e ast.Expr, a
 		}
 	}
 	return ""
-}
-
-// hintUndecided explains that a test cannot decide a type of the module. needed is
-// what the test needs it to be.
-func (tc *checker) hintUndecided(needed types.Type) string {
-	b := tc.bindings[tc.undecided.sym]
-	text := fmt.Sprintf(".\nThe type of '%s' is %s, and only this test says what _ is there. A module does not depend on its tests. ",
-		tc.undecided.label(), tc.print.Scheme(b.scheme))
-	scheme, places := b.scheme, 0
-	scheme.Ty = withoutNever(b.scheme.Ty, func() types.Type { places++; return needed })
-	code := types.Printer{In: tc.module.Names()}.Code()
-	signature := fmt.Sprintf("Say it in a signature:\n\n    %s : %s", tc.undecided.sym.Name, code.Scheme(scheme))
-	signature += code.Imports("and import what it needs")
-	if places > 1 || len(code.Nameless()) > 0 || len(unknowns(needed)) > 0 || len(paramsIn(needed)) > 0 {
-		return text + "Say it in a signature"
-	}
-	return text + signature
 }
 
 // withoutNever replaces what nothing decides in a finished type.
