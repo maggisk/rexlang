@@ -656,8 +656,28 @@ func (v *verifier) expr(expr Expr) {
 	case *Assert:
 		is(types.TUnit)
 		part(e.Expr, types.TBool, "assertion")
+	case *Position:
+		is(types.TInt)
+		v.hasCtors(e, e.Value.Type())
+		part(e.Value, same(e.Value), "value")
+	case *SameCtor:
+		is(types.TBool)
+		v.hasCtors(e, e.Left.Type())
+		part(e.Left, same(e.Left), "left side")
+		part(e.Right, e.Left.Type(), "right side")
 	default:
 		v.fail(e, "unknown expression %T", expr)
+	}
+}
+
+// hasCtors requires that the values of a type are made with constructors. Only derived impls ask
+// which one it is.
+func (v *verifier) hasCtors(at Expr, ty types.Type) {
+	if !v.InDerived {
+		v.fail(at, "only a derived impl asks for the constructor of a value")
+	}
+	if err := v.HasCtors(ty); err != nil {
+		v.fail(at, "%v", err)
 	}
 }
 

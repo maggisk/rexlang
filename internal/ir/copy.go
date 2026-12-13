@@ -200,6 +200,10 @@ func (c copier) cexpr(expr CExpr) CExpr {
 		return CBlock{Body: c.expr(e.Body)}
 	case CAssert:
 		return CAssert{Expr: c.atom(e.Expr), At: e.At}
+	case CPosition:
+		return CPosition{Value: c.atom(e.Value)}
+	case CSameCtor:
+		return CSameCtor{Left: c.atom(e.Left), Right: c.atom(e.Right)}
 	}
 	panic(fmt.Sprintf("unknown expression %T", expr))
 }

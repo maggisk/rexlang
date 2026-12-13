@@ -228,6 +228,10 @@ func (p printer) cexpr(c CExpr, level int) string {
 		return fmt.Sprintf("interp(%s)", strings.Join(parts, " ++ "))
 	case CAssert:
 		return fmt.Sprintf("assert(%s)", p.atom(e.Expr))
+	case CPosition:
+		return fmt.Sprintf("position(%s)", p.atom(e.Value))
+	case CSameCtor:
+		return fmt.Sprintf("sameCtor(%s, %s)", p.atom(e.Left), p.atom(e.Right))
 	case CBlock:
 		return fmt.Sprintf("{ %s }", p.expr(e.Body, level))
 	default:

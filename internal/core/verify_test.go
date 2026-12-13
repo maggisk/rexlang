@@ -57,6 +57,10 @@ type Step = Step (Int -> Int)
 
 step = show (Step (\x -> x)) ++ show (1, "a")
 
+type Day = Monday | Tuesday Int | Wednesday Day | Thursday
+
+sooner a b = a < b && a == b && [Monday, Tuesday 1, Wednesday Monday, Thursday] != [b]
+
 one = show 1
 
 external shout : Show a => a -> String
@@ -521,6 +525,30 @@ func TestVerifyCatchesMistakes(t *testing.T) {
 			}
 			t.Error("no function was shown")
 		}, "the impl for functions is only there for derived impls"},
+		"the position of something without constructors": {func(p *core.Program) {
+			core.Walk(derived(t, p, "Ord", "Day").Methods[0].Body, func(e core.Expr) bool {
+				if at, ok := e.(*core.Position); ok {
+					at.Value = &core.Int{Node: core.Node{Ty: types.TInt, At: at.At}}
+				}
+				return true
+			})
+		}, "the values of type Int have no constructors"},
+		"the position of a record": {func(p *core.Program) {
+			core.Walk(derived(t, p, "Ord", "Day").Methods[0].Body, func(e core.Expr) bool {
+				if at, ok := e.(*core.Position); ok {
+					place := types.TCon{Sym: find(p, "older").Body.Type().(types.TCon).Args[0].(types.TCon).Sym}
+					place.Sym = p.TypeOf(place.Sym).Ctors[0].Args[2].(types.TCon).Sym
+					at.Value = &core.Record{Node: core.Node{Ty: place, At: at.At}, Fields: []core.Field{
+						{Name: "city", Value: &core.String{Node: core.Node{Ty: types.TString, At: at.At}}},
+						{Name: "size", Value: &core.Float{Node: core.Node{Ty: types.TFloat, At: at.At}}},
+					}}
+				}
+				return true
+			})
+		}, "the values of type Place have no constructors"},
+		"a constructor that is not for a derived impl": {func(p *core.Program) {
+			derived(t, p, "Eq", "Day").Derived = false
+		}, "only a derived impl asks for the constructor of a value"},
 		"a pattern that ends before it starts": {func(p *core.Program) {
 			core.Walk(find(p, "parts").Body, func(e core.Expr) bool {
 				if m, ok := e.(*core.Match); ok {
@@ -538,6 +566,18 @@ func TestVerifyCatchesMistakes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// derived returns a derived impl of the entry module.
+func derived(t *testing.T, p *core.Program, trait, of string) *core.Impl {
+	t.Helper()
+	for _, step := range p.Entries[0].Steps {
+		if i := step.Impl; i != nil && i.Derived && i.Trait.Name == trait && i.Target.Type.Name == of {
+			return i
+		}
+	}
+	t.Fatalf("there is no derived impl %s %s", trait, of)
+	return nil
 }
 
 // The methods of an impl are in the order of the declaration that TraitOf returns.

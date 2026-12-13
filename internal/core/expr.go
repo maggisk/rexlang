@@ -105,8 +105,9 @@ type (
 		Node
 		Cond, Then, Else Expr
 	}
-	// Match has at least one arm. The checker only accepts a program if one of them
-	// matches whatever the value is, which Verify does not look at.
+	// Match has at least one arm, and one of them matches whatever the value is. So if no
+	// other does, it is the last one, and the backends do not look. That it is so is checked in
+	// the IR.
 	Match struct {
 		Node
 		Scrutinee Expr
@@ -173,6 +174,19 @@ type (
 		Node
 		Expr Expr
 	}
+
+	// Position is the number of the constructor that a value is made with: 0 for the first
+	// one of its type. SameCtor says whether two values of one type have the same constructor.
+	// Only derived impls have these. They take the same time for all constructors, and a match
+	// can have to look at one after the other. The type is one with constructors, and no record.
+	Position struct {
+		Node
+		Value Expr
+	}
+	SameCtor struct {
+		Node
+		Left, Right Expr
+	}
 )
 
 // ComparesDirectly reports whether an operator such as == compares values of a type itself, and
@@ -212,26 +226,28 @@ type PathPart struct {
 	Record types.Type
 }
 
-func (*Int) expr()    {}
-func (*Float) expr()  {}
-func (*String) expr() {}
-func (*Bool) expr()   {}
-func (*Unit) expr()   {}
-func (*Var) expr()    {}
-func (*Lambda) expr() {}
-func (*App) expr()    {}
-func (*Let) expr()    {}
-func (*If) expr()     {}
-func (*Match) expr()  {}
-func (*Binary) expr() {}
-func (*Negate) expr() {}
-func (*List) expr()   {}
-func (*Tuple) expr()  {}
-func (*Record) expr() {}
-func (*Access) expr() {}
-func (*Update) expr() {}
-func (*Interp) expr() {}
-func (*Assert) expr() {}
+func (*Int) expr()      {}
+func (*Float) expr()    {}
+func (*String) expr()   {}
+func (*Bool) expr()     {}
+func (*Unit) expr()     {}
+func (*Var) expr()      {}
+func (*Lambda) expr()   {}
+func (*App) expr()      {}
+func (*Let) expr()      {}
+func (*If) expr()       {}
+func (*Match) expr()    {}
+func (*Binary) expr()   {}
+func (*Negate) expr()   {}
+func (*List) expr()     {}
+func (*Tuple) expr()    {}
+func (*Record) expr()   {}
+func (*Access) expr()   {}
+func (*Update) expr()   {}
+func (*Interp) expr()   {}
+func (*Assert) expr()   {}
+func (*Position) expr() {}
+func (*SameCtor) expr() {}
 
 // ---------------------------------------------------------------------------
 // Patterns
@@ -371,6 +387,11 @@ func Walk(expr Expr, visit func(Expr) bool) {
 		all(e.Parts)
 	case *Assert:
 		Walk(e.Expr, visit)
+	case *Position:
+		Walk(e.Value, visit)
+	case *SameCtor:
+		Walk(e.Left, visit)
+		Walk(e.Right, visit)
 	}
 }
 

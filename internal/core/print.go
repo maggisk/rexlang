@@ -231,6 +231,10 @@ func (p *Printer) expr(expr Expr) string {
 		return "interp(" + strings.Join(parts, ", ") + ")"
 	case *Assert:
 		return "assert " + p.atom(e.Expr)
+	case *Position:
+		return "position(" + p.expr(e.Value) + ")"
+	case *SameCtor:
+		return "sameCtor(" + p.expr(e.Left) + ", " + p.expr(e.Right) + ")"
 	}
 	return fmt.Sprintf("<%T>", expr)
 }

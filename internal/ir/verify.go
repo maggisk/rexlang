@@ -1082,6 +1082,13 @@ func (v *verifier) cexpr(c CExpr, last bool) types.Type {
 			v.same("an arm", c.Ty, v.expr(arm.Body))
 			leave()
 		}
+		rows := make([][]Pattern, len(c.Arms))
+		for i, arm := range c.Arms {
+			rows[i] = []Pattern{arm.Pat}
+		}
+		if !v.covers(rows, []types.Type{scrutinee}) {
+			fail("a match of a value of type %s for which there may be no arm", types.TypeToString(scrutinee))
+		}
 		return c.Ty
 	case CLambda:
 		if len(c.Params) == 0 {
@@ -1147,6 +1154,14 @@ func (v *verifier) cexpr(c CExpr, last bool) types.Type {
 	case CAssert:
 		v.same("the assertion", types.TBool, v.atom(c.Expr))
 		return types.TUnit
+	case CPosition:
+		v.must(v.HasCtors(v.atom(c.Value)))
+		return types.TInt
+	case CSameCtor:
+		left := v.atom(c.Left)
+		v.must(v.HasCtors(left))
+		v.same("the right side", left, v.atom(c.Right))
+		return types.TBool
 	}
 	fail("unknown expression %T", c)
 	return nil
@@ -1226,6 +1241,94 @@ func (v *verifier) pattern(pat Pattern, ty types.Type) {
 	default:
 		fail("unknown pattern %T", pat)
 	}
+}
+
+// covers reports whether whatever some values are, there is a row that fits them. Each row has a
+// pattern for each value. The patterns are known to be right for the types.
+func (v *verifier) covers(rows [][]Pattern, tys []types.Type) bool {
+	if len(rows) == 0 || len(tys) == 0 {
+		return len(rows) > 0
+	}
+	// with returns the rows for the values that are made in some way from parts of certain types.
+	// inside returns the patterns for these, or false if a pattern is for something else
+	with := func(parts []types.Type, inside func(Pattern) ([]Pattern, bool)) bool {
+		var fit [][]Pattern
+		for _, row := range rows {
+			switch row[0].(type) {
+			case PWild, PVar:
+				fit = append(fit, slices.Concat(slices.Repeat([]Pattern{PWild{}}, len(parts)), row[1:]))
+			default:
+				if pats, ok := inside(row[0]); ok {
+					fit = append(fit, slices.Concat(pats, row[1:]))
+				}
+			}
+		}
+		return v.covers(fit, slices.Concat(parts, tys[1:]))
+	}
+	nothing := func(is func(Pattern) bool) func(Pattern) ([]Pattern, bool) {
+		return func(p Pattern) ([]Pattern, bool) { return nil, is(p) }
+	}
+	asks := slices.ContainsFunc(rows, func(row []Pattern) bool {
+		switch row[0].(type) {
+		case PWild, PVar:
+			return false
+		}
+		return true
+	})
+	con, _ := tys[0].(types.TCon)
+	info := v.Type(con.Sym)
+	switch {
+	case !asks:
+	case con.Sym == symbol.Bool:
+		return with(nil, nothing(func(p Pattern) bool { return p == Pattern(PBool{true}) })) &&
+			with(nil, nothing(func(p Pattern) bool { return p == Pattern(PBool{false}) }))
+	case con.Sym == symbol.Unit:
+		return with(nil, nothing(func(Pattern) bool { return true }))
+	case con.Sym == symbol.List:
+		return with(nil, nothing(func(p Pattern) bool { _, ok := p.(PNil); return ok })) &&
+			with([]types.Type{con.Args[0], tys[0]}, func(p Pattern) ([]Pattern, bool) {
+				cons, ok := p.(PCons)
+				return []Pattern{cons.Head, cons.Tail}, ok
+			})
+	case con.Sym == symbol.Tuple:
+		return with(con.Args, func(p Pattern) ([]Pattern, bool) { return p.(PTuple).Pats, true })
+	case info != nil && info.Record:
+		parts := make([]types.Type, len(info.Ctors[0].Fields))
+		for i, field := range info.Ctors[0].Fields {
+			parts[i] = info.Field(field, con.Args)
+		}
+		return with(parts, func(p Pattern) ([]Pattern, bool) {
+			pats := slices.Repeat([]Pattern{PWild{}}, len(parts))
+			for _, f := range p.(PRecord).Fields {
+				pats[slices.Index(info.Ctors[0].Fields, f.Name)] = f.Pat
+			}
+			return pats, true
+		})
+	case info != nil:
+		missing := false
+		for _, c := range info.Ctors {
+			is := func(p Pattern) ([]Pattern, bool) {
+				ctor, _ := p.(PCtor)
+				return ctor.Args, ctor.Sym == c.Sym
+			}
+			if !slices.ContainsFunc(rows, func(row []Pattern) bool { _, ok := is(row[0]); return ok }) {
+				missing = true // all of these are the same
+				continue
+			}
+			parts := make([]types.Type, len(c.Args))
+			for i, arg := range c.Args {
+				parts[i] = types.Substitute(arg, info.Params, con.Args)
+			}
+			if !with(parts, is) {
+				return false
+			}
+		}
+		if !missing {
+			return true
+		}
+	}
+	// Other numbers, texts or constructors than those in the patterns
+	return with(nil, func(Pattern) ([]Pattern, bool) { return nil, false })
 }
 
 // circles requires that no tail calls lead from a function back to it, except for jumps. So

@@ -7,6 +7,7 @@ import (
 
 	"github.com/maggisk/rexlang/internal/ir"
 	"github.com/maggisk/rexlang/internal/symbol"
+	"github.com/maggisk/rexlang/internal/types"
 )
 
 // This file translates functions, dictionaries and expressions to JavaScript. A function of
@@ -552,6 +553,10 @@ func (g *jsGen) cexpr(c ir.CExpr) string {
 			return `""`
 		}
 		return "(" + strings.Join(g.atoms(c.Parts), " + ") + ")"
+	case ir.CPosition:
+		return fmt.Sprintf("%s[%s.$tag]", g.positionsOf(ir.TypeOf(c.Value)), g.operand(c.Value))
+	case ir.CSameCtor:
+		return fmt.Sprintf("(%s.$tag === %s.$tag)", g.operand(c.Left), g.operand(c.Right))
 	}
 	panic(fmt.Sprintf("unknown expression %T", c))
 }
@@ -663,6 +668,17 @@ func (g *jsGen) sharedValue(s *symbol.Symbol) string {
 	return g.names[s]
 }
 
+// positionsOf returns an object that has the number of each constructor of a type. The program makes
+// one for a type that needs it.
+func (g *jsGen) positionsOf(ty types.Type) string {
+	of := ty.(types.TCon).Sym
+	if g.positions[of] == "" {
+		g.positions[of] = g.unique("$positions_" + jsDefinitionName(of))
+		g.counted = append(g.counted, of)
+	}
+	return g.positions[of]
+}
+
 // value returns the value that a constructor makes.
 func (c *jsCtorInfo) value(args []string) string {
 	fields := make([]string, 0, len(args)+1)
@@ -732,12 +748,12 @@ func (g *jsGen) binop(c ir.CBinop) string {
 // ---------------------------------------------------------------------------
 
 func (g *jsGen) emitMatch(c ir.CMatch, to jsDest) {
-	scrutinee := g.atom(c.Scrutinee)
-	if v, ok := c.Scrutinee.(ir.AVar); !ok || v.Sym.Kind == symbol.Constructor {
-		scrutinee = "(" + scrutinee + ")"
-	}
+	scrutinee := g.operand(c.Scrutinee)
 	for i, arm := range c.Arms {
 		conditions, bindings := g.pattern(scrutinee, arm.Pat, nil, nil)
+		if i == len(c.Arms)-1 { // it fits if no other one does
+			conditions = nil
+		}
 		switch {
 		case len(conditions) == 0 && i == 0:
 			g.w("{") // it always matches
@@ -759,9 +775,6 @@ func (g *jsGen) emitMatch(c ir.CMatch, to jsDest) {
 			return
 		}
 	}
-	g.w("} else {")
-	g.w(`  throw new Error("non-exhaustive match");`)
-	g.w("}")
 }
 
 // pattern adds what has to be true for a value to match a pattern, and its variables.
@@ -812,6 +825,14 @@ func (g *jsGen) atoms(atoms []ir.Atom) []string {
 		list[i] = g.atom(a)
 	}
 	return list
+}
+
+// operand returns an atom that something can follow, such as the name of a field.
+func (g *jsGen) operand(a ir.Atom) string {
+	if v, ok := a.(ir.AVar); ok && v.Sym.Kind != symbol.Constructor {
+		return g.atom(a)
+	}
+	return "(" + g.atom(a) + ")"
 }
 
 func (g *jsGen) atom(a ir.Atom) string {

@@ -30,6 +30,8 @@ func newJsGen(companions []JSCompanion, moduleMode string, testMode bool) *jsGen
 		namer:       newNamer(),
 		funcs:       map[*symbol.Symbol]*ir.Func{},
 		ctors:       map[*symbol.Symbol]*jsCtorInfo{},
+		types:       map[*symbol.Symbol]ir.DType{},
+		positions:   map[*symbol.Symbol]string{},
 		traits:      map[*symbol.Symbol]ir.DTrait{},
 		never:       map[*symbol.Symbol]string{},
 		impls:       map[*ir.Impl]string{},
@@ -102,9 +104,13 @@ type jsGen struct {
 	funcs  map[*symbol.Symbol]*ir.Func    // at top level
 	ctors  map[*symbol.Symbol]*jsCtorInfo // also those of records
 	shared []*symbol.Symbol               // constructors without arguments that the program uses, see sharedValue
-	traits map[*symbol.Symbol]ir.DTrait
-	never  map[*symbol.Symbol]string // by the trait: the dictionary for a type without values
-	impls  map[*ir.Impl]string       // the class of the dictionaries of an impl
+	types  map[*symbol.Symbol]ir.DType
+	// The objects with the numbers of constructors, see positionsOf, and the types that have one
+	positions map[*symbol.Symbol]string
+	counted   []*symbol.Symbol
+	traits    map[*symbol.Symbol]ir.DTrait
+	never     map[*symbol.Symbol]string // by the trait: the dictionary for a type without values
+	impls     map[*ir.Impl]string       // the class of the dictionaries of an impl
 	// Functions in companion files with the result (). They can return anything, such as null
 	returnsUnit map[*symbol.Symbol]bool
 	loops       []*loop                // those of the function that is being emitted which are around this place
@@ -187,6 +193,13 @@ func (g *jsGen) emit(prog *ir.Program) (string, error) {
 	for _, s := range g.shared { // before everything that can use them when the program starts
 		fmt.Fprintf(body, "const %s = %s;\n", g.names[s], g.ctors[s].value(nil))
 	}
+	for _, s := range g.counted {
+		numbers := make([]string, len(g.types[s].Ctors))
+		for i, c := range g.types[s].Ctors {
+			numbers[i] = fmt.Sprintf("%s: %d", c.Sym.Name, i)
+		}
+		fmt.Fprintf(body, "const %s = {%s};\n", g.positions[s], strings.Join(numbers, ", "))
+	}
 	fmt.Fprintf(body, "\n%s", g.buf.String())
 
 	// Phase 3: wrap in module format
@@ -259,6 +272,7 @@ func (g *jsGen) analyze(prog *ir.Program) {
 			}
 
 		case ir.DType:
+			g.types[d.Sym] = d
 			if d.Record != nil {
 				g.ctors[d.Record] = &jsCtorInfo{name: d.Record.Name, fields: d.Fields}
 			}

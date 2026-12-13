@@ -217,7 +217,8 @@ type CIf struct {
 	Ty   types.Type
 }
 
-// CMatch is pattern matching on a scrutinee atom.
+// CMatch is pattern matching on a scrutinee atom. The first arm that fits counts. Whatever the
+// value is, there is one, so the last arm needs no test: it fits if no other does.
 type CMatch struct {
 	Scrutinee Atom
 	Arms      []MatchArm
@@ -301,6 +302,11 @@ type CAssert struct {
 	At   string // "line 3", or "line 3 of src/Text.rex"
 }
 
+// CPosition is the number of the constructor that a value is made with: 0 for the first one of its
+// type. CSameCtor says whether two values of one type have the same one.
+type CPosition struct{ Value Atom }
+type CSameCtor struct{ Left, Right Atom }
+
 func (CAtom) cexprNode()         {}
 func (CCall) cexprNode()         {}
 func (CPartial) cexprNode()      {}
@@ -318,6 +324,8 @@ func (CTuple) cexprNode()        {}
 func (CStringInterp) cexprNode() {}
 func (CBlock) cexprNode()        {}
 func (CAssert) cexprNode()       {}
+func (CPosition) cexprNode()     {}
+func (CSameCtor) cexprNode()     {}
 
 // ---------------------------------------------------------------------------
 // Expressions — the top-level ANF form

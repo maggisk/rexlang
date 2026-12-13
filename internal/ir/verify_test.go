@@ -57,6 +57,10 @@ impl Show (Tree a) where
             when Node l x r ->
                 show l ++ show x ++ show r
 
+type Day = Monday | Tuesday Int | Wednesday Day | Thursday
+
+sooner a b = a < b && a == b
+
 older user = { user | age = -(user.age + 1) % 3, home.size = user.home.size * 2.0 }
 
 first pair =
@@ -182,7 +186,7 @@ list x = show [x]
 impl Show Place where
     show _ = twos
 
-main args = kind [(make (blocks 1), ""), (make (steps args), ""), (older (make late), "x")] + (arithmetic 1 2 |> first2) + total 1 + (arithmetic 1.5 2.0 |> count)
+main args = if sooner Monday Thursday then 1 else kind [(make (blocks 1), ""), (make (steps args), ""), (older (make late), "x")] + (arithmetic 1 2 |> first2) + total 1 + (arithmetic 1.5 2.0 |> count)
 
 first2 xs = match xs
     when [_, x|_] -> x
@@ -602,6 +606,12 @@ func TestVerifyCatchesMistakes(t *testing.T) {
 			i := impl(p, "Show", "Int")
 			p.Decls = slices.Insert(p.Decls, i, p.Decls[i])
 		}, "impl Show Int: it is there twice"},
+		"a match without its last arm": {func(p *ir.Program) {
+			f := function(p, "kind")
+			m := f.Body.(ir.EComplex).C.(ir.CMatch)
+			m.Arms = m.Arms[:2]
+			f.Body = ir.EComplex{C: m}
+		}, "for which there may be no arm"},
 		"a match without arms": {func(p *ir.Program) {
 			f := function(p, "kind")
 			m := f.Body.(ir.EComplex).C.(ir.CMatch)

@@ -465,7 +465,7 @@ func bind(value Expr, let ELet) Expr {
 // doesNothing reports whether evaluating something only makes a value.
 func doesNothing(c CExpr) bool {
 	switch c.(type) {
-	case CAtom, CPartial, CLambda, CRecord, CFieldAccess, CRecordUpdate, CList, CTuple:
+	case CAtom, CPartial, CLambda, CRecord, CFieldAccess, CRecordUpdate, CList, CTuple, CPosition, CSameCtor:
 		return true
 	}
 	return false
@@ -576,6 +576,10 @@ func (l *lowerer) expr(expr core.Expr) Expr {
 
 	case *core.Assert:
 		return l.atom(e.Expr, func(a Atom) Expr { return EComplex{C: CAssert{Expr: a, At: l.at(int(e.At.Line))}} })
+	case *core.Position:
+		return l.atom(e.Value, func(a Atom) Expr { return EComplex{C: CPosition{Value: a}} })
+	case *core.SameCtor:
+		return l.atoms([]core.Expr{e.Left, e.Right}, func(a []Atom) Expr { return EComplex{C: CSameCtor{Left: a[0], Right: a[1]}} })
 	}
 	panic(fmt.Sprintf("unknown expression %T", expr))
 }

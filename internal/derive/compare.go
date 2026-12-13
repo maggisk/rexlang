@@ -8,6 +8,11 @@ import (
 	"github.com/maggisk/rexlang/internal/types"
 )
 
+// fewCtors is how many constructors a type has at most for which eq looks at the one of x and then
+// at that of y. This is the fastest way for few of them. The time for more should not grow with their
+// number.
+const fewCtors = 3
+
 // eq compares two values: for type T = A | B Int T it is
 //
 //	match x
@@ -23,21 +28,52 @@ import (
 //	                a1 == b1 && a2 == b2
 //	            when _ ->
 //	                false
+//
+// With more constructors, it first asks if both values have the same one. Then only those with
+// arguments have an arm, and the rest is true.
 func (m *maker) eq(s Shape) core.Expr {
 	if len(s.Ctors) == 0 { // there are no values
 		return m.ignore(s, m.ignore(s, m.bool(true)))
 	}
 	x, y := m.variable("x", s.Ty), m.variable("y", s.Ty)
-	arms := make([]core.Arm, len(s.Ctors))
-	for i, c := range s.Ctors {
-		as, bs := m.arguments("a", c), m.arguments("b", c)
-		same := []core.Arm{{Pat: m.pattern(s, c, bs), Body: m.allEqual(s, as, bs)}}
-		if len(s.Ctors) > 1 {
-			same = append(same, m.otherwise(s.Ty, m.bool(false)))
+	if len(s.Ctors) <= fewCtors {
+		arms := make([]core.Arm, len(s.Ctors))
+		for i, c := range s.Ctors {
+			arms[i] = m.bothArguments(s, c, y, m.allEqual, m.bool(false))
 		}
-		arms[i] = core.Arm{Pat: m.pattern(s, c, as), Body: m.match(y, same...)}
+		return m.lambda(x, m.lambda(y, m.match(x, arms...)))
 	}
-	return m.lambda(x, m.lambda(y, m.match(x, arms...)))
+	same := m.sameArguments(s, x, y, m.allEqual, m.bool(true))
+	return m.lambda(x, m.lambda(y, m.ifElse(m.sameCtor(x, y), same, m.bool(false))))
+}
+
+// bothArguments returns an arm for the values of a constructor that compares their arguments with
+// those of y. If y has another constructor, the result is other.
+func (m *maker) bothArguments(s Shape, c Ctor, y variable, compare func(s Shape, as, bs []variable) core.Expr, other core.Expr) core.Arm {
+	as, bs := m.arguments("a", c), m.arguments("b", c)
+	arms := []core.Arm{{Pat: m.pattern(s, c, bs), Body: compare(s, as, bs)}}
+	if len(s.Ctors) > 1 {
+		arms = append(arms, m.otherwise(s.Ty, other))
+	}
+	return core.Arm{Pat: m.pattern(s, c, as), Body: m.match(y, arms...)}
+}
+
+// sameArguments compares the arguments of two values that have the same constructor. If it has none,
+// the result is none.
+func (m *maker) sameArguments(s Shape, x, y variable, compare func(s Shape, as, bs []variable) core.Expr, none core.Expr) core.Expr {
+	var arms []core.Arm
+	for _, c := range s.Ctors {
+		if len(c.Args) > 0 {
+			arms = append(arms, m.bothArguments(s, c, y, compare, none)) // y has no other one
+		}
+	}
+	if len(arms) == 0 {
+		return none
+	}
+	if len(arms) < len(s.Ctors) {
+		arms = append(arms, m.otherwise(s.Ty, none))
+	}
+	return m.match(x, arms...)
 }
 
 // allEqual compares arguments of a constructor. Those that have the type itself come last,
@@ -70,9 +106,8 @@ func (m *maker) equal(a, b core.Expr) core.Expr {
 	return &core.Binary{Node: m.node(types.TBool), Op: "Eq", Left: a, Right: b, Evidence: m.evidence(m.prelude.Eq, a.Type())}
 }
 
-// compare orders two values. The first constructor comes before all others, and the last one
-// after them. If there are more, it compares their positions. For
-// type T = A | B Int T | C it is
+// compare orders two values. The one with the constructor that comes first is less. For
+// type T = A | B Int T it is
 //
 //	match x
 //	    when A ->
@@ -81,80 +116,49 @@ func (m *maker) equal(a, b core.Expr) core.Expr {
 //	                EQ
 //	            when _ ->
 //	                LT
-//	    when C ->
+//	    when B a1 a2 ->
 //	        match y
-//	            when C ->
-//	                EQ
+//	            when B b1 b2 ->
+//	                match compare a1 b1
+//	                    when EQ ->
+//	                        compare a2 b2
+//	                    when order ->
+//	                        order
 //	            when _ ->
 //	                GT
-//	    when _ ->
-//	        let
-//	            i = match x when A -> 0 when B _ _ -> 1 when C -> 2
-//	            j = match y when A -> 0 when B _ _ -> 1 when C -> 2
-//	        in
-//	        if i == j then
-//	            match x
-//	                when B a1 a2 ->
-//	                    match y
-//	                        when B b1 b2 ->
-//	                            match compare a1 b1
-//	                                when EQ ->
-//	                                    compare a2 b2
-//	                                when order ->
-//	                                    order
-//	        else
-//	            compare i j
 //
-// This way its size grows with the number of constructors and not its square.
+// With more constructors, it compares the arguments if both values have the same one, and
+// otherwise the positions of the constructors.
 func (m *maker) compare(s Shape) core.Expr {
 	if len(s.Ctors) == 0 { // there are no values
 		return m.ignore(s, m.ignore(s, m.order(m.prelude.EQ)))
 	}
 	x, y := m.variable("x", s.Ty), m.variable("y", s.Ty)
-	// same compares the arguments of a constructor, if both values have this one
-	same := func(c Ctor, other ...core.Arm) core.Arm {
-		as, bs := m.arguments("a", c), m.arguments("b", c)
-		arms := append([]core.Arm{{Pat: m.pattern(s, c, bs), Body: m.inOrder(as, bs)}}, other...)
-		return core.Arm{Pat: m.pattern(s, c, as), Body: m.match(y, arms...)}
-	}
-	last := len(s.Ctors) - 1
-	var arms []core.Arm
-	if last == 0 {
-		arms = []core.Arm{same(s.Ctors[0])}
-	} else {
-		arms = []core.Arm{
-			same(s.Ctors[0], m.otherwise(s.Ty, m.order(m.prelude.LT))),
-			same(s.Ctors[last], m.otherwise(s.Ty, m.order(m.prelude.GT))),
+	if len(s.Ctors) <= 2 {
+		arms := []core.Arm{m.bothArguments(s, s.Ctors[0], y, m.inOrder, m.order(m.prelude.LT))}
+		if len(s.Ctors) == 2 {
+			arms = append(arms, m.bothArguments(s, s.Ctors[1], y, m.inOrder, m.order(m.prelude.GT)))
 		}
+		return m.lambda(x, m.lambda(y, m.match(x, arms...)))
 	}
-	if last > 1 {
-		between := s.Ctors[1:last]
-		i, j := m.variable("i", types.TInt), m.variable("j", types.TInt)
-		result := m.compared(i, j)
-		if slices.ContainsFunc(between, func(c Ctor) bool { return len(c.Args) > 0 }) {
-			inside := make([]core.Arm, len(between))
-			for k, c := range between {
-				inside[k] = same(c)
-			}
-			result = m.ifElse(m.equal(m.use(i), m.use(j)), m.match(x, inside...), result)
-		}
-		result = m.let(i, m.position(s, x), m.let(j, m.position(s, y), result, false), false)
-		arms = append(arms, m.otherwise(s.Ty, result))
+	i, j := m.variable("i", types.TInt), m.variable("j", types.TInt)
+	result := m.let(i, m.position(x), m.let(j, m.position(y), m.compared(i, j), false), false)
+	if slices.ContainsFunc(s.Ctors, func(c Ctor) bool { return len(c.Args) > 0 }) {
+		result = m.ifElse(m.sameCtor(x, y), m.sameArguments(s, x, y, m.inOrder, m.order(m.prelude.EQ)), result)
 	}
-	return m.lambda(x, m.lambda(y, m.match(x, arms...)))
+	return m.lambda(x, m.lambda(y, result))
 }
 
-// position returns the number of a value's constructor.
-func (m *maker) position(s Shape, v variable) core.Expr {
-	arms := make([]core.Arm, len(s.Ctors))
-	for i, c := range s.Ctors {
-		arms[i] = core.Arm{Pat: m.pattern(s, c, nil), Body: m.int(i)}
-	}
-	return m.match(v, arms...)
+func (m *maker) position(v variable) core.Expr {
+	return &core.Position{Node: m.node(types.TInt), Value: m.use(v)}
+}
+
+func (m *maker) sameCtor(x, y variable) core.Expr {
+	return &core.SameCtor{Node: m.node(types.TBool), Left: m.use(x), Right: m.use(y)}
 }
 
 // inOrder compares arguments from left to right, until two differ.
-func (m *maker) inOrder(as, bs []variable) core.Expr {
+func (m *maker) inOrder(s Shape, as, bs []variable) core.Expr {
 	if len(as) == 0 {
 		return m.order(m.prelude.EQ)
 	}
@@ -165,7 +169,7 @@ func (m *maker) inOrder(as, bs []variable) core.Expr {
 	ordering := first.Type()
 	other := m.variable("order", ordering)
 	return &core.Match{Node: m.node(ordering), Scrutinee: first, Arms: []core.Arm{
-		{Pat: &core.PCtor{Node: m.node(ordering), Sym: m.prelude.EQ}, Body: m.inOrder(as[1:], bs[1:])},
+		{Pat: &core.PCtor{Node: m.node(ordering), Sym: m.prelude.EQ}, Body: m.inOrder(s, as[1:], bs[1:])},
 		{Pat: &core.PVar{Node: m.node(ordering), Sym: other.sym}, Body: m.use(other)},
 	}}
 }

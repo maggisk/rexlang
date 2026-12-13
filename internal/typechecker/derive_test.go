@@ -91,6 +91,35 @@ impl Ord T
                 when B -> EQ
                 when _ -> GT
 `},
+		{"order of constructors without arguments", `
+type T = A | B | C
+
+x = compare A C
+`, `
+impl Ord T
+    compare : T -> T -> Ordering =
+        \x -> \y -> let i : Int =
+            position(x)
+        in let j : Int =
+            position(y)
+        in compare[Int]{Ord Int} i j
+`},
+		{"equality of many constructors", `
+type T = A | B Int | C | D Int String
+
+x = eq A C
+`, `
+impl Eq T
+    eq : T -> T -> Bool =
+        \x -> \y -> if sameCtor(x, y) then (match x
+            when (B a1) -> match y
+                when (B b1) -> a1 =={Eq Int} b1
+                when _ -> true
+            when (D a1 a2) -> match y
+                when (D b1 b2) -> if a1 =={Eq Int} b1 then (a2 =={Eq String} b2) else false
+                when _ -> true
+            when _ -> true) else false
+`},
 		{"order of many constructors", `
 type T = A | B Int | C | D
 
@@ -98,30 +127,15 @@ x = compare A D
 `, `
 impl Ord T
     compare : T -> T -> Ordering =
-        \x -> \y -> match x
-            when A -> match y
-                when A -> EQ
-                when _ -> LT
-            when D -> match y
-                when D -> EQ
-                when _ -> GT
-            when _ -> let i : Int =
-                match x
-                    when A -> 0
-                    when (B _) -> 1
-                    when C -> 2
-                    when D -> 3
-            in let j : Int =
-                match y
-                    when A -> 0
-                    when (B _) -> 1
-                    when C -> 2
-                    when D -> 3
-            in if i =={Eq Int} j then (match x
-                when (B a1) -> match y
-                    when (B b1) -> compare[Int]{Ord Int} a1 b1
-                when C -> match y
-                    when C -> EQ) else (compare[Int]{Ord Int} i j)
+        \x -> \y -> if sameCtor(x, y) then (match x
+            when (B a1) -> match y
+                when (B b1) -> compare[Int]{Ord Int} a1 b1
+                when _ -> EQ
+            when _ -> EQ) else (let i : Int =
+            position(x)
+        in let j : Int =
+            position(y)
+        in compare[Int]{Ord Int} i j)
 `},
 		// A written impl of the same module needs Ord for a Show, which is only known at the end
 		{"what a written impl needs", `

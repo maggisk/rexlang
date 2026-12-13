@@ -62,8 +62,6 @@ func (m *maker) text(s string) core.Expr {
 
 func (m *maker) bool(b bool) core.Expr { return &core.Bool{Node: m.node(types.TBool), Value: b} }
 
-func (m *maker) int(n int) core.Expr { return &core.Int{Node: m.node(types.TInt), Value: n} }
-
 func (m *maker) ifElse(cond, then, other core.Expr) core.Expr {
 	return &core.If{Node: m.node(then.Type()), Cond: cond, Then: then, Else: other}
 }
@@ -78,10 +76,8 @@ func (m *maker) match(value variable, arms ...core.Arm) core.Expr {
 }
 
 func (m *maker) otherwise(ty types.Type, body core.Expr) core.Arm {
-	return core.Arm{Pat: m.wild(ty), Body: body}
+	return core.Arm{Pat: &core.PWild{Node: m.node(ty)}, Body: body}
 }
-
-func (m *maker) wild(ty types.Type) core.Pattern { return &core.PWild{Node: m.node(ty)} }
 
 // arguments returns variables for the arguments of a constructor: a1, a2 and so on.
 func (m *maker) arguments(name string, c Ctor) []variable {
@@ -92,16 +88,11 @@ func (m *maker) arguments(name string, c Ctor) []variable {
 	return vars
 }
 
-// pattern returns a pattern for the values of a constructor. Without variables for the
-// arguments, it ignores them.
+// pattern returns a pattern for the values of a constructor.
 func (m *maker) pattern(s Shape, c Ctor, vars []variable) core.Pattern {
 	args := make([]core.Pattern, len(c.Args))
 	for i, ty := range c.Args {
-		if vars == nil {
-			args[i] = m.wild(ty)
-		} else {
-			args[i] = &core.PVar{Node: m.node(ty), Sym: vars[i].sym}
-		}
+		args[i] = &core.PVar{Node: m.node(ty), Sym: vars[i].sym}
 	}
 	switch {
 	case c.Sym == nil:

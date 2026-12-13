@@ -140,6 +140,10 @@ func (r refs) cexpr(c CExpr) {
 		r.atoms(e.Parts...)
 	case CAssert:
 		r.atoms(e.Expr)
+	case CPosition:
+		r.atoms(e.Value)
+	case CSameCtor:
+		r.atoms(e.Left, e.Right)
 	case CBlock:
 		r.expr(e.Body)
 	}

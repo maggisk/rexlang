@@ -151,6 +151,16 @@ func (s *Scope) Enter(params []*types.Param, constraints []types.Constraint) (le
 // Type returns the declaration of a type, or nil for a built-in one.
 func (s *Scope) Type(sym *symbol.Symbol) *Type { return s.types[sym] }
 
+// HasCtors checks that the values of a type are made with constructors that can be told apart: it
+// is a declared type, no record and no external type, with at least one.
+func (s *Scope) HasCtors(ty types.Type) error {
+	con, _ := ty.(types.TCon)
+	if info := s.Type(con.Sym); info == nil || info.Record || len(info.Ctors) == 0 {
+		return fmt.Errorf("the values of type %s have no constructors", show(ty)[0])
+	}
+	return nil
+}
+
 // Trait returns a trait, or nil for Num.
 func (s *Scope) Trait(trait *symbol.Symbol) (*Trait, error) {
 	if t := s.traits[trait]; t != nil || trait == symbol.Num {

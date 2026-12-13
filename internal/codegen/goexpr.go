@@ -7,6 +7,7 @@ import (
 
 	"github.com/maggisk/rexlang/internal/ir"
 	"github.com/maggisk/rexlang/internal/symbol"
+	"github.com/maggisk/rexlang/internal/types"
 )
 
 // This file translates functions and expressions to Go. Every value has the type any, except
@@ -453,6 +454,10 @@ func (g *goGen) cexpr(c ir.CExpr) string {
 		return fmt.Sprintf("Tuple%d{%s}", len(c.Items), strings.Join(g.atoms(c.Items), ", "))
 	case ir.CStringInterp:
 		return g.interp(c)
+	case ir.CPosition:
+		return fmt.Sprintf("int64(%s)", g.position(c.Value))
+	case ir.CSameCtor:
+		return fmt.Sprintf("(%s == %s)", g.position(c.Left), g.position(c.Right))
 	}
 	panic(fmt.Sprintf("unknown expression %T", c))
 }
@@ -629,6 +634,12 @@ func (g *goGen) interp(c ir.CStringInterp) string {
 	return "(" + strings.Join(parts, " + ") + ")"
 }
 
+// position returns the number of a value's constructor, as an int.
+func (g *goGen) position(a ir.Atom) string {
+	name := g.typeNames[ir.TypeOf(a).(types.TCon).Sym].name
+	return fmt.Sprintf("any(%s).(%s).tag%s()", g.atom(a), name, name)
+}
+
 // emitRecordUpdate emits the statements that copy a record and change the copy.
 func (g *goGen) emitRecordUpdate(c ir.CRecordUpdate) {
 	g.w("copy := %s", g.as(c.Record, g.records[c.Updates[0].Types[0]].goName))
@@ -660,6 +671,9 @@ func (g *goGen) emitMatch(c ir.CMatch, to goDest) {
 	}
 	for i, arm := range c.Arms {
 		conditions, bindings := g.pattern(scrutinee, arm.Pat, nil, nil)
+		if i == len(c.Arms)-1 { // it fits if no other one does
+			conditions = nil
+		}
 		switch {
 		case len(conditions) == 0 && i == 0: // it always matches
 			g.w("_ = %s", scrutinee) // the pattern may not look at it
@@ -688,9 +702,6 @@ func (g *goGen) emitMatch(c ir.CMatch, to goDest) {
 			return
 		}
 	}
-	g.w("} else {")
-	g.w(`	panic("non-exhaustive match")`)
-	g.w("}")
 }
 
 // patBinding is a variable of a pattern and the part of the value that it stands for.
