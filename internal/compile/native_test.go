@@ -146,6 +146,41 @@ func TestRemoveOldBuilds(t *testing.T) {
 	}
 }
 
+// Nobody moves or removes a build as long as a program from it runs, or is being started, whatever the age
+// of the build says.
+func TestBuildInUse(t *testing.T) {
+	dir := project(t, map[string]string{"rex.toml": app, "src/Main.rex": hello("x")})
+	t.Chdir(dir)
+	old := time.Now().Add(-time.Hour)
+	var folder string
+	err := check(t, "src/Main.rex", "native").UseNative(func(binary string) error {
+		folder = filepath.Dir(binary)
+		if err := os.Chtimes(binary, old, old); err != nil {
+			return err
+		}
+		removeBuild(folder)
+		// Another command can use it at the same time
+		err := check(t, "src/Main.rex", "native").UseNative(func(again string) error {
+			if again != binary {
+				t.Errorf("used %s and %s", binary, again)
+			}
+			return os.Chtimes(binary, old, old)
+		})
+		removeBuild(folder)
+		if out, err := exec.Command(binary).CombinedOutput(); string(out) != "x\n" || err != nil {
+			t.Errorf("%q, %v", out, err)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	removeBuild(folder)
+	if got := builds(t, dir); len(got) != 0 {
+		t.Errorf("builds: %v", got)
+	}
+}
+
 // A build that fails leaves its source, and nothing that looks like a build. The error says what has
 // to change.
 func TestFailedBuild(t *testing.T) {

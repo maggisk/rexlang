@@ -109,27 +109,31 @@ func goPackageMain(text string) string {
 // complete, and any number of commands can do this at the same time.
 //
 // Another command can remove a build that was not used for a while, just when
-// this one wants to use it. So if the binary is gone, this starts again.
+// this one wants to use it. So if the binary is gone, this starts again. As long as
+// use runs, nobody removes the build, see lockBuild.
 func (r *Result) UseNative(use func(binary string) error) error {
 	files, err := r.Go()
 	if err != nil {
 		return err
 	}
 	for try := 0; ; try++ {
-		binary, err := r.buildNative(files)
+		binary, unlock, err := r.buildNative(files)
 		if err != nil {
 			return err
 		}
-		if err := use(binary); !errors.Is(err, fs.ErrNotExist) || try == 3 {
+		err = use(binary)
+		unlock()
+		if !errors.Is(err, fs.ErrNotExist) || try == 3 {
 			return err
 		}
 	}
 }
 
-func (r *Result) buildNative(files Files) (string, error) {
+// buildNative returns the path of the binary, and a function to call when nothing uses it any more.
+func (r *Result) buildNative(files Files) (binary string, unlock func(), err error) {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	root := manifest.FindProjectRoot(cwd)
 	if root == "" {
@@ -141,19 +145,27 @@ func (r *Result) buildNative(files Files) (string, error) {
 		program += "-tests"
 	}
 	dir := filepath.Join(cache, program+"-"+files.hash())
-	binary := filepath.Join(dir, "program")
-	now := time.Now()
-	if err := os.Chtimes(binary, now, now); err == nil { // it exists, and is used
-		return binary, nil
+	binary = filepath.Join(dir, "program")
+	use := func() error {
+		unlock, _ = lockBuild(dir, false) // nothing happens if there is none
+		now := time.Now()
+		err := os.Chtimes(binary, now, now)
+		if err != nil {
+			unlock()
+		}
+		return err
+	}
+	if use() == nil { // it is there
+		return binary, unlock, nil
 	}
 
 	if err := os.MkdirAll(cache, 0755); err != nil {
-		return "", errorf("cannot create the build folder: %v", err)
+		return "", nil, errorf("cannot create the build folder: %v", err)
 	}
 	removeOldBuilds(cache)
 	temp, err := os.MkdirTemp(cache, newBuild)
 	if err != nil {
-		return "", errorf("cannot create the build folder: %v", err)
+		return "", nil, errorf("cannot create the build folder: %v", err)
 	}
 	defer os.RemoveAll(temp)
 	if err := r.goBuild(temp, files, filepath.Join(temp, "program")); err != nil {
@@ -161,15 +173,13 @@ func (r *Result) buildNative(files Files) (string, error) {
 		failed := dir + "-failed"
 		os.RemoveAll(failed)
 		os.Rename(temp, failed)
-		return "", r.explain(err, files, failed, 0)
+		return "", nil, r.explain(err, files, failed, 0)
 	}
-	if err := os.Rename(temp, dir); err != nil {
-		// Another command was faster
-		if _, missing := os.Stat(binary); missing != nil {
-			return "", errorf("cannot create the build folder: %v", err)
-		}
+	renamed := os.Rename(temp, dir)
+	if err := use(); err != nil {
+		return "", nil, errorf("cannot create the build folder: %v", cmp.Or(renamed, err))
 	}
-	return binary, nil
+	return binary, unlock, nil // if it was not renamed, another command was faster
 }
 
 // BuildGoIn writes the Go files to a folder that the user can look at, and
@@ -489,10 +499,16 @@ func sinceUsed(path string) (time.Duration, error) {
 	return time.Since(info.ModTime()), nil
 }
 
-// removeBuild removes a build, unless something has used it a moment ago. That can have happened since
-// its age was looked at, because removing others takes a while. macOS kills a program without a word
-// if its file goes away while it starts.
+// removeBuild removes a build, unless something uses it or has done so a moment ago. That can have changed
+// since its age was looked at, because removing others takes a while.
 func removeBuild(path string) {
+	if _, err := os.Stat(filepath.Join(path, "program")); err == nil {
+		unlock, ok := lockBuild(path, true)
+		defer unlock()
+		if !ok {
+			return
+		}
+	}
 	if age, err := sinceUsed(path); err != nil || age <= recentTime {
 		return
 	}
@@ -501,4 +517,19 @@ func removeBuild(path string) {
 	if os.Rename(path, old) == nil {
 		os.RemoveAll(old)
 	}
+}
+
+// lockBuild makes sure that nobody removes a build before the result is called. Many can have it like that at
+// the same time. alone is for removing it, and says whether nobody has it. The system also takes the lock
+// away when the process ends, whatever the reason is.
+//
+// Looking at the age is not enough. macOS checks a program that it does not know when it starts. If
+// the file is moved then, even if it is moved back, it kills the program without a word or never lets it
+// start, and the service that checks programs can crash, so that for minutes no new program starts at all.
+func lockBuild(dir string, alone bool) (unlock func(), ok bool) {
+	f, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_CREATE|os.O_RDWR, 0644)
+	if err != nil {
+		return func() {}, false
+	}
+	return func() { f.Close() }, lockFile(f, alone)
 }
