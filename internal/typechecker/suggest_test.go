@@ -193,9 +193,9 @@ func TestSuggestionsWork(t *testing.T) {
 		{"an impl for an external type of a module with a name", "import Std:Process as P\n\nimpl Show (P.Pid a) where\n    show _ = \"pid\"\n", ""},
 		// Other code
 		{"too few arguments", "import Std:Map as M\n\nf : M.Map -> Int\nf _ = 1\n", ""},
-		{"a method that only returns the type", "trait Default a where\n    def : a\n\nimpl Default Int where\n    def = 0\n\nx = show def\n", ""},
-		{"and it is a hidden type", "type Int = Foo\n\ntrait Default a where\n    def : a\n\nimpl Default int where\n    def = 0\n\nx = show def\n", ""},
-		{"and it has a name through its module", "import Std:Prelude as P\n\ntype Int = Foo\n\ntrait Default a where\n    def : a\n\nimpl Default int where\n    def = 0\n\nx = show def\n", ""},
+		{"a method that only returns the type", "trait Default a where\n    def : a\n\nimpl Default Int where\n    def = 0\n\nx = def\n", ""},
+		{"and it is a hidden type", "type Int = Foo\n\ntrait Default a where\n    def : a\n\nimpl Default int where\n    def = 0\n\nx = def\n", ""},
+		{"and it has a name through its module", "import Std:Prelude as P\n\ntype Int = Foo\n\ntrait Default a where\n    def : a\n\nimpl Default int where\n    def = 0\n\nx = def\n", ""},
 		{"and the method takes other arguments", "trait Parse a where\n    parse : String -> a\n\nimpl Parse Int where\n    parse _ = 0\n\nx =\n    parse \"1\" |> show\n", ""},
 		{"a method that only returns the type, in a test", "test \"t\" =\n    import De (def)\n    assert show def == \"\"\n", ""},
 		{"in a test that imports the type", "type Int2 = Int2\n\ntest \"t\" =\n    import De as D\n    assert show D.def == \"\"\n", ""},

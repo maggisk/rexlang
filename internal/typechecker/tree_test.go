@@ -336,6 +336,24 @@ test t
 	}
 }
 
+// Evidence for a type in a type in a type can need the same thing again and again.
+func TestEvidenceIsShared(t *testing.T) {
+	library := map[string]string{"Box": `
+export type Box a = Box a
+
+impl Show (Box a) where
+    show b = match b when Box x -> (if compare x x == EQ then show x else "")
+
+impl Ord (Box a) where
+    compare p q = match (p, q) when (Box x, Box y) -> (if show x == "" then compare x y else EQ)
+`}
+	const depth = 60 // written out, this would be 2^60 pieces
+	code := "import Box (Box)\n\nx = show " + strings.Repeat("(Box ", depth) + "1" + strings.Repeat(")", depth) + "\n"
+	if _, err := checkWith(library, code); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A trait can be one that only a test knows.
 func TestTraitsOfTests(t *testing.T) {
 	library := map[string]string{"Sized": "export trait Size a where\n    size : a -> Int\n\nimpl Size [a] where\n    size xs = match xs when [x|_] -> size x when _ -> 0\n"}

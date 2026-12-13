@@ -25,7 +25,17 @@ type Scope struct {
 	owned    map[*types.Param]bool // those that belong to something already
 	traits   map[*symbol.Symbol]*Trait
 	impls    map[implKey]*Impl
-	implAt   map[*Impl]int // the number of the module
+	implAt   map[*Impl]int  // the number of the module
+	proved   map[proof]bool // in this scope
+}
+
+// proof is a piece of evidence together with what it was found to prove. A type
+// with arguments is told apart by where those are in memory.
+type proof struct {
+	by    *ByImpl
+	trait *symbol.Symbol
+	of    *symbol.Symbol
+	args  *types.Type
 }
 
 type implKey struct {
@@ -46,6 +56,7 @@ func NewScope(p *Program) *Scope {
 		traits:   map[*symbol.Symbol]*Trait{},
 		impls:    map[implKey]*Impl{},
 		implAt:   map[*Impl]int{},
+		proved:   map[proof]bool{},
 	}
 	for i, m := range p.Modules {
 		m.declared(func(value *symbol.Symbol, scheme types.Scheme) {
@@ -124,6 +135,7 @@ func (s *Scope) Enter(params []*types.Param, constraints []types.Constraint) (le
 		s.given[c] = true
 	}
 	return func() {
+		clear(s.proved)
 		for _, p := range params {
 			delete(s.params, p)
 		}
@@ -244,12 +256,22 @@ func (s *Scope) Proves(evidence Evidence, trait *symbol.Symbol, ty types.Type) e
 		if s.implAt[e.Impl] > s.Module {
 			return claim("the impl is in a module after this one")
 		}
+		known := proof{by: e, trait: trait}
+		if con, ok := ty.(types.TCon); ok && len(con.Args) > 0 {
+			known.of, known.args = con.Sym, &con.Args[0]
+			if s.proved[known] {
+				return nil
+			}
+		}
 		of, err := s.Use(e.Impl.Scheme, e.Types, e.Needs)
 		if err != nil {
 			return claim("impl %s %s: %v", trait.Name, e.Impl.Target, err)
 		}
 		if !Equal(of, ty) {
 			return claim("this is an impl for %s", show(of)[0])
+		}
+		if known.args != nil {
+			s.proved[known] = true
 		}
 	case Given:
 		if !s.given[e.Constraint] {

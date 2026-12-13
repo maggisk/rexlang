@@ -41,10 +41,19 @@ type finisher struct {
 	// What the variables of definitions that were inferred together stand for in the
 	// bodies around this place
 	stands map[*types.Param]types.Type
+	// The evidence that was worked out, by trait and by the arguments of the type,
+	// whose place in memory tells types apart. Showing a Box (Box (Box Int)) can need
+	// Show and Ord of what is in it, for which each needs both again
+	found map[evidenceKey]*core.ByImpl
 
 	// Errors. What is wrong with a method itself is in unclear, and goes first:
 	// in f 1 def it is def that needs a type, although f needs it too
 	unclear, problems []error
+}
+
+type evidenceKey struct {
+	trait, of *symbol.Symbol
+	args      *types.Type
 }
 
 // looseTree is a test, or the mention of main that a program starts with. A test can
@@ -58,7 +67,7 @@ type looseTree struct {
 // finishTrees completes everything that was checked since the last time. s says
 // what each variable needs.
 func (tc *checker) finishTrees(s *requirementSolver) error {
-	f := &finisher{tc: tc, s: s, stands: map[*types.Param]types.Type{}}
+	f := &finisher{tc: tc, s: s, stands: map[*types.Param]types.Type{}, found: map[evidenceKey]*core.ByImpl{}}
 	for _, inst := range tc.impls {
 		link(inst.vars, inst.tree.Scheme.Params)
 		inst.vars = nil
@@ -205,11 +214,16 @@ func (f *finisher) evidence(trait *symbol.Symbol, ty types.Type, at core.Expr) c
 		}
 		return inst.evidence
 	}
-	needs := make([]core.Evidence, len(inst.needs))
-	for i, n := range inst.needs {
-		needs[i] = f.evidence(n.trait, con.Args[n.argument], at)
+	key := evidenceKey{trait, con.Sym, &con.Args[0]}
+	if known := f.found[key]; known != nil {
+		return known
 	}
-	return &core.ByImpl{Impl: inst.tree, Types: con.Args, Needs: needs}
+	by := &core.ByImpl{Impl: inst.tree, Types: con.Args, Needs: make([]core.Evidence, len(inst.needs))}
+	for i, n := range inst.needs {
+		by.Needs[i] = f.evidence(n.trait, con.Args[n.argument], at)
+	}
+	f.found[key] = by
+	return by
 }
 
 // takesValue reports whether every method of the trait takes a value of the type

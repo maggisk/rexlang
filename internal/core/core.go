@@ -265,7 +265,9 @@ type Test struct {
 // ---------------------------------------------------------------------------
 
 // Evidence says why a type has a trait. There is never more than one impl for a
-// trait and a type, so there is no choice involved.
+// trait and a type, so there is no choice involved. Nothing changes evidence after
+// it was made, and the same piece can be in several places. Whatever walks through it
+// should look at each *ByImpl once: written out, some evidence would be enormous.
 type Evidence interface{ evidence() }
 
 // ByImpl is an impl. Types is what its type parameters stand for, and Needs has
