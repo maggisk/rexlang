@@ -92,16 +92,22 @@ func TestRemoveOldBuilds(t *testing.T) {
 		}
 		os.Chtimes(dir, at, at)
 	}
+	named := func(name string, i int) string { return fmt.Sprintf("%s-%016x", name, i) }
 	for i := range maxBuilds + 3 {
-		make(fmt.Sprintf("a-%02d", i), time.Duration(i+2)*time.Hour, true)
+		make(named("a", i), time.Duration(i+2)*time.Hour, true)
 	}
 	for i := range 5 { // another command may be using these
-		make(fmt.Sprintf("recent-%d", i), time.Second, true)
+		make(named("recent-tests", i), time.Second, true)
 	}
-	make("b-failed", time.Hour, false)
-	make(newBuild+"interrupted", 2*leftover, false)
-	make(newBuild+"running", time.Hour, false)
-	make(oldBuild+"interrupted", 2*leftover, true)
+	make(named("b", 0)+"-failed", time.Hour, false)
+	make(newBuild+"123", 2*leftover, false)
+	make(newBuild+"456", time.Hour, false)
+	make(oldBuild+named("c", 0), 2*leftover, true)
+	// If the folder is a link to somewhere, these can be there
+	others := []string{"Documents", "Photos-2024", ".new-ideas", ".old-letters", "a-0", "main.go"}
+	for _, name := range others {
+		make(name, 100*leftover, false)
+	}
 
 	removeOldBuilds(cache)
 	entries, _ := os.ReadDir(cache)
@@ -110,15 +116,20 @@ func TestRemoveOldBuilds(t *testing.T) {
 		left[e.Name()] = true
 	}
 	for name, want := range map[string]bool{
-		"a-00": true, fmt.Sprintf("a-%02d", maxBuilds-2): true, fmt.Sprintf("a-%02d", maxBuilds-1): false, fmt.Sprintf("a-%02d", maxBuilds+2): false,
-		"recent-0": true, "recent-4": true, "b-failed": true,
-		newBuild + "interrupted": false, newBuild + "running": true, oldBuild + "interrupted": false,
+		named("a", 0): true, named("a", maxBuilds-2): true, named("a", maxBuilds-1): false, named("a", maxBuilds+2): false,
+		named("recent-tests", 0): true, named("recent-tests", 4): true, named("b", 0) + "-failed": true,
+		newBuild + "123": false, newBuild + "456": true, oldBuild + named("c", 0): false,
 	} {
 		if left[name] != want {
 			t.Errorf("%s: still there: %v, want %v", name, left[name], want)
 		}
 	}
-	if len(left) != maxBuilds+5+1 {
+	for _, name := range others {
+		if !left[name] {
+			t.Errorf("%s is gone", name)
+		}
+	}
+	if len(left) != maxBuilds+5+1+len(others) {
 		t.Errorf("%d folders are left", len(left))
 	}
 }

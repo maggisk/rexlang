@@ -303,7 +303,12 @@ const (
 	leftover = 24 * time.Hour
 )
 
-// removeOldBuilds removes the builds that were not used for the longest time.
+// isBuild matches the names of folders that this file creates: with a program or
+// its tests, or not complete, or being removed.
+var isBuild = regexp.MustCompile(`^(\.old-)?\w+(-tests)?-[0-9a-f]{16}(-failed)?$|^\.new-\d+$`)
+
+// removeOldBuilds removes the builds that were not used for the longest time. It
+// leaves everything alone that does not look like a build.
 func removeOldBuilds(cache string) {
 	entries, err := os.ReadDir(cache)
 	if err != nil {
@@ -315,6 +320,9 @@ func removeOldBuilds(cache string) {
 	}
 	var builds []build
 	for _, e := range entries {
+		if !e.IsDir() || !isBuild.MatchString(e.Name()) {
+			continue
+		}
 		path := filepath.Join(cache, e.Name())
 		info, err := os.Stat(filepath.Join(path, "program"))
 		if err != nil {
