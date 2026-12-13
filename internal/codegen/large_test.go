@@ -75,12 +75,21 @@ main _ =
 // makes each value, it would take several times as long as all of this is allowed to.
 func TestLongLiteralLists(t *testing.T) {
 	const n = 4000
-	code := "import Std:IO (println)\nimport Std:List (length, foldl)\nimport Std:Maybe (Maybe, Just, Nothing)\n\n" +
+	code := "import Std:IO (println)\nimport Std:List (length, foldl, map, range)\nimport Std:Maybe (Maybe, Just, Nothing)\n\n" +
 		"type Item = { id : Int, name : String, at : (Float, Color) }\n\ntype Color = Red | Green Int\n\n" +
 		"items = [" + many(n, `Item { id = %d, name = "n%d", at = (-%d.5, Green %d) }`, ", ") + "]\n\n" +
 		"pairs = [" + many(n, `(%d, [Just "t%d", Nothing], Red)`, ", ") + "]\n\n" +
 		"around x = [" + many(n, `(x, %d)`, ", ") + "]\n\n" +
-		"calls x = [" + many(50, `add x %d, %d`, ", ") + "]\n\n" + `add a b = a + b
+		"calls x = [" + many(50, `add x %d, %d`, ", ") + "]\n\n" +
+		// The functions in this list use the list
+		"steps n = if n == 0 then [] else second n [" + many(40, `(%d, steps)`, ", ") + "]\n\n" + `add a b = a + b
+
+second n all =
+    match all
+        when [_, (k, f)|_] ->
+            k :: f (n - 1)
+        when _ ->
+            []
 
 first p =
     match p
@@ -105,8 +114,8 @@ export
 main _ =
     let
         _ = println "${foldl (\sum i -> sum + i.id) 0 items} ${foldl price 0.0 items}"
-        _ = println "${foldl sumOfPairs 0 pairs} ${length pairs}"
-        _ = println "${foldl (\sum p -> sum + first p) 0 (around "a")} ${foldl add 0 (calls 1)}"
+        _ = println "${foldl sumOfPairs 0 pairs} ${length pairs} ${map first (around "a") == range 0 4000}"
+        _ = println "${foldl (\sum p -> sum + first p) 0 (around "a")} ${foldl add 0 (calls 1)} ${steps 3}"
     in 0
 `
 	start := time.Now()
@@ -116,7 +125,7 @@ main _ =
 	}
 	_, browser := runJS(t, code)
 	const sum = n * (n - 1) / 2
-	want := fmt.Sprintf("%d %d.0\n%d %d\n%d %d\n", sum, -(sum+n/2)+n, sum, n, sum, 50+2*(50*49/2))
+	want := fmt.Sprintf("%d %d.0\n%d %d true\n%d %d [1, 1, 1]\n", sum, -(sum+n/2)+n, sum, n, sum, 50+2*(50*49/2))
 	if native != want || browser != want {
 		t.Errorf("want %s\nnative: %s\nbrowser: %s", want, native, browser)
 	}
