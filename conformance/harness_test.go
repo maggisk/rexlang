@@ -291,7 +291,7 @@ func compile(t *testing.T, dir, target, entry string) (result, []string) {
 // TestInconsistentPrograms checks that the suite recognizes what rex prints then.
 func TestInconsistentPrograms(t *testing.T) {
 	source, err := os.ReadFile(filepath.Join(repoRoot, "internal", "compile", "compile.go"))
-	if err != nil || !strings.Contains(string(source), `d.Kind = "Compiler error"`) {
+	if err != nil || !strings.Contains(string(source), `compilerError = "Compiler error"`) {
 		t.Errorf("errors of the compiler have another name now: %v", err)
 	}
 	r := result{stderr: "\n-- COMPILER ERROR \n\nMain: f: a mistake\n"}
@@ -304,7 +304,7 @@ func TestInconsistentPrograms(t *testing.T) {
 // Rex accepted the program and then produced Go code that does not build, or
 // crashed.
 func compilerBroke(r result) bool {
-	return r.timedOut || strings.Contains(r.stderr, "go build failed") || strings.Contains(r.stderr, "goroutine ")
+	return r.timedOut || r.inconsistent() || strings.Contains(r.stderr, "goroutine ")
 }
 
 func writeFile(t *testing.T, path, content string) {

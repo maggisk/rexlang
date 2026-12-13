@@ -49,7 +49,7 @@ func (g *goGen) emitMatch(c ir.CMatch, to goDest) {
 	if cases := g.cases(rows); len(cases) > mostTested {
 		g.emitSwitch(value, rows, cases, to)
 	} else {
-		g.emitRows(rows, true, to, nil)
+		g.emitRows(rows, true, to, "")
 	}
 }
 
@@ -144,15 +144,9 @@ func (p *goPlan) ifs() int {
 	return n
 }
 
-// goEnd is the place after a match. used says that something goes there.
-type goEnd struct {
-	label string
-	used  bool
-}
-
 // emitRows emits the bodies of some rows, each behind its conditions. sure says that the last one fits
 // if no other does. Otherwise the code goes on after the rows if none fits, and to the end if one did.
-func (g *goGen) emitRows(rows []goRow, sure bool, to goDest, end *goEnd) {
+func (g *goGen) emitRows(rows []goRow, sure bool, to goDest, end string) {
 	var plans []*goPlan
 	several := false // some row needs more than one if
 	for i, row := range rows {
@@ -170,20 +164,21 @@ func (g *goGen) emitRows(rows []goRow, sure bool, to goDest, end *goEnd) {
 	switch {
 	case to.isReturn:
 		for i, p := range plans {
-			g.emitRow(rows[i], p, to, nil)
+			g.emitRow(rows[i], p, to, "")
 		}
-	case end == nil && several && len(plans) > 1:
-		end = &goEnd{label: g.label("end")}
-		g.startBlock(end.label)
+	case end == "" && several && len(plans) > 1:
+		end = g.label("end")
+		g.w("%s:", end)
+		g.startBlock()
 		for i, p := range plans {
 			if i == len(plans)-1 {
-				g.emitRow(rows[i], p, to, nil)
+				g.emitRow(rows[i], p, to, "")
 			} else {
 				g.emitRow(rows[i], p, to, end)
 			}
 		}
 		g.endBlock()
-	case end == nil:
+	case end == "":
 		for i, p := range plans {
 			if i > 0 {
 				g.indent--
@@ -227,7 +222,7 @@ func (l goLevel) String() string {
 }
 
 // emitRow emits one row. After the body, the code goes to the end if there is one.
-func (g *goGen) emitRow(row goRow, p *goPlan, to goDest, end *goEnd) {
+func (g *goGen) emitRow(row goRow, p *goPlan, to goDest, end string) {
 	for _, l := range p.levels {
 		if len(l.conditions) == 0 {
 			g.w("%s", l.init)
@@ -237,9 +232,8 @@ func (g *goGen) emitRow(row goRow, p *goPlan, to goDest, end *goEnd) {
 		g.indent++
 	}
 	g.emitFit(row, p, to)
-	if end != nil {
-		g.w("break %s", end.label)
-		end.used = true
+	if end != "" {
+		g.w("break %s", end)
 	}
 	for range p.ifs() {
 		g.indent--
@@ -445,10 +439,11 @@ func (g *goGen) emitSwitch(value goValue, rows []goRow, cases []*goCase, to goDe
 		falls = falls || !c.isSure
 		named = named || c.needs && !c.isDefault
 	}
-	var end *goEnd
+	var end string
 	if falls && !to.isReturn {
-		end = &goEnd{label: g.label("end")}
-		g.startBlock(end.label)
+		end = g.label("end")
+		g.w("%s:", end)
+		g.startBlock()
 	}
 	switch {
 	case named:
@@ -474,14 +469,14 @@ func (g *goGen) emitSwitch(value goValue, rows []goRow, cases []*goCase, to goDe
 	if len(other) > 0 && !falls {
 		g.w("default:")
 		g.indent++
-		g.emitRows(other, true, to, nil)
+		g.emitRows(other, true, to, "")
 		g.indent--
 	}
 	g.w("}")
 	if falls {
-		g.emitRows(other, true, to, nil)
+		g.emitRows(other, true, to, "")
 	}
-	if end != nil {
+	if end != "" {
 		g.endBlock()
 	}
 }

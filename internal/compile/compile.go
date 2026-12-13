@@ -61,7 +61,8 @@ type Result struct {
 	Types    *typechecker.Result
 	Warnings []*diag.Diagnostic
 
-	ir *ir.Program
+	ir         *ir.Program
+	companions map[string]*modules.File // the companion files in a Go program, by their names there
 }
 
 func (o Options) phase(name string) func() {
@@ -175,9 +176,11 @@ func (r *Result) Reachable(from []*symbol.Symbol) (*ir.Program, error) {
 // internalError is for what should never happen with a program that was checked.
 func internalError(err error) error {
 	d := *diag.Of(err)
-	d.Kind = "Compiler error"
+	d.Kind = compilerError
 	return &d
 }
+
+const compilerError = "Compiler error"
 
 // Definitions returns the names that the entry module defines, in the order of
 // the source.

@@ -15,10 +15,11 @@ import (
 	"github.com/maggisk/rexlang/internal/ir"
 )
 
-// GenerateLibRuntime returns the content of rex_runtime.go — the minimal set
-// of runtime types that companion code may reference. Package name comes from
-// rex.toml [package] name, and modules are those of the library.
-func GenerateLibRuntime(pkgName string, modules []*core.Module) string {
+// GenerateLibRuntime returns the content of rex_runtime.go — what companion code may
+// reference that the library does not declare. Package name comes from rex.toml [package] name,
+// and modules are those of the library. known are the types that all companion files know: those
+// of the Prelude, and of Std:Maybe and Std:Result if the library uses them.
+func GenerateLibRuntime(pkgName string, modules []*core.Module, known []ir.DType) string {
 	text := fmt.Sprintf(`package %s
 
 type RexList struct {
@@ -26,7 +27,11 @@ type RexList struct {
 	Tail *RexList
 }
 
+// rex__apply applies a function of Rex to one argument.
+func rex__apply(f any, arg any) any { return f.(func(any) any)(arg) }
+
 `, identifier(pkgName))
+	text += newGoTypes(known, newNamer().goTypeNames(known)).emit(known)
 	sizes := tupleSizes(modules)
 	sizes[2], sizes[3], sizes[4] = true, true, true // the runtime always has these
 	for _, size := range slices.Sorted(maps.Keys(sizes)) {
@@ -36,10 +41,10 @@ type RexList struct {
 }
 
 // GenerateLibTypes returns the contents of a <Module>.types.go file for each
-// module of a library, given its types, or "" for one without any. The names are
-// those that companion files find in a program.
-func GenerateLibTypes(pkgName string, modules [][]ir.DType) ([]string, error) {
-	all := slices.Concat(modules...)
+// module of a library, given its types, or "" for one without any. They have the names and the
+// form that companion files find in a program. known is as in GenerateLibRuntime.
+func GenerateLibTypes(pkgName string, modules [][]ir.DType, known []ir.DType) ([]string, error) {
+	all := append(slices.Concat(modules...), known...)
 	if err := checkPublicTypes(all); err != nil {
 		return nil, err
 	}

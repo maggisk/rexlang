@@ -57,7 +57,7 @@ rex lsp                                       # start language server
 
 ## Go interop
 
-Rex compiles to Go, and the type mapping is clean:
+Rex compiles to Go, and values have real Go types. This is what Go functions for a Rex module get and return:
 
 | Rex | Go |
 |---|---|
@@ -69,8 +69,9 @@ Rex compiles to Go, and the type mapping is clean:
 | `(a, b)` | `Tuple2{F0, F1 any}` |
 | `Result ok err` | `(T, error)` — `Ok v` → `(v, nil)`, `Err e` → `(zero, e)` |
 | `Maybe a` | `*T` — `Just v` → `&v`, `Nothing` → `nil` |
-| ADTs | Go interface + struct per constructor |
-| Records | Go struct with exported fields |
+| ADTs | `any`, with a struct per constructor in it |
+| Records | `any`, with a struct with exported fields in it |
+| `()` | nothing, or anything: Rex does not look at it |
 
 Write Go builtins with `external` in .rex files and companion `.go` files:
 

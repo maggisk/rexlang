@@ -73,8 +73,14 @@ func (p *Project) CheckGo() (bool, error) {
 		return false, nil
 	}
 	name := p.manifest.Package.Name
+	var known []ir.DType // every companion file can use these
+	for _, m := range p.Types.Program.Modules {
+		if m.ID.IsStd(symbol.PreludePath) || m.ID.IsStd("Maybe") || m.ID.IsStd("Result") {
+			known = append(known, ir.Types(m)...)
+		}
+	}
 	for _, dir := range slices.Sorted(maps.Keys(dirs)) {
-		if err := writeGenerated(filepath.Join(dir, "rex_runtime.go"), codegen.GenerateLibRuntime(name, p.Types.Program.Entries)); err != nil {
+		if err := writeGenerated(filepath.Join(dir, "rex_runtime.go"), codegen.GenerateLibRuntime(name, p.Types.Program.Entries, known)); err != nil {
 			return true, err
 		}
 	}
@@ -82,7 +88,7 @@ func (p *Project) CheckGo() (bool, error) {
 	for i, m := range p.Program.Entries {
 		types[i] = p.types[m.ID]
 	}
-	files, err := codegen.GenerateLibTypes(name, types)
+	files, err := codegen.GenerateLibTypes(name, types, known)
 	if err != nil {
 		return true, errorf("%v", err)
 	}

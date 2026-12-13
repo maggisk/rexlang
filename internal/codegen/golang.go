@@ -1,7 +1,7 @@
 // Package codegen — Go backend.
 //
-// EmitGo converts an IR program into a Go source file. The output is a
-// standalone main package that can be compiled with `go build`.
+// EmitGo converts an IR program into Go source files. Together with the runtime and the
+// companion files they are a main package that can be compiled with `go build`.
 package codegen
 
 import (
@@ -113,14 +113,41 @@ func GoPackageClause(m *symbol.Module) string {
 	return "package " + identifier(m.Package)
 }
 
+// GoCode is what becomes of a program.
+type GoCode struct {
+	Main string
+	// Externals has the functions between the program and its companion files. Only they mention
+	// what is in there, so an error of Go in this file means that a companion function does not have
+	// the right type. It is "" if there are none.
+	Externals string
+}
+
 // EmitGo converts an IR program to Go source code.
-func EmitGo(prog *ir.Program) (string, error) {
+func EmitGo(prog *ir.Program) (GoCode, error) {
 	return newGoGen(false).emit(prog)
 }
 
 // EmitGoTests converts an IR program to Go source code with a test runner.
-func EmitGoTests(prog *ir.Program) (string, error) {
+func EmitGoTests(prog *ir.Program) (GoCode, error) {
 	return newGoGen(true).emit(prog)
+}
+
+// externalMark starts the comment in front of the code for an external.
+const externalMark = "// external "
+
+// ExternalAt returns the external that a line of GoCode.Externals belongs to, or nil.
+func ExternalAt(code string, line int, prog *ir.Program) *ir.DExternal {
+	lines := strings.Split(code, "\n")
+	for _, text := range slices.Backward(lines[:min(max(line, 0), len(lines))]) {
+		if name, ok := strings.CutPrefix(text, externalMark); ok {
+			for _, d := range prog.Decls {
+				if ext, ok := d.(ir.DExternal); ok && ext.Sym.Qualified() == name {
+					return &ext
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func newGoGen(testMode bool) *goGen {
@@ -136,7 +163,7 @@ func newGoGen(testMode bool) *goGen {
 		signatures: map[*symbol.Symbol]goSignature{},
 		variables:  map[*symbol.Symbol]string{},
 		mentions:   map[*symbol.Symbol]int{},
-		inlined:    map[*symbol.Symbol]goValue{},
+		inlined:    map[*symbol.Symbol]inlined{},
 		constDicts: map[*symbol.Symbol]string{},
 		isRead:     map[string]bool{},
 	}
@@ -179,7 +206,7 @@ type goGen struct {
 	variables  map[*symbol.Symbol]string      // the types of variables and constants
 	constDicts map[*symbol.Symbol]string      // dictionaries that need nothing: how to make them
 	mentions   map[*symbol.Symbol]int         // how often expressions of the program mention something
-	inlined    map[*symbol.Symbol]goValue     // local variables that do not exist, see isInlined
+	inlined    map[*symbol.Symbol]inlined     // local variables that do not exist, see isInlined
 	isRead     map[string]bool                // local variables of the definition that is being emitted, see declared
 
 	// test mode support
@@ -216,9 +243,9 @@ func (g *goGen) w(format string, args ...any) {
 // Main emit
 // ---------------------------------------------------------------------------
 
-func (g *goGen) emit(prog *ir.Program) (string, error) {
+func (g *goGen) emit(prog *ir.Program) (GoCode, error) {
 	if err := checkPublicTypes(Types(prog)); err != nil {
-		return "", err
+		return GoCode{}, err
 	}
 	// Phase 1: analyze
 	g.analyze(prog)
@@ -237,6 +264,13 @@ func (g *goGen) emit(prog *ir.Program) (string, error) {
 	// Emit type definitions (ADTs, records, tuples)
 	out.WriteString(g.goTypes.emit(Types(prog)))
 
+	externals := &strings.Builder{}
+	for _, d := range prog.Decls {
+		if d, ok := d.(ir.DExternal); ok {
+			g.buf = externals
+			g.emitDExternal(d.Sym)
+		}
+	}
 	g.buf = out
 	for _, d := range prog.Decls {
 		switch d := d.(type) {
@@ -250,8 +284,6 @@ func (g *goGen) emit(prog *ir.Program) (string, error) {
 			if g.constDicts[d.Sym] == "" {
 				g.w("var %s %s = %s", g.names[d.Sym], g.dictType(d.Trait), g.newDict(d.DictDef))
 			}
-		case ir.DExternal:
-			g.emitDExternal(d.Sym)
 		case ir.DTest:
 			if g.testMode {
 				g.emitDTest(d)
@@ -283,7 +315,11 @@ func (g *goGen) emit(prog *ir.Program) (string, error) {
 		out.WriteString("}\n")
 	}
 
-	return out.String(), nil
+	code := GoCode{Main: out.String()}
+	if externals.Len() > 0 {
+		code.Externals = "package main\n\n" + externals.String()
+	}
+	return code, nil
 }
 
 func (g *goGen) emitTestMain(out *strings.Builder) {
@@ -669,6 +705,7 @@ func (g *goGen) emitDTest(d ir.DTest) {
 // one in the companion file.
 func (g *goGen) emitDExternal(sym *symbol.Symbol) {
 	e, s, name := g.externals[sym], g.signatures[sym], CompanionName(sym)
+	g.w("%s%s", externalMark, sym.Qualified())
 	if len(e.params) == 0 {
 		g.w("var %s %s = %s\n", g.names[sym], g.variables[sym], fromCompanion(name, g.variables[sym]))
 		return

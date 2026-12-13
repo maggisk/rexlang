@@ -16,16 +16,20 @@ import (
 // compileCode checks a program of one file.
 func compileCode(t *testing.T, target, code string) *compile.Result {
 	t.Helper()
-	r, err := compile.Check(compile.Options{
+	r, err := checkCode(target, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func checkCode(target, code string) (*compile.Result, error) {
+	return compile.Check(compile.Options{
 		Path:     programtest.Path("Main"),
 		Target:   target,
 		For:      compile.Program,
 		Contents: programtest.Contents(map[string]string{"Main": code}),
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return r
 }
 
 // runGo compiles Rex source to Go, builds, and runs it, returning the exit code and stdout.

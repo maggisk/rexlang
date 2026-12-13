@@ -13,11 +13,14 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/maggisk/rexlang/internal/codegen"
+	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/manifest"
+	"github.com/maggisk/rexlang/internal/modules"
 )
 
 // Files holds the contents of generated files by name, which can have folders.
@@ -38,15 +41,19 @@ func (r *Result) Go() (Files, error) {
 	if r.For == Tests {
 		emit = codegen.EmitGoTests
 	}
-	main, err := emit(prog)
+	code, err := emit(prog)
 	if err != nil {
 		return nil, errorf("%v", err)
 	}
 	files := Files{
-		"main.go":    main,
+		"main.go":    code.Main,
 		"runtime.go": codegen.RuntimeSource(),
 		"go.mod":     goMod("rex_program", r.goRequires()),
 	}
+	if code.Externals != "" {
+		files[externalsFile] = code.Externals
+	}
+	r.companions = map[string]*modules.File{}
 	for _, m := range companions {
 		// Go gives names such as x_test.go and x_windows.go a meaning, so they end
 		// with something else. Some file systems ignore case
@@ -55,9 +62,13 @@ func (r *Result) Go() (Files, error) {
 			name += "_"
 		}
 		files[name+"_rex.go"] = goPackageMain(m.Companion.Text)
+		r.companions[name+"_rex.go"] = m.Companion
 	}
 	return files, nil
 }
+
+// externalsFile is the generated file with the functions that call those of companion files.
+const externalsFile = "externals.go"
 
 // notInNames matches what the names of generated files do not contain.
 var notInNames = regexp.MustCompile(`\W`)
@@ -78,9 +89,12 @@ func goMod(module string, requires map[string]string) string {
 var goPackage = regexp.MustCompile(`(?m)^package\s+\w+`)
 
 // goPackageMain makes a companion file part of the program. It can have the old
-// form (//go:build ignore and package main) or the name of its own package.
+// form (//go:build ignore and package main) or the name of its own package. Every line stays where it is.
 func goPackageMain(text string) string {
-	return goPackage.ReplaceAllString(strings.TrimPrefix(text, "//go:build ignore\n"), "package main")
+	if rest, ok := strings.CutPrefix(text, "//go:build ignore\n"); ok {
+		text = "\n" + rest
+	}
+	return goPackage.ReplaceAllString(text, "package main")
 }
 
 // ---------------------------------------------------------------------------
@@ -147,7 +161,7 @@ func (r *Result) buildNative(files Files) (string, error) {
 		failed := dir + "-failed"
 		os.RemoveAll(failed)
 		os.Rename(temp, failed)
-		return "", errorf("%v\nGenerated Go source: %s", err, filepath.Join(failed, "main.go"))
+		return "", r.explain(err, files, failed, 0)
 	}
 	if err := os.Rename(temp, dir); err != nil {
 		// Another command was faster
@@ -168,8 +182,9 @@ func (r *Result) BuildGoIn(dir, binary string) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return errorf("cannot create %s: %v", dir, err)
 	}
+	const start = generatedMark + "\n\n"
 	for name, text := range files {
-		files[name] = generatedMark + "\n\n" + text
+		files[name] = start + text
 	}
 	others, err := removeGenerated(dir, files)
 	if err != nil {
@@ -180,7 +195,9 @@ func (r *Result) BuildGoIn(dir, binary string) error {
 		if len(others) > 0 {
 			hint = fmt.Sprintf("\nThis version of rex did not write %s in %s. If nobody needs that, remove it", strings.Join(others, " and "), dir)
 		}
-		return errorf("%v\nGenerated Go source: %s%s", err, filepath.Join(dir, "main.go"), hint)
+		explained := *diag.Of(r.explain(err, files, dir, strings.Count(start, "\n")))
+		explained.Msg += hint
+		return &explained
 	}
 	return nil
 }
@@ -225,7 +242,7 @@ func (r *Result) goBuild(dir string, files Files, binary string) error {
 		cmd := exec.Command("go", args...)
 		cmd.Dir = dir
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("%s failed: %v\n%s", what, err, out)
+			return &goError{what, err, string(out)}
 		}
 		return nil
 	}
@@ -237,6 +254,62 @@ func (r *Result) goBuild(dir string, files Files, binary string) error {
 	// Without these, the binary would depend on the folder and on the repository
 	// that it is in
 	return run("go build", "go build", "build", "-trimpath", "-buildvcs=false", "-o", binary, ".")
+}
+
+// goError is a go command that failed.
+type goError struct {
+	command string
+	err     error
+	output  string
+}
+
+func (e *goError) Error() string { return fmt.Sprintf("%s failed: %v\n%s", e.command, e.err, e.output) }
+
+// goMessage matches an error of the Go compiler: the file, the line and what is wrong. One that starts
+// with a tab belongs to the error before.
+var goMessage = regexp.MustCompile(`(?m)^(\t?)(?:\./)?([\w.]+\.go):(\d+)(?::\d+)?: (.*)$`)
+
+// explain says whose fault it is that go build fails: that of a companion file, or of this compiler. dir
+// has the code, and each file there has some lines more at its start than in files before.
+func (r *Result) explain(err error, files Files, dir string, more int) error {
+	failed, ok := err.(*goError)
+	switch {
+	case !ok:
+		return errorf("%v", err)
+	case errors.Is(failed.err, exec.ErrNotFound):
+		return errorf("a native program is built with Go, but there is no command go. Install it from https://go.dev")
+	case failed.command != "go build":
+		return errorf("%v", err)
+	}
+	where := fmt.Sprintf("\n\nThe code of the program is in %s", dir)
+	// An error that has to do with a companion file is one of it, wherever Go finds it
+	var first, external []string
+	for _, m := range goMessage.FindAllStringSubmatch(failed.output, -1) {
+		line, _ := strconv.Atoi(m[3])
+		if c := r.companions[m[2]]; c != nil {
+			return errorf("%s does not compile. This is what Go says about line %d:\n\n    %s%s", c.Name, line-more, m[4], where)
+		}
+		if m[1] == "" && first == nil {
+			first = m
+		}
+		if m[2] == externalsFile && external == nil {
+			external = m
+		}
+	}
+	if external != nil {
+		line, _ := strconv.Atoi(external[3])
+		if ext := codegen.ExternalAt(files[externalsFile], line, r.ir); ext != nil {
+			head, _, _ := strings.Cut(codegen.GoSignature(*ext), " {\n")
+			return r.sourceOf(ext.Sym.Module).Report(diag.Errorf("Wrong Go function", ext.Sym.Line,
+				"the external '%s' and %s in its Go file have types that do not fit. For this external it has to be:\n\n    %s\n\nThis is what Go says:\n\n    %s%s",
+				ext.Sym.Name, codegen.CompanionName(ext.Sym), head, external[4], where))
+		}
+	}
+	what := "\n\n" + strings.TrimSpace(failed.output)
+	if first != nil {
+		what = fmt.Sprintf("\n\n    %s, line %s: %s", first[2], first[3], first[4])
+	}
+	return &diag.Diagnostic{Kind: compilerError, Msg: "Go cannot compile what rex made of this program. That is a mistake in rex and not in the program, so please report it. The first error is:" + what + where}
 }
 
 // runGo runs a go command in a folder that the user knows.

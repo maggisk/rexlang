@@ -39,12 +39,15 @@ CI verifies freshness: `rex check && git diff --exit-code`.
 
 Contains Go struct/interface definitions for types with explicit `type`
 declarations (ADTs and records) in that Rex module. Same shapes the codegen
-already emits in `emitTypeDefinitions()`.
+emits for a program (`codegen/gotypes.go`).
 
-Types use `any` erasure for non-primitive fields — matching the app build
-exactly. E.g., a field of type `List SqlValue` becomes `any`, not
-`*RexList`. This is correct: companion code uses type assertions to work
-with these values, just like in the app build.
+Types of a module with a companion file have fields of type `any`, whatever the
+Rex type is — matching the app build exactly. What is in there has the Go type of
+its Rex type: an `int64` for an Int, a `*RexList` for a list. So companion code uses
+type assertions: `row.Name.(string)`. Records are structs, and other types are an
+interface with a struct for each constructor. Types of modules without a companion
+file are not meant for companion code: they have fields with real types, can be
+pointers or numbers, and their form can change.
 
 Phantom/opaque-handle types like `Connection` that appear in `external`
 signatures but have no `type` declaration are NOT generated — they're `any`
@@ -56,10 +59,10 @@ package db
 
 type Rex_SqlValue interface{ tagRex_SqlValue() int }
 
-type Rex_SqlValue_SqlText struct{ F0 string }
+type Rex_SqlValue_SqlText struct{ F0 any } // a string
 func (Rex_SqlValue_SqlText) tagRex_SqlValue() int { return 0 }
 
-type Rex_SqlValue_SqlInt struct{ F0 int64 }
+type Rex_SqlValue_SqlInt struct{ F0 any } // an int64
 func (Rex_SqlValue_SqlInt) tagRex_SqlValue() int { return 1 }
 
 // ... etc
@@ -71,8 +74,9 @@ Named `rex_runtime.go` (not `rex.go`) to avoid case-insensitive filesystem
 collisions on macOS — a module named `Rex.rex` with companion `Rex.go`
 would conflict with `rex.go` on HFS+/APFS.
 
-Contains the Rex runtime types that companion code needs. NOT the full runtime —
-just the types and helpers that companions actually reference:
+Contains the Rex runtime types that companion code needs, and the types of the
+Prelude (`Rex_Ordering`), and of `Std:Maybe` and `Std:Result` if the library imports
+them. NOT the full runtime — just what companions actually reference:
 
 ```go
 package db
@@ -85,10 +89,12 @@ type RexList struct {
 type Tuple2 struct{ F0, F1 any }
 type Tuple3 struct{ F0, F1, F2 any }
 type Tuple4 struct{ F0, F1, F2, F3 any }
+
+func rex__apply(f any, arg any) any // applies a function of Rex to one argument
 ```
 
-That's it. ~10 lines. No `rex_not`, `rex_showFloat`, actor primitives, etc. —
-those are called by generated code, never by companions.
+No `rex_showFloat`, actor primitives, etc. — those are called by generated code,
+never by companions.
 
 **3. `go.mod`** — at library root, from `[go.requires]`
 
@@ -166,6 +172,14 @@ is called `Rex_<pkg>__<Module>__<Type>`, because two modules can have a type of 
 same name. Two modules with companions and a type of the same name cannot be in one
 program: the compiler says so. `rex check` uses the same names.
 
+**If Go does not accept it**: `externals.go` has the functions between the program and
+its companion files. An error there means that a companion function does not have the
+type that the external asks for, and the compiler shows the right one. It also says if
+the mistake is in a companion file, with the line, or its own.
+
+**Functions without a result**: a companion function for an external with the result `()`
+can return anything or nothing at all. The program gets `()`.
+
 Types and runtime are generated centrally in the build dir:
 - `runtime.go` — full runtime (superset of `rex_runtime.go`)
 - Type definitions emitted in `main.go` — covers ALL modules from app + deps
@@ -212,8 +226,8 @@ either one.
 
 ### What `rex_runtime.go` must NOT contain
 
-- **Functions** (`rex_not`, `rex_showFloat`, etc.) — companions never call these.
-  Including them would create a maintenance surface. If we later change
+- **Functions** other than `rex__apply` (`rex_showFloat`, etc.) — companions never call
+  these. Including them would create a maintenance surface. If we later change
   their implementation, we'd need to worry about library-local copies. To show or
   compare a value of any type, a companion would need the impl for it, and it gets
   none. So a Rex function around the external does that and passes on the text, like
@@ -237,6 +251,8 @@ The minimal set of types that companion code references:
 | `Tuple3` | Tuple params/returns |
 | `Tuple4` | Tuple params/returns |
 | `Tuple5`, … | Larger ones, for the sizes that the types and externals of the library have |
+| `Rex_Ordering`, `Rex_Maybe`, `Rex_Result` and their constructors | Results of external functions |
+| `rex__apply` | Functions that an external gets |
 
 If we later find companions need more runtime types, we add them to
 `rex_runtime.go` AND ensure `runtime.go` still defines the same types (which
@@ -286,8 +302,7 @@ we can add a flattened dev-build approach.
 
 - **Type generation scope**: only types with explicit `type` declarations
   (ADTs + records). Phantom types in `external` signatures are `any`.
-  Generated types use `any` erasure for non-primitive fields — same as
-  app build.
+  Their fields have the type `any` — same as app build.
 
 - **Cross-package type references**: not supported during library dev.
   Companions reference only their own library's types + runtime types.

@@ -41,6 +41,7 @@ type loop struct {
 	// in a jump does not need a block: what comes after the jump is the loop
 	enter   string
 	isBlock bool
+	entered bool // something leaves the block for the loop
 }
 
 // funcParam is a dictionary or argument that a function gets.
@@ -83,7 +84,7 @@ func jumpTo(loops []*loop, to *symbol.Symbol, arg func(i int) string) (variables
 		isInside := slices.ContainsFunc(loops[i+1:], func(inner *loop) bool { return inner.enter == "" })
 		switch {
 		case l.enter != "" && l.isBlock:
-			then = "break " + l.enter
+			then, l.entered = "break "+l.enter, true
 		case l.enter != "":
 		case isInside:
 			l.labeled = true

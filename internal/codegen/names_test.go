@@ -166,11 +166,11 @@ func TestJSTypesOfRecordWithReservedNames(t *testing.T) {
 // A package can have a - in its name, but not a package of Go.
 func TestGoPackageOfCompanionFiles(t *testing.T) {
 	types := []ir.DType{{Sym: &symbol.Symbol{Name: "T", Module: &symbol.Module{Path: "A"}}, Public: true, Decl: &core.Type{}}}
-	files, err := GenerateLibTypes("lib-a", [][]ir.DType{types})
+	files, err := GenerateLibTypes("lib-a", [][]ir.DType{types}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, text := range []string{GenerateLibRuntime("lib-a", nil), files[0]} {
+	for _, text := range []string{GenerateLibRuntime("lib-a", nil, nil), files[0]} {
 		if !strings.HasPrefix(text, "package lib_a\n") {
 			t.Errorf("starts with %.20q", text)
 		}

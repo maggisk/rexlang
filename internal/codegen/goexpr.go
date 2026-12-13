@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -71,7 +72,9 @@ func bare(code string) string {
 const unusedMark = "\x00"
 
 // declared marks the place after the declaration of a variable.
-func (g *goGen) declared(name string) { g.buf.WriteString(unusedMark + name + "\n") }
+func (g *goGen) declared(name string) {
+	g.buf.WriteString(unusedMark + strings.Repeat("\t", g.indent) + name + "\n")
+}
 
 // read returns the name of a local variable for an expression that reads it.
 func (g *goGen) read(s *symbol.Symbol) string {
@@ -95,9 +98,10 @@ func (g *goGen) definition(emit func()) {
 		if !found {
 			return
 		}
-		var name string
-		if name, text, _ = strings.Cut(after, "\n"); !g.isRead[name] {
-			fmt.Fprintf(g.buf, "_ = %s\n", name)
+		var line string
+		line, text, _ = strings.Cut(after, "\n")
+		if name := strings.TrimLeft(line, "\t"); !g.isRead[name] {
+			fmt.Fprintf(g.buf, "%s_ = %s\n", line[:len(line)-len(name)], name)
 		}
 	}
 }
@@ -310,11 +314,17 @@ func (g *goGen) emitJoined(body ir.Expr, group *ir.FuncGroup, to goDest) {
 	}
 	g.loops = append(g.loops, l)
 	if l.isBlock {
-		g.startBlock(l.enter)
-	}
-	g.emitExpr(body, to)
-	if l.isBlock {
-		g.endBlock()
+		before := g.captured(func() {
+			g.startBlock()
+			g.emitExpr(body, to)
+			g.endBlock()
+		})
+		if l.entered { // otherwise the jumps are all in arms of a match that never fit
+			g.w("%s:", l.enter)
+		}
+		g.buf.WriteString(before)
+	} else {
+		g.emitExpr(body, to)
 	}
 	g.loops = g.loops[:len(g.loops)-1]
 	l.enter = ""
@@ -328,8 +338,7 @@ func (g *goGen) emitJoined(body ir.Expr, group *ir.FuncGroup, to goDest) {
 }
 
 // startBlock starts a block that break can leave. Go has that only for some statements.
-func (g *goGen) startBlock(label string) {
-	g.w("%s:", label)
+func (g *goGen) startBlock() {
 	g.w("switch { // only a block that break can leave")
 	g.w("default:")
 	g.indent++
@@ -507,7 +516,11 @@ func (g *goGen) emitLet(e ir.ELet) {
 		return
 	}
 	if g.isInlined(e) {
-		if value := g.cexpr(e.Bind); len(value.code) < longest {
+		outer := g.isRead
+		g.isRead = map[string]bool{}
+		value := inlined{goValue: g.cexpr(e.Bind), reads: g.isRead}
+		g.isRead = outer
+		if len(value.code) < longest {
 			g.inlined[e.Sym] = value
 			return
 		}
@@ -522,6 +535,13 @@ func (g *goGen) emitLet(e ir.ELet) {
 	}
 	g.w("var %s %s = %s", name, ty, bare(g.cexpr(e.Bind).as(ty)))
 	g.declared(name)
+}
+
+// inlined is the value of a variable that the generated code does not have, and the variables that it
+// reads. They count as read once the value is used.
+type inlined struct {
+	goValue
+	reads map[string]bool
 }
 
 // longest is how long the code of something is at most that is not put into a variable. Otherwise a
@@ -548,8 +568,8 @@ func (g *goGen) isInlined(e ir.ELet) bool {
 
 // isVariable reports whether something is a variable of the generated code.
 func (g *goGen) isVariable(s *symbol.Symbol) bool {
-	_, inlined := g.inlined[s]
-	return !inlined && s.Kind != symbol.Constructor
+	_, isInlined := g.inlined[s]
+	return !isInlined && s.Kind != symbol.Constructor
 }
 
 // takesStatements reports whether a complex expression becomes statements, in both
@@ -818,7 +838,7 @@ func (g *goGen) partial(c ir.Callee, args []ir.Atom) goValue {
 	missing := make([]string, c.Params-len(args))
 	for _, arg := range args { // what stands in the function would be worked out each time
 		if v, ok := arg.(ir.AVar); ok && v.Sym.Kind == symbol.Local && !g.isVariable(v.Sym) {
-			value := g.inlined[v.Sym]
+			value := g.value(v)
 			delete(g.inlined, v.Sym)
 			g.variables[v.Sym] = value.ty
 			g.w("var %s %s = %s", g.local(v.Sym), value.ty, value.code)
@@ -974,7 +994,8 @@ func (g *goGen) value(a ir.Atom) goValue {
 		switch a.Sym.Kind {
 		case symbol.Local:
 			if value, ok := g.inlined[a.Sym]; ok {
-				return value
+				maps.Copy(g.isRead, value.reads)
+				return value.goValue
 			}
 			return goValue{g.read(a.Sym), g.variables[a.Sym]}
 		case symbol.Constructor:

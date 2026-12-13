@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/maggisk/rexlang/internal/diag"
+	"github.com/maggisk/rexlang/internal/modules"
 )
 
 const app = "[package]\nname = \"app\"\n"
@@ -134,33 +138,80 @@ func TestRemoveOldBuilds(t *testing.T) {
 	}
 }
 
-// A build that fails leaves its source, and nothing that looks like a build.
+// A build that fails leaves its source, and nothing that looks like a build. The error says what has
+// to change.
 func TestFailedBuild(t *testing.T) {
-	files := map[string]string{
-		"rex.toml":     app,
-		"src/Nat.rex":  "export external f : Int -> Int\n",
-		"src/Nat.go":   "package app\n\nfunc app_Nat_f(n int64) int64 { return n + }\n",
-		"src/Main.rex": "import Nat (f)\n\nexport\nmain _ = f (-1)\n",
+	const right = "package app\n\nfunc app_Nat_f(n int64) int64 { return n + 1 }\n"
+	for _, tt := range []struct {
+		name, file string
+		want       []string
+	}{
+		{"a mistake", "//go:build ignore\n\npackage app\n\nfunc app_Nat_f(n int64) int64 { return n + }\n",
+			[]string{"src/Nat.go does not compile. This is what Go says about line 5:\n\n    syntax error"}},
+		{"a wrong type in it", "package app\n\nfunc app_Nat_f(n int64) int64 {\n\treturn \"\"\n}\n",
+			[]string{"src/Nat.go does not compile", "about line 4:\n\n    cannot use \"\""}},
+		{"something that the program has too", right + "\nfunc rexInit() {}\n",
+			[]string{"src/Nat.go does not compile", "about line 5:\n\n    ", "rexInit"}},
+		{"another parameter", "package app\n\nfunc app_Nat_f(n string) int64 { return 1 }\n",
+			[]string{"the external 'f' and app_Nat_f in its Go file have types that do not fit", "\n    func app_Nat_f(a1 int64) int64\n", "cannot use a0"}},
+		{"another result", "package app\n\nfunc app_Nat_f(n int64) (int64, error) { return 1, nil }\n",
+			[]string{"have types that do not fit", "\n    func app_Nat_f(a1 int64) int64\n"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := project(t, map[string]string{
+				"rex.toml":     app,
+				"src/Nat.rex":  "export external f : Int -> Int\n",
+				"src/Nat.go":   tt.file,
+				"src/Main.rex": "import Nat (f)\n\nexport\nmain _ = f (-1)\n",
+			})
+			for range 2 {
+				_, err := build(t, dir, "src/Main.rex")
+				if err == nil {
+					t.Fatal("no error")
+				}
+				for _, want := range tt.want {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("want %q, got %v", want, err)
+					}
+				}
+				_, source, _ := strings.Cut(err.Error(), "The code of the program is in ")
+				if _, err := os.Stat(filepath.Join(source, "main.go")); err != nil {
+					t.Error(err)
+				}
+				if got := builds(t, dir); !slices.Equal(got, []string{"Main-#-failed"}) {
+					t.Errorf("builds: %v", got)
+				}
+			}
+			r := check(t, filepath.Join(dir, "src/Main.rex"), "native")
+			if err := r.BuildGoIn(filepath.Join(dir, "go"), filepath.Join(dir, "program")); err == nil || !strings.Contains(err.Error(), tt.want[0]) {
+				t.Errorf("--compile-go: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "src/Nat.go"), []byte(right), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := build(t, dir, "src/Main.rex"); err != nil {
+				t.Error(err)
+			}
+		})
 	}
-	dir := project(t, files)
-	for range 2 {
-		_, err := build(t, dir, "src/Main.rex")
-		if err == nil || !strings.Contains(err.Error(), "go build failed") {
-			t.Fatalf("got %v", err)
-		}
-		_, source, _ := strings.Cut(err.Error(), "Generated Go source: ")
-		if _, err := os.Stat(strings.TrimSpace(source)); err != nil {
-			t.Error(err)
-		}
-		if got := builds(t, dir); !slices.Equal(got, []string{"Main-#-failed"}) {
-			t.Errorf("builds: %v", got)
+}
+
+// If the mistake is in no companion file, the compiler made it.
+func TestMistakeOfTheCompiler(t *testing.T) {
+	r := &Result{companions: map[string]*modules.File{"app_nat_rex.go": {Name: "src/Nat.go"}}}
+	output := "# rex_program\n./main.go:76:6: declared and not used: x_2\n./main.go:80:2: undefined: y\n"
+	err := r.explain(&goError{"go build", errors.New("exit status 1"), output}, Files{}, "/build", 0)
+	for _, want := range []string{"That is a mistake in rex and not in the program", "\n\n    main.go, line 76: declared and not used: x_2\n", "is in /build"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q, got %v", want, err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "src/Nat.go"), []byte("package app\n\nfunc app_Nat_f(n int64) int64 { return n + 1 }\n"), 0644); err != nil {
-		t.Fatal(err)
+	if d := diag.Of(err); d.Kind != compilerError {
+		t.Errorf("kind: %s", d.Kind)
 	}
-	if _, err := build(t, dir, "src/Main.rex"); err != nil {
-		t.Error(err)
+	err = r.explain(&goError{"go build", &exec.Error{Name: "go", Err: exec.ErrNotFound}, ""}, Files{}, "/build", 0)
+	if err == nil || !strings.Contains(err.Error(), "there is no command go") {
+		t.Errorf("without Go: %v", err)
 	}
 }
 
@@ -195,7 +246,7 @@ func TestBuildGoTwice(t *testing.T) {
 	if err := check(t, filepath.Join(dir, "src/Main.rex"), "native").BuildGoIn(out, binary); err != nil {
 		t.Fatal(err)
 	}
-	if got := names(); !slices.Equal(got, []string{"app_nat_rex.go", "extra.go", "go.mod", "main.go", "notes.txt", "runtime.go"}) {
+	if got := names(); !slices.Equal(got, []string{"app_nat_rex.go", "externals.go", "extra.go", "go.mod", "main.go", "notes.txt", "runtime.go"}) {
 		t.Errorf("first: %v", got)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "src/Main.rex"), []byte(hello("second")), 0644); err != nil {
@@ -205,7 +256,7 @@ func TestBuildGoTwice(t *testing.T) {
 	if err := r.BuildGoIn(out, binary); err != nil {
 		t.Fatal(err)
 	}
-	if got := names(); !slices.Equal(got, []string{"extra.go", "go.mod", "main.go", "notes.txt", "runtime.go", "std_io_rex.go"}) {
+	if got := names(); !slices.Equal(got, []string{"externals.go", "extra.go", "go.mod", "main.go", "notes.txt", "runtime.go", "std_io_rex.go"}) {
 		t.Errorf("second: %v", got)
 	}
 	if got, err := exec.Command(binary).Output(); string(got) != "second\n" || err != nil {

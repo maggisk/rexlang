@@ -494,14 +494,14 @@ main _ =
     in 0
 `,
 		}, out: "[1, 2, 3] Cons 1 Nil\n[0, 1, 2]\nlist list own\n"},
-		// In JavaScript the function can return anything: Rex sees ()
+		// The function can return anything, or nothing at all: Rex sees ()
 		{id: "nothing-from-a-companion-file", files: map[string]string{
-			"app/src/Log.rex": "export external log : Int -> ()\n\nexport external logBoth : Int -> Int -> ()\n",
-			"app/src/Log.go":  "package app\n\nfunc app_Log_log(n int64) any { return nil }\n\nfunc app_Log_logBoth(a, b int64) any { return nil }\n",
-			"app/src/Log.mjs": "export function log(n) { return n; }\n\nexport function logBoth(a, b) { return a + b; }\n",
+			"app/src/Log.rex": "export external log : Int -> ()\n\nexport external logBoth : Int -> Int -> ()\n\nexport external isNothing : a -> Bool\n",
+			"app/src/Log.go":  "package app\n\nfunc app_Log_log(n int64) any { return n }\n\nfunc app_Log_logBoth(a, b int64) {}\n\nfunc app_Log_isNothing(x any) bool { return x == nil }\n",
+			"app/src/Log.mjs": "export function log(n) { return n; }\n\nexport function logBoth(a, b) { return a + b; }\n\nexport function isNothing(x) { return x === undefined; }\n",
 			"app/src/Main.rex": `import Std:IO (println)
 import Std:List (map)
-import Log (log, logBoth)
+import Log (isNothing, log, logBoth)
 
 ignored f =
     let _ = f 1
@@ -514,9 +514,10 @@ main _ =
         _ = println (show (map log [1, 2]) ++ show (map (logBoth 3) [1]))
         _ = println "${log 1 == ()} ${logBoth 1 2 == log 3} ${(log 1, 1)} ${ignored log}"
         _ = println "${map log [1] == [()]} ${map (logBoth 3) [1] == map log [2]}"
+        _ = println "${isNothing (log 1)} ${map log [1] |> map isNothing} ${isNothing (logBoth 1 2)} ${isNothing 1}"
     in 0
 `,
-		}, out: "() () [(), ()]\n[(), ()][()]\ntrue true ((), 1) ignored\ntrue true\n"},
+		}, out: "() () [(), ()]\n[(), ()][()]\ntrue true ((), 1) ignored\ntrue true\ntrue [true] true false\n"},
 		// The program itself only passes these on, or does not mention them at all
 		{id: "large-tuples-from-a-companion-file", files: map[string]string{
 			"app/src/Many.rex": `import Std:Maybe (Maybe)
@@ -710,6 +711,51 @@ func lib_Many_row(n int64) any { return Rex_Row{Cells: Tuple6{n, n, n, n, n, n}}
 		problem = r.String()
 	}
 	check(t, "commands/check-knows-all-tuples", "native", problem)
+}
+
+// Nor would it know the types that every companion file can use.
+func TestCheckKnowsTypesOfTheLibrary(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		"rex.toml":     "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n",
+		"src/Find.rex": "import Std:Maybe (Maybe)\nimport Std:Result (Result)\n\nexport type Failure = NotThere Int\n\nexport external find : (a -> Bool) -> [a] -> Result (Maybe a) Failure\n\nexport external order : Int -> Int -> Ordering\n",
+		"src/Find.go": `package lib
+
+func lib_Find_find(fits any, list *RexList) any {
+	for n := int64(0); list != nil; list, n = list.Tail, n+1 {
+		if rex__apply(fits, list.Head).(bool) {
+			return Rex_Result_Ok{F0: Rex_Maybe_Just{F0: list.Head}}
+		} else if n > 9 {
+			return Rex_Result_Err{F0: Rex_Failure_NotThere{F0: n}}
+		}
+	}
+	return Rex_Result_Ok{F0: Rex_Maybe_Nothing{}}
+}
+
+func lib_Find_order(a, b int64) any {
+	if a < b {
+		return Rex_Ordering_LT{}
+	}
+	return Rex_Ordering_GT{}
+}
+`,
+		"src/Main.rex": `import Std:IO (println)
+import Find (find, order)
+
+export
+main _ =
+    let _ = println "${find (\x -> x > 1) [1, 2, 3]} ${find (\x -> x > 1) []} ${order 1 2}"
+    in 0
+`,
+	}
+	problem := ""
+	dir, r := command(t, files, "check", "--target=native")
+	if r.exit != 0 {
+		problem = r.String()
+	} else if r := run(t, dir, compileTimeout, rexBinary(t), "src/Main.rex"); r.stdout != "Ok Just 2 Ok Nothing LT\n" {
+		problem = "the program: " + r.String()
+	}
+	check(t, "commands/check-knows-types-of-the-library", "native", problem)
 }
 
 // TestLibraryWithMain covers a library in which main is a function like any
