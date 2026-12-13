@@ -566,6 +566,12 @@ func TestVerifyCatchesMistakes(t *testing.T) {
 			e.Body = ir.ELet{Sym: s, Scheme: types.Scheme{Ty: j.Ty}, Bind: ir.CCall{Callee: j.Callee, Args: j.Args, Ty: j.Ty}, Body: j}
 			f.Body = e
 		}, "go is joined to the function around it, but is used as a function"},
+		"a joined function that only itself jumps to": {func(p *ir.Program) {
+			f := function(p, "total")
+			e := f.Body.(ir.EFuncs)
+			e.Body = ir.EAtom{A: ir.AInt{}}
+			f.Body = e
+		}, "go is joined, but no jump leads to it"},
 		"a joined function in a value": {func(p *ir.Program) {
 			f := function(p, "total")
 			s := symbol.NewLocal("x", diag.Span{})

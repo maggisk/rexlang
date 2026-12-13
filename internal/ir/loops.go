@@ -188,15 +188,30 @@ func (l *looper) expr(expr Expr, end *ending) Expr {
 		joined := l.joined(funcs, end)
 		group := &FuncGroup{Joined: true}
 		var rest []*Func
-		for i, f := range funcs {
-			switch {
-			case joined[f.Sym]:
+		for _, f := range funcs {
+			if joined[f.Sym] {
 				group.Funcs = append(group.Funcs, f)
-				continue
-			case end != nil && l.copies < mostCopies && l.circles[f.Sym.Original()] == l.circles[end.of.Original()]:
-				group.Funcs = append(group.Funcs, l.copy(before[i]))
+			} else {
+				rest = append(rest, f)
 			}
-			rest = append(rest, f)
+		}
+		if end != nil && l.copies < mostCopies {
+			// Those that lead back to the function around them get a copy, if the code after them
+			// or a function of the group calls them at its end. If only functions do that which
+			// are none of the group, nothing would jump to the copy
+			copied := map[*symbol.Symbol]bool{}
+			copyCalled := func(calls map[*symbol.Symbol]int) {
+				for i, f := range funcs {
+					if calls[f.Sym] > 0 && !joined[f.Sym] && !copied[f.Sym] && l.circles[f.Sym.Original()] == l.circles[end.of.Original()] {
+						copied[f.Sym] = true
+						group.Funcs = append(group.Funcs, l.copy(before[i]))
+					}
+				}
+			}
+			copyCalled(end.calls)
+			for i := 0; i < len(group.Funcs); i++ { // there can be more each time
+				copyCalled(l.ends[group.Funcs[i].Sym].calls)
+			}
 		}
 		e.Groups = l.groups(rest)
 		if len(group.Funcs) > 0 {

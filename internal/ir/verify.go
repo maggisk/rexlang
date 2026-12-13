@@ -160,11 +160,30 @@ type loopInfo struct {
 	*FuncGroup
 	of    *symbol.Symbol // the function that is being checked, or the one that it is joined to
 	outer *loopInfo      // of the function that this one is joined to
-	// entering says that this is not about the functions of the group, but about what comes
-	// before: the body of the EFuncs that they are in
-	entering bool
-	jumps    int                     // from its own functions
-	changed  map[*symbol.Symbol]bool // parameters for which some jump has another value
+	// from is the function of the group that is being checked. It is nil for the code that
+	// comes before them: the body of the EFuncs that they are in
+	from    *symbol.Symbol
+	jumps   map[*symbol.Symbol][]*symbol.Symbol // where each of them jumps to, and that code
+	changed map[*symbol.Symbol]bool             // parameters for which some of them jumps with another value
+}
+
+// unreached returns a function that the code before the group does not lead to, if there is
+// one.
+func (l *loopInfo) unreached() *Func {
+	reached := map[*symbol.Symbol]bool{}
+	for queue := l.jumps[nil]; len(queue) > 0; {
+		s := queue[0]
+		if queue = queue[1:]; !reached[s] {
+			reached[s] = true
+			queue = append(queue, l.jumps[s]...)
+		}
+	}
+	for _, f := range l.Funcs {
+		if !reached[f.Sym] {
+			return f
+		}
+	}
+	return nil
 }
 
 // find returns the function that a jump goes to, and the loop that has it.
@@ -480,15 +499,16 @@ func (v *verifier) group(g *FuncGroup, outer *loopInfo) *loopInfo {
 	if g.Joined != (outer != nil) {
 		fail("%s is joined to something that is no function", g.Funcs[0].Sym.Name)
 	}
-	loop := &loopInfo{FuncGroup: g, outer: outer, changed: map[*symbol.Symbol]bool{}}
+	loop := &loopInfo{FuncGroup: g, outer: outer, jumps: map[*symbol.Symbol][]*symbol.Symbol{}, changed: map[*symbol.Symbol]bool{}}
 	for _, f := range g.Funcs {
-		if loop.of = f.Sym; g.Joined {
+		if loop.of, loop.from = f.Sym, f.Sym; g.Joined {
 			loop.of = outer.of
 		}
 		v.function(f, loop)
 	}
-	if g.Loop != (loop.jumps > 0) || len(g.Funcs) > 1 && !g.Loop && !g.Joined {
-		fail("Loop is %v for %d functions with %d jumps", g.Loop, len(g.Funcs), loop.jumps)
+	loop.from = nil
+	if jump := len(loop.jumps) > 0; g.Loop != jump || len(g.Funcs) > 1 && !g.Loop && !g.Joined {
+		fail("Loop is %v for %d functions, and that they jump to each other %v", g.Loop, len(g.Funcs), jump)
 	}
 	for _, f := range g.Funcs {
 		fixed := func(s *symbol.Symbol, is bool) {
@@ -931,9 +951,14 @@ func (v *verifier) expr(expr Expr) types.Type {
 				}
 			}
 			v.loop = v.group(g, around)
-			v.loop.entering = true
 		}
-		return v.expr(e.Body)
+		ty := v.expr(e.Body)
+		if v.loop != around {
+			if f := v.loop.unreached(); f != nil {
+				fail("%s is joined, but no jump leads to it", f.Sym.Name)
+			}
+		}
+		return ty
 	case ELetDict:
 		d := v.made(e.DictDef)
 		if !d.open {
@@ -952,10 +977,10 @@ func (v *verifier) expr(expr Expr) types.Type {
 			fail("a jump to %s with %d arguments", e.Sym.Name, len(e.Args))
 		}
 		v.same("the result of a jump", e.Ty, v.call(e.Callee, e.Args))
-		if loop.entering { // this is not one of its rounds
+		loop.jumps[loop.from] = append(loop.jumps[loop.from], e.Sym)
+		if loop.from == nil { // this is not one of its rounds
 			return e.Ty
 		}
-		loop.jumps++
 		for i, p := range to.Params {
 			if arg, ok := e.Args[i].(AVar); !ok || arg.Sym != p.Sym {
 				loop.changed[p.Sym] = true

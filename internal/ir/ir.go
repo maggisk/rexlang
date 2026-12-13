@@ -417,9 +417,9 @@ type DictParam struct {
 //
 // If it is Joined, these are no functions of their own, but parts of the one around them.
 // They are only mentioned by jumps, from the end of EFuncs.Body and from each other, and can
-// jump to what the function around them can jump to. Loop then says that they jump to each
-// other. No more than one group of an EFuncs is Joined, and that is the last one. Some can be
-// copies of functions in the other groups.
+// jump to what the function around them can jump to. From EFuncs.Body, jumps lead to each of
+// them. Loop then says that they jump to each other. No more than one group of an EFuncs is
+// Joined, and that is the last one. Some can be copies of functions in the other groups.
 type FuncGroup struct {
 	Funcs  []*Func
 	Loop   bool
