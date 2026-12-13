@@ -9,7 +9,7 @@
 --   4 5
 --   [1, 2] 6
 --   no
---   (1, b, [1.5])
+--   (1, b, [1.5]) 6
 -- warns:
 --   unreachable
 
@@ -92,6 +92,18 @@ both really =
     else
         (1, "b", [1.5])
 
+-- and one that a loop goes on with
+spin n m =
+    if n == 0 then
+        m
+    else if m < 0 then
+        let
+            x = error "no"
+            text = x ++ "a"
+        in spin (n - 1) x
+    else
+        spin (n - 1) (m + 2)
+
 nobody : Nobody -> Int
 nobody someone = match someone when _ -> 1
 
@@ -127,5 +139,5 @@ main _ =
         _ = println "${ends "a" 4} ${if false then nobody (failsFor 1) else 5}"
         _ = println "${list (\x -> x + 1) 1} ${6}"
         _ = println (either (if false then Ok 1 else Err Nothing))
-        _ = println (both false)
+        _ = println "${both false} ${spin 3 0}"
     in 0

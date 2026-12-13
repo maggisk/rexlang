@@ -494,6 +494,54 @@ main _ =
     in 0
 `,
 		}, out: "[1, 2, 3] Cons 1 Nil\n[0, 1, 2]\nlist list own\n"},
+		// A field of a struct that Go code does not set is an empty list
+		{id: "empty-lists-that-a-companion-file-leaves-out", files: map[string]string{
+			"app/src/Page.rex": "export type Page = { title : String, tags : [String], links : [Int], size : (Int, Float), next : Next }\n\nexport type Next = End | More Int [Page]\n\nexport external page : String -> Page\n\nexport external about : Page -> String\n",
+			"app/src/Page.go": `package app
+
+func app_Page_page(title string) any {
+	return Rex_Page{Title: title, Size: Tuple2{F0: int64(1), F1: 2.5}, Next: Rex_Next_More{F0: int64(3)}}
+}
+
+func app_Page_about(page any) string {
+	p := page.(Rex_Page)
+	text := p.Title.(string)
+	for tags := p.Tags.(*RexList); tags != nil; tags = tags.Tail {
+		text += " " + tags.Head.(string)
+	}
+	if p.Size.(Tuple2).F1.(float64) > 1.0 && p.Next.(Rex_Next_More).F0.(int64) == 3 {
+		text += "!"
+	}
+	return text
+}
+`,
+			"app/src/Page.mjs": `import { listToArray } from "./rex_prelude.mjs";
+
+export function page(title) { return { title, tags: null, links: null, size: [1, 2.5], next: { $tag: "More", _0: 3, _1: null } }; }
+export function about(p) { return [p.title, ...listToArray(p.tags)].join(" ") + (p.size[1] > 1 && p.next._0 === 3 ? "!" : ""); }
+`,
+			"app/src/Main.rex": `import Std:IO (println)
+import Page (Page, End, More, page, about)
+
+links p =
+    match p
+        when Page { links = [], next = More n [] } ->
+            n
+        when Page { links = [x|_] } ->
+            x
+        when _ ->
+            0
+
+export
+main _ =
+    let
+        p = page "a"
+        q = { p | tags = "t" :: p.tags, links = [7] }
+        _ = println p
+        _ = println "${about { p | tags = [] }} ${about q} ${links p} ${links q} ${p == page "a"} ${p < q}"
+    in 0
+`,
+		}, out: "Page { title = a, tags = [], links = [], size = (1, 2.5), next = More 3 [] }\na! a t! 3 7 true true\n"},
 		// The function can return anything, or nothing at all: Rex sees ()
 		{id: "nothing-from-a-companion-file", files: map[string]string{
 			"app/src/Log.rex": "export external log : Int -> ()\n\nexport external logBoth : Int -> Int -> ()\n\nexport external isNothing : a -> Bool\n",
