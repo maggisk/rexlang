@@ -162,11 +162,8 @@ func (tc *checker) checkGroup(group []*definition) error {
 func (tc *checker) checkSigned(d *definition) error {
 	tc.level++
 	scheme := d.sig.scheme
-	vars := make(map[string]types.Type, len(scheme.Vars))
-	for _, name := range scheme.Vars {
-		vars[name] = tc.rigid(name)
-	}
-	ty := tc.withVariables(scheme, vars)
+	vars := tc.rigidVariables(scheme.Params)
+	ty := tc.applied(scheme, vars)
 	why := because{kind: becauseSignature, name: d.label(), whole: ty}
 	if err := tc.check(d.body, expected{ty, why}); err != nil {
 		return diag.AtLine(err, d.line)
@@ -249,31 +246,52 @@ func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*bind
 // generalize turns the types of definitions into types that hold for every
 // choice of the variables that belong to the definitions alone. Those are the
 // variables of a deeper level than the current one.
+//
+// Such a variable becomes a type parameter. Definitions that are inferred together
+// can share variables, but not parameters: each gets its own in its type, and
+// binding.inside has those that stand for the variables in the bodies.
 func (tc *checker) generalize(tys []types.Type) []*binding {
 	bindings := make([]*binding, len(tys))
-	own := map[string]*types.Var{}
+	traits := map[*types.Param][]*symbol.Symbol{}
 	for i, ty := range tys {
-		scheme := types.Scheme{}
-		scheme.Ty = types.Map(ty, func(leaf types.Type) types.Type {
+		var params []*types.Param
+		ty = types.Map(ty, func(leaf types.Type) types.Type {
 			if v, ok := leaf.(*types.Var); ok && v.Rigid == "" && v.Level > tc.level {
-				name := types.GeneratedName(v.ID)
-				own[name] = v
-				v.Is = types.TVar{Name: name}
-				leaf = v.Is
+				p := &types.Param{}
+				traits[p] = slices.SortedFunc(slices.Values(v.Traits), compareSymbols)
+				v.Is = p
+				leaf = p
 			}
-			// An earlier definition of the group can have named it
-			if v, ok := leaf.(types.TVar); ok && own[v.Name] != nil && !slices.Contains(scheme.Vars, v.Name) {
-				scheme.Vars = append(scheme.Vars, v.Name)
+			// An earlier definition of the group can have found it
+			if p, ok := leaf.(*types.Param); ok && !slices.Contains(params, p) {
+				params = append(params, p)
 			}
 			return leaf
 		})
-		for _, name := range scheme.Vars {
-			for _, trait := range slices.SortedFunc(slices.Values(own[name].Traits), compareSymbols) {
-				scheme.Constraints = append(scheme.Constraints, types.Constraint{Trait: trait, Var: name})
-				tc.required = append(tc.required, requirement{trait: trait, ty: types.TVar{Name: name}, line: tc.line})
+		b := &binding{scheme: types.Scheme{Params: params, Ty: ty}}
+		bindings[i] = b
+		if len(params) == 0 {
+			continue
+		}
+		b.inside = make([]types.Type, len(params))
+		for j, p := range params {
+			b.inside[j] = p
+		}
+		if len(tys) > 1 {
+			b.scheme.Params = make([]*types.Param, len(params))
+			own := make([]types.Type, len(params))
+			for j := range params {
+				b.scheme.Params[j] = &types.Param{}
+				own[j] = b.scheme.Params[j]
+			}
+			b.scheme.Ty = types.Substitute(ty, params, own)
+		}
+		for j, p := range params {
+			for _, trait := range traits[p] {
+				b.scheme.Constraints = append(b.scheme.Constraints, types.Constraint{Trait: trait, Param: b.scheme.Params[j]})
+				tc.required = append(tc.required, requirement{trait: trait, ty: p, line: tc.line})
 			}
 		}
-		bindings[i] = &binding{scheme: scheme, open: true}
 	}
 	return bindings
 }
@@ -472,7 +490,7 @@ func (tc *checker) finishTypes(testsFollow bool) error {
 	}
 	for _, u := range now {
 		for _, v := range unknowns(u.binding.scheme.Ty) {
-			v.Is = types.TVar{Name: types.GeneratedName(v.ID)}
+			v.Is = &types.Param{}
 		}
 		u.binding.scheme.Ty = types.Resolve(u.binding.scheme.Ty)
 	}

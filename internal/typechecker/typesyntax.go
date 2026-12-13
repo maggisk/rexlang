@@ -12,20 +12,43 @@ import (
 // typeVariables decides what a type variable in the syntax of a type stands for.
 type typeVariables func(name string) (types.Type, error)
 
-// anyVariable is for signatures, where a variable needs no declaration.
-func anyVariable(name string) (types.Type, error) {
-	return types.TVar{Name: name}, nil
+// anyVariable is for one signature, where a variable needs no declaration.
+func anyVariable() typeVariables {
+	var params []*types.Param
+	return func(name string) (types.Type, error) {
+		if p := paramCalled(params, name); p != nil {
+			return p, nil
+		}
+		p := &types.Param{Name: name}
+		params = append(params, p)
+		return p, nil
+	}
 }
 
 // onlyVariables is for type declarations, which list their variables.
-func onlyVariables(what string, params []string) typeVariables {
+func onlyVariables(what string, params []*types.Param) typeVariables {
 	return func(name string) (types.Type, error) {
-		if slices.Contains(params, name) {
-			return types.TVar{Name: name}, nil
+		if p := paramCalled(params, name); p != nil {
+			return p, nil
 		}
-		left := strings.Join(append([]string{what}, append(slices.Clone(params), name)...), " ")
+		left := strings.Join(append([]string{what}, append(paramNames(params), name)...), " ")
 		return nil, errorAt(0, "unknown type variable '%s' in the type %s. Type variables are listed left of the '=': type %s = ...", name, what, left)
 	}
+}
+
+func paramCalled(params []*types.Param, name string) *types.Param {
+	if i := slices.IndexFunc(params, func(p *types.Param) bool { return p.Name == name }); i >= 0 {
+		return params[i]
+	}
+	return nil
+}
+
+func paramNames(params []*types.Param) []string {
+	names := make([]string, len(params))
+	for i, p := range params {
+		names[i] = p.Name
+	}
+	return names
 }
 
 // resolveType turns the syntax of a type into the type. Every type in it must
@@ -100,17 +123,11 @@ func (tc *checker) namedType(name string, s *symbol.Symbol, args []types.Type) (
 	if info.Alias == nil {
 		return nil, errorAt(0, "the type alias %s is defined in terms of itself. Use 'type' with a constructor for a recursive type", name)
 	}
-	values := info.substitution(args)
-	return types.Map(info.Alias, func(leaf types.Type) types.Type {
-		if v, ok := leaf.(types.TVar); ok {
-			return values[v.Name]
-		}
-		return leaf
-	}), nil
+	return types.Substitute(info.Alias, info.Params, args), nil
 }
 
 func wrongArgumentCount(name string, info *TypeInfo, given int) string {
-	example := strings.Join(append([]string{name}, info.Params...), " ")
+	example := strings.Join(append([]string{name}, paramNames(info.Params)...), " ")
 	switch len(info.Params) {
 	case 0:
 		return name + " takes no type arguments"

@@ -1,11 +1,12 @@
 // Package types defines the types of Rex programs.
 //
-// A finished type consists of TCon and TVar only. While inference runs, a type
+// A finished type consists of TCon and *Param only. While inference runs, a type
 // can also contain *Var: a type that is not worked out yet.
 package types
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/maggisk/rexlang/internal/symbol"
 )
@@ -17,8 +18,13 @@ import (
 // Type is implemented by all type nodes.
 type Type interface{ typeNode() }
 
-// TVar is a named type variable. In a Scheme it is one of Vars.
-type TVar struct{ Name string }
+// Param is a type parameter: it stands for a type that the user of something
+// chooses. Like a symbol it is the thing itself, so two of them are the same only
+// if they are the same pointer. It belongs to one definition, external, method,
+// impl or type, and occurs nowhere outside of that.
+type Param struct {
+	Name string // what the source calls it, or "" if inference found it
+}
 
 // TCon is a type with its arguments. Two of them are the same type only if they
 // have the same symbol, whatever it is called.
@@ -34,23 +40,25 @@ type Var struct {
 	ID     int
 	Level  int              // how many enclosing definitions it was created in
 	Is     Type             // what it turned out to be, or nil
-	Rigid  string           // its name in a signature: it stands for any type, so it is never worked out
+	Rigid  string           // its name in a signature: it stands for any type, so it is not worked out
 	Traits []*symbol.Symbol // the traits it must have, or for a rigid variable: is known to have
 }
 
-func (TVar) typeNode() {}
-func (TCon) typeNode() {}
-func (*Var) typeNode() {}
+func (*Param) typeNode() {}
+func (TCon) typeNode()   {}
+func (*Var) typeNode()   {}
 
-// Constraint says that a type variable must have a trait.
+// Constraint says that what a type parameter stands for must have a trait. Since
+// a parameter belongs to one thing, two constraints are the same one only if they
+// are equal.
 type Constraint struct {
 	Trait *symbol.Symbol
-	Var   string // type variable name
+	Param *Param
 }
 
-// Scheme is a type that holds for every choice of its variables.
+// Scheme is a type that holds for every choice of its parameters.
 type Scheme struct {
-	Vars        []string
+	Params      []*Param
 	Constraints []Constraint
 	Ty          Type
 }
@@ -71,8 +79,8 @@ func Resolve(ty Type) Type {
 	return Map(ty, func(leaf Type) Type { return leaf })
 }
 
-// Map replaces every variable in a type that is not known yet, whether named
-// or not. Parts that do not change are shared with the original.
+// Map replaces every type parameter and every variable that is not known yet.
+// Parts that do not change are shared with the original.
 func Map(ty Type, replace func(Type) Type) Type {
 	ty = Prune(ty)
 	con, ok := ty.(TCon)
@@ -95,11 +103,26 @@ func Map(ty Type, replace func(Type) Type) Type {
 	return con
 }
 
+// Substitute replaces type parameters by types. args has one for each of params.
+func Substitute(ty Type, params []*Param, args []Type) Type {
+	if len(params) == 0 {
+		return ty
+	}
+	return Map(ty, func(leaf Type) Type {
+		if p, ok := leaf.(*Param); ok {
+			if i := slices.Index(params, p); i >= 0 {
+				return args[i]
+			}
+		}
+		return leaf
+	})
+}
+
 // same reports whether Map left a type alone.
 func same(a, b Type) bool {
 	switch a := a.(type) {
-	case TVar:
-		return a == b
+	case *Param:
+		return Type(a) == b
 	case *Var:
 		return Type(a) == b
 	case TCon:

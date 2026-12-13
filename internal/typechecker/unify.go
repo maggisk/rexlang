@@ -94,7 +94,7 @@ func (tc *checker) unify(a, b types.Type) *clash {
 	x, okA := a.(types.TCon)
 	y, okB := b.(types.TCon)
 	if !okA || !okB {
-		if a == b { // the same named variable
+		if a == b { // the same type parameter
 			return nil
 		}
 		return &clash{kind: different, a: a, b: b}
@@ -208,39 +208,35 @@ func (tc *checker) require(trait *symbol.Symbol, ty types.Type) *clash {
 	return nil
 }
 
-// instantiate returns the type of a name at one use, with new variables for
-// those of its scheme.
-func (tc *checker) instantiate(b *binding) types.Type {
-	if len(b.scheme.Vars) == 0 {
-		return b.scheme.Ty
+// instantiate returns the type of a name at one use, and what its type
+// parameters stand for there: new variables.
+func (tc *checker) instantiate(b *binding) (types.Type, []types.Type) {
+	if len(b.scheme.Params) == 0 {
+		return b.scheme.Ty, nil
 	}
-	vars := make(map[string]types.Type, len(b.scheme.Vars))
-	for _, name := range b.scheme.Vars {
+	args := make([]types.Type, len(b.scheme.Params))
+	for i := range args {
 		v := tc.fresh()
-		vars[name] = v
-		if b.open {
-			tc.required = append(tc.required, requirement{from: types.TVar{Name: name}, ty: v, line: tc.line})
+		args[i] = v
+		if b.open() {
+			tc.required = append(tc.required, requirement{from: b.inside[i], ty: v, line: tc.line})
 		}
 	}
-	return tc.withVariables(b.scheme, vars)
+	return tc.applied(b.scheme, args), args
 }
 
-// withVariables returns the type of a scheme with the given types for its
-// variables, which are new variables.
-func (tc *checker) withVariables(s types.Scheme, vars map[string]types.Type) types.Type {
+// applied returns the type of a scheme with the given variables for its
+// parameters. They get the constraints.
+func (tc *checker) applied(s types.Scheme, args []types.Type) types.Type {
 	for _, c := range s.Constraints {
-		v := vars[c.Var].(*types.Var)
+		v, ok := args[slices.Index(s.Params, c.Param)].(*types.Var)
+		if !ok {
+			continue // a method of an impl, for which this is known
+		}
 		v.Traits = append(v.Traits, c.Trait)
 		if c.Trait == symbol.Num && v.Rigid == "" {
 			tc.numbers = append(tc.numbers, v)
 		}
 	}
-	return types.Map(s.Ty, func(leaf types.Type) types.Type {
-		if v, ok := leaf.(types.TVar); ok {
-			if replacement, ok := vars[v.Name]; ok {
-				return replacement
-			}
-		}
-		return leaf
-	})
+	return types.Substitute(s.Ty, s.Params, args)
 }

@@ -159,9 +159,9 @@ func (tc *checker) finishRequirements() error {
 	}
 	for _, d := range tc.signed {
 		var lacks []types.Constraint
-		for _, name := range d.def.sig.scheme.Vars {
-			for _, trait := range s.unmet(d.vars[name], d.vars[name].(*types.Var).Traits) {
-				lacks = append(lacks, types.Constraint{Trait: trait, Var: name})
+		for i, p := range d.def.sig.scheme.Params {
+			for _, trait := range s.unmet(d.vars[i], d.vars[i].(*types.Var).Traits) {
+				lacks = append(lacks, types.Constraint{Trait: trait, Param: p})
 			}
 		}
 		if len(lacks) > 0 {
@@ -169,9 +169,9 @@ func (tc *checker) finishRequirements() error {
 		}
 	}
 	for _, m := range tc.methods {
-		for _, v := range m.vars {
+		for i, v := range m.vars {
 			if lacks := s.unmet(v, v.Traits); len(lacks) > 0 {
-				problems = append(problems, tc.methodLacks(m, v, lacks))
+				problems = append(problems, tc.methodLacks(m, m.params[i], lacks))
 			}
 		}
 	}
@@ -181,15 +181,13 @@ func (tc *checker) finishRequirements() error {
 		})
 	}
 	for _, b := range tc.inferred {
-		for _, name := range b.scheme.Vars {
-			for _, trait := range s.unmet(types.TVar{Name: name}, nil) {
-				c := types.Constraint{Trait: trait, Var: name}
-				if !slices.Contains(b.scheme.Constraints, c) {
-					b.scheme.Constraints = append(b.scheme.Constraints, c)
-				}
+		b.scheme.Constraints = nil // some are known already, but now all are, in order
+		for i, p := range b.scheme.Params {
+			for _, trait := range s.unmet(b.inside[i], nil) {
+				b.scheme.Constraints = append(b.scheme.Constraints, types.Constraint{Trait: trait, Param: p})
 			}
 		}
-		b.open = false
+		b.inside = nil
 	}
 	for _, inst := range tc.impls {
 		for i, v := range inst.vars {
@@ -211,20 +209,20 @@ func (tc *checker) finishRequirements() error {
 }
 
 // signedDefinition is a definition with a signature, and the variables that
-// stood for those of the signature in its body.
+// stand for the parameters of the signature in its body.
 type signedDefinition struct {
 	def  *definition
-	vars map[string]types.Type
+	vars []types.Type
 }
 
 // checkedMethod is a method of an impl, and the variables of its type that do
-// not belong to the type the impl is for.
+// not belong to the type the impl is for. params has what they are in the trait.
 type checkedMethod struct {
 	impl   string
 	trait  *Trait
 	method traitMethod
 	line   int
-	names  []string // of the variables in the trait
+	params []*types.Param
 	vars   []*types.Var
 }
 
@@ -240,15 +238,13 @@ func (tc *checker) signatureLacks(d *definition, lacks []types.Constraint) error
 }
 
 // methodLacks does the same for a method of an impl, whose type is in the trait.
-func (tc *checker) methodLacks(m checkedMethod, v *types.Var, traits []*symbol.Symbol) error {
+func (tc *checker) methodLacks(m checkedMethod, p *types.Param, traits []*symbol.Symbol) error {
 	scheme := m.method.scheme
 	// It goes without saying that a has an impl of the trait
-	own := types.Constraint{Trait: m.trait.Sym, Var: m.trait.Param}
-	scheme.Constraints = slices.DeleteFunc(slices.Clone(scheme.Constraints), func(c types.Constraint) bool { return c == own })
-	variable := m.names[slices.Index(m.vars, v)]
+	scheme.Constraints = scheme.Constraints[1:]
 	lacks := make([]types.Constraint, len(traits))
 	for i, t := range traits {
-		lacks[i] = types.Constraint{Trait: t, Var: variable}
+		lacks[i] = types.Constraint{Trait: t, Param: p}
 	}
 	print, where := tc.print, ""
 	for _, other := range tc.source.Modules {
@@ -275,7 +271,7 @@ func suggestSignature(print types.Printer, name string, scheme types.Scheme, lac
 	signature = fmt.Sprintf("\n\n    %s : %s", name, code.Scheme(scheme))
 	words := make([]string, len(lacks))
 	for i, c := range lacks {
-		words[i] = code.Name(c.Trait) + " " + c.Var
+		words[i] = code.Name(c.Trait) + " " + c.Param.Name
 	}
 	if symbols := code.Nameless(); len(symbols) > 0 {
 		nameless = joinAnd(print.Symbols(symbols...))

@@ -81,7 +81,7 @@ func (tc *checker) followTypes(infos []*TypeInfo) {
 				for _, arg := range ctor.Args {
 					hasFunction := tc.visitUsage(arg, gives|holds, func(leaf types.Type, u usage) {
 						for i, p := range info.Params {
-							if leaf == (types.TVar{Name: p}) && info.uses[i]|u != info.uses[i] {
+							if leaf == types.Type(p) && info.uses[i]|u != info.uses[i] {
 								info.uses[i] |= u
 								changed = true
 							}

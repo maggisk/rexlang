@@ -28,7 +28,7 @@ func TestStrings(t *testing.T) {
 		{[]Type{TFun(maybe(TInt), maybe(TFun(TInt, TInt)))}, []string{"Maybe Int -> Maybe (Int -> Int)"}},
 		{[]Type{TTuple([]Type{a, TList(b)}), b}, []string{"(a, [b])", "b"}},
 		{[]Type{TFun(b, rigid)}, []string{"b -> a"}}, // a is taken
-		{[]Type{TFun(TVar{Name: "k"}, TVar{Name: GeneratedName(7)})}, []string{"k -> a"}},
+		{[]Type{TFun(&Param{Name: "k"}, &Param{})}, []string{"k -> a"}},
 		{[]Type{TList(solved)}, []string{"[Int]"}},
 		{[]Type{TFun(msgA, TInt), maybe(msgA)}, []string{"Msg -> Int", "Maybe Msg"}},
 		{[]Type{TFun(msgA, TInt), maybe(msgB)}, []string{"Pages.A.Msg -> Int", "Maybe Pages.B.Msg"}},
@@ -43,12 +43,12 @@ func TestStrings(t *testing.T) {
 }
 
 func TestSchemeToStringOrdersConstraints(t *testing.T) {
-	v := func(name string) Type { return TVar{Name: name} }
+	first, second := &Param{}, &Param{}
 	trait := func(name string) *symbol.Symbol { return &symbol.Symbol{Name: name, Kind: symbol.Trait} }
 	got := SchemeToString(Scheme{
-		Vars:        []string{"'1", "'2"},
-		Constraints: []Constraint{{trait("Show"), "'1"}, {trait("Ord"), "'2"}, {trait("Eq"), "'1"}},
-		Ty:          TFun(v("'2"), v("'1")),
+		Params:      []*Param{first, second},
+		Constraints: []Constraint{{trait("Show"), first}, {trait("Ord"), second}, {trait("Eq"), first}},
+		Ty:          TFun(second, first),
 	})
 	if want := "(Ord a, Eq b, Show b) => a -> b"; got != want {
 		t.Errorf("got %s, want %s", got, want)

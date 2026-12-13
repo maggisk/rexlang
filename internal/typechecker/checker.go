@@ -264,7 +264,8 @@ func (tc *checker) checkMain() error {
 	tc.line = main.line
 	b := tc.bindings[main.sym]
 	want := types.TFun(types.TList(types.TString), types.TInt)
-	if c := tc.unify(want, tc.instantiate(b)); c != nil {
+	ty, _ := tc.instantiate(b)
+	if c := tc.unify(want, ty); c != nil {
 		s := tc.print.Symbols(symbol.String, symbol.Int)
 		return errorAt(main.line, "main must have type List %s -> %s, got %s", s[0], s[1], tc.print.Scheme(b.scheme))
 	}

@@ -2,7 +2,6 @@ package typechecker
 
 import (
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
@@ -32,7 +31,10 @@ func (tc *checker) declareTypes(decls []ast.TypeDecl) error {
 				return errorAt(d.Line, "the type %s lists the variable '%s' twice", d.Name, p)
 			}
 		}
-		info := &TypeInfo{Sym: d.Sym, Params: d.Params, Opaque: d.Opaque, uses: make([]usage, len(d.Params))}
+		info := &TypeInfo{Sym: d.Sym, Params: make([]*types.Param, len(d.Params)), Opaque: d.Opaque, uses: make([]usage, len(d.Params))}
+		for j, p := range d.Params {
+			info.Params[j] = &types.Param{Name: p}
+		}
 		switch {
 		case d.External:
 			info.Kind = externalType
@@ -81,7 +83,7 @@ func (tc *checker) resolveAliases(decls []ast.TypeDecl) error {
 		if err != nil {
 			return err
 		}
-		ty, err := tc.resolveType(d.AliasType, onlyVariables(d.Name, d.Params))
+		ty, err := tc.resolveType(d.AliasType, onlyVariables(d.Name, tc.types[d.Sym].Params))
 		if err != nil {
 			return diag.AtLine(err, d.Line)
 		}
@@ -122,7 +124,7 @@ func typesIn(syntax ast.TySyntax, visit func(*symbol.Symbol)) {
 
 // declareConstructors declares the constructors of a type as functions.
 func (tc *checker) declareConstructors(info *TypeInfo, d ast.TypeDecl) error {
-	variable := onlyVariables(d.Name, d.Params)
+	variable := onlyVariables(d.Name, info.Params)
 	add := func(s *symbol.Symbol, args []ast.TySyntax, fields []string) error {
 		argTypes, err := tc.resolveTypes(args, variable)
 		if err != nil {
@@ -156,13 +158,13 @@ func (tc *checker) declareConstructors(info *TypeInfo, d ast.TypeDecl) error {
 func (c *Ctor) scheme() types.Scheme {
 	params := make([]types.Type, len(c.Type.Params))
 	for i, p := range c.Type.Params {
-		params[i] = types.TVar{Name: p}
+		params[i] = p
 	}
 	ty := c.Type.applied(params)
 	for i := len(c.Args) - 1; i >= 0; i-- {
 		ty = types.TFun(c.Args[i], ty)
 	}
-	return types.Scheme{Vars: c.Type.Params, Ty: ty}
+	return types.Scheme{Params: c.Type.Params, Ty: ty}
 }
 
 // ---------------------------------------------------------------------------
@@ -181,16 +183,17 @@ func (tc *checker) resolveSignature(syntax ast.TySyntax) (types.Scheme, error) {
 		constraints = append(constraints, c.Constraints...)
 		syntax = c.Inner
 	}
-	ty, err := tc.resolveType(syntax, anyVariable)
+	ty, err := tc.resolveType(syntax, anyVariable())
 	if err != nil {
 		return types.Scheme{}, err
 	}
-	scheme := types.Scheme{Vars: namedVariables(ty), Ty: ty}
+	scheme := types.Scheme{Params: paramsIn(ty), Ty: ty}
 	for _, c := range constraints {
-		if !slices.Contains(scheme.Vars, c.Var) {
+		p := paramCalled(scheme.Params, c.Var)
+		if p == nil {
 			return types.Scheme{}, errorAt(0, "the signature asks for %s %s, but there is no %s in the type %s", c.Trait, c.Var, c.Var, tc.print.Type(ty))
 		}
-		constraint := types.Constraint{Trait: c.Sym, Var: c.Var}
+		constraint := types.Constraint{Trait: c.Sym, Param: p}
 		if !slices.Contains(scheme.Constraints, constraint) {
 			scheme.Constraints = append(scheme.Constraints, constraint)
 		}
@@ -198,17 +201,17 @@ func (tc *checker) resolveSignature(syntax ast.TySyntax) (types.Scheme, error) {
 	return scheme, nil
 }
 
-// namedVariables returns the type variables in a finished type, sorted.
-func namedVariables(ty types.Type) []string {
-	var names []string
+// paramsIn returns the type parameters in a type, in the order in which they
+// first occur.
+func paramsIn(ty types.Type) []*types.Param {
+	var params []*types.Param
 	types.Map(ty, func(leaf types.Type) types.Type {
-		if v, ok := leaf.(types.TVar); ok && !slices.Contains(names, v.Name) {
-			names = append(names, v.Name)
+		if p, ok := leaf.(*types.Param); ok && !slices.Contains(params, p) {
+			params = append(params, p)
 		}
 		return leaf
 	})
-	sort.Strings(names)
-	return names
+	return params
 }
 
 // declareSignatures resolves the signatures of the definitions in a module.
@@ -260,25 +263,32 @@ func (tc *checker) declareTraits(decls []ast.TraitDecl) error {
 }
 
 func (tc *checker) declareTrait(d ast.TraitDecl) error {
-	trait := &Trait{Sym: d.Sym, Param: d.Param}
+	trait := &Trait{Sym: d.Sym}
 	tc.traits[d.Sym] = trait
 	for _, m := range d.Methods {
 		scheme, err := tc.resolveSignature(m.Type)
 		if err != nil {
 			return diag.AtLine(err, m.Line)
 		}
-		if !slices.Contains(scheme.Vars, d.Param) {
+		self := paramCalled(scheme.Params, d.Param)
+		if self == nil {
 			return errorAt(m.Line, "the type of '%s' has to mention %s: that is how Rex knows which impl of %s to use", m.Name, d.Param, d.Name)
 		}
-		if own := (types.Constraint{Trait: d.Sym, Var: d.Param}); !slices.Contains(scheme.Constraints, own) {
-			scheme.Constraints = append(scheme.Constraints, own)
-		}
+		own := types.Constraint{Trait: d.Sym, Param: self}
+		scheme.Params = moveToFront(scheme.Params, self)
+		scheme.Constraints = moveToFront(scheme.Constraints, own)
 		trait.Methods = append(trait.Methods, traitMethod{sym: m.Sym, scheme: scheme})
 		// For impls that nobody has seen yet, see cells.go
-		others := substituteNames(scheme.Ty, map[string]types.Type{d.Param: types.TUnit})
+		others := types.Substitute(scheme.Ty, scheme.Params[:1], []types.Type{types.TUnit})
 		tc.bindings[m.Sym] = &binding{scheme: scheme, makesCells: tc.cellsByType(others)}
 	}
 	return nil
+}
+
+// moveToFront returns a list that starts with the given element, followed by the
+// others.
+func moveToFront[T comparable](list []T, first T) []T {
+	return append([]T{first}, slices.DeleteFunc(slices.Clone(list), func(other T) bool { return other == first })...)
 }
 
 // methodNames lists the methods of a trait, for an error message.

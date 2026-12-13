@@ -1,6 +1,8 @@
 package typechecker
 
 import (
+	"slices"
+
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/symbol"
@@ -181,27 +183,26 @@ func (tc *checker) use(name string, s *symbol.Symbol) (types.Type, error) {
 	// program runs. If only the result mentions the type, it cannot be decided.
 	if s.Kind == symbol.Method {
 		for _, c := range b.scheme.Constraints {
-			if c.Trait == s.Owner && !isAccepted(b.scheme.Ty, c.Var) {
+			if c.Trait == s.Owner && !isAccepted(b.scheme.Ty, c.Param) {
 				return nil, errorAt(0, "cannot infer which impl of `%s` to use — the type appears only in the return position. Use the qualified form: Type:%s%s", name, s.Name, tc.exampleOfMember(s))
 			}
 		}
 	}
 	tc.mentionsName(b)
-	return tc.instantiate(b), nil
+	ty, _ := tc.instantiate(b)
+	return ty, nil
 }
 
 // isAccepted reports whether a type variable occurs in an argument of a
 // function type.
-func isAccepted(ty types.Type, variable string) bool {
+func isAccepted(ty types.Type, variable *types.Param) bool {
 	for {
 		arg, result, ok := types.SplitFun(ty)
 		if !ok {
 			return false
 		}
-		for _, name := range namedVariables(arg) {
-			if name == variable {
-				return true
-			}
+		if slices.Contains(paramsIn(arg), variable) {
+			return true
 		}
 		ty = result
 	}

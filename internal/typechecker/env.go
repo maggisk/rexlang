@@ -16,10 +16,14 @@ type binding struct {
 	// place that accepts and hands out values of one type. See cells.go.
 	makesCells *cellSource
 
-	// The traits that its variables need are not all known yet, because the
-	// module is not finished. See requirements.go.
-	open bool
+	// The traits that its parameters need are not all known yet, because the
+	// module is not finished. Until then, inside has what stands for each of
+	// the parameters in the definition itself. See requirements.go.
+	inside []types.Type
 }
+
+// open reports whether some constraints can still be missing.
+func (b *binding) open() bool { return b.inside != nil }
 
 // ---------------------------------------------------------------------------
 // Types, traits and impls
@@ -37,7 +41,7 @@ const (
 // TypeInfo describes a declared or built-in type.
 type TypeInfo struct {
 	Sym    *symbol.Symbol
-	Params []string
+	Params []*types.Param
 	Kind   typeKind
 	Ctors  []*Ctor
 	Alias  types.Type // what an alias stands for, in terms of Params
@@ -63,17 +67,6 @@ func (t *TypeInfo) applied(args []types.Type) types.Type {
 	return types.TCon{Sym: t.Sym, Args: args}
 }
 
-// substitution gives each type parameter a value.
-func (t *TypeInfo) substitution(args []types.Type) map[string]types.Type {
-	s := make(map[string]types.Type, len(t.Params))
-	for i, p := range t.Params {
-		if i < len(args) {
-			s[p] = args[i]
-		}
-	}
-	return s
-}
-
 func (t *TypeInfo) isRecord() bool { return t.Kind == recordType }
 
 // field returns the index of a record's field.
@@ -91,14 +84,18 @@ func (t *TypeInfo) field(name string) (int, bool) {
 // Trait is a declared trait.
 type Trait struct {
 	Sym     *symbol.Symbol
-	Param   string
 	Methods []traitMethod
 }
 
+// traitMethod is a method of a trait. The first parameter of its type is the one
+// of the trait, and the first constraint says that it has the trait.
 type traitMethod struct {
 	sym    *symbol.Symbol
 	scheme types.Scheme
 }
+
+// self returns the type parameter that stands for the type of the impl.
+func (m traitMethod) self() *types.Param { return m.scheme.Params[0] }
 
 func (t *Trait) method(name string) (traitMethod, bool) {
 	for _, m := range t.Methods {
@@ -148,19 +145,21 @@ var builtinTypes = func() map[*symbol.Symbol]*TypeInfo {
 	for _, s := range []*symbol.Symbol{symbol.Int, symbol.Float, symbol.String, symbol.Bool, symbol.Unit} {
 		infos[s] = &TypeInfo{Sym: s}
 	}
-	infos[symbol.List] = &TypeInfo{Sym: symbol.List, Params: []string{"a"}, uses: []usage{gives | holds}}
+	infos[symbol.List] = &TypeInfo{Sym: symbol.List, Params: []*types.Param{{Name: "a"}}, uses: []usage{gives | holds}}
 	return infos
 }()
 
 // builtinValues gives the types of the functions that are built into the
 // language.
 var builtinValues = func() map[*symbol.Symbol]*binding {
-	a := types.TVar{Name: "a"}
-	anyA := []string{"a"}
+	fromString := func() types.Scheme {
+		a := &types.Param{Name: "a"}
+		return types.Scheme{Params: []*types.Param{a}, Ty: types.TFun(types.TString, a)}
+	}
 	return map[*symbol.Symbol]*binding{
 		symbol.Not:       {scheme: types.Scheme{Ty: types.TFun(types.TBool, types.TBool)}},
-		symbol.Error:     {scheme: types.Scheme{Vars: anyA, Ty: types.TFun(types.TString, a)}},
-		symbol.Todo:      {scheme: types.Scheme{Vars: anyA, Ty: types.TFun(types.TString, a)}},
+		symbol.Error:     {scheme: fromString()},
+		symbol.Todo:      {scheme: fromString()},
 		symbol.ShowInt:   {scheme: types.Scheme{Ty: types.TFun(types.TInt, types.TString)}},
 		symbol.ShowFloat: {scheme: types.Scheme{Ty: types.TFun(types.TFloat, types.TString)}},
 	}
@@ -169,7 +168,7 @@ var builtinValues = func() map[*symbol.Symbol]*binding {
 // builtinKnowledge has the trait of numbers.
 var builtinKnowledge = func() knowledge {
 	k := newKnowledge()
-	num := &Trait{Sym: symbol.Num, Param: "a"}
+	num := &Trait{Sym: symbol.Num}
 	k.traits[symbol.Num] = num
 	for _, s := range []*symbol.Symbol{symbol.Int, symbol.Float} {
 		target := types.Target{Type: s}

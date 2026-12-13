@@ -92,7 +92,7 @@ func (tc *checker) declareImpl(d ast.ImplDecl) error {
 	}
 	inst := &instance{trait: trait, target: target, decl: d}
 	for _, arg := range con.Args {
-		v := tc.rigid(arg.(types.TVar).Name)
+		v := tc.rigid(arg.(*types.Param).Name)
 		v.Level = 1 // that of the methods
 		inst.vars = append(inst.vars, v)
 	}
@@ -107,7 +107,7 @@ func (tc *checker) implTarget(d ast.ImplDecl) (types.TCon, error) {
 	fail := func(format string, args ...any) (types.TCon, error) {
 		return types.TCon{}, errorAt(0, format, args...)
 	}
-	ty, err := tc.resolveType(d.TargetType, anyVariable)
+	ty, err := tc.resolveType(d.TargetType, anyVariable())
 	if err != nil {
 		return types.TCon{}, err
 	}
@@ -123,20 +123,20 @@ func (tc *checker) implTarget(d ast.ImplDecl) (types.TCon, error) {
 		}
 		wrapped := types.TCon{Sym: con.Sym}
 		for _, p := range info.Params {
-			wrapped.Args = append(wrapped.Args, types.TVar{Name: p})
+			wrapped.Args = append(wrapped.Args, p)
 		}
 		return fail("impl %s %s: %s is an external type, and Rex cannot tell its values apart from others when the program runs. Wrap it in a type of your own:\n\n    type %s = %s %s%s",
-			d.TraitName, name, name, strings.Join(append([]string{own}, info.Params...), " "), own, code.Argument(wrapped), code.Imports("and import what it needs"))
+			d.TraitName, name, name, strings.Join(append([]string{own}, paramNames(info.Params)...), " "), own, code.Argument(wrapped), code.Imports("and import what it needs"))
 	}
 	if name, written := writtenType(d.TargetType); tc.types[written] != nil && tc.types[written].Kind == aliasType {
 		code := tc.print.Code()
 		return fail("impl %s %s: %s is a type alias. Write the impl for the type it stands for: impl %s %s%s", d.TraitName, name, name, d.TraitName, code.Argument(ty), code.Imports("and import what it needs"))
 	}
 	for i, arg := range con.Args {
-		if _, isVar := arg.(types.TVar); !isVar || slices.Index(con.Args, arg) != i {
+		if _, isVar := arg.(*types.Param); !isVar || slices.Contains(con.Args[:i], arg) {
 			general := types.TCon{Sym: con.Sym}
-			for j := range con.Args {
-				general.Args = append(general.Args, types.TVar{Name: types.GeneratedName(j)})
+			for range con.Args {
+				general.Args = append(general.Args, &types.Param{})
 			}
 			code := tc.print.Code()
 			return fail("impl %s %s: an impl covers a type with any arguments, not only with those given here. Write: impl %s %s%s",
@@ -186,25 +186,18 @@ func (tc *checker) checkImplMethod(inst *instance, m ast.ImplMethod) error {
 	for _, v := range inst.vars {
 		taken[v.Rigid] = true
 	}
-	vars := map[string]types.Type{inst.trait.Param: inst.targetType()}
-	for _, name := range method.scheme.Vars {
-		if name == inst.trait.Param {
-			continue
-		}
-		shown := name
-		for i := 0; taken[shown] || shown != name && slices.Contains(method.scheme.Vars, shown); i++ {
+	vars := []types.Type{inst.targetType()}
+	for _, p := range method.scheme.Params[1:] {
+		shown := p.Name
+		for i := 0; taken[shown] || shown != p.Name && paramCalled(method.scheme.Params, shown) != nil; i++ {
 			shown = types.Letters(i)
 		}
 		taken[shown] = true
 		v := tc.rigid(shown)
-		vars[name] = v
-		checked.vars, checked.names = append(checked.vars, v), append(checked.names, name)
+		vars = append(vars, v)
+		checked.vars, checked.params = append(checked.vars, v), append(checked.params, p)
 	}
-	scheme := method.scheme
-	scheme.Constraints = slices.DeleteFunc(slices.Clone(scheme.Constraints), func(c types.Constraint) bool {
-		return c.Var == inst.trait.Param
-	})
-	want := tc.withVariables(scheme, vars)
+	want := tc.applied(method.scheme, vars)
 	why := because{kind: becauseMethod, name: m.Name, of: checked.impl, whole: want}
 	if err := tc.check(m.Body, expected{want, why}); err != nil {
 		return err
@@ -225,6 +218,15 @@ func (tc *checker) rigid(name string) *types.Var {
 	v := tc.fresh()
 	v.Rigid = name
 	return v
+}
+
+// rigidVariables does the same for the parameters of a signature.
+func (tc *checker) rigidVariables(params []*types.Param) []types.Type {
+	vars := make([]types.Type, len(params))
+	for i, p := range params {
+		vars[i] = tc.rigid(p.Name)
+	}
+	return vars
 }
 
 // exampleOfMember returns an example of Type:member for a method, for a type that
@@ -299,16 +301,9 @@ func (tc *checker) inferTypeMember(e ast.TypeMember) (types.Type, error) {
 	for i := range args {
 		args[i] = tc.fresh()
 	}
-	self := tc.fresh()
-	vars := map[string]types.Type{trait.Param: self}
-	for _, name := range method.scheme.Vars {
-		if vars[name] == nil {
-			vars[name] = tc.fresh()
-		}
-	}
-	ty := tc.withVariables(method.scheme, vars)
+	ty, vars := tc.instantiate(tc.bindings[method.sym])
 	// The variable carries the trait, so this also checks what the impl needs
-	target := info.applied(args)
+	self, target := vars[0], info.applied(args)
 	if c := tc.unify(self, target); c != nil {
 		return nil, tc.explain(c, expected{ty: self}, target, e)
 	}

@@ -81,10 +81,9 @@ func (tc *checker) pattern(pat ast.Pattern, ty types.Type) (shape, error) {
 		if err := fits(ctor.Type.applied(args)); err != nil {
 			return shape{}, err
 		}
-		values := ctor.Type.substitution(args)
 		tys := make([]types.Type, len(ctor.Args))
 		for i, arg := range ctor.Args {
-			tys[i] = substituteNames(arg, values)
+			tys[i] = types.Substitute(arg, ctor.Type.Params, args)
 		}
 		return tc.patterns(ctor, p.Args, tys)
 

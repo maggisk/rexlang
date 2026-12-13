@@ -148,10 +148,11 @@ h = true == false
 }
 
 func TestConstraintSchemeToString(t *testing.T) {
+	a := &types.Param{Name: "a"}
 	s := types.Scheme{
-		Vars:        []string{"a"},
-		Constraints: []types.Constraint{{Trait: traitCalled("Ord"), Var: "a"}},
-		Ty:          types.TFun(types.TList(types.TVar{Name: "a"}), types.TList(types.TVar{Name: "a"})),
+		Params:      []*types.Param{a},
+		Constraints: []types.Constraint{{Trait: traitCalled("Ord"), Param: a}},
+		Ty:          types.TFun(types.TList(a), types.TList(a)),
 	}
 	str := types.SchemeToString(s)
 	expected := "Ord a => [a] -> [a]"
@@ -161,10 +162,11 @@ func TestConstraintSchemeToString(t *testing.T) {
 }
 
 func TestConstraintSchemeToStringMultiple(t *testing.T) {
+	a := &types.Param{Name: "a"}
 	s := types.Scheme{
-		Vars:        []string{"a"},
-		Constraints: []types.Constraint{{Trait: traitCalled("Eq"), Var: "a"}, {Trait: traitCalled("Show"), Var: "a"}},
-		Ty:          types.TFun(types.TVar{Name: "a"}, types.TString),
+		Params:      []*types.Param{a},
+		Constraints: []types.Constraint{{Trait: traitCalled("Eq"), Param: a}, {Trait: traitCalled("Show"), Param: a}},
+		Ty:          types.TFun(a, types.TString),
 	}
 	str := types.SchemeToString(s)
 	expected := "(Eq a, Show a) => a -> String"
@@ -174,9 +176,10 @@ func TestConstraintSchemeToStringMultiple(t *testing.T) {
 }
 
 func TestConstraintSchemeToStringNoConstraints(t *testing.T) {
+	a := &types.Param{Name: "a"}
 	s := types.Scheme{
-		Vars: []string{"a"},
-		Ty:   types.TFun(types.TVar{Name: "a"}, types.TVar{Name: "a"}),
+		Params: []*types.Param{a},
+		Ty:     types.TFun(a, a),
 	}
 	str := types.SchemeToString(s)
 	expected := "a -> a"

@@ -90,19 +90,7 @@ func (tc *checker) recordType(ty types.Type, field string) (*TypeInfo, []types.T
 // fieldType returns the type of a record's field, given the type arguments of
 // the record.
 func (t *TypeInfo) fieldType(index int, args []types.Type) types.Type {
-	return substituteNames(t.Ctors[0].Args[index], t.substitution(args))
-}
-
-func substituteNames(ty types.Type, values map[string]types.Type) types.Type {
-	if len(values) == 0 {
-		return ty
-	}
-	return types.Map(ty, func(leaf types.Type) types.Type {
-		if v, ok := leaf.(types.TVar); ok && values[v.Name] != nil {
-			return values[v.Name]
-		}
-		return leaf
-	})
+	return types.Substitute(t.Ctors[0].Args[index], t.Params, args)
 }
 
 // isRecordOf decides that a variable is a record of the given type.

@@ -1,18 +1,13 @@
 package types
 
 import (
+	"cmp"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/symbol"
 )
-
-// GeneratedName returns the name of a type variable that has none in the
-// source. No name in the source starts with a quote.
-func GeneratedName(id int) string {
-	return fmt.Sprintf("'%d", id)
-}
 
 // Names says what names mean in a module.
 type Names interface {
@@ -98,17 +93,13 @@ func (p *printer) scheme(s Scheme) string {
 	if len(s.Constraints) == 0 {
 		return ty
 	}
-	constraints := append([]Constraint(nil), s.Constraints...)
-	sort.SliceStable(constraints, func(i, j int) bool {
-		a, b := constraints[i], constraints[j]
-		if a.Var != b.Var {
-			return p.order(a.Var) < p.order(b.Var)
-		}
-		return a.Trait.Qualified() < b.Trait.Qualified()
+	constraints := slices.Clone(s.Constraints)
+	slices.SortStableFunc(constraints, func(a, b Constraint) int {
+		return cmp.Or(p.order(a.Param)-p.order(b.Param), cmp.Compare(a.Trait.Qualified(), b.Trait.Qualified()))
 	})
 	parts := make([]string, len(constraints))
 	for i, c := range constraints {
-		parts[i] = p.con(c.Trait) + " " + p.name(TVar{Name: c.Var})
+		parts[i] = p.con(c.Trait) + " " + p.name(c.Param)
 	}
 	if len(parts) == 1 {
 		return parts[0] + " => " + ty
@@ -118,8 +109,8 @@ func (p *printer) scheme(s Scheme) string {
 
 type printer struct {
 	taken map[string]bool
-	names map[any]string // by the name of a TVar or by *Var
-	seen  []any
+	names map[Type]string // of each *Param and *Var
+	seen  []Type
 	// The types and traits by name, or nil for a name that several have
 	cons map[string]*symbol.Symbol
 	in   Names // or nil
@@ -130,7 +121,7 @@ type printer struct {
 }
 
 func newPrinter(in Names, tys ...Type) *printer {
-	p := &printer{in: in, taken: map[string]bool{}, names: map[any]string{}, cons: map[string]*symbol.Symbol{}}
+	p := &printer{in: in, taken: map[string]bool{}, names: map[Type]string{}, cons: map[string]*symbol.Symbol{}}
 	for _, ty := range tys {
 		p.collect(ty)
 	}
@@ -140,14 +131,10 @@ func newPrinter(in Names, tys ...Type) *printer {
 // collect notes the names in a type that is going to be printed.
 func (p *printer) collect(ty Type) {
 	switch t := Prune(ty).(type) {
-	case TVar:
-		if !strings.HasPrefix(t.Name, "'") {
-			p.taken[t.Name] = true
-		}
+	case *Param:
+		p.taken[t.Name] = true
 	case *Var:
-		if t.Rigid != "" {
-			p.taken[t.Rigid] = true
-		}
+		p.taken[t.Rigid] = true
 	case TCon:
 		p.meet(t.Sym)
 		for _, arg := range t.Args {
@@ -196,28 +183,24 @@ func (p *printer) con(s *symbol.Symbol) string {
 
 // name returns what to call a type variable.
 func (p *printer) name(ty Type) string {
-	var key any
-	var given string
-	switch t := ty.(type) {
-	case TVar:
-		key = t.Name
-		if !strings.HasPrefix(t.Name, "'") {
-			given = t.Name
-		}
-	case *Var:
-		key, given = t, t.Rigid
-	}
-	if name, ok := p.names[key]; ok {
+	if name, ok := p.names[ty]; ok {
 		return name
 	}
-	p.seen = append(p.seen, key)
+	given := ""
+	switch t := ty.(type) {
+	case *Param:
+		given = t.Name
+	case *Var:
+		given = t.Rigid
+	}
+	p.seen = append(p.seen, ty)
 	if given == "" {
 		for i := 0; given == "" || p.taken[given]; i++ {
 			given = Letters(i)
 		}
 		p.taken[given] = true
 	}
-	p.names[key] = given
+	p.names[ty] = given
 	return given
 }
 
@@ -230,12 +213,10 @@ func Letters(i int) string {
 	return s
 }
 
-// order returns where a named variable first occurred.
-func (p *printer) order(name string) int {
-	for i, key := range p.seen {
-		if key == name {
-			return i
-		}
+// order returns where a type parameter first occurred.
+func (p *printer) order(param *Param) int {
+	if i := slices.Index(p.seen, Type(param)); i >= 0 {
+		return i
 	}
 	return len(p.seen)
 }
