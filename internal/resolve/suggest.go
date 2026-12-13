@@ -25,20 +25,44 @@ func (r *resolver) hint(kind symbol.Kind, name string) string {
 	slices.SortStableFunc(imports, func(a, b importedNames) int { return min(len(a.alias), 1) - min(len(b.alias), 1) })
 	for _, imp := range imports {
 		if has(imp.of, kind, name) {
-			return fmt.Sprintf(". To use the one of %s, %s", imp.of.ID, imp.withName(name))
+			how := imp.withName(name)
+			if imp.alias == "" && !r.top.isFree(name, imp.of) {
+				how = "write: " + r.asModule(imp.module, name)
+			}
+			return fmt.Sprintf(". To use the one of %s, %s", imp.of.ID, how)
 		}
 		if t := imp.of.exports.types[name]; t != nil && kind != symbol.Trait && r.isOpaque(t) {
 			return fmt.Sprintf(". The type %s is opaque: only the module that defines it, %s, can look inside or create values", name, t.Module)
 		}
 	}
 	if first, _ := utf8.DecodeRuneInString(name); unicode.IsUpper(first) {
-		if found := r.elsewhere(kind, name); len(found) == 1 {
-			return fmt.Sprintf(". There is one in %s. To use it, write: import %s (%s)", found[0], found[0], name)
-		} else if len(found) > 1 {
-			return fmt.Sprintf(". %s each have one. Import the one you mean, as in: import %s (%s)", joinAnd(found), found[0], name)
+		if found := r.elsewhere(kind, name); len(found) > 0 {
+			how := fmt.Sprintf("import %s (%s)", found[0].module, name)
+			if !found[0].free {
+				how = r.asModule(found[0].module, name)
+			}
+			where := ""
+			if r.top.inTest {
+				where = " at the start of the test" // at the top it could be a circle
+			}
+			if len(found) == 1 {
+				return fmt.Sprintf(". There is one in %s. To use it, write%s: %s", found[0].module, where, how)
+			}
+			modules := make([]string, len(found))
+			for i, f := range found {
+				modules[i] = f.module
+			}
+			return fmt.Sprintf(". %s each have one. Import the one you mean%s, as in: %s", joinAnd(modules), where, how)
 		}
 	}
 	return didYouMean(name, r.visible(kind))
+}
+
+// asModule says how to use something of a module if its name means something else
+// here already.
+func (r *resolver) asModule(module, name string) string {
+	alias := r.top.freeAlias(module)
+	return fmt.Sprintf("import %s as %s. Then write %s.%s", module, alias, alias, name)
 }
 
 // withName says how to use another name of an imported module.
@@ -56,17 +80,24 @@ func has(m *Module, kind symbol.Kind, name string) bool {
 	return s != nil && (kind != symbol.Constructor || s.Kind == symbol.Constructor)
 }
 
+// source is a module that has something, the way that this one writes it. free
+// says whether it can be imported by name.
+type source struct {
+	module string
+	free   bool
+}
+
 // elsewhere returns the modules that export something and that this module could
 // import, the way that it would write them: others of the program, or else of the
 // standard library.
-func (r *resolver) elsewhere(kind symbol.Kind, name string) []string {
-	var found []string
+func (r *resolver) elsewhere(kind symbol.Kind, name string) []source {
+	var found []source
 	for _, m := range r.program.Modules {
 		if m == r.Module || m == r.prelude || !has(m, kind, name) {
 			continue
 		}
 		if spelling := r.Source.Spelling(m.Source); spelling != "" {
-			found = append(found, spelling)
+			found = append(found, source{spelling, r.top.isFree(name, m)})
 		}
 	}
 	if len(found) > 0 {
@@ -78,9 +109,15 @@ func (r *resolver) elsewhere(kind symbol.Kind, name string) []string {
 			if !ok || module == symbol.PreludePath {
 				continue
 			}
-			if decls, err := parser.Parse(text); err == nil && exportsName(decls, kind, name) {
-				found = append(found, symbol.StdPackage+":"+module)
+			decls, err := parser.Parse(text)
+			if err != nil || !exportsName(decls, kind, name) {
+				continue
 			}
+			free := true
+			for _, k := range []symbol.Kind{symbol.Type, symbol.Trait, symbol.Constructor} {
+				free = free && (r.top.Meaning(k, name) == nil || !exportsName(decls, k, name))
+			}
+			found = append(found, source{symbol.StdPackage + ":" + module, free})
 		}
 	}
 	return found

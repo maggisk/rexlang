@@ -102,6 +102,7 @@ func (r *resolver) tests() error {
 func (r *resolver) test(t *Test) error {
 	outer := r.top
 	defer func() { r.top, r.locals = outer, scope{} }()
+	r.top.inTest = true
 	r.top.aliases = map[string]*Module{}
 	for alias, m := range outer.aliases {
 		r.top.aliases[alias] = m

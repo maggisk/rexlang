@@ -72,8 +72,8 @@ func goTypeForExternalParam(ty types.Type) string {
 	return "any"
 }
 
-// GoSignature returns the first lines of the Go function that implements an
-// external, or the variable if it is no function.
+// GoSignature returns a Go function to start with for an external, or a variable if
+// it is no function.
 func GoSignature(d ir.DExternal) string {
 	fi := analyzeGoExternal(d)
 	result := goTypeForExternalParam(fi.retType)
@@ -93,7 +93,7 @@ func GoSignature(d ir.DExternal) string {
 	for i, p := range fi.params {
 		params[i] = fmt.Sprintf("a%d %s", i+1, goTypeForExternalParam(p.ty))
 	}
-	return fmt.Sprintf("func %s(%s) %s {\n}", CompanionName(d.Sym), strings.Join(params, ", "), result)
+	return fmt.Sprintf("func %s(%s) %s {\n\tpanic(\"%s is not written yet\")\n}", CompanionName(d.Sym), strings.Join(params, ", "), result, d.Sym.Name)
 }
 
 // GoPackageClause returns the line that the companion files of a package start

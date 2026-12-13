@@ -32,6 +32,8 @@
 package resolve
 
 import (
+	"maps"
+
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/modules"
 	"github.com/maggisk/rexlang/internal/symbol"
@@ -144,6 +146,11 @@ func Resolve(source *modules.Program) (*Program, error) {
 		m.scope = r.top
 		if src == source.Prelude {
 			r.prelude = m
+			// import Std:Prelude as P gives a name to what is built in, also where
+			// the module has something else of that name
+			for _, kind := range []symbol.Kind{symbol.Type, symbol.Trait, symbol.Value} {
+				maps.Copy(m.exports.of(kind), builtins.of(kind))
+			}
 			p.Prelude = Prelude{Eq: m.all.traits["Eq"], Ord: m.all.traits["Ord"], Show: m.all.traits["Show"]}
 		}
 		if src.Entry {

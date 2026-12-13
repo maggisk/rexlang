@@ -182,7 +182,7 @@ func (tc *checker) use(name string, s *symbol.Symbol) (types.Type, error) {
 	if s.Kind == symbol.Method {
 		for _, c := range b.scheme.Constraints {
 			if c.Trait == s.Owner && !isAccepted(b.scheme.Ty, c.Var) {
-				return nil, errorAt(0, "cannot infer which impl of `%s` to use — the type appears only in the return position. Use the qualified form: Type:%s", name, s.Name)
+				return nil, errorAt(0, "cannot infer which impl of `%s` to use — the type appears only in the return position. Use the qualified form: Type:%s%s", name, s.Name, tc.exampleOfMember(s))
 			}
 		}
 	}
@@ -356,8 +356,9 @@ func (tc *checker) checkMatch(e ast.Match, want expected) error {
 			return err
 		}
 	}
-	if missing := missingPatterns(shapes, tc.print); len(missing) > 0 {
-		return notExhaustive(missing)
+	code := tc.print.Code()
+	if missing := missingPatterns(shapes, code); len(missing) > 0 {
+		return notExhaustive(missing, code)
 	}
 	for _, i := range unreachablePatterns(shapes) {
 		tc.warn(e.Arms[i].Line, "unreachable pattern: the arms above it already match every value that it matches")

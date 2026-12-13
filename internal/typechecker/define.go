@@ -359,7 +359,7 @@ func (tc *checker) definePattern(e ast.LetPat) error {
 	if err != nil {
 		return diag.AtLine(err, e.Line)
 	}
-	if missing := missingPatterns([]shape{pat}, tc.print); len(missing) > 0 {
+	if missing := missingPatterns([]shape{pat}, tc.print.Code()); len(missing) > 0 {
 		return errorAt(e.Line, "the pattern in this let does not match every value, for example not %s. Use 'match' to say what happens then", missing[0])
 	}
 	return nil

@@ -21,6 +21,8 @@ type Names interface {
 	// Alias returns what the module can call something through the name that it
 	// gives another module, such as A.Msg, or "".
 	Alias(s *symbol.Symbol) string
+	// Import returns how the module can get a name for something, or false.
+	Import(s *symbol.Symbol) (Import, bool)
 }
 
 // Printer prints types for somebody who reads or writes a certain module. What
@@ -64,15 +66,9 @@ func (o Printer) Symbols(symbols ...*symbol.Symbol) []string {
 	return out
 }
 
-// Written returns what the module writes for a type, trait or constructor.
-func (o Printer) Written(s *symbol.Symbol) string {
-	p := newPrinter(o.In)
-	p.written = true
-	return p.con(s)
-}
-
-// Scheme prints a type with what it needs of its variables, the way that the
-// module would write it in a signature.
+// Scheme prints a type with what it needs of its variables. It uses the names
+// that the module has for what is in it. For code that somebody is going to write,
+// see Code.
 func (o Printer) Scheme(s Scheme) string { return o.Schemes(s)[0] }
 
 // Schemes does that for several types that are shown together, so that one name
@@ -129,6 +125,7 @@ type printer struct {
 	// The result is for the source of the module. There a name can only mean one
 	// thing, so it does not need its module because of another one next to it.
 	written bool
+	code    *Code // gives the names instead, or nil
 }
 
 func newPrinter(in Names, tys ...Type) *printer {
@@ -172,17 +169,23 @@ func (p *printer) meet(s *symbol.Symbol) {
 
 // con returns what to call a type or trait.
 func (p *printer) con(s *symbol.Symbol) string {
+	if p.code != nil {
+		return p.code.Name(s)
+	}
 	var meaning *symbol.Symbol
 	if p.in != nil {
 		meaning = p.in.Meaning(s.Kind, s.Name)
 	}
-	if p.written && meaning == s || p.cons[s.Name] == s && (meaning == nil || meaning == s) {
-		return s.Name
-	}
 	if p.written && p.in != nil {
+		if meaning == s {
+			return s.Name
+		}
 		if alias := p.in.Alias(s); alias != "" {
 			return alias
 		}
+	}
+	if p.cons[s.Name] == s && (meaning == nil || meaning == s) {
+		return s.Name
 	}
 	if s.Module == nil && meaning != nil && meaning != s {
 		return "built-in " + s.Name

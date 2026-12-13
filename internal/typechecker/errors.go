@@ -198,13 +198,17 @@ func (tc *checker) tooManyArguments(name string, fn types.Type, takes, given, li
 	return errorAt(line, "%s takes %s, but is given %s: its type is %s", what, plural(takes, "argument"), count(given), tc.print.Type(fn))
 }
 
-func notExhaustive(missing []string) error {
+func notExhaustive(missing []string, code *types.Code) error {
 	more := ""
 	if len(missing) > maxExamples {
 		missing = missing[:maxExamples]
 		more = "\n    ..."
 	}
-	return errorAt(0, "non-exhaustive patterns: this match has no arm for\n\n    %s%s\n\nAdd one, or a catch-all arm: when _ ->", strings.Join(missing, "\n    "), more)
+	advice := "\n\nAdd one, or a catch-all arm: when _ ->"
+	if imports := code.Imports("Add one and import what it needs"); imports != "" {
+		advice = imports + "\n\nOr add a catch-all arm: when _ ->"
+	}
+	return errorAt(0, "non-exhaustive patterns: this match has no arm for\n\n    %s%s%s", strings.Join(missing, "\n    "), more, advice)
 }
 
 // ---------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 package typechecker
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -115,12 +116,21 @@ func (tc *checker) implTarget(d ast.ImplDecl) (types.TCon, error) {
 		return fail("impl %s %s: an impl is for a type with a name, a list or a tuple", d.TraitName, tc.print.Type(ty))
 	}
 	if info := tc.types[con.Sym]; info != nil && info.Kind == externalType {
-		name := con.Sym.Name
-		return fail("impl %s %s: %s is an external type, and Rex cannot tell its values apart from others when the program runs. Wrap it in a type of your own, such as type My%s = My%s ...",
-			d.TraitName, name, name, name, name)
+		name, code := con.Sym.Name, tc.print.Code()
+		own := "My" + name
+		for tc.print.In.Meaning(symbol.Type, own) != nil || tc.print.In.Meaning(symbol.Constructor, own) != nil {
+			own = "My" + own
+		}
+		wrapped := types.TCon{Sym: con.Sym}
+		for _, p := range info.Params {
+			wrapped.Args = append(wrapped.Args, types.TVar{Name: p})
+		}
+		return fail("impl %s %s: %s is an external type, and Rex cannot tell its values apart from others when the program runs. Wrap it in a type of your own:\n\n    type %s = %s %s%s",
+			d.TraitName, name, name, strings.Join(append([]string{own}, info.Params...), " "), own, code.Argument(wrapped), code.Imports("and import what it needs"))
 	}
 	if name, written := writtenType(d.TargetType); tc.types[written] != nil && tc.types[written].Kind == aliasType {
-		return fail("impl %s %s: %s is a type alias. Write the impl for the type it stands for, %s", d.TraitName, name, name, tc.print.Type(ty))
+		code := tc.print.Code()
+		return fail("impl %s %s: %s is a type alias. Write the impl for the type it stands for: impl %s %s%s", d.TraitName, name, name, d.TraitName, code.Argument(ty), code.Imports("and import what it needs"))
 	}
 	for i, arg := range con.Args {
 		if _, isVar := arg.(types.TVar); !isVar || slices.Index(con.Args, arg) != i {
@@ -128,12 +138,9 @@ func (tc *checker) implTarget(d ast.ImplDecl) (types.TCon, error) {
 			for j := range con.Args {
 				general.Args = append(general.Args, types.TVar{Name: types.GeneratedName(j)})
 			}
-			example := tc.print.Type(general)
-			if con.Sym != symbol.List && con.Sym != symbol.Tuple {
-				example = "(" + example + ")"
-			}
-			return fail("impl %s %s: an impl covers a type with any arguments, not only with those given here. Write impl %s %s",
-				d.TraitName, tc.print.Type(ty), d.TraitName, example)
+			code := tc.print.Code()
+			return fail("impl %s %s: an impl covers a type with any arguments, not only with those given here. Write: impl %s %s%s",
+				d.TraitName, tc.print.Type(ty), d.TraitName, code.Argument(general), code.Imports("and import what it needs"))
 		}
 	}
 	return con, nil
@@ -169,10 +176,10 @@ func (tc *checker) checkImplMethod(inst *instance, m ast.ImplMethod) error {
 	tc.level = 1
 	method, _ := inst.trait.method(m.Name)
 	checked := checkedMethod{
-		impl:  "impl " + inst.name(),
-		trait: inst.trait.Sym.Name,
-		name:  m.Name,
-		line:  m.Line,
+		impl:   "impl " + inst.name(),
+		trait:  inst.trait,
+		method: method,
+		line:   m.Line,
 	}
 	// The variables of the method's own get names that the impl does not use
 	taken := map[string]bool{}
@@ -191,7 +198,7 @@ func (tc *checker) checkImplMethod(inst *instance, m ast.ImplMethod) error {
 		taken[shown] = true
 		v := tc.rigid(shown)
 		vars[name] = v
-		checked.vars = append(checked.vars, v)
+		checked.vars, checked.names = append(checked.vars, v), append(checked.names, name)
 	}
 	scheme := method.scheme
 	scheme.Constraints = slices.DeleteFunc(slices.Clone(scheme.Constraints), func(c types.Constraint) bool {
@@ -218,6 +225,25 @@ func (tc *checker) rigid(name string) *types.Var {
 	v := tc.fresh()
 	v.Rigid = name
 	return v
+}
+
+// exampleOfMember returns an example of Type:member for a method, for a type that
+// has an impl and a name here, or "".
+func (tc *checker) exampleOfMember(method *symbol.Symbol) string {
+	var examples []string
+	for key := range tc.instances {
+		if key.trait != method.Owner || key.target.Type == symbol.Tuple {
+			continue
+		}
+		code := tc.print.Code()
+		if name := code.Name(key.target.Type); code.Imports("") == "" && len(code.Nameless()) == 0 {
+			examples = append(examples, fmt.Sprintf(", such as %s:%s", name, method.Name))
+		}
+	}
+	if len(examples) == 0 {
+		return ""
+	}
+	return slices.Min(examples)
 }
 
 // ---------------------------------------------------------------------------

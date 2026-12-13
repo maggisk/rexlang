@@ -51,6 +51,12 @@ func TestCommandsAndTargets(t *testing.T) {
 			if tt.want == "" && r.exit != 0 || tt.want != "" && (r.exit != 1 || !strings.Contains(r.stderr, tt.want)) {
 				t.Errorf("want %q: %+v", tt.want, r)
 			}
+			// What it says to run works
+			if _, command, ok := strings.Cut(r.stderr, "Write: rex "); ok {
+				if r := rex(t, writeFiles(t, files), strings.Fields(command)...); r.exit != 0 {
+					t.Errorf("rex %s: %+v", command, r)
+				}
+			}
 		})
 	}
 }

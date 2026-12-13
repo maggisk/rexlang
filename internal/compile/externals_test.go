@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/maggisk/rexlang/internal/diag"
+	"github.com/maggisk/rexlang/internal/modules"
 )
 
 // project writes files to a temporary directory and returns it.
@@ -97,6 +98,66 @@ export external version : String
 				}
 			}
 		})
+	}
+}
+
+// The code in the message can be pasted, whatever the type of the external is.
+func TestSuggestedGoFunctionsWork(t *testing.T) {
+	dir := project(t, map[string]string{
+		"rex.toml": "[package]\nname = \"my-app\"\n",
+		"src/Deep/Db.rex": `import Std:Maybe (Maybe)
+import Std:Result (Result)
+
+export external type Connection
+
+export type Row = Row Int | Empty
+
+export external version : String
+
+export external rows : [Row]
+
+export external unit : () -> ()
+
+export external open : String -> Int -> Float -> Bool -> Result Connection String
+
+export external close : Connection -> Result () String
+
+export external find : (Int, Row) -> [Int] -> Maybe Row
+
+export external list : (Row -> Int) -> Maybe [Int]
+
+export external own : Int -> Result Int Row
+
+export external generic : a -> b -> Maybe a
+`,
+		"src/Main.rex": `import Deep.Db as Db
+
+used = ((Db.version, Db.rows, Db.unit), (Db.open, Db.close, Db.find), (Db.list, Db.own, Db.generic))
+
+export
+main _ =
+    match used
+        when _ -> 0
+`,
+	})
+	file := filepath.Join(dir, "src/Deep/Db.go")
+	for range 9 {
+		_, err := check(t, filepath.Join(dir, "src/Main.rex"), "native").Go()
+		if err == nil {
+			t.Fatal("no error")
+		}
+		_, code, _ := strings.Cut(diag.Of(err).Msg, ":\n\n")
+		old, _ := os.ReadFile(file)
+		if err := os.WriteFile(file, append(old, "\n"+code+"\n"...), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(dir)
+	if files, err := check(t, "src/Main.rex", "native").Go(); err != nil {
+		t.Error(err)
+	} else if err := (&Result{Source: &modules.Program{}}).goBuild(t.TempDir(), files, filepath.Join(dir, "program")); err != nil {
+		text, _ := os.ReadFile(file)
+		t.Errorf("%v\n%s", err, text)
 	}
 }
 

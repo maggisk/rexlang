@@ -2,6 +2,7 @@ package typechecker
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 
 	"github.com/maggisk/rexlang/internal/diag"
@@ -170,8 +171,7 @@ func (tc *checker) finishRequirements() error {
 	for _, m := range tc.methods {
 		for _, v := range m.vars {
 			if lacks := s.unmet(v, v.Traits); len(lacks) > 0 {
-				problems = append(problems, errorAt(m.line, "in %s, method '%s' needs %s %s, but the trait %s does not promise that. Add it to the type of '%s' in the trait",
-					m.impl, m.name, lacks[0].Name, v.Rigid, m.trait, m.name))
+				problems = append(problems, tc.methodLacks(m, v, lacks))
 			}
 		}
 	}
@@ -220,22 +220,65 @@ type signedDefinition struct {
 // checkedMethod is a method of an impl, and the variables of its type that do
 // not belong to the type the impl is for.
 type checkedMethod struct {
-	impl, trait, name string
-	line              int
-	vars              []*types.Var
+	impl   string
+	trait  *Trait
+	method traitMethod
+	line   int
+	names  []string // of the variables in the trait
+	vars   []*types.Var
 }
 
 // signatureLacks reports what the body of a definition needs of the type
 // variables in its signature, and shows the signature that says so.
 func (tc *checker) signatureLacks(d *definition, lacks []types.Constraint) error {
-	full := d.sig.scheme
-	full.Constraints = append(slices.Clone(full.Constraints), lacks...)
-	needs := make([]string, len(lacks))
-	for i, c := range lacks {
-		needs[i] = tc.print.Written(c.Trait) + " " + c.Var
+	signature, needs, nameless := suggestSignature(tc.print, d.sym.Name, d.sig.scheme, lacks)
+	advice := "Change the signature to:" + signature
+	if nameless != "" {
+		advice = fmt.Sprintf("It cannot either, because there is no way to import %s here. Leave the signature out, or export what it needs", nameless)
 	}
-	return errorAt(d.sig.line, "the body of '%s' needs %s, but its signature does not say so. Change the signature to:\n\n    %s : %s",
-		d.sym.Name, joinAnd(needs), d.sym.Name, tc.print.Scheme(full))
+	return errorAt(d.sig.line, "the body of '%s' needs %s, but its signature does not say so. %s", d.sym.Name, needs, advice)
+}
+
+// methodLacks does the same for a method of an impl, whose type is in the trait.
+func (tc *checker) methodLacks(m checkedMethod, v *types.Var, traits []*symbol.Symbol) error {
+	scheme := m.method.scheme
+	scheme.Constraints = slices.DeleteFunc(slices.Clone(scheme.Constraints), func(c types.Constraint) bool { return c.Trait == m.trait.Sym })
+	variable := m.names[slices.Index(m.vars, v)]
+	lacks := make([]types.Constraint, len(traits))
+	for i, t := range traits {
+		lacks[i] = types.Constraint{Trait: t, Var: variable}
+	}
+	print, where := tc.print, ""
+	for _, other := range tc.source.Modules {
+		if other.ID == m.trait.Sym.Module && other != tc.module {
+			print, where = types.Printer{In: other.Names()}, " in "+other.ID.String()
+		}
+	}
+	signature, needs, nameless := suggestSignature(print, m.method.sym.Name, scheme, lacks)
+	advice := fmt.Sprintf("Change its type there%s to:%s", where, signature)
+	if nameless != "" {
+		advice = fmt.Sprintf("It cannot either, because there is no way to import %s there. The method has to work without that", nameless)
+	}
+	return errorAt(m.line, "in %s, method '%s' needs %s, but the trait %s does not promise that. %s",
+		m.impl, m.method.sym.Name, needs, tc.print.Symbols(m.trait.Sym)[0], advice)
+}
+
+// suggestSignature returns a signature that also has the constraints in lacks, on
+// lines of its own and with the imports that it needs, and the constraints alone.
+// nameless lists what the module cannot import. If there is anything, the
+// signature does not work.
+func suggestSignature(print types.Printer, name string, scheme types.Scheme, lacks []types.Constraint) (signature, needs, nameless string) {
+	scheme.Constraints = append(slices.Clone(scheme.Constraints), lacks...)
+	code := print.Code()
+	signature = fmt.Sprintf("\n\n    %s : %s", name, code.Scheme(scheme))
+	words := make([]string, len(lacks))
+	for i, c := range lacks {
+		words[i] = code.Name(c.Trait) + " " + c.Var
+	}
+	if symbols := code.Nameless(); len(symbols) > 0 {
+		nameless = joinAnd(print.Symbols(symbols...))
+	}
+	return signature + code.Imports("and import what it needs"), joinAnd(words), nameless
 }
 
 func (tc *checker) lacksInstance(trait *symbol.Symbol, ty types.Type, line int) error {

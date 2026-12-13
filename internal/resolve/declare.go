@@ -2,7 +2,6 @@ package resolve
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/symbol"
@@ -149,12 +148,16 @@ func (r *resolver) define(kind symbol.Kind, name string, owner *symbol.Symbol, l
 func (r *resolver) clash(name string, first *symbol.Symbol, a origin, second *symbol.Symbol, b origin) error {
 	at := r.Source.LineFrom(b.line, a.line)
 	if a.from != nil && b.from != nil {
+		module := r.spelling(b.from)
+		alias := r.top.freeAlias(module)
 		return errorAt(b.line, "'%s' is imported from %s (%s) and from %s, and they are not the same. Give one of the modules a name, as in: import %s as %s. Then write %s.%s",
-			name, a.from.ID, at, b.from.ID, r.spelling(b.from), aliasFor(b.from), aliasFor(b.from), name)
+			name, a.from.ID, at, b.from.ID, module, alias, alias, name)
 	}
 	if a.from != nil {
+		module := r.spelling(a.from)
+		alias := r.top.freeAlias(module)
 		return errorAt(b.line, "'%s' is imported from %s (%s), so %s needs another name. Or give the module a name, as in: import %s as %s. Then %s.%s is the imported one",
-			name, a.from.ID, at, whatIs(second), r.spelling(a.from), aliasFor(a.from), aliasFor(a.from), name)
+			name, a.from.ID, at, whatIs(second), module, alias, alias, name)
 	}
 	switch {
 	case first.Kind == symbol.Type && second.Kind == symbol.Type:
@@ -197,11 +200,6 @@ func (r *resolver) spelling(m *Module) string {
 		}
 	}
 	return m.ID.String()
-}
-
-// aliasFor suggests a name for a module: List for Std:List.
-func aliasFor(m *Module) string {
-	return m.ID.Path[strings.LastIndex(m.ID.Path, ".")+1:]
 }
 
 // declare gives everything that the module declares a symbol. The names inside of

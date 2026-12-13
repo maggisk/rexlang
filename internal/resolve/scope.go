@@ -6,9 +6,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/modules"
 	"github.com/maggisk/rexlang/internal/symbol"
+	"github.com/maggisk/rexlang/internal/types"
 )
 
 // table holds symbols by name.
@@ -84,6 +86,9 @@ type moduleScope struct {
 	// What the module imports by name, for hints
 	imports []importedNames
 	prelude *Module // or nil in the Prelude itself
+	module  *Module // that this is the scope of
+	program *Program
+	inTest  bool // of that module
 }
 
 // Meaning returns what a name stands for, or nil. See types.Names.
@@ -108,6 +113,79 @@ func (s moduleScope) Alias(sym *symbol.Symbol) string {
 		}
 	}
 	return ""
+}
+
+// Import returns how to get a name for something that another module exports. See
+// types.Names.
+func (s moduleScope) Import(sym *symbol.Symbol) (types.Import, bool) {
+	var from *Module
+	spelling := ""
+	for _, m := range s.program.Modules {
+		if m == s.module || from != nil && m.ID != sym.Module || m.exports.of(sym.Kind)[sym.Name] != sym {
+			continue
+		}
+		if !s.inTest && m.uses(s.module) {
+			continue // that would be a circle
+		}
+		if written := s.module.Source.Spelling(m.Source); written != "" {
+			from, spelling = m, written
+		}
+	}
+	if from == nil {
+		return types.Import{}, false
+	}
+	return types.Import{Module: spelling, Alias: s.freeAlias(spelling), ByName: s.isFree(sym.Name, from), InTest: s.inTest}, true
+}
+
+// uses reports whether a module imports another one, directly or through others.
+func (m *Module) uses(other *Module) bool {
+	seen := map[*Module]bool{}
+	var visit func(m *Module) bool
+	visit = func(m *Module) bool {
+		if seen[m] {
+			return false
+		}
+		seen[m] = true
+		return m == other || slices.ContainsFunc(m.Imports, visit)
+	}
+	return visit(m)
+}
+
+// isFree reports whether a name can be imported from a module. An import brings in
+// whatever has the name, and none of that may have another meaning yet.
+func (s moduleScope) isFree(name string, from *Module) bool {
+	for _, exported := range from.exports.named(name) {
+		if meaning := s.Meaning(exported.Kind, name); meaning != nil && meaning != exported {
+			return false
+		}
+	}
+	return true
+}
+
+// freeAlias returns a name for a module that no import gives to another one: List
+// for Std:List. module is what an import statement says.
+func (s moduleScope) freeAlias(module string) string {
+	taken := map[string]bool{}
+	var collect func(decls []ast.Expr)
+	collect = func(decls []ast.Expr) {
+		for _, d := range decls {
+			switch d := d.(type) {
+			case ast.Import:
+				if d.Module != module {
+					taken[d.Alias] = true
+				}
+			case ast.TestDecl:
+				collect(d.Body)
+			}
+		}
+	}
+	collect(s.module.Source.Decls)
+	base := module[strings.LastIndexAny(module, ".:")+1:]
+	alias := base
+	for i := 2; taken[alias]; i++ {
+		alias = fmt.Sprintf("%s%d", base, i)
+	}
+	return alias
 }
 
 // types returns the types that have a name in the scope, in a fixed order.
@@ -143,7 +221,7 @@ type importedNames struct {
 
 func (r *resolver) enter(m *Module) {
 	r.Module = m
-	r.top = moduleScope{names: newTable(), origins: map[*symbol.Symbol]origin{}, aliases: map[string]*Module{}, prelude: r.prelude}
+	r.top = moduleScope{names: newTable(), origins: map[*symbol.Symbol]origin{}, aliases: map[string]*Module{}, prelude: r.prelude, module: m, program: r.program}
 	r.locals = scope{}
 }
 

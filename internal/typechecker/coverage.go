@@ -215,10 +215,10 @@ func asRows(shapes []shape) []row {
 
 // missingPatterns returns patterns for values that the arms of a match do not
 // handle, or nil if they handle all.
-func missingPatterns(arms []shape, print types.Printer) []string {
+func missingPatterns(arms []shape, code *types.Code) []string {
 	var out []string
 	for _, r := range uncovered(asRows(arms), 1) {
-		out = append(out, r[0].pattern(print))
+		out = append(out, r[0].pattern(code))
 	}
 	return out
 }
@@ -237,28 +237,28 @@ func unreachablePatterns(arms []shape) []int {
 }
 
 // pattern returns the shape the way that a module would write it.
-func (s shape) pattern(print types.Printer) string {
+func (s shape) pattern(code *types.Code) string {
 	if s.ctor == nil {
 		return "_"
 	}
 	name := s.ctor.Name
 	if s.ctor.sym != nil {
-		name = print.Written(s.ctor.sym)
+		name = code.Name(s.ctor.sym)
 	}
 	switch {
 	case s.ctor == consCtor:
-		return s.listPattern(print)
+		return s.listPattern(code)
 	case s.ctor.Name == tupleName:
 		parts := make([]string, len(s.args))
 		for i, a := range s.args {
-			parts[i] = a.pattern(print)
+			parts[i] = a.pattern(code)
 		}
 		return "(" + strings.Join(parts, ", ") + ")"
 	case s.ctor.Fields != nil:
 		var fields []string
 		for i, a := range s.args {
 			if a.ctor != nil {
-				fields = append(fields, s.ctor.Fields[i]+" = "+a.pattern(print))
+				fields = append(fields, s.ctor.Fields[i]+" = "+a.pattern(code))
 			}
 		}
 		if len(fields) == 0 {
@@ -268,15 +268,15 @@ func (s shape) pattern(print types.Printer) string {
 	}
 	out := name
 	for _, a := range s.args {
-		out += " " + a.atom(print)
+		out += " " + a.atom(code)
 	}
 	return out
 }
 
 // atom returns the shape as a pattern that can be an argument of a
 // constructor or an element of a list.
-func (s shape) atom(print types.Printer) string {
-	out := s.pattern(print)
+func (s shape) atom(code *types.Code) string {
+	out := s.pattern(code)
 	if strings.Contains(out, " ") && out[0] != '(' && out[0] != '[' && out[0] != '"' {
 		return "(" + out + ")"
 	}
@@ -284,13 +284,13 @@ func (s shape) atom(print types.Printer) string {
 }
 
 // listPattern prints a list pattern: [a, b] or [a, b|_].
-func (s shape) listPattern(print types.Printer) string {
+func (s shape) listPattern(code *types.Code) string {
 	if s.args[0].ctor == nil && s.args[1].ctor == nil {
 		return "[h|t]"
 	}
 	var items []string
 	for s.ctor == consCtor {
-		items = append(items, s.args[0].atom(print))
+		items = append(items, s.args[0].atom(code))
 		s = s.args[1]
 	}
 	out := "[" + strings.Join(items, ", ")
