@@ -15,6 +15,19 @@ const (
 	Warning                 // it can, but this looks like a mistake
 )
 
+// Span is a piece of the source: from a line and column up to another, which is
+// right after it. Lines are those of a module, so they say the file too. Both start
+// at 1, and columns count characters. It is the zero Span if unknown.
+type Span struct {
+	Line, Col       int
+	EndLine, EndCol int
+}
+
+// To returns the piece from the start of one span to the end of another.
+func (s Span) To(end Span) Span {
+	return Span{Line: s.Line, Col: s.Col, EndLine: end.EndLine, EndCol: end.EndCol}
+}
+
 // Diagnostic says what is wrong with a program, and where.
 type Diagnostic struct {
 	Severity Severity

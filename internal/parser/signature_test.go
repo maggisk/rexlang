@@ -160,7 +160,7 @@ func TestInterpolationTakesOneExpression(t *testing.T) {
 // Every place an error can point at knows its line, also inside "${...}".
 func TestLines(t *testing.T) {
 	code := "x =\n    [ 1\n    , 2.5\n    , \"s\"\n    , true\n    , ()\n    , M.a\n    ]\n"
-	items := parseDecls(t, code)[0].(ast.Let).Body.(ast.ListLit).Items
+	items := withoutSpans(parseDecls(t, code)[0].(ast.Let).Body.(ast.ListLit).Items)
 	want := []ast.Expr{
 		ast.IntLit{Value: 1, Line: 2},
 		ast.FloatLit{Value: 2.5, Line: 3},

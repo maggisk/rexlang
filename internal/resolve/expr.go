@@ -228,7 +228,7 @@ func (r *resolver) exprInside(expr ast.Expr) (ast.Expr, error) {
 	case ast.DotAccess:
 		name := e.ModuleName + "." + e.FieldName
 		s, err := r.value(name, e.Line)
-		return ast.Var{Name: name, Line: e.Line, Sym: s}, err
+		return ast.Var{Name: name, Line: e.Line, Sym: s, At: e.At}, err
 	case ast.TypeMember:
 		if e.Sym, err = r.typeOrTrait(symbol.Type, e.TypeName, e.Line); err != nil {
 			d := diag.Of(err)
@@ -272,7 +272,7 @@ func (r *resolver) exprInside(expr ast.Expr) (ast.Expr, error) {
 
 	case ast.Fun:
 		mark := r.locals.mark()
-		e.Sym = r.bind(e.Param, e.Line)
+		e.Sym = r.bind(e.Param, e.ParamAt)
 		e.Body = of(e.Body)
 		r.locals.reset(mark)
 		return e, err
@@ -335,8 +335,8 @@ func (r *resolver) exprInside(expr ast.Expr) (ast.Expr, error) {
 }
 
 // bind makes a new local name visible.
-func (r *resolver) bind(name string, line int) *symbol.Symbol {
-	s := symbol.NewLocal(name, line)
+func (r *resolver) bind(name string, at diag.Span) *symbol.Symbol {
+	s := symbol.NewLocal(name, at)
 	r.locals.bind(name, s)
 	return s
 }
@@ -386,13 +386,13 @@ func (r *resolver) localDefinition(expr ast.Expr) (ast.Expr, error) {
 func (r *resolver) let(e ast.Let) (ast.Let, error) {
 	var err error
 	if e.Recursive {
-		e.Sym = r.bind(e.Name, e.Line)
+		e.Sym = r.bind(e.Name, e.NameAt)
 	}
 	if e.Body, err = r.expr(e.Body); err != nil {
 		return e, err
 	}
 	if !e.Recursive {
-		e.Sym = r.bind(e.Name, e.Line)
+		e.Sym = r.bind(e.Name, e.NameAt)
 	}
 	return e, nil
 }
@@ -405,7 +405,7 @@ func (r *resolver) letRec(e ast.LetRec) (ast.LetRec, error) {
 			return e, errorAt(b.Line, "this let rec defines '%s' twice", b.Name)
 		}
 		names[b.Name] = true
-		b.Sym = r.bind(b.Name, b.Line)
+		b.Sym = r.bind(b.Name, b.NameAt)
 		bindings[i] = b
 	}
 	for i, b := range bindings {
@@ -453,7 +453,7 @@ func (r *resolver) pattern(pat ast.Pattern, line int) (ast.Pattern, error) {
 				return nil, errorAt(line, "the pattern uses the name '%s' twice. Give the parts different names and compare them afterwards", p.Name)
 			}
 			names[p.Name] = true
-			p.Sym = r.bind(p.Name, line)
+			p.Sym = r.bind(p.Name, p.At)
 			return p, nil
 		case ast.PCons:
 			if p.Head, err = resolve(p.Head); err != nil {

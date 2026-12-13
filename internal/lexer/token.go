@@ -1,18 +1,22 @@
 package lexer
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/maggisk/rexlang/internal/diag"
+)
 
 // TokenKind constants - keyword/symbol strings + special kinds
 const (
 	// Literal kinds
-	TokInt    = "int"
-	TokFloat  = "float"
-	TokString = "string"
+	TokInt          = "int"
+	TokFloat        = "float"
+	TokString       = "string"
 	TokInterp       = "interp"
 	TokTaggedInterp = "taginterp"
-	TokBool   = "bool"
-	TokIdent  = "ident"
-	TokEOF    = "eof"
+	TokBool         = "bool"
+	TokIdent        = "ident"
+	TokEOF          = "eof"
 
 	// Keywords
 	TokLet       = "let"
@@ -75,7 +79,8 @@ type Token struct {
 	Kind  string
 	Value interface{} // int, float64, string, bool, or nil
 	Line  int
-	Col   int
+	Col   int       // from 0, for the layout: inside of "${...}" it starts over
+	At    diag.Span // where it really is
 }
 
 // InterpPart represents one segment of an interpolated string.

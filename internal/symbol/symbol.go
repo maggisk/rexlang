@@ -6,7 +6,11 @@
 // nothing in the compiler compares names any more.
 package symbol
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/maggisk/rexlang/internal/diag"
+)
 
 // Module identifies a module of a program. There is one *Module for each.
 type Module struct {
@@ -61,11 +65,15 @@ type Symbol struct {
 	Module *Module // nil for what is local or built into the language
 	Owner  *Symbol // the type of a constructor or the trait of a method
 	Line   int     // where it is defined, in lines of its module
+	// At is where its name stands there. It is only known for definitions,
+	// parameters and what patterns bind.
+	At diag.Span
 }
 
-// NewLocal returns a symbol for something that only part of a definition sees.
-func NewLocal(name string, line int) *Symbol {
-	return &Symbol{Name: name, Kind: Local, Line: line}
+// NewLocal returns a symbol for something that only part of a definition sees. at
+// is where its name stands, or the zero Span if it has none in the source.
+func NewLocal(name string, at diag.Span) *Symbol {
+	return &Symbol{Name: name, Kind: Local, Line: at.Line, At: at}
 }
 
 // IsStd reports whether this is what a module of the standard library defines

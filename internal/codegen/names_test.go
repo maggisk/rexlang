@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/ir"
 	"github.com/maggisk/rexlang/internal/symbol"
 )
@@ -133,7 +134,7 @@ func TestNamerKeepsNamesApart(t *testing.T) {
 	n.startFunction()
 	seen := map[string]bool{}
 	for _, name := range []string{"x", "x", "x_2", "x_1", "type", "rex_Main__x", "impl_Show_T_show", "_", "_"} {
-		got := n.local(symbol.NewLocal(name, 0))
+		got := n.local(symbol.NewLocal(name, diag.Span{}))
 		if got != "_" && seen[got] {
 			t.Errorf("two variables are called %s", got)
 		}
@@ -142,7 +143,7 @@ func TestNamerKeepsNamesApart(t *testing.T) {
 		}
 		seen[got] = true
 	}
-	s := symbol.NewLocal("y", 0)
+	s := symbol.NewLocal("y", diag.Span{})
 	if n.local(s) != n.local(s) {
 		t.Error("the name of a variable changes")
 	}

@@ -6,7 +6,10 @@
 // messages use them.
 package ast
 
-import "github.com/maggisk/rexlang/internal/symbol"
+import (
+	"github.com/maggisk/rexlang/internal/diag"
+	"github.com/maggisk/rexlang/internal/symbol"
+)
 
 // ---------------------------------------------------------------------------
 // Interfaces
@@ -25,28 +28,52 @@ type TySyntax interface{ tySyntaxNode() }
 // Patterns
 // ---------------------------------------------------------------------------
 
-type PWild struct{} // _
-type PUnit struct{} // ()
-type PVar struct {  // x
+// At is where a pattern is. A list such as [a, b] is made of several patterns,
+// which all have the place of the whole.
+
+type PWild struct{ At diag.Span } // _
+type PUnit struct{ At diag.Span } // ()
+type PVar struct {                // x
 	Name string
 	Sym  *symbol.Symbol
+	At   diag.Span
 }
-type PInt struct{ Value int }           // 42
-type PFloat struct{ Value float64 }     // 3.14
-type PString struct{ Value string }     // "hello"
-type PBool struct{ Value bool }         // true / false
-type PNil struct{}                      // []
-type PCons struct{ Head, Tail Pattern } // [h|t]
-type PTuple struct{ Pats []Pattern }    // (a, b)
+type PInt struct { // 42
+	Value int
+	At    diag.Span
+}
+type PFloat struct { // 3.14
+	Value float64
+	At    diag.Span
+}
+type PString struct { // "hello"
+	Value string
+	At    diag.Span
+}
+type PBool struct { // true / false
+	Value bool
+	At    diag.Span
+}
+type PNil struct{ At diag.Span } // []
+type PCons struct {              // [h|t]
+	Head, Tail Pattern
+	At         diag.Span
+}
+type PTuple struct { // (a, b)
+	Pats []Pattern
+	At   diag.Span
+}
 type PCtor struct {
 	Name string
 	Sym  *symbol.Symbol // the constructor
 	Args []Pattern
+	At   diag.Span
 }
 type PRecord struct {
 	TypeName string
 	Sym      *symbol.Symbol // the constructor, which has the name of the type
 	Fields   []PRecordField
+	At       diag.Span
 }
 type PRecordField struct {
 	Name string
@@ -92,34 +119,46 @@ var BinopSym = map[string]string{
 // Expressions
 // ---------------------------------------------------------------------------
 
-// Line is the source line of a node, starting at 1. Zero means unknown.
+// Line is the source line that an error about the node belongs to, starting at 1.
+// Zero means unknown. At is all that the node covers, without parentheses around
+// it. Nodes that the parser adds have the place of what they are made from, and
+// the text in a string with "${...}" that of the string.
 
 type IntLit struct {
 	Value int
 	Line  int
+	At    diag.Span
 }
 type FloatLit struct {
 	Value float64
 	Line  int
+	At    diag.Span
 }
 type StringLit struct {
 	Value string
 	Line  int
+	At    diag.Span
 }
 type BoolLit struct {
 	Value bool
 	Line  int
+	At    diag.Span
 }
-type UnitLit struct{ Line int }
+type UnitLit struct {
+	Line int
+	At   diag.Span
+}
 type Var struct {
 	Name string
 	Line int
 	Sym  *symbol.Symbol
+	At   diag.Span
 }
 
 type UnaryMinus struct {
 	Expr Expr
 	Line int
+	At   diag.Span
 }
 
 type Binop struct {
@@ -127,6 +166,7 @@ type Binop struct {
 	Left  Expr
 	Right Expr
 	Line  int
+	At    diag.Span
 }
 
 type If struct {
@@ -135,10 +175,12 @@ type If struct {
 	ElseExpr Expr
 	Line     int
 	Col      int
+	At       diag.Span
 }
 
 type Let struct {
 	Name      string
+	NameAt    diag.Span
 	Sym       *symbol.Symbol
 	Pattern   string // when it is the value of a top-level pattern: what that looks like
 	Recursive bool
@@ -147,19 +189,23 @@ type Let struct {
 	InExpr    Expr // nil = top-level
 	Line      int
 	Col       int
+	At        diag.Span
 }
 
 type Fun struct {
-	Param string
-	Sym   *symbol.Symbol // the parameter
-	Body  Expr
-	Line  int
+	Param   string
+	ParamAt diag.Span
+	Sym     *symbol.Symbol // the parameter
+	Body    Expr
+	Line    int
+	At      diag.Span
 }
 
 type App struct {
 	Func Expr
 	Arg  Expr
 	Line int
+	At   diag.Span
 }
 
 type Match struct {
@@ -167,6 +213,7 @@ type Match struct {
 	Arms      []MatchArm
 	Line      int
 	Col       int
+	At        diag.Span
 }
 
 type MatchArm struct {
@@ -202,6 +249,7 @@ type RecordCreate struct {
 	Sym      *symbol.Symbol // the constructor, which has the name of the type
 	Fields   []RecordFieldExpr
 	Line     int
+	At       diag.Span
 }
 
 type RecordFieldExpr struct {
@@ -214,12 +262,14 @@ type FieldAccess struct {
 	Field  string
 	Line   int
 	Type   *Found // of the record
+	At     diag.Span
 }
 
 type RecordUpdate struct {
 	Record  Expr
 	Updates []RecordFieldUpdate
 	Line    int
+	At      diag.Span
 }
 
 type RecordFieldUpdate struct {
@@ -241,6 +291,7 @@ type CtorDef struct {
 type StringInterp struct {
 	Parts []Expr
 	Line  int
+	At    diag.Span
 }
 
 type TaggedTemplate struct {
@@ -249,15 +300,18 @@ type TaggedTemplate struct {
 	Strings []string // literal string fragments (len = len(Values) + 1)
 	Values  []Expr   // interpolated expressions
 	Line    int
+	At      diag.Span
 }
 
 type ListLit struct {
 	Items []Expr
 	Line  int
+	At    diag.Span
 }
 type TupleLit struct {
 	Items []Expr
 	Line  int
+	At    diag.Span
 }
 
 type LetPat struct {
@@ -267,6 +321,7 @@ type LetPat struct {
 	InExpr   Expr // nil = top-level
 	Line     int
 	Col      int
+	At       diag.Span
 }
 
 type LetRec struct {
@@ -274,10 +329,12 @@ type LetRec struct {
 	InExpr   Expr // nil = top-level
 	Line     int
 	Col      int
+	At       diag.Span
 }
 
 type LetRecBinding struct {
 	Name     string
+	NameAt   diag.Span
 	Sym      *symbol.Symbol
 	Exported bool
 	Body     Expr
@@ -297,6 +354,7 @@ type DotAccess struct {
 	ModuleName string
 	FieldName  string
 	Line       int
+	At         diag.Span
 }
 
 // TypeMember is the statically-resolved `Type:member` form (e.g. Card:decode).
@@ -307,6 +365,7 @@ type TypeMember struct {
 	Member   string
 	Method   *Found // of the trait that has the member
 	Line     int
+	At       diag.Span
 }
 
 type Export struct {
@@ -358,6 +417,7 @@ type TestDecl struct {
 type Assert struct {
 	Expr Expr
 	Line int
+	At   diag.Span
 }
 
 // Type annotations (optional, for documentation / checking)

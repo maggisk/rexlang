@@ -51,7 +51,7 @@ func (r *resolver) collect() (*declarations, error) {
 				return nil, errorAt(e.Line, "a top-level definition has no 'in': '%s' can be used everywhere in the module", e.Bindings[0].Name)
 			}
 			for _, b := range e.Bindings {
-				d.lets = append(d.lets, ast.Let{Name: b.Name, Recursive: true, Exported: b.Exported, Body: b.Body, Line: b.Line})
+				d.lets = append(d.lets, ast.Let{Name: b.Name, NameAt: b.NameAt, Recursive: true, Exported: b.Exported, Body: b.Body, Line: b.Line})
 			}
 		default:
 			return nil, errorAt(ast.LineOf(decl), "only declarations can stand at the top level of a module")
@@ -253,6 +253,7 @@ func (r *resolver) declare(d *declarations) error {
 		if err != nil {
 			return err
 		}
+		s.At = l.NameAt
 		def := &Definition{Sym: s, Pattern: l.Pattern, Body: l.Body, Exported: l.Exported, Line: l.Line}
 		r.Definitions = append(r.Definitions, def)
 		byName[l.Name] = def

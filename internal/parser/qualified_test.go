@@ -28,7 +28,7 @@ func TestQualifiedNames(t *testing.T) {
 		decls, err := Parse("x = " + tt.source)
 		if err != nil {
 			t.Errorf("%s: %v", tt.source, err)
-		} else if got := decls[0].(ast.Let).Body; !reflect.DeepEqual(got, tt.want) {
+		} else if got := withoutSpans(decls[0].(ast.Let).Body); !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("%s: got %#v, want %#v", tt.source, got, tt.want)
 		}
 	}
@@ -47,7 +47,7 @@ func TestQualifiedNames(t *testing.T) {
 		decls, err := Parse("x = match y when " + tt.source + " -> 1")
 		if err != nil {
 			t.Errorf("%s: %v", tt.source, err)
-		} else if got := decls[0].(ast.Let).Body.(ast.Match).Arms[0].Pat; !reflect.DeepEqual(got, tt.want) {
+		} else if got := withoutSpans(decls[0].(ast.Let).Body.(ast.Match).Arms[0].Pat); !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("%s: got %#v, want %#v", tt.source, got, tt.want)
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/modules"
 	"github.com/maggisk/rexlang/internal/resolve"
 	"github.com/maggisk/rexlang/internal/symbol"
@@ -69,7 +70,7 @@ func (l *lowerer) at(line int) string {
 }
 
 // fresh returns a new variable that the source does not have.
-func (l *lowerer) fresh(name string) *symbol.Symbol { return symbol.NewLocal("_"+name, 0) }
+func (l *lowerer) fresh(name string) *symbol.Symbol { return symbol.NewLocal("_"+name, diag.Span{}) }
 
 // Types returns the types of a module that exist in the generated code.
 func Types(m *resolve.Module) []DType {
@@ -177,7 +178,7 @@ func recursive(body Expr) CExpr {
 	if e, ok := body.(EComplex); ok {
 		return e.C
 	}
-	return CLambda{Param: symbol.NewLocal("_", 0), Body: body}
+	return CLambda{Param: symbol.NewLocal("_", diag.Span{}), Body: body}
 }
 
 // lowerExprList lowers the steps of a test, threading them as
@@ -258,7 +259,7 @@ func (l *lowerer) lowerSteps(exprs []ast.Expr) (Expr, error) {
 		_ = f // discard the value, proceed to rest
 		return rest, nil
 	case EComplex:
-		return ELet{Sym: symbol.NewLocal("_", 0), Bind: f.C, Body: rest}, nil
+		return ELet{Sym: symbol.NewLocal("_", diag.Span{}), Bind: f.C, Body: rest}, nil
 	default:
 		// Wrap in a temporary
 		tmp := l.fresh("seq")

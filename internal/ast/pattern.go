@@ -46,21 +46,21 @@ func OnlyName(pat Pattern, name, newName string) Pattern {
 	switch p := pat.(type) {
 	case PVar:
 		if p.Name != name {
-			return PWild{}
+			return PWild{At: p.At}
 		}
-		return PVar{Name: newName}
+		return PVar{Name: newName, At: p.At}
 	case PCons:
-		return PCons{Head: OnlyName(p.Head, name, newName), Tail: OnlyName(p.Tail, name, newName)}
+		return PCons{Head: OnlyName(p.Head, name, newName), Tail: OnlyName(p.Tail, name, newName), At: p.At}
 	case PTuple:
-		return PTuple{Pats: only(p.Pats)}
+		return PTuple{Pats: only(p.Pats), At: p.At}
 	case PCtor:
-		return PCtor{Name: p.Name, Args: only(p.Args)}
+		return PCtor{Name: p.Name, Args: only(p.Args), At: p.At}
 	case PRecord:
 		fields := make([]PRecordField, len(p.Fields))
 		for i, f := range p.Fields {
 			fields[i] = PRecordField{Name: f.Name, Pat: OnlyName(f.Pat, name, newName)}
 		}
-		return PRecord{TypeName: p.TypeName, Fields: fields}
+		return PRecord{TypeName: p.TypeName, Fields: fields, At: p.At}
 	}
 	return pat
 }

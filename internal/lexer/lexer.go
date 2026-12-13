@@ -5,6 +5,9 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
+
+	"github.com/maggisk/rexlang/internal/diag"
 )
 
 // LexError is returned for lexer errors.
@@ -33,6 +36,12 @@ func Tokenize(source string) ([]Token, error) {
 
 // TokenizeFrom tokenizes a piece of source code that starts at the given line.
 func TokenizeFrom(source string, line int) ([]Token, error) {
+	return tokenize(source, line, 0)
+}
+
+// tokenize does the same for code that starts after some characters of its line.
+func tokenize(source string, line, indent int) ([]Token, error) {
+	firstLine := line
 	runes := []rune(source)
 	n := len(runes)
 	pos := 0
@@ -71,12 +80,22 @@ func TokenizeFrom(source string, line int) ([]Token, error) {
 		return nil
 	}
 
+	// column returns where pos is in its line of the file, from 1
+	column := func() int {
+		if line == firstLine {
+			return indent + pos - lineStart + 1
+		}
+		return pos - lineStart + 1
+	}
+
 	for {
 		if err := skipWhitespace(); err != nil {
 			return nil, err
 		}
+		at := diag.Span{Line: line, Col: column()}
 		if pos >= n {
-			tokens = append(tokens, Token{Kind: TokEOF, Line: line, Col: pos - lineStart})
+			at.EndLine, at.EndCol = at.Line, at.Col
+			tokens = append(tokens, Token{Kind: TokEOF, Line: line, Col: pos - lineStart, At: at})
 			break
 		}
 		tokCol := pos - lineStart
@@ -241,11 +260,14 @@ func TokenizeFrom(source string, line int) ([]Token, error) {
 						return nil, lexErr(err.Error())
 					}
 					exprSrc := string(runes[exprStart : pos-1]) // exclude closing '}'
-					exprTokens, err := TokenizeFrom(exprSrc, line)
+					exprTokens, err := tokenize(exprSrc, line, column()-1-(pos-exprStart))
 					if err != nil {
 						return nil, err
 					}
-					line += strings.Count(exprSrc, "\n")
+					if i := strings.LastIndex(exprSrc, "\n"); i >= 0 {
+						line += strings.Count(exprSrc, "\n")
+						lineStart = pos - 1 - utf8.RuneCountInString(exprSrc[i+1:])
+					}
 					parts = append(parts, InterpPart{Literal: false, Tokens: exprTokens})
 				} else if tripleQuote && ch == '\n' {
 					buf = append(buf, '\n')
@@ -280,7 +302,7 @@ func TokenizeFrom(source string, line int) ([]Token, error) {
 			// Check for tagged template: ident`...` (no space between ident and backtick)
 			if !keywords[s] && s != "true" && s != "false" && pos < n && runes[pos] == '`' {
 				pos++ // skip opening backtick
-				parts, err := scanBacktickTemplate(runes, &pos, n, &line, &lineStart)
+				parts, err := scanBacktickTemplate(runes, &pos, n, &line, &lineStart, column)
 				if err != nil {
 					return nil, lexErr(err.Error())
 				}
@@ -441,6 +463,8 @@ func TokenizeFrom(source string, line int) ([]Token, error) {
 		default:
 			return nil, lexErr(fmt.Sprintf("unexpected character: %c", c))
 		}
+		at.EndLine, at.EndCol = line, column()
+		tokens[len(tokens)-1].At = at
 	}
 
 	return tokens, nil
@@ -519,7 +543,7 @@ func validateUnderscores(s string) error {
 
 // scanBacktickTemplate scans the body of a backtick template (pos is right after the opening '`').
 // Returns the parts (alternating literal strings and tokenized expressions).
-func scanBacktickTemplate(runes []rune, pos *int, n int, line *int, lineStart *int) ([]InterpPart, error) {
+func scanBacktickTemplate(runes []rune, pos *int, n int, line *int, lineStart *int, column func() int) ([]InterpPart, error) {
 	var buf []rune
 	var parts []InterpPart
 	for {
@@ -564,11 +588,14 @@ func scanBacktickTemplate(runes []rune, pos *int, n int, line *int, lineStart *i
 				return nil, err
 			}
 			exprSrc := string(runes[exprStart : *pos-1]) // exclude closing '}'
-			exprTokens, err := TokenizeFrom(exprSrc, *line)
+			exprTokens, err := tokenize(exprSrc, *line, column()-1-(*pos-exprStart))
 			if err != nil {
 				return nil, err
 			}
-			*line += strings.Count(exprSrc, "\n")
+			if i := strings.LastIndex(exprSrc, "\n"); i >= 0 {
+				*line += strings.Count(exprSrc, "\n")
+				*lineStart = *pos - 1 - utf8.RuneCountInString(exprSrc[i+1:])
+			}
 			parts = append(parts, InterpPart{Literal: false, Tokens: exprTokens})
 		} else if ch == '\n' {
 			buf = append(buf, '\n')
