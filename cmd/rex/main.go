@@ -5,10 +5,12 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/maggisk/rexlang/internal/callgraph"
@@ -194,10 +196,20 @@ func (o options) run(path string, programArgs []string) {
 	})
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		os.Exit(exit.ExitCode())
+		os.Exit(exitCode(exit, os.Stderr))
 	} else if err != nil {
 		fail(err)
 	}
+}
+
+// exitCode returns the exit code of a program that failed. If it did not end by itself, it can not have
+// said why. Then this does, and the code is the one that a shell would give it.
+func exitCode(exit *exec.ExitError, stderr io.Writer) int {
+	if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		fmt.Fprintf(stderr, "The program did not end by itself. A signal stopped it: %s\n", status.Signal())
+		return 128 + int(status.Signal())
+	}
+	return exit.ExitCode()
 }
 
 func (o options) build(path, out string) {

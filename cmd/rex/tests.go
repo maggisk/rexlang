@@ -119,7 +119,9 @@ func runTestProcess(program string, args []string, only string, stdout, stderr i
 // unless the tests did so already.
 func passed(err error, stderr io.Writer) bool {
 	var exit *exec.ExitError
-	if err != nil && !errors.As(err, &exit) {
+	if errors.As(err, &exit) {
+		exitCode(exit, stderr)
+	} else if err != nil {
 		printErrorTo(stderr, err)
 	}
 	return err == nil

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -178,6 +179,38 @@ func TestRunnerSameOnBothTargets(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The system can end a program, which then says nothing itself.
+func TestEndedBySignal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("there are no signals")
+	}
+	files := map[string]string{
+		"rex.toml":     "[package]\nname = \"app\"\n",
+		"src/End.rex":  "export external end : Int -> Int\n\ntest \"ends\" =\n    assert (end 1 == 1)\n",
+		"src/End.go":   "package app\n\nimport \"os\"\n\nfunc app_End_end(n int64) int64 {\n\tself, _ := os.FindProcess(os.Getpid())\n\tself.Kill()\n\tselect {}\n}\n",
+		"src/End.mjs":  "export function end(n) {\n    process.kill(process.pid, \"SIGKILL\");\n    while (true) {}\n}\n",
+		"src/Fine.rex": "test \"fine\" =\n    assert true\n",
+		"src/Main.rex": "import End (end)\n\nexport\nmain _ = end 0\n",
+	}
+	const ended = "The program did not end by itself. A signal stopped it: killed\n"
+	for _, tt := range []struct {
+		args []string
+		want cliResult
+	}{
+		{[]string{"src/Main.rex"}, cliResult{137, "", ended}},
+		{[]string{"--test", "src/End.rex"}, cliResult{1, "", ended}},
+		{[]string{"--test", "--target=browser", "src/End.rex"}, cliResult{1, "", ended}},
+		{[]string{"--test", "src/End.rex", "src/Fine.rex"}, cliResult{1, ended + "1 passed, 0 failed\n", "1 of 2 files failed:\n  src/End.rex\n"}},
+	} {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			t.Parallel()
+			if got := rex(t, writeFiles(t, files), tt.args...); got != tt.want {
+				t.Errorf("got  %+q\nwant %+q", got, tt.want)
+			}
+		})
 	}
 }
 
