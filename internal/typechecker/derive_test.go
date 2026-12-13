@@ -231,6 +231,8 @@ func TestNoImpl(t *testing.T) {
 		{"what a written impl needs", "type Odd a = Odd a\n\nimpl Show (Odd a) where\n    show b = match b when Odd x -> if compare x x == EQ then \"\" else \"\"\n\ntype H = H (Odd (Int -> Int))\n\nx = show (H (Odd next))",
 			"H has no Show, because the argument of its constructor H contains a function, which has no Ord. Write an impl of Show for H, or show something else", 8},
 		{"a signature", "same : Box a -> Box a -> Bool\nsame x y = eq x y", "the body of 'same' needs Eq a, but its signature does not say so. Change the signature to:\n\n    same : Eq a => Box a -> Box a -> Bool", 1},
+		{"a method whose trait does not promise it", "trait Same a where\n    same : a -> b -> b -> Bool\n\nimpl Same Int where\n    same _ x y = x == y",
+			"in impl Same Int, method 'same' needs Eq b, but the trait Same does not promise that. Change its type there to:\n\n    same : Eq b => a -> b -> b -> Bool", 5},
 		{"an impl in the wrong module", "import Pages.Home (Model)\n\nimpl Show Model where\n    show _ = \"\"",
 			"an impl of Show for Model can only be in Pages.Home, the module of the type. The derived impl could already be in use there, and a program must not show a type in two ways", 3},
 		{"an impl for a type of the standard library", "import Std:Maybe (Maybe)\n\nimpl Eq (Maybe a) where\n    eq _ _ = true",

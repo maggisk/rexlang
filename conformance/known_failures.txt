@@ -116,7 +116,7 @@ Std:Random.rngMake | browser | 3 | no JavaScript version
 Std:Random.shuffle | browser | 3 | no JavaScript version
 Std:Result.try | browser | 3 | no JavaScript version
 
-# Step 4: derived instances, and operators and interpolation that use impls
+# Step 4: derived Encode and Decode
 
 derive/decode-what-was-encoded | both | 4 | no derived Encode and Decode
 derive/encode-plain-constructor | both | 4 | no derived Encode
