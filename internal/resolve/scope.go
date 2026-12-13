@@ -2,6 +2,7 @@ package resolve
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -82,6 +83,31 @@ type moduleScope struct {
 	aliases map[string]*Module
 	// What the module imports by name, for hints
 	imports []importedNames
+	prelude *Module // or nil in the Prelude itself
+}
+
+// Meaning returns what a name stands for, or nil. See types.Names.
+func (s moduleScope) Meaning(kind symbol.Kind, name string) *symbol.Symbol {
+	if found := s.names.of(kind)[name]; found != nil {
+		return found
+	}
+	if s.prelude != nil {
+		if found := s.prelude.exports.of(kind)[name]; found != nil {
+			return found
+		}
+	}
+	return builtins.of(kind)[name]
+}
+
+// Alias returns the name of something with that of a module in front, or "". See
+// types.Names.
+func (s moduleScope) Alias(sym *symbol.Symbol) string {
+	for _, alias := range slices.Sorted(maps.Keys(s.aliases)) {
+		if s.aliases[alias].exports.of(sym.Kind)[sym.Name] == sym {
+			return alias + "." + sym.Name
+		}
+	}
+	return ""
 }
 
 // types returns the types that have a name in the scope, in a fixed order.
@@ -117,7 +143,7 @@ type importedNames struct {
 
 func (r *resolver) enter(m *Module) {
 	r.Module = m
-	r.top = moduleScope{names: newTable(), origins: map[*symbol.Symbol]origin{}, aliases: map[string]*Module{}}
+	r.top = moduleScope{names: newTable(), origins: map[*symbol.Symbol]origin{}, aliases: map[string]*Module{}, prelude: r.prelude}
 	r.locals = scope{}
 }
 
@@ -129,15 +155,7 @@ func errorAt(line int, format string, args ...any) error {
 
 // find returns what a name stands for at the top level of the module, or nil.
 func (r *resolver) find(kind symbol.Kind, name string) *symbol.Symbol {
-	if s := r.top.names.of(kind)[name]; s != nil {
-		return s
-	}
-	if r.prelude != nil {
-		if s := r.prelude.exports.of(kind)[name]; s != nil {
-			return s
-		}
-	}
-	return builtins.of(kind)[name]
+	return r.top.Meaning(kind, name)
 }
 
 // value returns what a name stands for in an expression: name or Alias.name.

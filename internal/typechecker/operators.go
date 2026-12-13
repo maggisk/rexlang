@@ -105,7 +105,8 @@ func (tc *checker) isNumber(ty types.Type, sign string, e ast.Expr) error {
 		if sign == "+" && isCon(ty, symbol.String) {
 			hint = ". Use ++ to join strings"
 		}
-		return errorAt(ast.LineOf(e), "(%s) works on Int and Float, but this is %s%s", sign, types.TypeToString(ty), hint)
+		s := tc.print.Types(ty, types.TInt, types.TFloat)
+		return errorAt(ast.LineOf(e), "(%s) works on %s and %s, but this is %s%s", sign, s[1], s[2], s[0], hint)
 	}
 	return nil
 }
@@ -152,11 +153,11 @@ func (tc *checker) checkComparisons() error {
 		if !tc.containsFunction(c.ty) {
 			continue
 		}
-		trait := tc.traitOfOperator(c.op).Name
+		trait := tc.print.Symbols(tc.traitOfOperator(c.op))[0]
 		if isCon(c.ty, symbol.Fun) {
-			return errorAt(c.line, "(%s) cannot compare functions: there is no %s instance for %s", ast.BinopSym[c.op], trait, types.TypeToString(c.ty))
+			return errorAt(c.line, "(%s) cannot compare functions: there is no %s instance for %s", ast.BinopSym[c.op], trait, tc.print.Type(c.ty))
 		}
-		return errorAt(c.line, "(%s) cannot compare values of type %s: they contain functions, which have no %s instance", ast.BinopSym[c.op], types.TypeToString(c.ty), trait)
+		return errorAt(c.line, "(%s) cannot compare values of type %s: they contain functions, which have no %s instance", ast.BinopSym[c.op], tc.print.Type(c.ty), trait)
 	}
 	return nil
 }

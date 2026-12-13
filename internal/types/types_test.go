@@ -34,7 +34,7 @@ func TestStrings(t *testing.T) {
 		{[]Type{TFun(msgA, TInt), maybe(msgB)}, []string{"Pages.A.Msg -> Int", "Maybe Pages.B.Msg"}},
 		{[]Type{myInt, TInt}, []string{"Main.Int", "Int"}},
 	} {
-		for i, got := range Strings(tt.types...) {
+		for i, got := range (Printer{}).Types(tt.types...) {
 			if got != tt.want[i] {
 				t.Errorf("got %s, want %s", got, tt.want[i])
 			}

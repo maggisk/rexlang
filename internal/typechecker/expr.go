@@ -287,7 +287,7 @@ func (tc *checker) checkApp(e ast.App, want expected) error {
 		if !ok {
 			v, unknown := tc.prune(ty).(*types.Var)
 			if !unknown || v.Rigid != "" {
-				return tooManyArguments(name, fn, i, len(args), ast.LineOf(arg))
+				return tc.tooManyArguments(name, fn, i, len(args), ast.LineOf(arg))
 			}
 			param, rest = tc.fresh(), tc.fresh()
 			if c := tc.unify(ty, types.TFun(param, rest)); c != nil {
@@ -330,7 +330,7 @@ func (tc *checker) checkTaggedTemplate(e ast.TaggedTemplate, want expected) erro
 	elem, result := tc.fresh(), tc.fresh()
 	shape := types.TFun(types.TList(types.TString), types.TFun(types.TList(elem), result))
 	if c := tc.attempt(shape, tag); c != nil {
-		return errorAt(0, "'%s' cannot be the tag of a template: it must be a function that takes [String] and a list of the values, but it is %s", e.Tag, types.TypeToString(tag))
+		return errorAt(0, "'%s' cannot be the tag of a template: it must be a function that takes [String] and a list of the values, but it is %s", e.Tag, tc.print.Type(tag))
 	}
 	for _, value := range e.Values {
 		if err := tc.check(value, expected{elem, because{kind: becauseTemplate, name: e.Tag}}); err != nil {
@@ -356,7 +356,7 @@ func (tc *checker) checkMatch(e ast.Match, want expected) error {
 			return err
 		}
 	}
-	if missing := missingPatterns(shapes); len(missing) > 0 {
+	if missing := missingPatterns(shapes, tc.print); len(missing) > 0 {
 		return notExhaustive(missing)
 	}
 	for _, i := range unreachablePatterns(shapes) {

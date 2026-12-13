@@ -14,17 +14,36 @@ func GeneratedName(id int) string {
 	return fmt.Sprintf("'%d", id)
 }
 
-// TypeToString prints a type the way it is written in Rex. Variables without a
-// name in the source are called a, b, c...
-func TypeToString(ty Type) string {
-	return Strings(ty)[0]
+// Names says what names mean in a module.
+type Names interface {
+	// Meaning returns what a name stands for at the top of the module, or nil.
+	Meaning(kind symbol.Kind, name string) *symbol.Symbol
+	// Alias returns what the module can call something through the name that it
+	// gives another module, such as A.Msg, or "".
+	Alias(s *symbol.Symbol) string
 }
 
-// Strings prints several types. A variable that occurs in more than one of them
-// has the same name in each. If two different types have the same name, it says
-// which module each is from.
-func Strings(tys ...Type) []string {
-	p := newPrinter(tys...)
+// Printer prints types for somebody who reads or writes a certain module. What
+// has the same name as something else there is printed with its module. In can be
+// nil, and then only names that occur together matter.
+type Printer struct{ In Names }
+
+// TypeToString prints a type the way it is written in Rex. Variables without a
+// name in the source are called a, b, c...
+func TypeToString(ty Type) string { return Printer{}.Type(ty) }
+
+// SchemeToString prints a type with what it needs of its variables, such as
+// "Ord a => [a] -> [a]".
+func SchemeToString(s Scheme) string { return Printer{}.Scheme(s) }
+
+// Type prints a type for a message.
+func (o Printer) Type(ty Type) string { return o.Types(ty)[0] }
+
+// Types prints several types for a message. A variable that occurs in more than
+// one of them has the same name in each. If two different types have the same
+// name, both are printed with their module.
+func (o Printer) Types(tys ...Type) []string {
+	p := newPrinter(o.In, tys...)
 	out := make([]string, len(tys))
 	for i, ty := range tys {
 		out[i] = p.print(ty, 0)
@@ -32,13 +51,52 @@ func Strings(tys ...Type) []string {
 	return out
 }
 
-// SchemeToString prints a type with what it needs of its variables, such as
-// "Ord a => [a] -> [a]".
-func SchemeToString(s Scheme) string {
-	p := newPrinter(s.Ty)
-	for _, c := range s.Constraints {
-		p.meet(c.Trait)
+// Symbols does the same for the names of types or traits alone.
+func (o Printer) Symbols(symbols ...*symbol.Symbol) []string {
+	p := newPrinter(o.In)
+	for _, s := range symbols {
+		p.meet(s)
 	}
+	out := make([]string, len(symbols))
+	for i, s := range symbols {
+		out[i] = p.con(s)
+	}
+	return out
+}
+
+// Written returns what the module writes for a type, trait or constructor.
+func (o Printer) Written(s *symbol.Symbol) string {
+	p := newPrinter(o.In)
+	p.written = true
+	return p.con(s)
+}
+
+// Scheme prints a type with what it needs of its variables, the way that the
+// module would write it in a signature.
+func (o Printer) Scheme(s Scheme) string { return o.Schemes(s)[0] }
+
+// Schemes does that for several types that are shown together, so that one name
+// never stands for two types.
+func (o Printer) Schemes(schemes ...Scheme) []string {
+	cons := map[string]*symbol.Symbol{}
+	printers := make([]*printer, len(schemes))
+	for i, s := range schemes {
+		p := newPrinter(o.In)
+		p.cons, p.written = cons, true
+		p.collect(s.Ty)
+		for _, c := range s.Constraints {
+			p.meet(c.Trait)
+		}
+		printers[i] = p
+	}
+	out := make([]string, len(schemes))
+	for i, s := range schemes {
+		out[i] = printers[i].scheme(s)
+	}
+	return out
+}
+
+func (p *printer) scheme(s Scheme) string {
 	ty := p.print(s.Ty, 0)
 	if len(s.Constraints) == 0 {
 		return ty
@@ -67,32 +125,37 @@ type printer struct {
 	seen  []any
 	// The types and traits by name, or nil for a name that several have
 	cons map[string]*symbol.Symbol
+	in   Names // or nil
+	// The result is for the source of the module. There a name can only mean one
+	// thing, so it does not need its module because of another one next to it.
+	written bool
 }
 
-func newPrinter(tys ...Type) *printer {
-	p := &printer{taken: map[string]bool{}, names: map[any]string{}, cons: map[string]*symbol.Symbol{}}
-	var collect func(ty Type)
-	collect = func(ty Type) {
-		switch t := Prune(ty).(type) {
-		case TVar:
-			if !strings.HasPrefix(t.Name, "'") {
-				p.taken[t.Name] = true
-			}
-		case *Var:
-			if t.Rigid != "" {
-				p.taken[t.Rigid] = true
-			}
-		case TCon:
-			p.meet(t.Sym)
-			for _, arg := range t.Args {
-				collect(arg)
-			}
-		}
-	}
+func newPrinter(in Names, tys ...Type) *printer {
+	p := &printer{in: in, taken: map[string]bool{}, names: map[any]string{}, cons: map[string]*symbol.Symbol{}}
 	for _, ty := range tys {
-		collect(ty)
+		p.collect(ty)
 	}
 	return p
+}
+
+// collect notes the names in a type that is going to be printed.
+func (p *printer) collect(ty Type) {
+	switch t := Prune(ty).(type) {
+	case TVar:
+		if !strings.HasPrefix(t.Name, "'") {
+			p.taken[t.Name] = true
+		}
+	case *Var:
+		if t.Rigid != "" {
+			p.taken[t.Rigid] = true
+		}
+	case TCon:
+		p.meet(t.Sym)
+		for _, arg := range t.Args {
+			p.collect(arg)
+		}
+	}
 }
 
 // meet notes that a type or trait is going to be printed.
@@ -109,8 +172,20 @@ func (p *printer) meet(s *symbol.Symbol) {
 
 // con returns what to call a type or trait.
 func (p *printer) con(s *symbol.Symbol) string {
-	if p.cons[s.Name] == s {
+	var meaning *symbol.Symbol
+	if p.in != nil {
+		meaning = p.in.Meaning(s.Kind, s.Name)
+	}
+	if p.written && meaning == s || p.cons[s.Name] == s && (meaning == nil || meaning == s) {
 		return s.Name
+	}
+	if p.written && p.in != nil {
+		if alias := p.in.Alias(s); alias != "" {
+			return alias
+		}
+	}
+	if s.Module == nil && meaning != nil && meaning != s {
+		return "built-in " + s.Name
 	}
 	return s.Qualified()
 }

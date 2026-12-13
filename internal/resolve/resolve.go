@@ -35,6 +35,7 @@ import (
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/modules"
 	"github.com/maggisk/rexlang/internal/symbol"
+	"github.com/maggisk/rexlang/internal/types"
 )
 
 // Program is a program in which every name is resolved.
@@ -116,6 +117,12 @@ func (m *Module) TypesInScope() []*symbol.Symbol { return m.scope.types() }
 
 // TypesInScope does the same for a test, which can have imports of its own.
 func (t *Test) TypesInScope() []*symbol.Symbol { return t.scope.types() }
+
+// Names returns what names mean in a module, for printing types.
+func (m *Module) Names() types.Names { return m.scope }
+
+// Names does the same for a test.
+func (t *Test) Names() types.Names { return t.scope }
 
 // Exports returns what other modules can import under a name: values, types and
 // traits.

@@ -154,7 +154,7 @@ func (tc *checker) finishRequirements() error {
 	s := tc.solveRequirements()
 	var problems []error
 	for _, lack := range s.lacks {
-		problems = append(problems, lacksInstance(lack.trait, lack.ty, lack.line))
+		problems = append(problems, tc.lacksInstance(lack.trait, lack.ty, lack.line))
 	}
 	for _, d := range tc.signed {
 		var lacks []types.Constraint
@@ -164,7 +164,7 @@ func (tc *checker) finishRequirements() error {
 			}
 		}
 		if len(lacks) > 0 {
-			problems = append(problems, signatureLacks(d.def, lacks))
+			problems = append(problems, tc.signatureLacks(d.def, lacks))
 		}
 	}
 	for _, m := range tc.methods {
@@ -227,20 +227,22 @@ type checkedMethod struct {
 
 // signatureLacks reports what the body of a definition needs of the type
 // variables in its signature, and shows the signature that says so.
-func signatureLacks(d *definition, lacks []types.Constraint) error {
+func (tc *checker) signatureLacks(d *definition, lacks []types.Constraint) error {
 	full := d.sig.scheme
 	full.Constraints = append(slices.Clone(full.Constraints), lacks...)
 	needs := make([]string, len(lacks))
 	for i, c := range lacks {
-		needs[i] = c.Trait.Name + " " + c.Var
+		needs[i] = tc.print.Written(c.Trait) + " " + c.Var
 	}
 	return errorAt(d.sig.line, "the body of '%s' needs %s, but its signature does not say so. Change the signature to:\n\n    %s : %s",
-		d.sym.Name, joinAnd(needs), d.sym.Name, types.SchemeToString(full))
+		d.sym.Name, joinAnd(needs), d.sym.Name, tc.print.Scheme(full))
 }
 
-func lacksInstance(trait *symbol.Symbol, ty types.Type, line int) error {
+func (tc *checker) lacksInstance(trait *symbol.Symbol, ty types.Type, line int) error {
+	name := tc.print.Symbols(trait)[0]
 	if trait == symbol.Num {
-		return errorAt(line, "%s is not a number: Num stands for Int and Float", types.TypeToString(ty))
+		s := tc.print.Types(ty, types.TInt, types.TFloat)
+		return errorAt(line, "%s is not a number: %s stands for %s and %s", s[0], name, s[1], s[2])
 	}
-	return errorAt(line, "no %s instance for type %s", trait.Name, types.TypeToString(ty))
+	return errorAt(line, "no %s instance for type %s", name, tc.print.Type(ty))
 }

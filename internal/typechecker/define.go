@@ -359,7 +359,7 @@ func (tc *checker) definePattern(e ast.LetPat) error {
 	if err != nil {
 		return diag.AtLine(err, e.Line)
 	}
-	if missing := missingPatterns([]shape{pat}); len(missing) > 0 {
+	if missing := missingPatterns([]shape{pat}, tc.print); len(missing) > 0 {
 		return errorAt(e.Line, "the pattern in this let does not match every value, for example not %s. Use 'match' to say what happens then", missing[0])
 	}
 	return nil
@@ -374,9 +374,9 @@ func (tc *checker) checkTest(test *resolve.Test) error {
 		}
 		// Their impls also decide about what comes before the import
 		tc.findCellMakers(imported.instances)
-		traits, inScope := maps.Clone(tc.traits), tc.typesInScope
-		defer func() { tc.traits, tc.typesInScope, tc.withField = traits, inScope, nil }()
-		tc.typesInScope, tc.withField = test.TypesInScope(), nil
+		traits, inScope, print := maps.Clone(tc.traits), tc.typesInScope, tc.print
+		defer func() { tc.traits, tc.typesInScope, tc.withField, tc.print = traits, inScope, nil, print }()
+		tc.typesInScope, tc.withField, tc.print = test.TypesInScope(), nil, types.Printer{In: test.Names()}
 		// New impls stay known, because what the test requires is settled later
 		tc.knowledge.add(imported)
 	}
@@ -465,7 +465,7 @@ func (tc *checker) finishTypes(testsFollow bool) error {
 	for _, u := range now {
 		ty := u.binding.scheme.Ty
 		if left := unknowns(ty); len(left) > 0 && u.def.exported {
-			s := types.Strings(ty, left[0])
+			s := tc.print.Types(ty, left[0])
 			return errorAt(u.def.line, "the type of '%s' is not fully known: in %s, nothing says what %s is. Other modules could disagree about it, so add a signature that says it",
 				u.def.label(), s[0], s[1])
 		}

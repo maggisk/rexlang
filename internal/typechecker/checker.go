@@ -130,6 +130,7 @@ type checker struct {
 	// The types that have a name here, and the records among them by field name.
 	// See recordsWith
 	typesInScope []*symbol.Symbol
+	print        types.Printer // prints types for the reader of the module
 	withField    map[string][]*TypeInfo
 
 	lastID int
@@ -154,7 +155,7 @@ func newFrame() frame { return frame{locals: map[*symbol.Symbol]*binding{}} }
 // checker returns the checker for a module. The modules it imports have been
 // checked.
 func (p *program) checker(m *resolve.Module) *checker {
-	tc := &checker{program: p, module: m, knowledge: builtinKnowledge.clone(), typesInScope: m.TypesInScope(), frame: newFrame()}
+	tc := &checker{program: p, module: m, knowledge: builtinKnowledge.clone(), typesInScope: m.TypesInScope(), print: types.Printer{In: m.Names()}, frame: newFrame()}
 	for _, imported := range m.Imports {
 		tc.knowledge.add(p.known[imported])
 	}
@@ -262,7 +263,8 @@ func (tc *checker) checkMain() error {
 	b := tc.bindings[main.sym]
 	want := types.TFun(types.TList(types.TString), types.TInt)
 	if c := tc.unify(want, tc.instantiate(b)); c != nil {
-		return errorAt(main.line, "main must have type List String -> Int, got %s", types.SchemeToString(b.scheme))
+		s := tc.print.Symbols(symbol.String, symbol.Int)
+		return errorAt(main.line, "main must have type List %s -> %s, got %s", s[0], s[1], tc.print.Scheme(b.scheme))
 	}
 	return nil
 }

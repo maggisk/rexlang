@@ -76,16 +76,16 @@ func (b because) result() because {
 func (tc *checker) explain(c *clash, want expected, found types.Type, e ast.Expr) error {
 	switch c.kind {
 	case missingInstance:
-		return lacksInstance(c.trait, c.a, ast.LineOf(e))
+		return tc.lacksInstance(c.trait, c.a, ast.LineOf(e))
 	case infinite:
-		s := types.Strings(c.a, c.b)
+		s := tc.print.Types(c.a, c.b)
 		return errorAt(ast.LineOf(e), "infinite type: this code needs a type %s that is the same as %s, which contains it", s[0], s[1])
 	}
 	whole := want.why.whole
 	if whole == nil {
 		whole = want.ty
 	}
-	s := types.Strings(want.ty, found, whole, c.a, c.b)
+	s := tc.print.Types(want.ty, found, whole, c.a, c.b)
 	w, f := s[0], s[1]
 
 	var msg string
@@ -115,7 +115,7 @@ func (tc *checker) explain(c *clash, want expected, found types.Type, e ast.Expr
 	case becauseField:
 		msg = fmt.Sprintf("field '%s' of %s must be %s, but this is %s", why.name, why.of, w, f)
 	case becauseCondition:
-		msg = fmt.Sprintf("if condition must be Bool, got %s", f)
+		msg = fmt.Sprintf("if condition must be %s, got %s", w, f)
 	case becauseBranches:
 		msg = fmt.Sprintf("if branches have different types: %s vs %s", w, f)
 	case becauseArms:
@@ -125,7 +125,7 @@ func (tc *checker) explain(c *clash, want expected, found types.Type, e ast.Expr
 	case becauseTail:
 		msg = fmt.Sprintf("the right side of (::) must be a list of what is on the left, %s, but this is %s", w, f)
 	case becauseAssert:
-		msg = fmt.Sprintf("assert requires Bool, got %s", f)
+		msg = fmt.Sprintf("assert requires %s, got %s", w, f)
 	case becauseOperand:
 		msg = fmt.Sprintf("(%s) requires %s, got %s", why.name, w, f)
 	case becauseArithmetic:
@@ -187,15 +187,15 @@ func intAsFloat(e ast.Expr) string {
 	return ". Use toFloat from Std:Math to turn the Int into a Float"
 }
 
-func tooManyArguments(name string, fn types.Type, takes, given, line int) error {
+func (tc *checker) tooManyArguments(name string, fn types.Type, takes, given, line int) error {
 	what := "this"
 	if name != "" {
 		what = "'" + name + "'"
 	}
 	if takes == 0 {
-		return errorAt(line, "%s is not a function, so it cannot have arguments: its type is %s", what, types.TypeToString(fn))
+		return errorAt(line, "%s is not a function, so it cannot have arguments: its type is %s", what, tc.print.Type(fn))
 	}
-	return errorAt(line, "%s takes %s, but is given %s: its type is %s", what, plural(takes, "argument"), count(given), types.TypeToString(fn))
+	return errorAt(line, "%s takes %s, but is given %s: its type is %s", what, plural(takes, "argument"), count(given), tc.print.Type(fn))
 }
 
 func notExhaustive(missing []string) error {

@@ -775,6 +775,92 @@ sink = spawn \_ -> ()`, 2, []string{"'sink'", "one type"}},
 }
 
 // TestErrorInImportedModule checks that an error says which file it is in.
+// When two things share a name, messages say which one they are about.
+func TestMessagesSayWhichOne(t *testing.T) {
+	library := map[string]string{
+		"Pages/A":  "export type Model = { n : Int }\n\nexport type Msg = Click Int | Other\n",
+		"Pages/B":  "export type Model = { n : String }\n\nexport type Msg = Click Int | Other\n",
+		"Lib":      "export trait Show a where\n    show : a -> Int\n\nimpl Show Int where\n    show x = x\n",
+		"Describe": "export\ndescribe x = show x\n\nexport\nless a b = compare a b\n",
+	}
+	for _, tt := range []struct{ name, code, want string }{
+		{"records with one field", `
+import Pages.A as A
+import Pages.B as B
+f m = m.n`, "the record types Pages.A.Model and Pages.B.Model have it"},
+		{"traits with one method", `
+import Lib as L
+x = Int:show 1`, "traits Lib.Show and Std:Prelude.Show both define 'show'"},
+		{"trait that is hidden", `
+import Describe (describe)
+trait Show a where
+    show : a -> Int
+type Model = Mine
+x = describe Mine`, "no Std:Prelude.Show instance for type Model"},
+		{"trait in scope", `
+trait Show a where
+    show : a -> Int
+type Model = Mine
+x = show Mine`, "no Show instance for type Model"},
+		{"type that is hidden", `
+import Pages.A as A
+trait Size a where
+    size : a -> Int
+type Model = Mine
+x = size (A.Model 1)`, "no Size instance for type Pages.A.Model"},
+		{"own Int", `
+type Int = One
+x = One + One`, "(+) works on built-in Int and Float, but this is Main.Int"},
+		{"own Int where the built-in one is", `
+type Int = One
+trait Size a where
+    size : a -> Bool
+x = size 1.5
+y = size 1`, "no Size instance for type Float"},
+		{"own Bool", `
+type Bool = Yes
+x = if Yes then 1 else 2`, "if condition must be built-in Bool, got Main.Bool"},
+		{"own Ord", `
+trait Ord a where
+    rank : a -> Int
+x = (\y -> y) < (\y -> y)`, "there is no Std:Prelude.Ord instance"},
+		{"main with an own Int", `
+type Int = One
+main _ = One`, "main must have type List String -> built-in Int, got a -> Int"},
+		{"missing pattern", `
+import Pages.A as A
+import Pages.B (Msg, Click, Other)
+f : (A.Msg, Msg) -> Float
+f m =
+    match m
+        when (A.Click _, _) -> 1.0
+        when (_, Click _) -> 2.0`, "(A.Other, Other)"},
+		{"missing pattern with a name for the module", `
+import Pages.A as X
+f m =
+    match m
+        when X.Click _ -> 1`, "\n    X.Other\n"},
+		{"suggested signature", `
+import Lib as L
+import Pages.A as X
+type Model = Mine
+f : a -> X.Model -> Model -> Int
+f a _ _ = L.show a`, "needs L.Show a, but its signature does not say so. Change the signature to:\n\n    f : L.Show a => a -> X.Model -> Model -> Int"},
+		{"in a test", `
+import Pages.A as X
+test "t" =
+    import Pages.B (Model)
+    assert (X.Model 1 == 2)`, "Pages.A.Model"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := checkWith(library, strings.TrimPrefix(tt.code, "\n"))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("want %q, got %v", tt.want, err)
+			}
+		})
+	}
+}
+
 func TestErrorInImportedModule(t *testing.T) {
 	source := "export\nlabel : Int -> String\nlabel n =\n    n\n"
 	library := map[string]string{"Broken": source}

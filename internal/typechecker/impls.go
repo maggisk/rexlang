@@ -112,7 +112,7 @@ func (tc *checker) implTarget(d ast.ImplDecl) (types.TCon, error) {
 	}
 	con, ok := ty.(types.TCon)
 	if !ok || con.Sym == symbol.Fun {
-		return fail("impl %s %s: an impl is for a type with a name, a list or a tuple", d.TraitName, types.TypeToString(ty))
+		return fail("impl %s %s: an impl is for a type with a name, a list or a tuple", d.TraitName, tc.print.Type(ty))
 	}
 	if info := tc.types[con.Sym]; info != nil && info.Kind == externalType {
 		name := con.Sym.Name
@@ -120,7 +120,7 @@ func (tc *checker) implTarget(d ast.ImplDecl) (types.TCon, error) {
 			d.TraitName, name, name, name, name)
 	}
 	if name, written := writtenType(d.TargetType); tc.types[written] != nil && tc.types[written].Kind == aliasType {
-		return fail("impl %s %s: %s is a type alias. Write the impl for the type it stands for, %s", d.TraitName, name, name, types.TypeToString(ty))
+		return fail("impl %s %s: %s is a type alias. Write the impl for the type it stands for, %s", d.TraitName, name, name, tc.print.Type(ty))
 	}
 	for i, arg := range con.Args {
 		if _, isVar := arg.(types.TVar); !isVar || slices.Index(con.Args, arg) != i {
@@ -128,12 +128,12 @@ func (tc *checker) implTarget(d ast.ImplDecl) (types.TCon, error) {
 			for j := range con.Args {
 				general.Args = append(general.Args, types.TVar{Name: types.GeneratedName(j)})
 			}
-			example := types.TypeToString(general)
+			example := tc.print.Type(general)
 			if con.Sym != symbol.List && con.Sym != symbol.Tuple {
 				example = "(" + example + ")"
 			}
 			return fail("impl %s %s: an impl covers a type with any arguments, not only with those given here. Write impl %s %s",
-				d.TraitName, types.TypeToString(ty), d.TraitName, example)
+				d.TraitName, tc.print.Type(ty), d.TraitName, example)
 		}
 	}
 	return con, nil
@@ -233,27 +233,26 @@ func (tc *checker) inferTypeMember(e ast.TypeMember) (types.Type, error) {
 		return nil, errorAt(e.Line, "'%s' is a type alias — use the concrete type name in '%s'", e.TypeName, form)
 	}
 	var found []*Trait
-	var providing, defining []string
+	var providing, defining []*symbol.Symbol
 	for s, trait := range tc.traits {
 		if _, ok := trait.method(e.Member); !ok || tc.module.Hides(s) {
 			continue
 		}
-		defining = append(defining, s.Name)
+		defining = append(defining, s)
 		if tc.instances[instanceKey{s, types.Target{Type: e.Sym}}] != nil {
 			found = append(found, trait)
-			providing = append(providing, s.Name)
+			providing = append(providing, s)
 		}
 	}
-	slices.Sort(providing)
-	slices.Sort(defining)
+	slices.SortFunc(providing, compareSymbols)
+	slices.SortFunc(defining, compareSymbols)
 	switch {
 	case len(defining) == 0:
 		return nil, errorAt(e.Line, "unknown member '%s' in '%s' — no trait in scope defines a method '%s'", e.Member, form, e.Member)
 	case len(found) == 0:
-		return nil, errorAt(e.Line, "no impl provides '%s' — trait %s defines '%s' but has no impl for type %s", form, strings.Join(defining, " or "), e.Member, e.TypeName)
+		return nil, errorAt(e.Line, "no impl provides '%s' — trait %s defines '%s' but has no impl for type %s", form, strings.Join(tc.print.Symbols(defining...), " or "), e.Member, e.TypeName)
 	case len(found) > 1:
-		last := len(found) - 1
-		return nil, errorAt(e.Line, "'%s' is ambiguous — traits %s and %s both define '%s' with an impl for %s", form, strings.Join(providing[:last], ", "), providing[last], e.Member, e.TypeName)
+		return nil, errorAt(e.Line, "'%s' is ambiguous — traits %s both define '%s' with an impl for %s", form, joinAnd(tc.print.Symbols(providing...)), e.Member, e.TypeName)
 	}
 	trait := found[0]
 	method, _ := trait.method(e.Member)

@@ -215,10 +215,10 @@ func asRows(shapes []shape) []row {
 
 // missingPatterns returns patterns for values that the arms of a match do not
 // handle, or nil if they handle all.
-func missingPatterns(arms []shape) []string {
+func missingPatterns(arms []shape, print types.Printer) []string {
 	var out []string
 	for _, r := range uncovered(asRows(arms), 1) {
-		out = append(out, r[0].String())
+		out = append(out, r[0].pattern(print))
 	}
 	return out
 }
@@ -236,57 +236,61 @@ func unreachablePatterns(arms []shape) []int {
 	return out
 }
 
-// String returns the shape as a pattern.
-func (s shape) String() string {
+// pattern returns the shape the way that a module would write it.
+func (s shape) pattern(print types.Printer) string {
 	if s.ctor == nil {
 		return "_"
 	}
+	name := s.ctor.Name
+	if s.ctor.sym != nil {
+		name = print.Written(s.ctor.sym)
+	}
 	switch {
 	case s.ctor == consCtor:
-		return s.listString()
+		return s.listPattern(print)
 	case s.ctor.Name == tupleName:
 		parts := make([]string, len(s.args))
 		for i, a := range s.args {
-			parts[i] = a.String()
+			parts[i] = a.pattern(print)
 		}
 		return "(" + strings.Join(parts, ", ") + ")"
 	case s.ctor.Fields != nil:
 		var fields []string
 		for i, a := range s.args {
 			if a.ctor != nil {
-				fields = append(fields, s.ctor.Fields[i]+" = "+a.String())
+				fields = append(fields, s.ctor.Fields[i]+" = "+a.pattern(print))
 			}
 		}
 		if len(fields) == 0 {
 			return "_"
 		}
-		return s.ctor.Name + " { " + strings.Join(fields, ", ") + " }"
+		return name + " { " + strings.Join(fields, ", ") + " }"
 	}
-	out := s.ctor.Name
+	out := name
 	for _, a := range s.args {
-		out += " " + a.atomString()
+		out += " " + a.atom(print)
 	}
 	return out
 }
 
-// atomString returns the shape as a pattern that can be an argument of a
+// atom returns the shape as a pattern that can be an argument of a
 // constructor or an element of a list.
-func (s shape) atomString() string {
-	out := s.String()
+func (s shape) atom(print types.Printer) string {
+	out := s.pattern(print)
 	if strings.Contains(out, " ") && out[0] != '(' && out[0] != '[' && out[0] != '"' {
 		return "(" + out + ")"
 	}
 	return out
 }
 
-// listString prints a list pattern: [a, b] or [a, b|_].
-func (s shape) listString() string {
+// listPattern prints a list pattern: [a, b] or [a, b|_].
+func (s shape) listPattern(print types.Printer) string {
 	if s.args[0].ctor == nil && s.args[1].ctor == nil {
 		return "[h|t]"
 	}
 	var items []string
 	for s.ctor == consCtor {
-		items = append(items, s.args[0].atomString())
+		items = append(items, s.args[0].atom(print))
 		s = s.args[1]
 	}
 	out := "[" + strings.Join(items, ", ")

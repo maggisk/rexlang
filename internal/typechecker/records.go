@@ -59,14 +59,14 @@ func (tc *checker) settleField(use *fieldUse) (done bool, err error) {
 		}
 		index, ok := info.field(name)
 		if !ok {
-			return false, errorAt(0, "record '%s' has no field '%s'%s", info.Sym.Name, name, diag.DidYouMean(name, info.Ctors[0].Fields))
+			return false, errorAt(0, "record '%s' has no field '%s'%s", tc.print.Symbols(info.Sym)[0], name, diag.DidYouMean(name, info.Ctors[0].Fields))
 		}
 		use.found[i].Sym = info.Sym
 		ty = info.fieldType(index, args)
 	}
 	if c := tc.unify(use.ty, ty); c != nil {
 		name := strings.Join(use.path, ".")
-		return false, tc.explain(c, expected{ty, because{kind: becauseField, name: name, of: types.TypeToString(use.record)}}, use.ty, nil)
+		return false, tc.explain(c, expected{ty, because{kind: becauseField, name: name, of: tc.print.Type(use.record)}}, use.ty, nil)
 	}
 	return true, nil
 }
@@ -79,10 +79,10 @@ func (tc *checker) recordType(ty types.Type, field string) (*TypeInfo, []types.T
 	}
 	info := tc.types[con.Sym]
 	if info == nil || !info.isRecord() {
-		return nil, nil, errorAt(0, "%s is not a record type, so it has no field '%s'", types.TypeToString(ty), field)
+		return nil, nil, errorAt(0, "%s is not a record type, so it has no field '%s'", tc.print.Type(ty), field)
 	}
 	if tc.isClosed(info) {
-		return nil, nil, errorAt(0, "the type %s is opaque: only the module that defines it can use its fields, such as '%s'", info.Sym.Name, field)
+		return nil, nil, errorAt(0, "the type %s is opaque: only the module that defines it can use its fields, such as '%s'", tc.print.Symbols(info.Sym)[0], field)
 	}
 	return info, con.Args, nil
 }
@@ -212,12 +212,12 @@ func (tc *checker) combineFields() error {
 		}
 	}
 	candidates := tc.recordsWith(with[tc.prune(unclear.record)])
-	names := make([]string, len(candidates))
+	symbols := make([]*symbol.Symbol, len(candidates))
 	for i, info := range candidates {
-		names[i] = info.Sym.Name
+		symbols[i] = info.Sym
 	}
 	return errorAt(unclear.line, "ambiguous field '%s': the record types %s have it, and nothing says which one this is. Add a signature that does",
-		unclear.path[0], joinAnd(names))
+		unclear.path[0], joinAnd(tc.print.Symbols(symbols...)))
 }
 
 func fieldList(fields []string) string {
@@ -262,7 +262,7 @@ func (tc *checker) checkRecordUpdate(e ast.RecordUpdate, want expected) error {
 		}
 		why := because{kind: becauseField, name: strings.Join(upd.Path, "."), of: "the record"}
 		if info, _, err := tc.recordType(record, upd.Path[0]); err == nil {
-			why.of = info.Sym.Name
+			why.of = tc.print.Symbols(info.Sym)[0]
 		}
 		if err := tc.check(upd.Value, expected{use.ty, why}); err != nil {
 			return err

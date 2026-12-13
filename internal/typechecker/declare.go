@@ -128,7 +128,7 @@ func (tc *checker) declareConstructors(info *TypeInfo, d ast.TypeDecl) error {
 		if err != nil {
 			return err
 		}
-		ctor := &Ctor{Name: s.Name, Type: info, Args: argTypes, Fields: fields}
+		ctor := &Ctor{Name: s.Name, sym: s, Type: info, Args: argTypes, Fields: fields}
 		info.Ctors = append(info.Ctors, ctor)
 		tc.bindings[s] = &binding{scheme: ctor.scheme(), ctor: ctor}
 		return nil
@@ -188,7 +188,7 @@ func (tc *checker) resolveSignature(syntax ast.TySyntax) (types.Scheme, error) {
 	scheme := types.Scheme{Vars: namedVariables(ty), Ty: ty}
 	for _, c := range constraints {
 		if !slices.Contains(scheme.Vars, c.Var) {
-			return types.Scheme{}, errorAt(0, "the signature asks for %s %s, but there is no %s in the type %s", c.Trait, c.Var, c.Var, types.TypeToString(ty))
+			return types.Scheme{}, errorAt(0, "the signature asks for %s %s, but there is no %s in the type %s", c.Trait, c.Var, c.Var, tc.print.Type(ty))
 		}
 		constraint := types.Constraint{Trait: c.Sym, Var: c.Var}
 		if !slices.Contains(scheme.Constraints, constraint) {
@@ -239,7 +239,7 @@ func (tc *checker) declareExternals(decls []ast.ExternalDecl) error {
 		}
 		if _, _, isFunction := types.SplitFun(scheme.Ty); !isFunction && len(tc.accepted(scheme.Ty)) > 0 {
 			return errorAt(d.Line, "'%s' is one value, but its type %s lets every use choose another type for what it accepts. Write a particular type, or make it a function that creates one",
-				d.Name, types.SchemeToString(scheme))
+				d.Name, tc.print.Scheme(scheme))
 		}
 		tc.bindings[d.Sym] = &binding{scheme: scheme, makesCells: tc.cellsByType(scheme.Ty)}
 	}

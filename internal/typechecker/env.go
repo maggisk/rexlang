@@ -52,7 +52,8 @@ type TypeInfo struct {
 // Ctor is a constructor. Args is in terms of the Params of its type.
 type Ctor struct {
 	Name   string
-	Type   *TypeInfo // nil for a literal, which has too many siblings to list
+	sym    *symbol.Symbol // nil if it is built in, such as a literal
+	Type   *TypeInfo      // nil for a literal, which has too many siblings to list
 	Args   []types.Type
 	Fields []string // the names of Args, for a record
 }
