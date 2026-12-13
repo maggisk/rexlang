@@ -196,6 +196,22 @@ func TestFailedBuild(t *testing.T) {
 	}
 }
 
+// A companion function gets records, tuples and functions as any. Those that the program has in
+// another form would have another type, so it is an error if it asks for the one that they have now.
+func TestCompanionFunctionsGetAny(t *testing.T) {
+	for rex, goType := range map[string]string{"P": "Rex_P", "(Int, Int)": "Tuple2", "(Int -> Int)": "func(any) any"} {
+		dir := project(t, map[string]string{
+			"rex.toml":     app,
+			"src/Nat.rex":  "export type P = { x : Int }\n\nexport external f : " + rex + " -> Int\n",
+			"src/Nat.go":   "package app\n\nfunc app_Nat_f(x " + goType + ") int64 { return 1 }\n",
+			"src/Main.rex": "import Nat (f)\n\nexport\nmain _ = f (error \"\")\n",
+		})
+		if _, err := build(t, dir, "src/Main.rex"); err == nil || !strings.Contains(err.Error(), "func app_Nat_f(a1 any) int64") {
+			t.Errorf("%s as %s: %v", rex, goType, err)
+		}
+	}
+}
+
 // If the mistake is in no companion file, the compiler made it.
 func TestMistakeOfTheCompiler(t *testing.T) {
 	r := &Result{companions: map[string]*modules.File{"app_nat_rex.go": {Name: "src/Nat.go"}}}
