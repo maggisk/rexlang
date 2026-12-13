@@ -53,8 +53,8 @@ type goPlace struct {
 	fromAny  bool // it gets something that comes out of an any
 	toAny    bool // what it gets goes into an any, maybe after some other places
 	isOther  bool // it gets something else too, which is no literal
-	// canWait says that a field is an any as soon as toAny is set
-	canWait bool
+	// prefersAny says that a field is an any as soon as toAny is set, whatever it gets
+	prefersAny bool
 	// Only for a local definition, and a parameter that stays the same in all turns of a loop: where it is used,
 	// and how many functions and loops are around it
 	isDefined bool
@@ -147,13 +147,13 @@ func (f *goFlow) solve() {
 		return isNew
 	})
 	for _, p := range f.fields {
-		if p.canWait && p.toAny {
+		if p.prefersAny && p.toAny {
 			p.fromAny, p.isOther = true, false
 		}
 	}
 	for again := true; again; {
 		spread(to, having(func(p *goPlace) bool { return p.isOther }), func(p *goPlace) bool {
-			isNew := !p.isOther && !(p.canWait && p.toAny)
+			isNew := !p.isOther && !(p.prefersAny && p.toAny)
 			p.isOther = p.isOther || isNew
 			return isNew
 		})
@@ -274,7 +274,7 @@ func (f *goFlow) field(of *goField) *goPlace {
 		return f.fixed(of.ty)
 	}
 	if f.fields[of] == nil {
-		p := &goPlace{canWait: of.ty == "string" || f.isStruct(of.ty)}
+		p := &goPlace{prefersAny: of.ty == "string" || f.isStruct(of.ty)}
 		f.fields[of] = p
 		f.places = append(f.places, p)
 	}
