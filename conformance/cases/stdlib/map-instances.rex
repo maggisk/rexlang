@@ -2,6 +2,7 @@
 -- expect:
 --   true false false
 --   EQ LT GT
+--   GT LT true
 --   Map [(1, a), (2, b)] Map []
 --   one 2.0
 --   true
@@ -27,6 +28,8 @@ main _ =
         a = M.fromList [(1, "a")]
         _ = println "${eq ab ba} ${eq ab a} ${eq ab (M.fromList [(1, "a"), (2, "c")])}"
         _ = println "${compare ab ba |> text} ${compare a ab |> text} ${compare ab a |> text}"
+        -- the first key decides, and not how many there are
+        _ = println "${compare (M.fromList [(2, 1)]) (M.fromList [(1, 1), (2, 1)]) |> text} ${compare (M.fromList [(1, 1), (9, 9)]) (M.fromList [(2, 1)]) |> text} ${M.fromList [(2, 1)] > M.fromList [(1, 5), (2, 1)]}"
         _ = println (show ab ++ " " ++ show (M.remove 1 a))
         keys = M.fromList [(ab, "one"), (a, "two")]
         _ = println ((M.lookup ba keys |> withDefault "none") ++ " " ++ show (M.fromList [(1, 2.0)] |> M.lookup 1 |> withDefault 0.0))

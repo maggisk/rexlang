@@ -258,7 +258,7 @@ version = 1
 "Expr: ${1 + 2 + 3}"                   -- "Expr: 6"
 ```
 
-A value of any type can stand inside `${...}`. A string is inserted as it is, and everything else as `show` gives it, see [Traits](#traits-typeclasses). Strings without `${` are unchanged. Use `\$` to produce a literal `$`.
+Everything that has a `Show` impl can stand inside `${...}`, which is everything but functions. A string is inserted as it is, and other values as `show` gives them, see [Traits](#traits-typeclasses). Strings without `${` are unchanged. Use `\$` to produce a literal `$`.
 
 ### Multi-line strings
 
@@ -353,7 +353,7 @@ sort [Done, Todo]                       -- [Todo, Done]
 
 `==` and `!=` use `Eq`, `<`, `>`, `<=` and `>=` use `Ord`, and `"${...}"`, `print` and `println` use `Show`. A function in a value shows as `<function>`, and a value from the host language as its type, such as `<Pid>`. Neither can be compared, so a type that contains one has no `Eq` and no `Ord`, and the error names the field.
 
-An impl of your own takes the place of the derived one, also where the type is in another one. It has to be in the module of the type. In an impl of `Eq` for a type, `==` between two values of that type is the impl itself, so compare what is in them.
+An impl of your own takes the place of the derived one, also where the type is in another one. It has to be in the module of the type. In an impl of `Eq` for a type, `==` between two values of that type is the impl itself, so compare what is in them (`eq a b = a == b` is an error). The same goes for `<` in `Ord`, and for `"${x}"`, `toString x` and `println x` in `Show`.
 
 ```
 type Money = Cents Int

@@ -1,4 +1,4 @@
--- println writes what show gives, and returns what it got.
+-- println writes what show gives, and returns what it got. It calls show once.
 -- expect:
 --   a
 --   1
@@ -15,6 +15,10 @@
 --   start
 --   start
 --   Card { id = 1 } a
+--   show is called
+--   loud
+--   show is called
+--   loud
 
 import Std:IO (println)
 import Std:List (map)
@@ -38,6 +42,13 @@ impl Show Handler where
             when Handler _ ->
                 "<function>"
 
+type Loud = Loud
+
+impl Show Loud where
+    show _ =
+        let _ = println "show is called"
+        in "loud"
+
 traced : Show a => String -> a -> a
 traced text x =
     let _ = println text
@@ -57,4 +68,6 @@ main _ =
         _ = println (Handler (\x -> x))
         _ = [1, 2] |> map println |> println
         _ = println (toString (traced "start" (Card 1)) ++ " " ++ traced "start" "a")
+        _ = println Loud
+        _ = println (toString Loud)
     in 0

@@ -87,7 +87,8 @@ impl Ord Bool where
 
 -- ## Show trait
 
--- "${x}", print and println use show. Every type has an impl.
+-- "${x}", print and println use show. Every type that is declared has an impl, and so do tuples.
+-- Functions have none. So show (Box f) is an error for type Box a = Box a, as it is for show f.
 
 export trait Show a where
     show : a -> String

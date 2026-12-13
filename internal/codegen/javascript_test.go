@@ -725,3 +725,15 @@ main _ =
 		t.Errorf("got %q", out)
 	}
 }
+
+// A program with a todo only runs while it is being written, and then it says what is missing.
+func TestJSTodoAndError(t *testing.T) {
+	for code, want := range map[string]string{
+		`main _ = todo "the rest"`:    "Error: TODO: the rest",
+		`main _ = error "no such id"`: "Error: no such id",
+	} {
+		if exit, out := runJS(t, code+"\n"); exit == 0 || !strings.Contains(out, want+"\n") {
+			t.Errorf("%s: want %q, got exit code %d and %s", code, want, exit, out)
+		}
+	}
+}
