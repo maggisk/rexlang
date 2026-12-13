@@ -165,29 +165,23 @@ joinPairs join acc texts =
 impl Eq (List a) where
     eq xs ys =
         match xs
-            when [] ->
-                match ys
-                    when [] ->
-                        true
-                    when _ ->
-                        false
             when [x|xrest] ->
                 match ys
                     when [y|yrest] ->
                         x == y && eq xrest yrest
+                    when _ ->
+                        false
+            when _ ->
+                match ys
                     when [] ->
+                        true
+                    when _ ->
                         false
 
 -- | The first difference decides, and a list comes before longer ones that start like it.
 impl Ord (List a) where
     compare xs ys =
         match xs
-            when [] ->
-                match ys
-                    when [] ->
-                        EQ
-                    when _ ->
-                        LT
             when [x|xrest] ->
                 match ys
                     when [y|yrest] ->
@@ -196,5 +190,11 @@ impl Ord (List a) where
                                 compare xrest yrest
                             when result ->
                                 result
-                    when [] ->
+                    when _ ->
                         GT
+            when _ ->
+                match ys
+                    when [] ->
+                        EQ
+                    when _ ->
+                        LT
