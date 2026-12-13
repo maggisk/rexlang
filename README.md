@@ -73,6 +73,8 @@ Rex compiles to Go, and values have real Go types. This is what Go functions for
 | Records | `any`, with a struct with exported fields in it |
 | `()` | nothing, or anything: Rex does not look at it |
 
+That is so for the types of a module with a companion file, and for those of the Prelude, `Std:Maybe` and `Std:Result`. The types of other modules are not meant for Go code: they can be pointers or numbers, and their form can change.
+
 Write Go builtins with `external` in .rex files and companion `.go` files:
 
 ```rex

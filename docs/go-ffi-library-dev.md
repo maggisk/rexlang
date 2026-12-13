@@ -176,6 +176,12 @@ is called `Rex_<pkg>__<Module>__<Type>`, because two modules can have a type of 
 same name. Two modules with companions and a type of the same name cannot be in one
 program: the compiler says so. `rex check` uses the same names.
 
+**The types of companion functions** are those of the table in the README, for parameters and for results: an
+Int is an `int64`, a Float a `float64`, a String a `string`, a Bool a `bool`, a list a `*RexList`, and
+everything else an `any`. A function that returns an `any` for one of the first five is rejected, also if the right value
+is in there: with an `any`, a wrong type would only show when the code runs. For what is an `any`, the result
+can also be the struct itself (`Rex_Row`).
+
 **If Go does not accept it**: `externals.go` has the functions between the program and
 its companion files. An error there means that a companion function does not have the
 type that the external asks for, and the compiler shows the right one. It also says if
