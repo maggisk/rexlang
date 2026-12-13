@@ -18,8 +18,9 @@ actors/receive-in-helper | browser | 3 | receive gives undefined unless it is th
 actors/receive-in-if | browser | 3 | receive gives undefined unless it is the whole value of a let
 actors/receive-from-another-actor | both | 3 | reads the mailbox of the caller instead, which can hold values of another type
 data/print-does-not-end-the-line | browser | 3 | print ends the line
+numbers/divide-by-a-literal-zero | browser | 3 | gives Infinity
 numbers/divide-by-zero | browser | 3 | gives Infinity
-numbers/divide-by-zero-without-a-use | browser | 3 | gives Infinity
+numbers/divide-by-zero-without-a-use | browser | 3 | does not stop, and prints after 2
 numbers/modulo-by-zero | browser | 3 | gives NaN
 stdlib/bitwise | browser | 3 | no JavaScript version
 stdlib/datetime | browser | 3 | the same, and now has no JavaScript version

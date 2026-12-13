@@ -2,8 +2,10 @@ package codegen_test
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -635,5 +637,21 @@ export main _ =
 `)
 	if code != 0 {
 		t.Errorf("expected 0, got %d", code)
+	}
+}
+
+// A long list is made of an array. Written as cells in each other, Go takes quadratic time to
+// compile it, which shows in no result. conformance/cases/data/long-list-literal.rex has one
+// that is too long for Node.js.
+func TestLongListsAreMadeOfAnArray(t *testing.T) {
+	for length, want := range map[int]bool{32: false, 33: true} {
+		r := compileCode(t, "native", fmt.Sprintf("xs = [%s1]\n\nmain _ = match xs\n    when [x|_] -> x\n    when [] -> 0\n", strings.Repeat("1, ", length-1)))
+		files, err := r.Go()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if is := strings.Contains(files["main.go"], "rexListOf("); is != want {
+			t.Errorf("%d elements: made of an array is %v", length, is)
+		}
 	}
 }

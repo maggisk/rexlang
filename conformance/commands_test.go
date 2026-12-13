@@ -498,7 +498,7 @@ main _ =
 		{id: "nothing-from-a-companion-file", files: map[string]string{
 			"app/src/Log.rex": "export external log : Int -> ()\n\nexport external logBoth : Int -> Int -> ()\n",
 			"app/src/Log.go":  "package app\n\nfunc app_Log_log(n int64) any { return nil }\n\nfunc app_Log_logBoth(a, b int64) any { return nil }\n",
-			"app/src/Log.mjs": "export function log(n) { return null; }\n\nexport function logBoth(a, b) { return a + b; }\n",
+			"app/src/Log.mjs": "export function log(n) { return n; }\n\nexport function logBoth(a, b) { return a + b; }\n",
 			"app/src/Main.rex": `import Std:IO (println)
 import Std:List (map)
 import Log (log, logBoth)
@@ -513,9 +513,10 @@ main _ =
         _ = println "${log 1} ${logBoth 1 2} ${[log 1, logBoth 1 2]}"
         _ = println (show (map log [1, 2]) ++ show (map (logBoth 3) [1]))
         _ = println "${log 1 == ()} ${logBoth 1 2 == log 3} ${(log 1, 1)} ${ignored log}"
+        _ = println "${map log [1] == [()]} ${map (logBoth 3) [1] == map log [2]}"
     in 0
 `,
-		}, out: "() () [(), ()]\n[(), ()][()]\ntrue true ((), 1) ignored\n"},
+		}, out: "() () [(), ()]\n[(), ()][()]\ntrue true ((), 1) ignored\ntrue true\n"},
 		// The program itself only passes these on, or does not mention them at all
 		{id: "large-tuples-from-a-companion-file", files: map[string]string{
 			"app/src/Many.rex": `import Std:Maybe (Maybe)
