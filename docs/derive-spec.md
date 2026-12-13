@@ -194,7 +194,9 @@ the derived one, and then one program would show a type in two ways. An impl of
 Impls of other traits can also be in the module of the trait.
 
 In an impl of `Eq` for a type, `==` on two values of that type is the impl itself, so it has
-to compare what is in them.
+to compare what is in them. `eq a b` that gets to `a == b` would never end, so that is an error,
+wherever in the method it stands. The same goes for `<` and the like in an impl of `Ord`, and in one
+of `Show` for `"${x}"`, `toString x`, `print x` and `println x`.
 
 ### 4.7 Opaque types
 
@@ -241,7 +243,8 @@ is an error like `show f`.
 impls for its own ones.
 
 A use of an impl that a type does not have is a compile error. It names the field and the
-reason, shows the way if that is deeper, and says what to do:
+reason, shows the way if that is deeper, and says what to do. It does not show what is in an
+opaque type of another module:
 
 ```
 Config has no Eq, because its field onClick is a function. Write an impl of Eq for

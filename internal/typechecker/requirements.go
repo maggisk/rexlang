@@ -163,11 +163,7 @@ func (s *requirementSolver) derive(inst *instance, use requirement) {
 		return
 	}
 	s.derived = append(s.derived, inst)
-	for _, c := range s.tc.shape(inst).Ctors {
-		for _, arg := range c.Args {
-			s.queue = append(s.queue, requirement{trait: inst.trait.Sym, ty: arg, line: use.line, of: inst})
-		}
-	}
+	s.queue = append(s.queue, s.tc.ofValues(inst, use.line)...)
 }
 
 // pass notes that the type of a requirement needs whatever a variable needs.
@@ -241,6 +237,9 @@ func (s *requirementSolver) lacking() []error {
 func (tc *checker) finishRequirements() error {
 	s := tc.solveRequirements(tc.required)
 	problems := s.lacking()
+	for _, u := range tc.endless {
+		problems = append(problems, tc.neverEnds(u))
+	}
 	for _, d := range tc.signed {
 		var lacks []types.Constraint
 		for i, p := range d.def.sig.scheme.Params {
@@ -423,12 +422,11 @@ func (tc *checker) lacksInstance(trait *symbol.Symbol, ty types.Type, line int) 
 		s := tc.print.Types(ty, types.TInt, types.TFloat)
 		return errorAt(line, "%s is not a number: %s stands for %s and %s", s[0], name, s[1], s[2])
 	}
-	why := ""
-	if how := tc.derivation(trait); how != nil {
+	why, how, con := "", tc.derivation(trait), ty.(types.TCon)
+	if info := tc.types[con.Sym]; how != nil && con.Sym == symbol.Fun {
 		why = fmt.Sprintf(", because functions cannot be %s", how.Verb)
-		if !isCon(ty, symbol.Fun) {
-			why = fmt.Sprintf(", because its values come from the host language and cannot be %s", how.Verb)
-		}
+	} else if how != nil && info != nil && info.Kind == externalType {
+		why = fmt.Sprintf(", because its values come from the host language and cannot be %s", how.Verb)
 	}
 	return errorAt(line, "no %s instance for type %s%s", name, tc.print.Type(ty), why)
 }

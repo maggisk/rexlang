@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/derive"
 	"github.com/maggisk/rexlang/internal/diag"
@@ -61,21 +62,28 @@ func (tc *checker) instance(trait *symbol.Symbol, target types.Target) *instance
 	if inst := tc.heads[key]; inst != nil {
 		return inst
 	}
-	how := tc.derivation(trait)
+	how := tc.derivable(key)
 	if how == nil {
-		return nil
-	}
-	info := tc.types[target.Type]
-	switch {
-	case target.Type == symbol.Tuple:
-	case info == nil || target.Type.Module == nil || info.Kind == aliasType: // those that are built in have their impls in the Prelude
-		return nil
-	case info.Kind == externalType && !how.SaysLittle:
 		return nil
 	}
 	inst := tc.head(key, how)
 	tc.heads[key] = inst
 	return inst
+}
+
+// derivable returns how to derive an impl, or nil if the kind of type has none, whatever is in its
+// values.
+func (tc *checker) derivable(key instanceKey) *derive.Trait {
+	how, info := tc.derivation(key.trait), tc.types[key.target.Type]
+	switch {
+	case how == nil || key.target.Type == symbol.Tuple:
+		return how
+	case info == nil || key.target.Type.Module == nil || info.Kind == aliasType: // those that are built in have their impls in the Prelude
+		return nil
+	case info.Kind == externalType && !how.SaysLittle:
+		return nil
+	}
+	return how
 }
 
 // head makes the head of a derived impl.
@@ -137,6 +145,17 @@ func (tc *checker) shape(inst *instance) derive.Shape {
 	return s
 }
 
+// ofValues returns what a derived impl needs for what is in a value. line is where it is used.
+func (tc *checker) ofValues(inst *instance, line int) []requirement {
+	var needs []requirement
+	for _, c := range tc.shape(inst).Ctors {
+		for _, arg := range c.Args {
+			needs = append(needs, requirement{trait: inst.trait.Sym, ty: arg, line: line, of: inst})
+		}
+	}
+	return needs
+}
+
 // makeImpl makes the method of a derived impl, and adds the impl to the module that it belongs
 // to. Nothing that is in there already can need it, so it comes last.
 func (f *finisher) makeImpl(inst *instance) {
@@ -159,38 +178,61 @@ func (f *finisher) makeImpl(inst *instance) {
 	}
 }
 
+// canDerive reports whether a type could have a derived impl, also if it has one in the source. required
+// is what the module needs otherwise, as long as that is not worked out.
+func (tc *checker) canDerive(key instanceKey, required []requirement) bool {
+	how := tc.derivable(key)
+	if how == nil {
+		return false
+	}
+	inst := tc.head(key, how)
+	s := tc.solveRequirements(append(slices.Clip(required), tc.ofValues(inst, 0)...))
+	return !s.impossible[inst]
+}
+
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
 
 // obstacle is something in the values of a type because of which that has no derived impl.
 type obstacle struct {
-	path   []string   // from the type to there: App, Config, onClick
-	first  string     // the first part of a value that leads there, such as its field config
-	is     bool       // this part is the obstacle itself, and does not only contain it
-	what   types.TCon // a function or something of an external type
-	lacks  *symbol.Symbol
-	inside *symbol.Symbol // the type that contains it directly
+	// way has the types from the one without an impl to the one that contains the obstacle, and
+	// last what the part with the obstacle is called there: App, Config and onClick. It ends at an
+	// opaque type of another module, because what is in there is not for others to see. Then last is "".
+	way  []*symbol.Symbol
+	last string
+	// first is the part of a value that leads there, such as its field config. It is "" if the type
+	// is such an opaque one itself. is says that this part is the obstacle and does not only contain it
+	first string
+	is    bool
+	what  types.TCon     // a function, a value of an external type, or something without an impl of another trait
+	lacks *symbol.Symbol // the trait
 }
 
 // findObstacle finds the shortest way from a type with an impossible impl to an obstacle. Of
 // several it takes the one that comes first in the declarations.
 func (tc *checker) findObstacle(s *requirementSolver, inst *instance) obstacle {
 	type place struct {
-		inst  *instance
-		path  []string
-		first string
+		obstacle // as far as it is known here
+		inst     *instance
+		hidden   bool // in an opaque type
 	}
 	queue, seen := []place{{inst: inst}}, map[*instance]bool{inst: true}
 	for len(queue) > 0 {
 		at := queue[0]
 		queue = queue[1:]
+		if !at.hidden {
+			at.way = append(slices.Clip(at.way), at.inst.target.Type)
+			info := tc.types[at.inst.target.Type]
+			at.hidden = info != nil && info.Opaque && info.Sym.Module != tc.module.ID
+		}
 		for _, c := range tc.shape(at.inst).Ctors {
 			for i, arg := range c.Args {
-				label, name := partOf(c, i)
-				next := place{path: append(slices.Clip(at.path), at.inst.target.String()), first: at.first}
-				if next.first == "" {
-					next.first = label
+				next := at
+				if label, name := partOf(c, i); !at.hidden {
+					if next.last = name; len(at.way) == 1 {
+						next.first = label
+					}
 				}
 				what, lacks, found := s.obstacleIn(at.inst.trait.Sym, arg, func(inst *instance) {
 					if !seen[inst] {
@@ -200,8 +242,12 @@ func (tc *checker) findObstacle(s *requirementSolver, inst *instance) obstacle {
 					}
 				})
 				if found {
-					return obstacle{path: append(next.path, name), first: next.first, is: len(next.path) == 1 && core.Equal(arg, what),
-						what: what, lacks: lacks, inside: at.inst.target.Type}
+					if at.hidden {
+						next.last = ""
+					}
+					next.is = !at.hidden && len(at.way) == 1 && core.Equal(arg, what)
+					next.what, next.lacks = what, lacks
+					return next.obstacle
 				}
 			}
 		}
@@ -253,53 +299,104 @@ func (s *requirementSolver) obstacleIn(trait *symbol.Symbol, ty types.Type, thro
 	return types.TCon{}, nil, false
 }
 
-// tooLateForImpl reports an impl of a derived trait that is not in the module of its type.
-func (tc *checker) tooLateForImpl(how *derive.Trait, trait string, of types.TCon) error {
-	ty, home := tc.print.Type(of), of.Sym.Module
-	if home == nil {
-		return errorAt(0, "%s already has an impl of %s, as all built-in types do, so there cannot be another one", ty, trait)
-	}
-	verb, advice := "show", ""
-	if how.Verb != "shown" {
-		verb = "compare"
-	}
-	if !home.Own {
-		advice = fmt.Sprintf(". To %s it in another way, put it into a type of your own", verb)
-	}
-	return errorAt(0, "an impl of %s for %s can only be in %s, the module of the type. The derived impl could already be in use there, and a program must not %s a type in two ways%s",
-		trait, ty, home, verb, advice)
-}
-
 // cannotDerive reports that something needs an impl that a type cannot have.
 func (tc *checker) cannotDerive(s *requirementSolver, inst *instance, ty types.Type, line int) error {
 	o := tc.findObstacle(s, inst)
+	if len(o.way) == 0 { // there always is one, but an error without the reason would do too
+		return tc.lacksInstance(inst.trait.Sym, ty, line)
+	}
 	trait := tc.print.Symbols(inst.trait.Sym)[0]
-	verb, way := "is", ""
-	if !o.is {
-		verb = "contains"
+	// All types together, so that no two of them look the same
+	mentioned := []types.Type{ty, o.what, generalized(o.what)}
+	for _, t := range o.way {
+		mentioned = append(mentioned, types.TCon{Sym: t})
 	}
-	if len(o.path) > 2 {
-		way = ": " + strings.Join(o.path, " -> ")
-	}
-	what := "a function"
-	if o.what.Sym != symbol.Fun {
-		what = fmt.Sprintf("a value of the external type %s", tc.print.Symbols(o.what.Sym)[0])
+	names := tc.print.Types(mentioned...)
+	whole, obstacle, obstacleInGeneral, way := names[0], names[1], names[2], names[3:]
+
+	what := "a value of type " + obstacle
+	if info := tc.types[o.what.Sym]; o.what.Sym == symbol.Fun {
+		what = "a function"
+	} else if info != nil && info.Kind == externalType {
+		what = "a value of the external type " + tc.print.Symbols(o.what.Sym)[0]
 	}
 	if o.lacks != inst.trait.Sym {
 		what += ", which has no " + tc.print.Symbols(o.lacks)[0]
 	}
-	// Who can write an impl: the module of the type itself, or of the one with the obstacle
+	because := strings.TrimSpace(o.first + " contains " + what)
+	if o.is {
+		because = o.first + " is " + what
+	} else if o.first == "" {
+		because = "it " + because
+	}
+	if elements := append(slices.Clip(way), o.last); o.last != "" && len(elements) > 2 {
+		because += ": " + strings.Join(elements, " -> ")
+	} else if len(way) > 2 {
+		because += ": " + strings.Join(way, " -> ")
+	}
+
 	advice := ""
-	for _, t := range []*symbol.Symbol{o.inside, inst.target.Type} {
-		if m := t.Module; m != nil && m.Own && advice == "" {
-			advice = fmt.Sprintf("Write an impl of %s for %s", trait, tc.print.Symbols(t)[0])
-			if m != tc.module.ID {
-				advice += fmt.Sprintf(" in %s", m)
-			}
-			advice += ", or "
+	if tc.derivation(o.lacks) == nil && o.what.Sym != symbol.Fun {
+		// The trait that is missing is of a kind that somebody has to write impls of
+		advice = tc.writeImpl(o.lacks, o.what.Sym, obstacleInGeneral, o.what.Sym.Module, o.lacks.Module)
+	}
+	// Otherwise whoever can write an impl for the type with the obstacle, or the one that is used
+	for _, i := range []int{len(way) - 1, 0} {
+		if advice == "" {
+			advice = tc.writeImpl(inst.trait.Sym, o.way[i], way[i], o.way[i].Module)
 		}
 	}
-	return errorAt(line, "%s has no %s, because %s %s %s%s. %s", tc.print.Type(ty), trait, o.first, verb, what, way, upperFirst(advice+somethingElse(inst.how)))
+	return errorAt(line, "%s has no %s, because %s. %s", whole, trait, because, upperFirst(advice+somethingElse(inst.how)))
+}
+
+// writeImpl returns advice to write an impl in one of some modules, or "" if none of them belongs to
+// the project.
+func (tc *checker) writeImpl(trait, of *symbol.Symbol, name string, homes ...*symbol.Module) string {
+	in := ""
+	for _, m := range slices.Backward(homes) {
+		if m == tc.module.ID {
+			in = "here"
+		} else if m != nil && m.Own && in != "here" {
+			in = " in " + m.String()
+		}
+	}
+	if in == "" {
+		return ""
+	}
+	return fmt.Sprintf("write an impl of %s for %s%s, or ", tc.print.Symbols(trait)[0], name, strings.TrimPrefix(in, "here"))
+}
+
+// generalized returns a type with any arguments, as an impl is for.
+func generalized(con types.TCon) types.TCon {
+	general := types.TCon{Sym: con.Sym}
+	for range con.Args {
+		general.Args = append(general.Args, &types.Param{})
+	}
+	return general
+}
+
+// misplaced reports an impl that is neither in the module of its trait nor in that of its type.
+func (tc *checker) misplaced(d ast.ImplDecl, of types.TCon) error {
+	how := tc.derivation(d.Trait)
+	if how == nil {
+		return errorAt(0, "orphan impl: 'impl %s %s' is not allowed here — the impl must be in the same module that defines either the trait or the type", d.TraitName, of.Target())
+	}
+	ty, home := tc.print.Type(generalized(of)), of.Sym.Module
+	if home == nil {
+		return errorAt(0, "%s already has an impl of %s, as all built-in types do, so there cannot be another one", ty, d.TraitName)
+	}
+	verb, why, advice := "show", ":", ""
+	if how.Verb != "shown" {
+		verb = "compare"
+	}
+	if tc.canDerive(instanceKey{d.Trait, of.Target()}, nil) {
+		why = ". The derived impl could already be in use there, and"
+	}
+	if !home.Own {
+		advice = fmt.Sprintf(". To %s it in another way, put it into a type of your own", verb)
+	}
+	return errorAt(0, "an impl of %s for %s can only be in %s, the module of the type%s a program must not %s a type in two ways%s",
+		d.TraitName, ty, home, why, verb, advice)
 }
 
 // somethingElse says what to do without an impl.

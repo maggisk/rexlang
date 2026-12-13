@@ -1,6 +1,7 @@
 package typechecker
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -82,11 +83,8 @@ func (tc *checker) declareImpl(d ast.ImplDecl) error {
 	}
 	target := con.Target()
 	name := target.String()
-	if own := tc.module.ID; d.Trait.Module != own && target.Type.Module != own {
-		if how := tc.derivation(d.Trait); how != nil {
-			return tc.tooLateForImpl(how, d.TraitName, con)
-		}
-		return errorAt(0, "orphan impl: 'impl %s %s' is not allowed here — the impl must be in the same module that defines either the trait or the type", d.TraitName, name)
+	if !tc.canHold(d.Trait, target) {
+		return tc.misplaced(d, con)
 	}
 	key := instanceKey{d.Trait, target}
 	for _, other := range tc.impls {
@@ -127,6 +125,11 @@ func (tc *checker) declareImpl(d ast.ImplDecl) error {
 	return nil
 }
 
+// canHold reports whether the module can have an impl of a trait for a type.
+func (tc *checker) canHold(trait *symbol.Symbol, target types.Target) bool {
+	return trait.Module == tc.module.ID || target.Type.Module == tc.module.ID
+}
+
 // implTarget returns the type an impl is for. Impls are found by the name of
 // the type alone, so one cannot be for a type with particular arguments.
 func (tc *checker) implTarget(d ast.ImplDecl) (types.TCon, error) {
@@ -142,18 +145,18 @@ func (tc *checker) implTarget(d ast.ImplDecl) (types.TCon, error) {
 		return fail("impl %s %s: an impl is for a type with a name, a list or a tuple", d.TraitName, tc.print.Type(ty))
 	}
 	if name, written := writtenType(d.TargetType); tc.types[written] != nil && tc.types[written].Kind == aliasType {
+		if !tc.canHold(d.Trait, con.Target()) {
+			err := diag.Of(tc.misplaced(d, con))
+			return fail("%s is a type alias for %s. %s", name, tc.print.Type(con), upperFirst(err.Msg))
+		}
 		code := tc.print.Code()
-		return fail("impl %s %s: %s is a type alias. Write the impl for the type it stands for: impl %s %s%s", d.TraitName, name, name, d.TraitName, code.Argument(ty), code.Imports("and import what it needs"))
+		return fail("impl %s %s: %s is a type alias. Write the impl for the type it stands for: impl %s %s%s", d.TraitName, name, name, d.TraitName, code.Argument(generalized(con)), code.Imports("and import what it needs"))
 	}
 	for i, arg := range con.Args {
 		if _, isVar := arg.(*types.Param); !isVar || slices.Contains(con.Args[:i], arg) {
-			general := types.TCon{Sym: con.Sym}
-			for range con.Args {
-				general.Args = append(general.Args, &types.Param{})
-			}
 			code := tc.print.Code()
 			return fail("impl %s %s: an impl covers a type with any arguments, not only with those given here. Write: impl %s %s%s",
-				d.TraitName, tc.print.Type(ty), d.TraitName, code.Argument(general), code.Imports("and import what it needs"))
+				d.TraitName, tc.print.Type(ty), d.TraitName, code.Argument(generalized(con)), code.Imports("and import what it needs"))
 		}
 	}
 	return con, nil
@@ -227,8 +230,7 @@ func (tc *checker) checkImplMethod(inst *instance, m ast.ImplMethod) error {
 		return err
 	}
 	if use := tc.usesItself(inst, tree.Body); use != "" {
-		return errorAt(m.Line, "in %s, '%s' uses %s for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: every type has one that does that",
-			checked.impl, m.Name, use)
+		tc.endless = append(tc.endless, endless{inst, m.Name, use, m.Line})
 	}
 	index := slices.IndexFunc(inst.trait.Methods, func(other traitMethod) bool { return other.sym == method.sym })
 	checked.tree, inst.tree.Methods[index] = tree, tree
@@ -248,56 +250,116 @@ func (tc *checker) checkImplMethod(inst *instance, m ast.ImplMethod) error {
 	return nil
 }
 
-// usesItself looks for an operator or a ${...} in a method of an impl that means the impl itself,
-// for the same values, and that runs each time. It returns how that is written, or "". This
-// was right as long as == looked at what is in values: eq a b = a == b.
+// endless is a method of an impl that calls itself with the same values.
+type endless struct {
+	inst         *instance
+	method, uses string // the name, and how the call is written
+	line         int
+}
+
+// neverEnds reports one. That waits until the end of the module, when it is known whether the type
+// would have an impl without this one.
+func (tc *checker) neverEnds(e endless) error {
+	advice := ""
+	if tc.canDerive(instanceKey{e.inst.trait.Sym, e.inst.target}, tc.required) {
+		advice = fmt.Sprintf(", or leave the impl out: then %s gets one that does that", e.inst.target)
+	}
+	return errorAt(e.line, "in impl %s, '%s' uses %s for the values that it gets, and that is this impl again, so it would never end. Use what is in the values%s",
+		e.inst.name(), e.method, e.uses, advice)
+}
+
+// usesItself looks for a place in a method of Show, Eq or Ord that calls the same method for the same
+// values: an operator, ${...}, or one of the functions that only call show. It returns how that is
+// written, or "". Many of these were right as long as == looked at what is in values: eq a b = a == b.
+//
+// If the call has exactly the parameters, then it ends up at the same place again, wherever that is,
+// but for functions in the method, which may never be called. If they are in another order, it can be a
+// way to leave out cases, as in when _ -> b == a. Then that is only endless if it runs each time.
 func (tc *checker) usesItself(inst *instance, body core.Expr) string {
+	prelude, trait := tc.source.Prelude, inst.trait.Sym
+	method := prelude.MethodOf(trait)
+	if method == nil || core.ComparesDirectly("Eq", inst.tree.Scheme.Ty) { // those are written with the operators
+		return ""
+	}
 	var params []*symbol.Symbol
 	for lambda, ok := body.(*core.Lambda); ok; lambda, ok = body.(*core.Lambda) {
 		params, body = append(params, lambda.Param), lambda.Body
 	}
-	isParam := func(e core.Expr) bool {
-		v, ok := e.(*core.Var)
-		return ok && slices.Contains(params, v.Sym)
-	}
-	var find func(core.Expr) string
-	first := func(exprs ...core.Expr) string {
+	var find func(expr core.Expr, always bool) string
+	first := func(always bool, exprs ...core.Expr) string {
 		for _, e := range exprs {
-			if found := find(e); found != "" {
+			if found := find(e, always); found != "" {
 				return found
 			}
 		}
 		return ""
 	}
-	find = func(expr core.Expr) string {
+	// same reports whether these are the parameters
+	same := func(always bool, args ...core.Expr) bool {
+		if len(args) != len(params) {
+			return false
+		}
+		for i, arg := range args {
+			v, ok := arg.(*core.Var)
+			if !ok || v.Sym != params[i] && !(always && slices.Contains(params, v.Sym)) {
+				return false
+			}
+		}
+		return true
+	}
+	find = func(expr core.Expr, always bool) string {
 		switch e := expr.(type) {
 		case *core.Binary:
-			if tc.traitOfOperator(e.Op) == inst.trait.Sym && isParam(e.Left) && isParam(e.Right) && !core.ComparesDirectly(e.Op, inst.tree.Scheme.Ty) {
+			if tc.traitOfOperator(e.Op) == trait && same(always, e.Left, e.Right) {
 				return "(" + ast.BinopSym[e.Op] + ")"
 			}
-			return first(e.Left, e.Right)
+			return first(always, e.Left, e.Right)
 		case *core.Interp:
-			if inst.trait.Sym == tc.source.Prelude.Show && slices.ContainsFunc(e.Parts, isParam) {
+			if trait == prelude.Show && slices.ContainsFunc(e.Parts, func(part core.Expr) bool { return same(always, part) }) {
 				return "${...}"
 			}
-			return first(e.Parts...)
+			return first(always, e.Parts...)
+		case *core.App:
+			head, args := core.Expr(e), []core.Expr(nil)
+			for app, ok := head.(*core.App); ok; app, ok = head.(*core.App) {
+				head, args = app.Func, append([]core.Expr{app.Arg}, args...)
+			}
+			if f, ok := head.(*core.Var); ok && (f.Sym == method || trait == prelude.Show && onlyShows(f.Sym)) && same(always, args...) {
+				return "'" + f.Sym.Name + "'"
+			}
+			return first(always, append(args, head)...)
 		case *core.If:
-			return find(e.Cond)
+			return cmp.Or(find(e.Cond, always), first(false, e.Then, e.Else))
 		case *core.Match:
-			return find(e.Scrutinee)
-		case *core.Let:
-			for _, b := range e.Group.Bindings {
-				if found := find(b.Body); found != "" {
+			if found := find(e.Scrutinee, always); found != "" {
+				return found
+			}
+			for _, arm := range e.Arms {
+				if found := find(arm.Body, always && len(e.Arms) == 1); found != "" {
 					return found
 				}
 			}
-			return find(e.Body)
-		case *core.App:
-			return first(e.Func, e.Arg)
+		case *core.Let:
+			for _, b := range e.Group.Bindings {
+				if found := find(b.Body, always); found != "" {
+					return found
+				}
+			}
+			return find(e.Body, always)
+		case *core.Tuple:
+			return first(always, e.Items...)
+		case *core.List:
+			return first(always, e.Items...)
 		}
 		return ""
 	}
-	return find(body)
+	return find(body, true)
+}
+
+// onlyShows reports whether a function of the standard library is nothing but show, apart from what
+// else it does.
+func onlyShows(s *symbol.Symbol) bool {
+	return s.IsStd("String", "toString") || s.IsStd("IO", "print") || s.IsStd("IO", "println")
 }
 
 // rigid returns a variable that stands for any type, as written in a signature.

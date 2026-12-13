@@ -149,6 +149,7 @@ type checker struct {
 	heads        map[instanceKey]*instance      // derived impls of which this is not known, see derive.go
 	derivedHere  []*instance                    // derived impls that belong to this module
 	held         []heldBack                     // see keepOneType
+	endless      []endless                      // see usesItself
 	open         map[*symbol.Symbol]bool        // constants that keep their constraints nevertheless, see advice.go
 	ownTree      *core.Module                   // see finish.go, also for the next two
 	general      map[*symbol.Symbol]*binding    // local definitions with type parameters

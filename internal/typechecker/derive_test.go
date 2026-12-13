@@ -198,6 +198,10 @@ func TestNoImpl(t *testing.T) {
 	const start = "type Config = { name : String, onClick : Int -> Int }\n\ntype Box a = Box a\n\nconfig = Config \"\" (\\x -> x)\n\nnext : Int -> Int\nnext n = n + 1\n\n"
 	library := map[string]string{
 		"Pages/Home": "export type Model = { click : Int -> Int }\n\nexport\nmodel = Model (\\x -> x)\n",
+		"Secret": "import Std:Process (Pid)\n\nexport opaque type Handler = Hidden (Int -> Int) | Other\n\nexport opaque type Conf = { secret : Inner }\n\ntype Inner = { hook : [Pid Int] }\n\nexport type Open = Open Conf Int\n\n" +
+			"export\nhandler = Other\n\nexport\nsame : Conf -> Bool\nsame _ = true\n",
+		"A": "export type Pair = { x : Int, f : Int -> Int }\n",
+		"B": "import A as A\n\nexport type Pair = { x : A.Pair, y : Int }\n",
 	}
 	for _, tt := range []struct {
 		name, code, want string
@@ -214,6 +218,8 @@ func TestNoImpl(t *testing.T) {
 			"A has no Eq, because the argument of its constructor A contains a function: A -> B -> C -> Run. Write an impl of Eq for C, or compare something else", 7},
 		{"one of several arguments", "type Msg a = Click a | Run Int (a -> a)\n\nx = compare (Click 1) (Click 2)",
 			"Msg Int has no Ord, because argument 2 of its constructor Run is a function. Write an impl of Ord for Msg, or compare something else", 3},
+		{"through a type with an argument", "type App a = { config : Conf a, more : a }\n\ntype Conf a = Conf a (Run a)\n\ntype Run a = { run : Int -> a }\n\nx a = eq (App a 1) (App a 1)",
+			"App Int has no Eq, because its field config contains a function: App -> Conf -> Run -> run. Write an impl of Eq for Run, or compare something else", 7},
 		{"as the argument of a type", "type Holder = { box : Box (Int -> Int) }\n\nx h = eq (Holder h) (Holder h)",
 			"Holder has no Eq, because its field box contains a function. Write an impl of Eq for Holder, or compare something else", 3},
 		{"an external type", "import Std:Process (Pid)\n\ntype Room = { owner : Pid Int }\n\nx o = eq (Room o) (Room o)",
@@ -227,6 +233,22 @@ func TestNoImpl(t *testing.T) {
 		// What is used first is checked first, but the first place in the source counts
 		{"two places", "external type Handle\n\ntype A = A (Own Handle)\n\ntype B = B (Own Handle)\n\ntype Own a = Own a\n\nimpl Eq (Own a) where\n    eq x y = match (x, y) when (Own a, Own b) -> a == b\n\nx h = eq (B h) (B h) && y h\n\ny h = eq (A h) (A h) && z h\n\nz h = eq h (Own (handle h))\n\nhandle : Own Handle -> Handle\nhandle h = match h when Own x -> x",
 			"B has no Eq, because the argument of its constructor B contains a value of the external type Handle. Write an impl of Eq for B, or compare something else", 12},
+		// What is in an opaque type is nobody else's business
+		{"an opaque type", "import Secret (handler)\n\nx = handler == handler", "Handler has no Eq, because it contains a function. Write an impl of Eq for Handler in Secret, or compare something else", 3},
+		{"an opaque record deeper inside", "import Secret (Open)\n\ntype Holder = { open : Open }\n\nx : Holder -> Bool\nx h = h < h",
+			"Holder has no Ord, because its field open contains a value of the external type Pid: Holder -> Open -> Conf. Write an impl of Ord for Conf in Secret, or compare something else", 6},
+		{"an opaque type of this module", "opaque2 = eq (Hidden2 next) (Hidden2 next)\n\nexport opaque type Opaque2 = Hidden2 (Int -> Int)", "Opaque2 has no Eq, because the argument of its constructor Hidden2 is a function. Write an impl of Eq for Opaque2, or compare something else", 1},
+
+		// Only what comes from the host language is of an external type
+		{"a type without another trait", "trait Pretty a where\n    pretty : a -> String\n\ntype Color = Red\n\ntype W a = W a\n\nimpl Show (W a) where\n    show w = match w when W x -> pretty x\n\ntype T = T (W Color)\n\nx = show (T (W Red))",
+			"T has no Show, because the argument of its constructor T contains a value of type Color, which has no Pretty. Write an impl of Pretty for Color, or show something else", 13},
+		{"lists without another trait", "trait Pretty a where\n    pretty : a -> String\n\ntype W a = W a\n\nimpl Show (W a) where\n    show w = match w when W x -> pretty x\n\ntype T = { all : W [Int] }\n\nx = show (T (W []))",
+			"T has no Show, because its field all contains a value of type [Int], which has no Pretty. Write an impl of Pretty for [a], or show something else", 11},
+		{"an external type without another trait", "import Std:Process (Pid)\n\ntrait Pretty a where\n    pretty : a -> String\n\ntype W a = W a\n\nimpl Show (W a) where\n    show w = match w when W x -> pretty x\n\ntype T = { all : W (Pid Int) }\n\nx t = show (T t)",
+			"T has no Show, because its field all contains a value of the external type Pid, which has no Pretty. Write an impl of Pretty for Pid a, or show something else", 13},
+
+		{"types with one name", "import B as B\n\ntype Pair = { a : Int, b : B.Pair }\n\nx : Pair -> Bool\nx p = p == p",
+			"Main.Pair has no Eq, because its field b contains a function: Main.Pair -> B.Pair -> A.Pair -> f. Write an impl of Eq for A.Pair in A, or compare something else", 6},
 		{"a function", "x = eq next next", "no Eq instance for type Int -> Int, because functions cannot be compared", 1},
 		{"a function as the argument of a type", "x = show (Box next)", "no Show instance for type Int -> Int, because functions cannot be shown", 1},
 		// Inside of H, the function would be shown. But the impl for Box asks for more
@@ -237,16 +259,39 @@ func TestNoImpl(t *testing.T) {
 			"in impl Same Int, method 'same' needs Eq b, but the trait Same does not promise that. Change its type there to:\n\n    same : Eq b => a -> b -> b -> Bool", 5},
 		{"an impl in the wrong module", "import Pages.Home (Model)\n\nimpl Show Model where\n    show _ = \"\"",
 			"an impl of Show for Model can only be in Pages.Home, the module of the type. The derived impl could already be in use there, and a program must not show a type in two ways", 3},
+		{"an impl for an external type in the wrong module", "import Std:Process (Pid)\n\nimpl Eq (Pid a) where\n    eq _ _ = true",
+			"an impl of Eq for Pid a can only be in Std:Process, the module of the type: a program must not compare a type in two ways. To compare it in another way, put it into a type of your own", 3},
+		{"an impl for an alias of a type of the standard library", "import Std:Maybe (Maybe)\n\ntype alias Name = Maybe Int\n\nimpl Show Name where\n    show _ = \"\"",
+			"Name is a type alias for Maybe Int. An impl of Show for Maybe a can only be in Std:Maybe, the module of the type. The derived impl could already be in use there, and a program must not show a type in two ways. To show it in another way, put it into a type of your own", 5},
+		{"an impl for an alias of a built-in type", "type alias Name = [Int]\n\nimpl Show Name where\n    show _ = \"\"", "Name is a type alias for [Int]. [a] already has an impl of Show, as all built-in types do, so there cannot be another one", 3},
+		{"an impl for an alias of a type of this module", "type alias Name = Box Int\n\nimpl Show Name where\n    show _ = \"\"", "impl Show Name: Name is a type alias. Write the impl for the type it stands for: impl Show (Box a)", 3},
 		{"an impl for a type of the standard library", "import Std:Maybe (Maybe)\n\nimpl Eq (Maybe a) where\n    eq _ _ = true",
 			"an impl of Eq for Maybe a can only be in Std:Maybe, the module of the type. The derived impl could already be in use there, and a program must not compare a type in two ways. To compare it in another way, put it into a type of your own", 3},
 		{"an impl for a built-in type", "impl Show Int where\n    show _ = \"\"", "Int already has an impl of Show, as all built-in types do, so there cannot be another one", 1},
 		// These worked as long as == and ${...} looked at what is in a value
 		{"an impl that is ==", "type T = T Int\n\nimpl Eq T where\n    eq a b = a == b",
-			"in impl Eq T, 'eq' uses (==) for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: every type has one that does that", 4},
+			"in impl Eq T, 'eq' uses (==) for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: then T gets one that does that", 4},
 		{"an impl that starts with <", "type T = T Int\n\nimpl Ord T where\n    compare a b = if not (b < a) then LT else GT",
-			"in impl Ord T, 'compare' uses (<) for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: every type has one that does that", 4},
+			"in impl Ord T, 'compare' uses (<) for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: then T gets one that does that", 4},
 		{"an impl that is a string", "type T a = T a\n\nimpl Show (T a) where\n    show x =\n        let y = \"<${x}>\"\n        in y",
-			"in impl Show T, 'show' uses ${...} for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: every type has one that does that", 4},
+			"in impl Show T, 'show' uses ${...} for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: then T gets one that does that", 4},
+		{"== as the last way out", "type T = A Int | B\n\nimpl Eq T where\n    eq a b =\n        match (a, b)\n            when (A x, A y) ->\n                x == y + 1\n            when _ ->\n                a == b",
+			"in impl Eq T, 'eq' uses (==) for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: then T gets one that does that", 4},
+		{"< in a branch", "type T = A Int | B\n\nimpl Ord T where\n    compare a b =\n        if a == b then\n            EQ\n        else if a <= b then\n            LT\n        else\n            GT",
+			"in impl Ord T, 'compare' uses (<=) for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: then T gets one that does that", 4},
+		{"toString in show", "import Std:String (toString)\n\ntype T = A Int | B\n\nimpl Show T where\n    show x =\n        match x\n            when A n -> \"${n}\"\n            when _ -> \"a \" ++ toString x",
+			"in impl Show T, 'show' uses 'toString' for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: then T gets one that does that", 6},
+		{"println in show", "import Std:IO as IO\n\ntype T = A Int | B\n\nimpl Show T where\n    show x =\n        let _ = x |> IO.println\n        in \"\"",
+			"in impl Show T, 'show' uses 'println' for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: then T gets one that does that", 6},
+		{"the method itself", "type T = A Int | B\n\nimpl Eq T where\n    eq a b = if 1 == 2 then false else eq a b",
+			"in impl Eq T, 'eq' uses 'eq' for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: then T gets one that does that", 4},
+		// Without this impl, these types would have none
+		{"an impl that is ==, for a type with a function", "type Handler = { name : String, run : Int -> Int }\n\nimpl Eq Handler where\n    eq a b = a == b",
+			"in impl Eq Handler, 'eq' uses (==) for the values that it gets, and that is this impl again, so it would never end. Use what is in the values", 4},
+		{"an impl that is ==, for a type with a function through an impl in the source", "type Handler = Handler (Boxed (Int -> Int))\n\nimpl Eq Handler where\n    eq a b = a == b\n\ntype Boxed a = Boxed a\n\nimpl Eq (Boxed a) where\n    eq a b = match (a, b) when (Boxed x, Boxed y) -> x == y",
+			"in impl Eq Handler, 'eq' uses (==) for the values that it gets, and that is this impl again, so it would never end. Use what is in the values", 4},
+		{"an impl that is ==, for an external type", "external type Handle\n\nimpl Eq Handle where\n    eq a b = a == b",
+			"in impl Eq Handle, 'eq' uses (==) for the values that it gets, and that is this impl again, so it would never end. Use what is in the values", 4},
 
 		// What is in ${...}
 		{"a part of a string", "x =\n    \"a ${1} ${next} b\"", "no Show instance for type Int -> Int, because functions cannot be shown", 2},
@@ -276,7 +321,8 @@ func TestImplsThatUseOperators(t *testing.T) {
 	for _, code := range []string{
 		"impl Eq T where\n    eq a b = compare a b == EQ",
 		"impl Ord T where\n    compare a b = if a == b then EQ else LT",
-		"impl Show T where\n    show x = if eq x x then \"\" else \"${x}\"",
+		"impl Eq T where\n    eq a b =\n        match (a, b)\n            when (End, End) -> true\n            when (T _ _, End) -> false\n            when (End, _) -> b == a\n            when (T m x, T n y) -> m == n && x == y",
+		"impl Show T where\n    show x =\n        let later = \\_ -> \"${x}\"\n        in if eq x x then \"\" else later ()",
 		"impl Show T where\n    show x = \n        match x\n            when T n rest -> \"${n} ${rest}\"\n            when End -> \"\"",
 		"impl Eq T where\n    eq a b = \n        match (a, b)\n            when (T m x, T n y) -> m == n && x == y\n            when _ -> false",
 	} {
