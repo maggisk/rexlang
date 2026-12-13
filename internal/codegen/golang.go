@@ -1286,6 +1286,9 @@ func (g *goGen) emitStringInterp(c ir.CStringInterp) error {
 
 func (g *goGen) emitMatch(c ir.CMatch, isReturn bool) error {
 	scrutVar := g.atomStr(c.Scrutinee)
+	if v, ok := c.Scrutinee.(ir.AVar); ok && v.Sym.Kind == symbol.Constructor {
+		scrutVar = "any(" + scrutVar + ")" // a struct
+	}
 
 	for i, arm := range c.Arms {
 		cond, bindings := g.patternCondition(scrutVar, arm.Pat)

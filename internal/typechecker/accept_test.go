@@ -1,6 +1,7 @@
 package typechecker
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -667,7 +668,9 @@ size = show 1
 text = "${1}"
 
 f x = show x
-`, map[string]string{"size": "Int", "text": "String", "f": "Show a => a -> Int"}},
+
+member = Int:show
+`, map[string]string{"size": "Int", "text": "String", "f": "Show a => a -> Int", "member": "Int -> Int"}},
 		"Num": {`
 trait Num a where
     zero : a -> a
@@ -738,5 +741,60 @@ func TestTodoWarning(t *testing.T) {
 	ws := warningsOf(t, "f x = todo \"later\"\n\ng todo = todo\n\ntest \"t\" =\n    assert (todo \"x\")\n")
 	if len(ws) != 2 || !ws[0].Todo || ws[0].Line != 1 || !ws[1].Todo || ws[1].Line != 6 {
 		t.Errorf("got %+v", ws)
+	}
+}
+
+// What only the tests of a module say about a type counts, unless other modules
+// can see it.
+func TestTypesThatTestsDecide(t *testing.T) {
+	const code = `
+import Std:Process (spawn, send)
+
+%ssink = spawn \_ -> ()
+
+total x = shown (x + 1)
+
+shown x = show x
+
+test "one" =
+    let _ = send sink "text"
+    assert true
+
+test "two" =
+    import Other (twice)
+    assert twice 2 == 4 && total 1 == "2"
+`
+	library := map[string]string{"Other": "import Main (double)\n\nexport\ntwice n = double n\n"}
+	double := "\nexport\ndouble n = n * 2\n"
+	p, err := checkWith(library, fmt.Sprintf(code, "")+double)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := types.SchemeToString(p.typeOf(t, "sink")); got != "Pid String" {
+		t.Errorf("sink : %s", got)
+	}
+	if _, err := checkWith(library, fmt.Sprintf(code, "export\n")+double); err == nil || !strings.Contains(err.Error(), "'sink' is not fully known") {
+		t.Errorf("exported: got %v", err)
+	}
+	// A trait that the type needs is not forgotten
+	_, err = checkWith(nil, `
+type Box a = Box a
+
+impl Show (Box a) where
+    show b =
+        match b
+            when Box x ->
+                show x
+
+import Std:Process (spawn, send, receive)
+
+sink = spawn \me -> show (Box (receive me))
+
+test "t" =
+    let _ = send sink (\x -> x)
+    assert true
+`)
+	if err == nil || !strings.Contains(err.Error(), "no Show instance for type") {
+		t.Errorf("got %v", err)
 	}
 }

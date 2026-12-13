@@ -105,7 +105,7 @@ func (l *loader) entry(name string) (*Module, error) {
 	if filepath.Ext(name) != ".rex" {
 		return nil, fail(fmt.Errorf("this is not a Rex file: its name does not end with .rex"))
 	}
-	path := name
+	path := filepath.Clean(name)
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(l.cwd, path)
 	}

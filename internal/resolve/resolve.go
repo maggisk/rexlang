@@ -103,6 +103,13 @@ type Test struct {
 // so it has to be from the module itself.
 func (m *Module) Main() *symbol.Symbol { return m.scope.names.values["main"] }
 
+// Hides reports whether the module uses the name of a trait for another one. Then
+// it does not mean this one when it says nothing about the trait, as in Int:show.
+func (m *Module) Hides(trait *symbol.Symbol) bool {
+	s := m.scope.names.traits[trait.Name]
+	return s != nil && s != trait
+}
+
 // TypesInScope returns the types that have a name in a module, such as Msg or
 // A.Msg, apart from the built-in ones.
 func (m *Module) TypesInScope() []*symbol.Symbol { return m.scope.types() }

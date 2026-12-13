@@ -8,15 +8,6 @@
 #   Std:Module.name      using one export of a stdlib module
 #   path/File.rex: name  one test block of that file, compiled for the browser
 
-# Step 2: one front end
-
-
-# Step 2: one front end (test blocks)
-
-
-# Step 2: one front end (stdlib exports)
-
-
 # Step 3: backends on the typed program
 
 actors/call-an-actor-that-crashes | both | 3 | deadlock in Go; the crash itself reaches the caller in JavaScript

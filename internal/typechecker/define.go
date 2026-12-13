@@ -439,13 +439,19 @@ func unknowns(ty types.Type) []*types.Var {
 // tests come later, they can still work out the others.
 func (tc *checker) finishTypes(testsFollow bool) error {
 	tc.frame = newFrame()
-	var waiting []unfinishedType
+	now, later := tc.unfinished, []unfinishedType(nil)
 	if testsFollow {
-		private := func(u unfinishedType) bool { return !u.def.exported }
-		waiting = slices.DeleteFunc(slices.Clone(tc.unfinished), func(u unfinishedType) bool { return !private(u) })
-		tc.unfinished = slices.DeleteFunc(tc.unfinished, private)
+		now = nil
+		for _, u := range tc.unfinished {
+			if u.def.exported {
+				now = append(now, u)
+			} else {
+				later = append(later, u)
+			}
+		}
 	}
-	for _, u := range tc.unfinished {
+	tc.unfinished = later
+	for _, u := range now {
 		tc.line = u.def.line
 		for _, v := range unknowns(u.binding.scheme.Ty) {
 			if slices.Contains(v.Traits, symbol.Num) {
@@ -456,7 +462,7 @@ func (tc *checker) finishTypes(testsFollow bool) error {
 		}
 	}
 	// All errors come before the first name, because definitions share variables
-	for _, u := range tc.unfinished {
+	for _, u := range now {
 		ty := u.binding.scheme.Ty
 		if left := unknowns(ty); len(left) > 0 && u.def.exported {
 			s := types.Strings(ty, left[0])
@@ -464,12 +470,11 @@ func (tc *checker) finishTypes(testsFollow bool) error {
 				u.def.label(), s[0], s[1])
 		}
 	}
-	for _, u := range tc.unfinished {
+	for _, u := range now {
 		for _, v := range unknowns(u.binding.scheme.Ty) {
 			v.Is = types.TVar{Name: types.GeneratedName(v.ID)}
 		}
 		u.binding.scheme.Ty = types.Resolve(u.binding.scheme.Ty)
 	}
-	tc.unfinished = waiting
 	return nil
 }

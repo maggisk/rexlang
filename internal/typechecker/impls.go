@@ -235,7 +235,7 @@ func (tc *checker) inferTypeMember(e ast.TypeMember) (types.Type, error) {
 	var found []*Trait
 	var providing, defining []string
 	for s, trait := range tc.traits {
-		if _, ok := trait.method(e.Member); !ok {
+		if _, ok := trait.method(e.Member); !ok || tc.module.Hides(s) {
 			continue
 		}
 		defining = append(defining, s.Name)

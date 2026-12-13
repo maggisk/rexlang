@@ -81,6 +81,65 @@ main _ =
 	check(t, "commands/two-programs-in-one-directory", "native", problem)
 }
 
+// TestOneProgramAtTheSameTime starts the same program several times at once, while
+// its source changes in between. Each has to run the version that it read.
+func TestOneProgramAtTheSameTime(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	rex := rexBinary(t)
+	source := func(version int) string {
+		return fmt.Sprintf("import Std:IO (println)\n\nexport\nmain _ =\n    let _ = println \"version %d\"\n    in 0\n", version)
+	}
+	problem := ""
+	for version := 0; version < 4 && problem == ""; version++ {
+		writeFile(t, filepath.Join(dir, "main.rex"), source(version))
+		results := make([]result, 4)
+		var wg sync.WaitGroup
+		for i := range results {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				results[i] = run(t, dir, compileTimeout, rex, "main.rex")
+			}()
+		}
+		wg.Wait()
+		for _, r := range results {
+			if want := fmt.Sprintf("version %d\n", version); r.exit != 0 || r.stdout != want || r.stderr != "" {
+				problem = fmt.Sprintf("want %q: %s", want, r)
+			}
+		}
+	}
+	check(t, "commands/one-program-at-the-same-time", "native", problem)
+}
+
+// TestCommandsAgreeAboutMain runs every command that makes a program on a file
+// without a main that fits. All have to say the same.
+func TestCommandsAgreeAboutMain(t *testing.T) {
+	t.Parallel()
+	problem := ""
+	for source, want := range map[string]string{
+		"x = 1\n":                      "no main function",
+		"export\nmain _ = \"done\"\n":  "main must have type",
+		"export\nmain = error \"x\"\n": "main has to be a function",
+	} {
+		first := ""
+		for _, args := range [][]string{
+			{"main.rex"}, {"build", "main.rex"}, {"--compile-go", "main.rex"}, {"--compile", "--target=browser", "main.rex"},
+		} {
+			_, r := command(t, map[string]string{"main.rex": source}, args...)
+			if r.exit != 1 || !strings.Contains(r.stderr, want) {
+				problem += fmt.Sprintf("rex %s: want %q\n%s\n", strings.Join(args, " "), want, r)
+			}
+			if first == "" {
+				first = r.stderr
+			} else if r.stderr != first {
+				problem += fmt.Sprintf("rex %s says something else than rex main.rex:\n%s\n%s\n", strings.Join(args, " "), r.stderr, first)
+			}
+		}
+	}
+	check(t, "commands/agree-about-main", "native", problem)
+}
+
 // TestReproducibleOutput compiles one program several times. The generated code
 // has to be the same each time, or builds are never served from a cache.
 func TestReproducibleOutput(t *testing.T) {
@@ -226,6 +285,149 @@ func TestPackageWithCompanions(t *testing.T) {
 	}
 }
 
+// TestCompanionFiles covers what companion files and the rest of a program know
+// about each other. The companion file of a module calls its types by their bare
+// names, so the app and other packages must be able to have types of that name.
+func TestCompanionFiles(t *testing.T) {
+	value := `export type Value = Number Int | Nothing
+
+export external parse : String -> Value
+`
+	goFile := func(prefix string) string {
+		return "package " + prefix + `
+
+import "strconv"
+
+func ` + prefix + `_Value_parse(s string) any {
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return Rex_Value_Nothing{}
+	}
+	return Rex_Value_Number{F0: n}
+}
+`
+	}
+	jsFile := `import { Number as number, Nothing } from "./Value.types.mjs";
+
+export function parse(s) {
+    const n = globalThis.Number(s);
+    return Number.isInteger(n) ? number(n) : Nothing;
+}
+`
+	jsFile = strings.Replace(jsFile, "Number.isInteger", "globalThis.Number.isInteger", 1)
+	base := map[string]string{
+		"app/rex.toml":      "[package]\nname = \"app\"\n\n[dependencies]\nlib = { path = \"../lib\" }\nother = { path = \"../other\" }\n",
+		"lib/rex.toml":      "[package]\nname = \"lib\"\n",
+		"lib/src/Value.rex": value,
+		"lib/src/Value.go":  goFile("lib"),
+		"lib/src/Value.mjs": jsFile,
+	}
+	show := `
+import Std:IO (println)
+import lib:Value as V
+
+text v =
+    match v
+        when V.Number n ->
+            "${n}"
+        when V.Nothing ->
+            "nothing"
+`
+	tests := []struct {
+		id    string
+		files map[string]string
+		out   string
+		want  []string // of the error
+	}{
+		{id: "companion-files-create-types", files: map[string]string{
+			"app/src/Main.rex": show + `
+export
+main _ =
+    let _ = println "${text (V.parse "12")} ${text (V.parse "x")}"
+    in 0
+`,
+		}, out: "12 nothing\n"},
+		{id: "app-has-a-type-like-one-with-a-companion-file", files: map[string]string{
+			"app/src/Main.rex": show + `
+type Value = Number String
+
+impl Show Value where
+    show v =
+        match v
+            when Number s ->
+                "own " ++ s
+
+export
+main _ =
+    let _ = println "${text (V.parse "12")} ${show (Number "x")}"
+    in 0
+`,
+		}, out: "12 own x\n"},
+		{id: "two-companion-files-with-one-type-name", files: map[string]string{
+			"other/rex.toml":      "[package]\nname = \"other\"\n",
+			"other/src/Value.rex": value,
+			"other/src/Value.go":  goFile("other"),
+			"other/src/Value.mjs": jsFile,
+			"app/src/Main.rex": show + `
+import other:Value as O
+
+export
+main _ =
+    let
+        _ = O.parse "1"
+        _ = println (text (V.parse "12"))
+    in 0
+`,
+		}, want: []string{"lib:Value and other:Value", "type called Value", "Rename one"}},
+	}
+	for _, tt := range tests {
+		for _, target := range targets {
+			t.Run(tt.id+"/"+target, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				for _, files := range []map[string]string{base, tt.files} {
+					for name, content := range files {
+						writeFile(t, filepath.Join(dir, name), content)
+					}
+				}
+				app := filepath.Join(dir, "app")
+				compiled, program := compile(t, app, target, "src/Main.rex")
+				problem := ""
+				if tt.want != nil {
+					want := expectation{rejects: tt.want}
+					problem = want.checkRejection(compiled)
+				} else if compiled.exit != 0 {
+					problem = "does not compile: " + compiled.String()
+				} else if r := run(t, app, runTimeout, program[0], program[1:]...); r.exit != 0 || r.stdout != tt.out {
+					problem = fmt.Sprintf("want %q: %s", tt.out, r)
+				}
+				check(t, "commands/"+tt.id, target, problem)
+			})
+		}
+	}
+}
+
+// TestLibraryTestsItsCompanionFile runs the tests of a module with externals in
+// the library itself.
+func TestLibraryTestsItsCompanionFile(t *testing.T) {
+	files := map[string]string{
+		"rex.toml":       packageWithCompanions["lib/rex.toml"],
+		"src/Native.rex": packageWithCompanions["lib/src/Native.rex"] + "\ntest \"twice\" =\n    assert (twice 2 == 4)\n",
+		"src/Native.go":  packageWithCompanions["lib/src/Native.go"],
+		"src/Native.mjs": packageWithCompanions["lib/src/Native.mjs"],
+	}
+	for _, target := range targets {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			problem := ""
+			if _, r := command(t, files, "--test", "--target="+target, "src/Native.rex"); r.exit != 0 || r.stdout != "1 passed, 0 failed\n" {
+				problem = r.String()
+			}
+			check(t, "commands/test-module-with-companion-file", target, problem)
+		})
+	}
+}
+
 // TestCheckPackageThatImportsItself is what tea-rex does: its modules refer to
 // each other by the name of the package.
 func TestCheckPackageThatImportsItself(t *testing.T) {
@@ -352,6 +554,29 @@ func TestEditorDiagnostics(t *testing.T) {
 			check(t, tt.id, "native", problem)
 		})
 	}
+}
+
+// TestEditorErrors opens files that are not saved, or that use one with an error.
+func TestEditorErrors(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "rex.toml"), "[package]\nname = \"app\"\n")
+	writeFile(t, filepath.Join(dir, "src/Names.rex"), "export\nname : Int\nname = \"Ann\"\n")
+	problem := ""
+	for source, want := range map[string]string{
+		"import Names (name)\n": "Names.rex, line 3: ",
+		"x : Int\nx = \"a\"\n":  "type annotation mismatch for 'x'",
+		"x = y\n":               "unbound variable: y",
+	} {
+		messages, err := diagnose(rexBinary(t), dir, filepath.Join(dir, "src/New.rex"), source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(messages) != 1 || !strings.Contains(messages[0], want) {
+			problem += fmt.Sprintf("%q: want %q, got %q\n", source, want, messages)
+		}
+	}
+	check(t, "commands/editor-errors", "native", problem)
 }
 
 // diagnose opens one file in the language server and returns what it reports.
