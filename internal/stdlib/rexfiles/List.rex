@@ -15,7 +15,14 @@ import Std:Maybe (Maybe, Just, Nothing)
 export
 length : [a] -> Int
 length lst =
-    foldl (\n _ -> n + 1) 0 lst
+    let rec go n xs =
+        match xs
+            when [] ->
+                n
+            when [_|t] ->
+                go (n + 1) t
+    in
+    go 0 lst
 
 test "length" =
     assert (length [] == 0)
@@ -173,7 +180,14 @@ test "foldl" =
 export
 foldr : (a -> b -> b) -> b -> [a] -> b
 foldr f acc lst =
-    foldl (\result x -> f x result) acc (reverse lst)
+    let rec go result xs =
+        match xs
+            when [] ->
+                result
+            when [h|t] ->
+                go (f h result) t
+    in
+    go acc (reverse lst)
 
 test "foldr" =
     assert ([1, 2, 3] |> foldr (\x acc -> x :: acc) [] |> head == Just 1)
@@ -507,8 +521,19 @@ test "flatMap" =
 --
 export
 zip : [a] -> [b] -> [(a, b)]
-zip xs ys =
-    zipWith (\x y -> (x, y)) xs ys
+zip lst1 lst2 =
+    let rec go acc xs ys =
+        match xs
+            when [] ->
+                reverse acc
+            when [x|xrest] ->
+                match ys
+                    when [] ->
+                        reverse acc
+                    when [y|yrest] ->
+                        go ((x, y) :: acc) xrest yrest
+    in
+    go [] lst1 lst2
 
 test "zip" =
     let pairs = zip [1, 2, 3] [4, 5, 6]
@@ -524,11 +549,15 @@ export
 zipWith : (a -> b -> c) -> [a] -> [b] -> [c]
 zipWith f lst1 lst2 =
     let rec go acc xs ys =
-        match (xs, ys)
-            when ([x|xrest], [y|yrest]) ->
-                go (f x y :: acc) xrest yrest
-            when _ ->
+        match xs
+            when [] ->
                 reverse acc
+            when [x|xrest] ->
+                match ys
+                    when [] ->
+                        reverse acc
+                    when [y|yrest] ->
+                        go (f x y :: acc) xrest yrest
     in
     go [] lst1 lst2
 
