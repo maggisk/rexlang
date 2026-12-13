@@ -109,11 +109,11 @@ func TestNamesOfConstructors(t *testing.T) {
 		{[]ir.DType{typ(a, true, "Row", "Row"), typ(b, true, "Column", "Row")}, "", false},
 		{[]ir.DType{typ(a, true, "Row"), typ(b, false, "Row")}, "", false},
 	} {
-		err := checkPublicTypes(program(tt.types...), "Go")
+		err := checkPublicTypes(tt.types, "Go")
 		if tt.goError == "" && err != nil || tt.goError != "" && (err == nil || !strings.Contains(err.Error(), tt.goError)) {
 			t.Errorf("Go: want %q, got %v", tt.goError, err)
 		}
-		if err := checkPublicTypes(program(tt.types...), "JavaScript"); (err != nil) != tt.jsErrors {
+		if err := checkPublicTypes(tt.types, "JavaScript"); (err != nil) != tt.jsErrors {
 			t.Errorf("JavaScript: %v", err)
 		}
 	}
@@ -176,7 +176,11 @@ func TestJSTypesOfRecordWithReservedNames(t *testing.T) {
 // A package can have a - in its name, but not a package of Go.
 func TestGoPackageOfCompanionFiles(t *testing.T) {
 	types := []ir.DType{{Sym: &symbol.Symbol{Name: "T", Module: &symbol.Module{Path: "A"}}, Public: true}}
-	for _, text := range []string{GenerateLibRuntime("lib-a"), GenerateLibTypes("lib-a", types)} {
+	files, err := GenerateLibTypes("lib-a", [][]ir.DType{types})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{GenerateLibRuntime("lib-a"), files[0]} {
 		if !strings.HasPrefix(text, "package lib_a\n") {
 			t.Errorf("starts with %.20q", text)
 		}

@@ -143,6 +143,27 @@ func publicGoNames(t ir.DType) goTypeNames {
 	return names
 }
 
+// goTypeNames returns the names of all types of a program or library. Those that
+// companion files use come first, and the others give way.
+func (n *namer) goTypeNames(types []ir.DType) map[*symbol.Symbol]goTypeNames {
+	names := map[*symbol.Symbol]goTypeNames{}
+	for _, t := range types {
+		if t.Public {
+			names[t.Sym] = publicGoNames(t)
+			n.taken[names[t.Sym].name] = true
+			for _, name := range names[t.Sym].ctors {
+				n.taken[name] = true
+			}
+		}
+	}
+	for _, t := range types {
+		if !t.Public {
+			names[t.Sym] = n.privateGoNames(t)
+		}
+	}
+	return names
+}
+
 // privateGoNames makes up names for a type that companion files do not see.
 func (n *namer) privateGoNames(t ir.DType) goTypeNames {
 	names := goTypeNames{name: n.unique("Rex_" + modulePath(t.Sym.Module, "__", true) + "__" + identifier(t.Sym.Name))}
@@ -185,7 +206,7 @@ func goFieldName(name string) string {
 // checkPublicTypes makes sure that the types which companion files know by name
 // have different names. In Go, a type and the constructor of another one can
 // clash too: Shape_Circle, and the Circle of Shape.
-func checkPublicTypes(prog *ir.Program, language string) error {
+func checkPublicTypes(types []ir.DType, language string) error {
 	type named struct{ what, module string }
 	first := map[string]named{}
 	var err error
@@ -201,7 +222,7 @@ func checkPublicTypes(prog *ir.Program, language string) error {
 			err = fmt.Errorf("%s in %s and %s in %s are both called %s in Go companion files. Rename one of them", other.what, other.module, n.what, n.module, goName)
 		}
 	}
-	for _, t := range Types(prog) {
+	for _, t := range types {
 		if !t.Public {
 			continue
 		}

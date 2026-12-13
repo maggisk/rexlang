@@ -30,13 +30,22 @@ type Tuple4 struct{ F0, F1, F2, F3 any }
 `, identifier(pkgName))
 }
 
-// GenerateLibTypes returns the content of a <Module>.types.go file containing
-// Go type definitions for the types of a module. It returns "" if there are none.
-func GenerateLibTypes(pkgName string, types []ir.DType) string {
-	if len(types) == 0 {
-		return ""
+// GenerateLibTypes returns the contents of a <Module>.types.go file for each
+// module of a library, given its types, or "" for one without any. The names are
+// those that companion files find in a program.
+func GenerateLibTypes(pkgName string, modules [][]ir.DType) ([]string, error) {
+	all := slices.Concat(modules...)
+	if err := checkPublicTypes(all, "Go"); err != nil {
+		return nil, err
 	}
-	return fmt.Sprintf("package %s\n\n", identifier(pkgName)) + emitGoTypes(types, publicGoNames)
+	names := newNamer().goTypeNames(all)
+	files := make([]string, len(modules))
+	for i, types := range modules {
+		if len(types) > 0 {
+			files[i] = fmt.Sprintf("package %s\n\n", identifier(pkgName)) + emitGoTypes(types, names)
+		}
+	}
+	return files, nil
 }
 
 // GenerateJSPrelude returns the contents of rex_prelude.mjs — runtime helpers

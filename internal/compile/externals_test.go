@@ -129,3 +129,51 @@ func TestExternalsWithOneGoFunction(t *testing.T) {
 		}
 	}
 }
+
+// rex check gives types the names that they have in a program.
+func TestCheckNamesOfTypes(t *testing.T) {
+	const row = "export type Row = Row Int | Empty\n\nexport type Model = { n : Int }\n"
+	goFile := func(body string) string {
+		return "package lib\n\nfunc lib_Db_make(n int64) any { return " + body + " }\n"
+	}
+	for _, tt := range []struct {
+		name  string
+		files map[string]string
+		want  string // part of the error, or ""
+	}{
+		{"types of one name without companion files", map[string]string{
+			"src/A.rex": row, "src/B.rex": row, "src/Db.rex": "export external make : Int -> Int\n", "src/Db.go": goFile("n"),
+		}, ""},
+		{"own type", map[string]string{"src/Db.rex": row + "\nexport external make : Int -> Row\n", "src/Db.go": goFile("Rex_Row_Row{F0: n}"), "src/A.rex": row}, ""},
+		{"type of a module without a companion file", map[string]string{
+			"src/A.rex": row, "src/Db.rex": "import A (Row)\n\nexport external make : Int -> Row\n", "src/Db.go": goFile("Rex_Row_Row{F0: n}"),
+		}, "undefined: Rex_Row_Row"},
+		{"two public types of one name", map[string]string{
+			"src/A.rex": row + "\nexport external f : Int -> Int\n", "src/A.go": "package lib\n\nfunc lib_A_f(n int64) int64 { return n }\n",
+			"src/Db.rex": row + "\nexport external make : Int -> Row\n", "src/Db.go": goFile("nil"),
+		}, "both have a type called Row"},
+		{"Go files only in folders", map[string]string{
+			"src/Deep/Db.rex": row + "\nexport external make : Int -> Row\n", "src/Deep/Db.go": strings.Replace(goFile("Rex_Row_Empty{}"), "lib_Db", "lib_Deep_Db", 1), "src/Other.rex": row,
+		}, ""},
+		{"mistake in a folder", map[string]string{
+			"src/Deep/Db.rex": row + "\nexport external make : Int -> Row\n", "src/Deep/Db.go": goFile("missing"), "src/Db.rex": "export external make : Int -> Int\n", "src/Db.go": goFile("n"),
+		}, "undefined: missing"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.files["rex.toml"] = "[package]\nname = \"lib\"\n"
+			dir := project(t, tt.files)
+			t.Chdir(dir)
+			// Twice, because the second time the generated files are there
+			for range 2 {
+				p, err := CheckProject(dir, "native")
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = p.CheckGo()
+				if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+					t.Errorf("want %q, got %v", tt.want, err)
+				}
+			}
+		})
+	}
+}

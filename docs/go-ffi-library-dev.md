@@ -143,7 +143,7 @@ cd rex-db && rex check
 3. Generate `<Module>.types.go` for each module with `type` declarations
 4. Generate `go.mod` at library root from `[go.requires]`
 5. Run `go mod tidy` (fetches third-party Go deps)
-6. Run `go build ./src/` to verify compilation
+6. Run `go build ./src/...` to verify compilation
 7. Report success or Go compiler errors
 
 For CI: `rex check` exits non-zero if Rex type-checking or Go compilation fails.
@@ -270,7 +270,7 @@ we can add a flattened dev-build approach.
 
 ## Decisions
 
-- **go.mod location**: library root. `go build ./src/` from root. Keeps
+- **go.mod location**: library root. `go build ./src/...` from root. Keeps
   `go.mod` next to `rex.toml` — both config files in one place.
 
 - **Companion format**: drop `//go:build ignore`, use `package <name>` from

@@ -77,9 +77,17 @@ func (p *Project) CheckGo() (bool, error) {
 			return true, err
 		}
 	}
-	for _, m := range p.Program.Entries {
-		if text := codegen.GenerateLibTypes(name, p.types[m]); text != "" {
-			if err := writeGenerated(nextTo(m, ".types.go"), text); err != nil {
+	types := make([][]ir.DType, len(p.Program.Entries))
+	for i, m := range p.Program.Entries {
+		types[i] = p.types[m]
+	}
+	files, err := codegen.GenerateLibTypes(name, types)
+	if err != nil {
+		return true, errorf("%v", err)
+	}
+	for i, m := range p.Program.Entries {
+		if files[i] != "" {
+			if err := writeGenerated(nextTo(m, ".types.go"), files[i]); err != nil {
 				return true, err
 			}
 		}
@@ -90,7 +98,7 @@ func (p *Project) CheckGo() (bool, error) {
 	if err := runGo(p.Dir, "mod", "tidy"); err != nil {
 		return true, err
 	}
-	return true, runGo(p.Dir, "build", "./src/")
+	return true, runGo(p.Dir, "build", "./src/...")
 }
 
 // CheckJavaScript makes sure that every external has a function in a JavaScript

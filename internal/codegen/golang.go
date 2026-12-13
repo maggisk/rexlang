@@ -117,15 +117,14 @@ func EmitGoTests(prog *ir.Program) (string, error) {
 
 func newGoGen(testMode bool) *goGen {
 	return &goGen{
-		buf:       &strings.Builder{},
-		namer:     newNamer(),
-		funcs:     map[*symbol.Symbol]*goFuncInfo{},
-		typeNames: map[*symbol.Symbol]goTypeNames{},
-		ctors:     map[*symbol.Symbol]*goCtorInfo{},
-		records:   map[*symbol.Symbol]*goRecordInfo{},
-		dispatch:  map[*symbol.Symbol]*goDispatcher{},
-		impls:     map[goImplKey]*goImplCase{},
-		testMode:  testMode,
+		buf:      &strings.Builder{},
+		namer:    newNamer(),
+		funcs:    map[*symbol.Symbol]*goFuncInfo{},
+		ctors:    map[*symbol.Symbol]*goCtorInfo{},
+		records:  map[*symbol.Symbol]*goRecordInfo{},
+		dispatch: map[*symbol.Symbol]*goDispatcher{},
+		impls:    map[goImplKey]*goImplCase{},
+		testMode: testMode,
 	}
 }
 
@@ -235,7 +234,7 @@ func (g *goGen) wn(format string, args ...any) {
 // ---------------------------------------------------------------------------
 
 func (g *goGen) emit(prog *ir.Program) (string, error) {
-	if err := checkPublicTypes(prog, "Go"); err != nil {
+	if err := checkPublicTypes(Types(prog), "Go"); err != nil {
 		return "", err
 	}
 	// Phase 1: analyze
@@ -255,7 +254,7 @@ func (g *goGen) emit(prog *ir.Program) (string, error) {
 	}
 
 	// Emit type definitions (ADTs, records, tuples)
-	out.WriteString(emitGoTypes(Types(prog), func(t ir.DType) goTypeNames { return g.typeNames[t.Sym] }))
+	out.WriteString(emitGoTypes(Types(prog), g.typeNames))
 	out.WriteString(g.emitTypeNames(Types(prog)))
 
 	// Emit trait dispatch functions
@@ -332,21 +331,7 @@ func (g *goGen) analyze(prog *ir.Program) {
 			g.taken[CompanionName(ext.Sym)] = true
 		}
 	}
-	for _, t := range Types(prog) {
-		if t.Public {
-			names := publicGoNames(t)
-			g.typeNames[t.Sym] = names
-			g.taken[names.name] = true
-			for _, name := range names.ctors {
-				g.taken[name] = true
-			}
-		}
-	}
-	for _, t := range Types(prog) {
-		if !t.Public {
-			g.typeNames[t.Sym] = g.privateGoNames(t)
-		}
-	}
+	g.typeNames = g.goTypeNames(Types(prog))
 	for _, d := range prog.Decls {
 		switch d := d.(type) {
 		case ir.DLet:
@@ -456,17 +441,16 @@ func Types(prog *ir.Program) []ir.DType {
 
 // emitGoTypes returns the Go types for types of Rex. nameOf says what to call
 // them.
-func emitGoTypes(types []ir.DType, nameOf func(ir.DType) goTypeNames) string {
+func emitGoTypes(types []ir.DType, names map[*symbol.Symbol]goTypeNames) string {
 	var b strings.Builder
 	for _, t := range types {
 		if t.Record != nil {
 			continue
 		}
-		names := nameOf(t)
-		iface := names.name
+		iface := names[t.Sym].name
 		fmt.Fprintf(&b, "type %s interface{ tag%s() int }\n\n", iface, iface)
 		for tag, ctor := range t.Ctors {
-			structName := names.ctors[tag]
+			structName := names[t.Sym].ctors[tag]
 			if ctor.Args == 0 {
 				fmt.Fprintf(&b, "type %s struct{}\n", structName)
 			} else {
@@ -483,7 +467,7 @@ func emitGoTypes(types []ir.DType, nameOf func(ir.DType) goTypeNames) string {
 		if t.Record == nil {
 			continue
 		}
-		fmt.Fprintf(&b, "type %s struct {\n", nameOf(t).name)
+		fmt.Fprintf(&b, "type %s struct {\n", names[t.Sym].name)
 		for _, field := range t.Fields {
 			fmt.Fprintf(&b, "\t%s any\n", goFieldName(field))
 		}

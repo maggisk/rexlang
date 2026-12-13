@@ -177,7 +177,7 @@ func (g *jsGen) wn(format string, args ...any) {
 // ---------------------------------------------------------------------------
 
 func (g *jsGen) emit(prog *ir.Program) (string, error) {
-	if err := checkPublicTypes(prog, "JavaScript"); err != nil {
+	if err := checkPublicTypes(Types(prog), "JavaScript"); err != nil {
 		return "", err
 	}
 	// Phase 1: analyze

@@ -217,7 +217,7 @@ func TestBuildGoTwice(t *testing.T) {
 	if err := os.WriteFile(other, []byte("package main\n\nfunc f() { missing() }\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.BuildGoIn(out, binary); err == nil || !strings.Contains(err.Error(), "rex did not write extra.go and stdlib_json.go") {
+	if err := r.BuildGoIn(out, binary); err == nil || !strings.Contains(err.Error(), "This version of rex did not write extra.go and stdlib_json.go in ") {
 		t.Errorf("got %v", err)
 	}
 	if _, err := os.Stat(other); err != nil {

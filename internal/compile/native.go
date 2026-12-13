@@ -178,7 +178,7 @@ func (r *Result) BuildGoIn(dir, binary string) error {
 	if err := r.goBuild(dir, files, binary); err != nil {
 		hint := ""
 		if len(others) > 0 {
-			hint = fmt.Sprintf("\nrex did not write %s in %s. If nobody needs that, remove it", strings.Join(others, " and "), dir)
+			hint = fmt.Sprintf("\nThis version of rex did not write %s in %s. If nobody needs that, remove it", strings.Join(others, " and "), dir)
 		}
 		return errorf("%v\nGenerated Go source: %s%s", err, filepath.Join(dir, "main.go"), hint)
 	}
