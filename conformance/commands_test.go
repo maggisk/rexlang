@@ -810,6 +810,19 @@ main _ =
 // TestLibraryWithMain covers a library in which main is a function like any
 // other, as the one for <main> in an HTML library. Only a program starts with
 // main.
+// If Go itself does not work, that is no mistake of the compiler, and the suite does not take it for one.
+func TestGoThatDoesNotWork(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "Main.rex"), "export\nmain _ = 0\n")
+	for setting, want := range map[string]string{"GOFLAGS=-bogus": "unknown flag -bogus", "GOOS=plan9001": "unsupported GOOS/GOARCH pair plan9001/"} {
+		r := run(t, dir, compileTimeout, "env", setting, rexBinary(t), "Main.rex")
+		if r.exit == 0 || compilerBroke(r) || !strings.Contains(r.stderr, "go build failed") || !strings.Contains(r.stderr, want) {
+			t.Errorf("%s\n%s", setting, r)
+		}
+	}
+}
+
 // Go files in another directory are another Go package. So rex check only writes the types of a module
 // for its companion file: those of other modules have fields of types that this package does not know.
 func TestCheckLibraryInSeveralDirectories(t *testing.T) {

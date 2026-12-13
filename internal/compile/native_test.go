@@ -160,8 +160,18 @@ func TestFailedBuild(t *testing.T) {
 			[]string{"src/Nat.go does not compile", "about line 4:\n\n    cannot use \"\""}},
 		{"something that the program has too", right + "\nfunc rexInit() {}\n",
 			[]string{"src/Nat.go does not compile", "about line 5:\n\n    ", "rexInit"}},
+		{"a type that the program has too", right + "\ntype RexList struct{}\n",
+			[]string{"src/Nat.go does not compile. This is what Go says about line 5:\n\n    ", "\n    runtime.go, line ", "RexList redeclared in this block"}},
+		{"the same as in another companion file", right + "\nfunc helper() {}\n",
+			[]string{"src/Nat.go does not compile. This is what Go says about line 5:\n\n    helper redeclared in this block\n    src/Also.go, line 5: other declaration of helper\n"}},
+		{"a package that does not exist", "package app\n\nimport \"example.invalid/a/b\"\n\nfunc app_Nat_f(n int64) int64 { return b.F(n) }\n",
+			[]string{"src/Nat.go does not compile. This is what Go says about line 3:\n\n    no required module provides package example.invalid/a/b\n\n", "in the rex.toml of its package", "\n    [go.requires]\n    \"example.invalid/a/b\" = \"v1.2.3\"\n"}},
+		{"too few arguments", "package app\n\nfunc app_Nat_f(n int64) int64 { return g(n) }\n\nfunc g(a, b int64) int64 { return a }\n",
+			[]string{"about line 3:\n\n    not enough arguments in call to g\n        have (int64)\n        want (int64, int64)\n"}},
 		{"another parameter", "package app\n\nfunc app_Nat_f(n string) int64 { return 1 }\n",
 			[]string{"the external 'f' and app_Nat_f in its Go file have types that do not fit", "\n    func app_Nat_f(a1 int64) int64\n", "cannot use a0"}},
+		{"one parameter more", "package app\n\nfunc app_Nat_f(n, m int64) int64 { return 1 }\n",
+			[]string{"have types that do not fit", "\n    func app_Nat_f(a1 int64) int64\n", "not enough arguments in call to app_Nat_f\n        have (int64)\n        want (int64, int64)\n"}},
 		{"another result", "package app\n\nfunc app_Nat_f(n int64) (int64, error) { return 1, nil }\n",
 			[]string{"have types that do not fit", "\n    func app_Nat_f(a1 int64) int64\n"}},
 	} {
@@ -170,7 +180,9 @@ func TestFailedBuild(t *testing.T) {
 				"rex.toml":     app,
 				"src/Nat.rex":  "export external f : Int -> Int\n",
 				"src/Nat.go":   tt.file,
-				"src/Main.rex": "import Nat (f)\n\nexport\nmain _ = f (-1)\n",
+				"src/Also.rex": "export external g : Int -> Int\n",
+				"src/Also.go":  "package app\n\nfunc app_Also_g(n int64) int64 { return n }\n\nfunc helper() {}\n",
+				"src/Main.rex": "import Nat (f)\nimport Also (g)\n\nexport\nmain _ = g (f (-1))\n",
 			})
 			for range 2 {
 				_, err := build(t, dir, "src/Main.rex")
@@ -224,7 +236,8 @@ func TestCompanionFunctionsGetAny(t *testing.T) {
 func TestMistakeOfTheCompiler(t *testing.T) {
 	r := &Result{companions: map[string]*modules.File{"app_nat_rex.go": {Name: "src/Nat.go"}}}
 	output := "# rex_program\n./main.go:76:6: declared and not used: x_2\n./main.go:80:2: undefined: y\n"
-	err := r.explain(&goError{"go build", errors.New("exit status 1"), output}, Files{}, "/build", 0)
+	files := Files{"main.go": "package main\n", "app_nat_rex.go": "package main\n"}
+	err := r.explain(&goError{"go build", errors.New("exit status 1"), output}, files, "/build", 0)
 	for _, want := range []string{"That is a mistake in rex and not in the program", "\n\n    main.go, line 76: declared and not used: x_2\n", "is in /build"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q, got %v", want, err)
@@ -233,7 +246,18 @@ func TestMistakeOfTheCompiler(t *testing.T) {
 	if d := diag.Of(err); d.Kind != compilerError {
 		t.Errorf("kind: %s", d.Kind)
 	}
-	err = r.explain(&goError{"go build", &exec.Error{Name: "go", Err: exec.ErrNotFound}, ""}, Files{}, "/build", 0)
+	for _, output := range []string{ // this is about a file that is not in the program, or about no file
+		"# rex_program\n./extra.go:3:1: undefined: z\n",
+		"go: downloading go1.23.0 (darwin/arm64)\ngo: download go1.23.0: no such host\n",
+		"failed to initialize build cache at /cache: mkdir /cache: permission denied\n",
+		"# rex_program\nruntime.main_main·f: write /tmp/x: no space left on device\n",
+	} {
+		err := r.explain(&goError{"go build", errors.New("exit status 1"), output}, files, "/build", 0)
+		if d := diag.Of(err); d == nil || d.Kind == compilerError || !strings.Contains(d.Msg, output) || !strings.Contains(d.Msg, "go build failed: exit status 1") || strings.Contains(d.Msg, "mistake in rex") {
+			t.Errorf("after %q, got %v", output, err)
+		}
+	}
+	err = r.explain(&goError{"go build", &exec.Error{Name: "go", Err: exec.ErrNotFound}, ""}, files, "/build", 0)
 	if err == nil || !strings.Contains(err.Error(), "there is no command go") {
 		t.Errorf("without Go: %v", err)
 	}

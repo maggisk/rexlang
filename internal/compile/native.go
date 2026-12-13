@@ -265,12 +265,47 @@ type goError struct {
 
 func (e *goError) Error() string { return fmt.Sprintf("%s failed: %v\n%s", e.command, e.err, e.output) }
 
-// goMessage matches an error of the Go compiler: the file, the line and what is wrong. One that starts
-// with a tab belongs to the error before.
-var goMessage = regexp.MustCompile(`(?m)^(\t?)(?:\./)?([\w.]+\.go):(\d+)(?::\d+)?: (.*)$`)
+// goMessage matches an error of the Go compiler: the file, the line and what is wrong.
+var goMessage = regexp.MustCompile(`^(?:\./)?([\w.]+\.go):(\d+)(?::\d+)?: (.*)$`)
 
-// explain says whose fault it is that go build fails: that of a companion file, or of this compiler. dir
-// has the code, and each file there has some lines more at its start than in files before.
+// goLine is a line of what Go says. If it is about no place, file is "".
+type goLine struct {
+	file string
+	line int
+	text string
+}
+
+// goErrors returns the errors in the output of go build, each with the lines after it that belong to it.
+// Those start with a tab.
+func goErrors(output string) [][]goLine {
+	var found [][]goLine
+	inError := false
+	for _, text := range strings.Split(output, "\n") {
+		rest, belongs := strings.CutPrefix(text, "\t")
+		l := goLine{text: rest}
+		if m := goMessage.FindStringSubmatch(rest); m != nil {
+			l.file, l.text = m[1], m[3]
+			l.line, _ = strconv.Atoi(m[2])
+		}
+		switch {
+		case belongs && inError:
+			found[len(found)-1] = append(found[len(found)-1], l)
+		case !belongs:
+			if inError = l.file != ""; inError {
+				found = append(found, []goLine{l})
+			}
+		}
+	}
+	return found
+}
+
+// missingModule matches what Go says if a companion file imports a package that no module has that
+// go.mod names.
+var missingModule = regexp.MustCompile(`^(no required module provides package (\S+));`)
+
+// explain says whose fault it is that go build fails: that of a companion file, of this compiler, or of
+// something else, such as the installation of Go. dir has the code, and each file there has some lines more
+// at its start than in files before.
 func (r *Result) explain(err error, files Files, dir string, more int) error {
 	failed, ok := err.(*goError)
 	switch {
@@ -282,34 +317,59 @@ func (r *Result) explain(err error, files Files, dir string, more int) error {
 		return errorf("%v", err)
 	}
 	where := fmt.Sprintf("\n\nThe code of the program is in %s", dir)
-	// An error that has to do with a companion file is one of it, wherever Go finds it
-	var first, external []string
-	for _, m := range goMessage.FindAllStringSubmatch(failed.output, -1) {
-		line, _ := strconv.Atoi(m[3])
-		if c := r.companions[m[2]]; c != nil {
-			return errorf("%s does not compile. This is what Go says about line %d:\n\n    %s%s", c.Name, line-more, m[4], where)
+	// place says where a line is, for the user: in a companion file or in the generated code
+	place := func(l goLine) string {
+		if c := r.companions[l.file]; c != nil {
+			return fmt.Sprintf("%s, line %d: ", c.Name, l.line-more)
 		}
-		if m[1] == "" && first == nil {
-			first = m
-		}
-		if m[2] == externalsFile && external == nil {
-			external = m
-		}
+		return fmt.Sprintf("%s, line %d: ", l.file, l.line)
 	}
-	if external != nil {
-		line, _ := strconv.Atoi(external[3])
-		if ext := codegen.ExternalAt(files[externalsFile], line, r.ir); ext != nil {
+	// said returns an error as text. The reader knows the place of one of the lines. It comes first.
+	said := func(lines []goLine, known int) string {
+		text := "\n\n    " + lines[known].text
+		for i, l := range lines {
+			switch {
+			case i == known:
+			case l.file == "":
+				text += "\n        " + l.text
+			default:
+				text += "\n    " + place(l) + l.text
+			}
+		}
+		return text
+	}
+	found := goErrors(failed.output)
+	// An error that has to do with a companion file is one of it, wherever Go finds it
+	for _, lines := range found {
+		i := slices.IndexFunc(lines, func(l goLine) bool { return r.companions[l.file] != nil })
+		if i < 0 {
+			continue
+		}
+		what, name := said(lines, i), r.companions[lines[i].file].Name
+		if m := missingModule.FindStringSubmatch(lines[i].text); m != nil {
+			what = fmt.Sprintf("\n\n    %s\n\nSay in the rex.toml of its package which Go module has it, and the version:\n\n    [go.requires]\n    %q = \"v1.2.3\"", m[1], m[2])
+		}
+		return errorf("%s does not compile. This is what Go says about line %d:%s%s", name, lines[i].line-more, what, where)
+	}
+	for _, lines := range found {
+		if lines[0].file != externalsFile {
+			continue
+		}
+		if ext := codegen.ExternalAt(files[externalsFile], lines[0].line, r.ir); ext != nil {
 			head, _, _ := strings.Cut(codegen.GoSignature(*ext), " {\n")
 			return r.sourceOf(ext.Sym.Module).Report(diag.Errorf("Wrong Go function", ext.Sym.Line,
-				"the external '%s' and %s in its Go file have types that do not fit. For this external it has to be:\n\n    %s\n\nThis is what Go says:\n\n    %s%s",
-				ext.Sym.Name, codegen.CompanionName(ext.Sym), head, external[4], where))
+				"the external '%s' and %s in its Go file have types that do not fit. For this external it has to be:\n\n    %s\n\nThis is what Go says:%s%s",
+				ext.Sym.Name, codegen.CompanionName(ext.Sym), head, said(lines, 0), where))
 		}
 	}
-	what := "\n\n" + strings.TrimSpace(failed.output)
-	if first != nil {
-		what = fmt.Sprintf("\n\n    %s, line %s: %s", first[2], first[3], first[4])
+	for _, lines := range found {
+		if files[lines[0].file] != "" {
+			lines[0].text = place(lines[0]) + lines[0].text
+			return &diag.Diagnostic{Kind: compilerError, Msg: "Go cannot compile what rex made of this program. That is a mistake in rex and not in the program, so please report it. The first error is:" + said(lines, 0) + where}
+		}
 	}
-	return &diag.Diagnostic{Kind: compilerError, Msg: "Go cannot compile what rex made of this program. That is a mistake in rex and not in the program, so please report it. The first error is:" + what + where}
+	// Go does not complain about the code. It is too old, for example, or the disk is full
+	return errorf("go build failed: %v\n\n%s\n%s", failed.err, strings.TrimRight(failed.output, "\n"), strings.TrimPrefix(where, "\n"))
 }
 
 // runGo runs a go command in a folder that the user knows.
