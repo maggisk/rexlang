@@ -92,44 +92,45 @@ var (
 // where it defines them.
 func JSExports(source string) []string {
 	var names []string
-	for _, m := range jsExported.FindAllStringSubmatch(source, -1) {
-		names = append(names, m[2])
-	}
+	replaceJSCode(source, jsExported, func(groups []string) string {
+		names = append(names, groups[2])
+		return ""
+	})
 	return names
 }
 
 // asObject returns an expression that runs a JavaScript file and returns some of
 // what it defines.
 func asObject(source string, names []string) string {
-	source = jsExported.ReplaceAllString(source, "$1")
+	source = replaceJSCode(source, jsExported, func(groups []string) string { return groups[1] })
 	return fmt.Sprintf("(() => {\n%s\nreturn { %s };\n})()", source, strings.Join(names, ", "))
 }
 
 // withoutImports replaces the imports of generated files by what is in them. It
 // is an error if there is other code that only works in a module.
 func (c JSCompanion) withoutImports() (string, error) {
-	inline := func(file string) (string, bool) {
-		text, ok := c.Generated[file]
-		return asObject(text, JSExports(text)), ok
+	inline := func(pattern *regexp.Regexp, source string, name func(written string) string) string {
+		return replaceJSCode(source, pattern, func(groups []string) string {
+			text, ok := c.Generated[groups[2]]
+			if !ok {
+				return groups[0]
+			}
+			return fmt.Sprintf("const %s = %s;", name(groups[1]), asObject(text, JSExports(text)))
+		})
 	}
-	source := jsNamedImport.ReplaceAllStringFunc(c.Source, func(statement string) string {
-		m := jsNamedImport.FindStringSubmatch(statement)
-		object, ok := inline(m[2])
-		if !ok {
-			return statement
-		}
-		return fmt.Sprintf("const {%s} = %s;", regexp.MustCompile(`\s+as\s+`).ReplaceAllString(m[1], ": "), object)
+	source := inline(jsNamedImport, c.Source, func(names string) string {
+		return "{" + regexp.MustCompile(`\s+as\s+`).ReplaceAllString(names, ": ") + "}"
 	})
-	source = jsWholeImport.ReplaceAllStringFunc(source, func(statement string) string {
-		m := jsWholeImport.FindStringSubmatch(statement)
-		object, ok := inline(m[2])
-		if !ok {
-			return statement
+	source = inline(jsWholeImport, source, func(name string) string { return name })
+	left := ""
+	replaceJSCode(replaceJSCode(source, jsExported, func([]string) string { return "" }), jsModuleCode, func(groups []string) string {
+		if left == "" {
+			left = strings.TrimSpace(groups[0])
 		}
-		return fmt.Sprintf("const %s = %s;", m[1], object)
+		return ""
 	})
-	if left := jsModuleCode.FindString(jsExported.ReplaceAllString(source, "")); left != "" {
-		return "", fmt.Errorf("the JavaScript file of %s has:\n\n    %s\n\nWithout --module=esm, which is the default, that file becomes part of the program. Then it can only import the files that Rex generates, and has to export each function where it defines it: export function name(...)", c.Module, strings.TrimSpace(left))
+	if left != "" {
+		return "", fmt.Errorf("the JavaScript file of %s has:\n\n    %s\n\nWithout --module=esm, which is the default, that file becomes part of the program. Then it can only import the files that Rex generates, and has to export each function where it defines it: export function name(...)", c.Module, left)
 	}
 	return source, nil
 }

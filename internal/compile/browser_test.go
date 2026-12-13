@@ -37,7 +37,11 @@ export external parse : String -> Maybe Shape
 
 export external sizes : Shape -> [Int]
 `,
-		"src/Shapes.mjs": `// import { x } from "./somewhere.mjs"
+		"src/Shapes.mjs": `/*
+import { x } from "./somewhere.mjs" is what this file does not do.
+export default neither. It's "quoted.
+*/
+// import { x } from "./somewhere.mjs"
 import {
     just as some,
     nothing,
@@ -46,6 +50,9 @@ import {
 import * as Types from "./Shapes.types.mjs";
 
 const parsers = { dot: () => Types.Dot };
+
+const text = ` + "`${[`\n" + `import nothing` + "\n` /* ` */].length}\n" + `export { nothing }
+` + "`" + `, quote = /["'/*]/, half = text.length / 2 / 1, rest = "/* \" import";
 
 export function parse(text) {
     const n = Number(text);
