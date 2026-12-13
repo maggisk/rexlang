@@ -87,7 +87,7 @@ func newGoGen(testMode bool) *goGen {
 		buf:       &strings.Builder{},
 		namer:     newNamer(),
 		funcs:     map[*symbol.Symbol]*goFuncInfo{},
-		typeNames: map[*symbol.Symbol]string{},
+		typeNames: map[*symbol.Symbol]goTypeNames{},
 		ctors:     map[*symbol.Symbol]*goCtorInfo{},
 		records:   map[*symbol.Symbol]*goRecordInfo{},
 		dispatch:  map[*symbol.Symbol]*goDispatcher{},
@@ -154,7 +154,7 @@ type goGen struct {
 
 	*namer
 	funcs     map[*symbol.Symbol]*goFuncInfo
-	typeNames map[*symbol.Symbol]string        // of types with constructors and records
+	typeNames map[*symbol.Symbol]goTypeNames   // of types with constructors and records
 	ctors     map[*symbol.Symbol]*goCtorInfo   // but not those of records
 	records   map[*symbol.Symbol]*goRecordInfo // by the type
 	dispatch  map[*symbol.Symbol]*goDispatcher // by the method
@@ -222,7 +222,8 @@ func (g *goGen) emit(prog *ir.Program) (string, error) {
 	}
 
 	// Emit type definitions (ADTs, records, tuples)
-	out.WriteString(emitGoTypes(Types(prog), func(t ir.DType) string { return g.typeNames[t.Sym] }))
+	out.WriteString(emitGoTypes(Types(prog), func(t ir.DType) goTypeNames { return g.typeNames[t.Sym] }))
+	out.WriteString(g.emitTypeNames(Types(prog)))
 
 	// Emit trait dispatch functions
 	out.WriteString(g.emitTraitDispatchers())
@@ -291,10 +292,26 @@ func (g *goGen) emitTestMain(out *strings.Builder) {
 // ---------------------------------------------------------------------------
 
 func (g *goGen) analyze(prog *ir.Program) {
-	// The functions of companion files have the names that they have
+	// Companion files decide what their functions and types are called, so those
+	// names come first
 	for _, d := range prog.Decls {
 		if ext, ok := d.(ir.DExternal); ok {
-			g.taken[companionName(ext.Sym)] = true
+			g.taken[CompanionName(ext.Sym)] = true
+		}
+	}
+	for _, t := range Types(prog) {
+		if t.Public {
+			names := publicGoNames(t)
+			g.typeNames[t.Sym] = names
+			g.taken[names.name] = true
+			for _, name := range names.ctors {
+				g.taken[name] = true
+			}
+		}
+	}
+	for _, t := range Types(prog) {
+		if !t.Public {
+			g.typeNames[t.Sym] = g.privateGoNames(t)
 		}
 	}
 	for _, d := range prog.Decls {
@@ -312,13 +329,12 @@ func (g *goGen) analyze(prog *ir.Program) {
 			}
 
 		case ir.DType:
-			name := g.unique(goTypeName(d))
-			g.typeNames[d.Sym] = name
+			names := g.typeNames[d.Sym]
 			if d.Record != nil {
-				g.records[d.Sym] = &goRecordInfo{goName: name, fields: d.Fields}
+				g.records[d.Sym] = &goRecordInfo{goName: names.name, fields: d.Fields}
 			}
-			for _, c := range d.Ctors {
-				g.ctors[c.Sym] = &goCtorInfo{goName: goCtorName(name, c.Sym), arity: c.Args}
+			for i, c := range d.Ctors {
+				g.ctors[c.Sym] = &goCtorInfo{goName: names.ctors[i], arity: c.Args}
 			}
 
 		case ir.DImpl:
@@ -407,16 +423,17 @@ func Types(prog *ir.Program) []ir.DType {
 
 // emitGoTypes returns the Go types for types of Rex. nameOf says what to call
 // them.
-func emitGoTypes(types []ir.DType, nameOf func(ir.DType) string) string {
+func emitGoTypes(types []ir.DType, nameOf func(ir.DType) goTypeNames) string {
 	var b strings.Builder
 	for _, t := range types {
 		if t.Record != nil {
 			continue
 		}
-		iface := nameOf(t)
+		names := nameOf(t)
+		iface := names.name
 		fmt.Fprintf(&b, "type %s interface{ tag%s() int }\n\n", iface, iface)
 		for tag, ctor := range t.Ctors {
-			structName := goCtorName(iface, ctor.Sym)
+			structName := names.ctors[tag]
 			if ctor.Args == 0 {
 				fmt.Fprintf(&b, "type %s struct{}\n", structName)
 			} else {
@@ -433,7 +450,7 @@ func emitGoTypes(types []ir.DType, nameOf func(ir.DType) string) string {
 		if t.Record == nil {
 			continue
 		}
-		fmt.Fprintf(&b, "type %s struct {\n", nameOf(t))
+		fmt.Fprintf(&b, "type %s struct {\n", nameOf(t).name)
 		for _, field := range t.Fields {
 			fmt.Fprintf(&b, "\t%s any\n", goFieldName(field))
 		}
@@ -442,9 +459,23 @@ func emitGoTypes(types []ir.DType, nameOf func(ir.DType) string) string {
 	return b.String()
 }
 
-// goCtorName returns the name of the struct for a constructor.
-func goCtorName(typeName string, ctor *symbol.Symbol) string {
-	return typeName + "_" + identifier(ctor.Name)
+// emitTypeNames gives values a method that returns what their constructor is
+// called in Rex, for showing them.
+func (g *goGen) emitTypeNames(types []ir.DType) string {
+	var b strings.Builder
+	name := func(goName string, s *symbol.Symbol) {
+		fmt.Fprintf(&b, "func (%s) rexName() string { return %q }\n", goName, s.Name)
+	}
+	for _, t := range types {
+		names := g.typeNames[t.Sym]
+		if t.Record != nil {
+			name(names.name, t.Sym)
+		}
+		for i, c := range t.Ctors {
+			name(names.ctors[i], c.Sym)
+		}
+	}
+	return b.String() + "\n"
 }
 
 // ---------------------------------------------------------------------------
@@ -507,7 +538,7 @@ func (g *goGen) goTypeForDispatch(target types.Target) string {
 	case symbol.Tuple:
 		return target.String()
 	}
-	return g.typeNames[target.Type]
+	return g.typeNames[target.Type].name
 }
 
 // ---------------------------------------------------------------------------
@@ -583,7 +614,7 @@ func (g *goGen) emitDefinition(sym *symbol.Symbol) error {
 func (g *goGen) emitDExternal(sym *symbol.Symbol) error {
 	fi := g.funcs[sym]
 	goName := g.names[sym]
-	compName := companionName(sym)
+	compName := CompanionName(sym)
 
 	if fi.arity == 0 {
 		// Zero-arity: variable

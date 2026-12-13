@@ -159,28 +159,19 @@ func rex_display(v any) string {
 	case Tuple3:
 		return "(" + rex_display(val.F0) + ", " + rex_display(val.F1) + ", " + rex_display(val.F2) + ")"
 	default:
-		// Try to display ADTs using reflection: struct with $tag-like pattern
+		// The value of a constructor, with its arguments in F0, F1, ...
+		named, ok := val.(interface{ rexName() string })
+		if !ok {
+			return fmt.Sprintf("%v", val)
+		}
+		text := named.rexName()
 		rv := reflect.ValueOf(val)
-		if rv.Kind() == reflect.Struct {
-			t := rv.Type()
-			name := t.Name()
-			// Strip "Rex_TypeName_" prefix to get constructor name
-			if idx := strings.LastIndex(name, "_"); idx >= 0 {
-				ctorName := name[idx+1:]
-				// Collect fields F0, F1, ...
-				var fields []string
-				for i := 0; i < rv.NumField(); i++ {
-					if strings.HasPrefix(t.Field(i).Name, "F") {
-						fields = append(fields, rex_display(rv.Field(i).Interface()))
-					}
-				}
-				if len(fields) == 0 {
-					return ctorName
-				}
-				return ctorName + " " + strings.Join(fields, " ")
+		for i := 0; i < rv.NumField(); i++ {
+			if strings.HasPrefix(rv.Type().Field(i).Name, "F") {
+				text += " " + rex_display(rv.Field(i).Interface())
 			}
 		}
-		return fmt.Sprintf("%v", val)
+		return text
 	}
 }
 

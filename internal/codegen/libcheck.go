@@ -35,7 +35,7 @@ func GenerateLibTypes(pkgName string, types []ir.DType) string {
 	if len(types) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("package %s\n\n", identifier(pkgName)) + emitGoTypes(types, goTypeName)
+	return fmt.Sprintf("package %s\n\n", identifier(pkgName)) + emitGoTypes(types, publicGoNames)
 }
 
 // GenerateJSPrelude returns the contents of rex_prelude.mjs — runtime helpers

@@ -19,6 +19,7 @@ import (
 //	runtime          rex_eq, RexList, Tuple2       $eq
 //	definitions      rex_Std__List__map            Std$List$map
 //	types            Rex_Pages__Home__Msg          only in $type: "Pages.Home.Msg"
+//	constructors     Rex_Pages__Home__Msg__Clicked only in $tag: "Clicked"
 //	impls            impl_Show_Msg_show            $impl_Show_Msg_show
 //	local variables  count_3                       count_3
 //
@@ -116,8 +117,8 @@ func modulePath(m *symbol.Module, separator string, withPackage bool) string {
 	return path
 }
 
-// companionName returns the name of the Go function that implements an external.
-func companionName(s *symbol.Symbol) string {
+// CompanionName returns the name of the Go function that implements an external.
+func CompanionName(s *symbol.Symbol) string {
 	return modulePath(s.Module, "_", true) + "_" + identifier(s.Name)
 }
 
@@ -126,12 +127,29 @@ func goDefinitionName(s *symbol.Symbol) string {
 	return "rex_" + modulePath(s.Module, "__", true) + "__" + identifier(s.Name)
 }
 
-// goTypeName returns what the Go type of a Rex type is called.
-func goTypeName(t ir.DType) string {
-	if t.Public {
-		return "Rex_" + identifier(t.Sym.Name)
+// goTypeNames holds what Go calls a type, and the struct for each constructor. A
+// record has one struct, which is called like the type.
+type goTypeNames struct {
+	name  string
+	ctors []string
+}
+
+// publicGoNames returns the names that companion files use for a type.
+func publicGoNames(t ir.DType) goTypeNames {
+	names := goTypeNames{name: "Rex_" + identifier(t.Sym.Name)}
+	for _, c := range t.Ctors {
+		names.ctors = append(names.ctors, names.name+"_"+identifier(c.Sym.Name))
 	}
-	return "Rex_" + modulePath(t.Sym.Module, "__", true) + "__" + identifier(t.Sym.Name)
+	return names
+}
+
+// privateGoNames makes up names for a type that companion files do not see.
+func (n *namer) privateGoNames(t ir.DType) goTypeNames {
+	names := goTypeNames{name: n.unique("Rex_" + modulePath(t.Sym.Module, "__", true) + "__" + identifier(t.Sym.Name))}
+	for _, c := range t.Ctors {
+		names.ctors = append(names.ctors, n.unique(names.name+"__"+identifier(c.Sym.Name)))
+	}
+	return names
 }
 
 // jsDefinitionName returns what a definition or external is called in
@@ -165,20 +183,38 @@ func goFieldName(name string) string {
 }
 
 // checkPublicTypes makes sure that the types which companion files know by name
-// have different names.
+// have different names. In Go, a type and the constructor of another one can
+// clash too: Shape_Circle, and the Circle of Shape.
 func checkPublicTypes(prog *ir.Program, language string) error {
-	first := map[string]*symbol.Symbol{}
+	type named struct{ what, module string }
+	first := map[string]named{}
+	var err error
+	add := func(goName string, n named) {
+		other, ok := first[goName]
+		first[goName] = n
+		switch {
+		case !ok || err != nil:
+		case other.what == n.what:
+			err = fmt.Errorf("the modules %s and %s both have %s. Companion files in %s know a type by that name alone, so a program cannot have both. Rename one of them",
+				other.module, n.module, n.what, language)
+		default:
+			err = fmt.Errorf("%s in %s and %s in %s are both called %s in Go companion files. Rename one of them", other.what, other.module, n.what, n.module, goName)
+		}
+	}
 	for _, t := range Types(prog) {
 		if !t.Public {
 			continue
 		}
-		if other := first[t.Sym.Name]; other != nil {
-			return fmt.Errorf("the modules %s and %s both have a type called %s. Companion files in %s know a type by that name alone, so a program cannot have both. Rename one of them",
-				other.Module, t.Sym.Module, t.Sym.Name, language)
+		module := t.Sym.Module.String()
+		names := publicGoNames(t)
+		add(names.name, named{"a type called " + t.Sym.Name, module})
+		if language == "Go" {
+			for i, c := range t.Ctors {
+				add(names.ctors[i], named{fmt.Sprintf("the constructor %s of %s", c.Sym.Name, t.Sym.Name), module})
+			}
 		}
-		first[t.Sym.Name] = t.Sym
 	}
-	return nil
+	return err
 }
 
 // implName returns the name of the function for a method of an impl.
