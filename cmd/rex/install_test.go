@@ -195,6 +195,25 @@ func TestInstallHasNoOptionsForGit(t *testing.T) {
 	}
 }
 
+// Two packages that need different things in one directory cannot both be
+// installed. Some file systems take Text and text for one name.
+func TestInstallTwoPackagesInOneDirectory(t *testing.T) {
+	for _, second := range []string{gitDep("Text", "text2", "v1"), gitDep("text", "text2", "v1"), gitDep("text", "text1", "v2")} {
+		f := newFolders(t, map[string]string{
+			"text1/src/T.rex": "x = 1\n",
+			"text2/src/T.rex": "x = 2\n",
+			"lib/rex.toml":    rexToml("lib", second),
+			"lib/src/L.rex":   "x = 1\n",
+			"app/rex.toml":    rexToml("app", gitDep("text", "text1", "v1"), `lib = { path = "../lib" }`),
+		})
+		f.commit("text1", "v1")
+		f.commit("text2", "v1")
+		if r := rex(t, f.path("app"), "install"); r.exit != 1 || !strings.Contains(r.stderr, "the rex.toml files have to agree") || f.read("app/rex_modules/text/src/T.rex") != "x = 1\n" {
+			t.Errorf("%s: %+v", second, r)
+		}
+	}
+}
+
 // What is installed stays until the new version is complete.
 func TestInstallKeepsOldVersionWhenDownloadFails(t *testing.T) {
 	f := newFolders(t, map[string]string{
