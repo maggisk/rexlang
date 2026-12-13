@@ -19,7 +19,8 @@ import (
 // It knows the rules of the tree and nothing about how the type checker works. In
 // particular it does not ask whether a program is one that Rex accepts. It takes
 // what definitions say about their types as given while it looks at bodies, and
-// compares every body with that.
+// compares every body with that. So it does not notice another literal of the same type,
+// or that Var.ByType is lost.
 func Verify(p *Program) (err error) {
 	v := &verifier{
 		Scope: NewScope(p),

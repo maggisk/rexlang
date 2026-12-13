@@ -81,6 +81,30 @@ kind x =
         when [] ->
             3
 
+-- two constraints each, so that their order matters: a method, functions that use each
+-- other, and local definitions
+trait Two t where
+    two : (Show b, Ord c) => t -> b -> c -> String
+
+impl Two Int where
+    two a b c = show a ++ show b ++ (if compare c c == EQ then "=" else "#")
+
+ping n x y = if n == 0 then show x else pong (n - 1) y x
+
+pong n a b = if n == 0 then (if compare a a == EQ then "e" else "n") else ping (n - 1) b a
+
+local z =
+    let
+        both a b = show a ++ (if compare b b == EQ then "=" else "#") ++ z
+        shows = label [[]]
+    in
+    let rec
+        up n x y = if n == 0 then show x else down (n - 1) y x
+        and down n a b = if n == 0 then (if compare a a == EQ then "e" else "n") else up (n - 1) b a
+    in both 1 "a" ++ both "a" 1 ++ up 3 1 "a" ++ down 2 "b" 1 ++ shows 1
+
+twos = local "" ++ ping 3 1 "a" ++ two 1 "x" 2
+
 main args = kind [(make (blocks 1), ""), (make (steps args), ""), (older (make ""), "x")]
 `
 

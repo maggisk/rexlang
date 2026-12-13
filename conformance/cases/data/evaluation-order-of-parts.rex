@@ -47,6 +47,10 @@
 --   2
 --   1
 --   1 2
+--   one change
+--   record
+--   2
+--   0 2
 --   string
 --   1
 --   2
@@ -100,6 +104,8 @@ main _ =
         _ = println (point (Point { y = num 2, x = num 1 }))
         _ = println "update"
         _ = println (point { (say "record" (Point 0 0)) | y = num 2, x = num 1 })
+        _ = println "one change"
+        _ = println (point { (say "record" (Point 0 0)) | y = num 2 })
         _ = println "string"
         _ = println "${num 1} and ${num 2}"
         _ = println "append"

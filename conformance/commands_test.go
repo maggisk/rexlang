@@ -559,6 +559,31 @@ main _ =
 	}
 }
 
+// TestBlocksThatEndInAValue has tests whose last step is no assertion. In JavaScript,
+// some of these values would mean something else as a statement.
+func TestBlocksThatEndInAValue(t *testing.T) {
+	code := "import Std:Maybe (Just, Nothing)\n\ntype State = Loading | Done Int\n\ntype User = { name : String, age : Int }\n\nann = User { name = \"Ann\", age = 1 }\n"
+	values := []string{
+		"[1, 2]", "[]", "User { name = \"Ann\", age = 1 }", "{ ann | age = 2 }", "ann", "ann.age",
+		"Loading", "Done", "Done 1", "Nothing", "Just 1", "(1, 2)", "()", "1", "-1", "1 + 1", "\"a\"", "\"${1}\"", "true", "1 :: []",
+		"\\x -> x", "if true then [1] else []", "let x = [1] in x", "let x = 1 in Loading",
+		"match 1\n        when 1 ->\n            [1]\n        when _ ->\n            []",
+	}
+	for i, v := range values {
+		code += fmt.Sprintf("\ntest \"%d\" =\n    %s\n", i, v)
+	}
+	for _, target := range targets {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			problem := ""
+			if _, r := command(t, map[string]string{"a.rex": code}, "--test", "--target="+target, "a.rex"); r.exit != 0 || r.stdout != fmt.Sprintf("%d passed, 0 failed\n", len(values)) {
+				problem = r.String()
+			}
+			check(t, "commands/tests-that-end-in-a-value", target, problem)
+		})
+	}
+}
+
 // TestLibraryTestsItsCompanionFile runs the tests of a module with externals in
 // the library itself.
 func TestLibraryTestsItsCompanionFile(t *testing.T) {
