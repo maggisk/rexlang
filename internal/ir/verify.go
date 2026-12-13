@@ -14,9 +14,10 @@ import (
 // promises: types fit together, names are defined where they are used, every definition
 // has the type that it has in the typed tree, functions get the dictionaries that their
 // constraints ask for, in that order, every dictionary is made once and has the methods of
-// the right impl, jumps stay in their loop, and constants come after what they need. It
-// does for the IR what core.Verify does for the typed tree, and finds what went wrong
-// between the two. It returns the first problem of each definition.
+// the right impl, jumps stay in their loop, constants come after what they need, and no
+// definition mentions something that it does not mention in the typed tree. It does for the
+// IR what core.Verify does for the typed tree, and finds what went wrong between the two. It
+// returns the first problem of each definition.
 //
 // It does not compare what definitions do. The conformance suite finds it if they do
 // something else, or in another order.
@@ -69,6 +70,15 @@ func Verify(p *Program) error {
 		switch d := d.(type) {
 		case DFuncs:
 			v.check(d.Funcs[0].Sym.Qualified(), func() { v.group(&d.FuncGroup, nil) })
+			for _, f := range d.Funcs {
+				v.check(f.Sym.Qualified(), func() {
+					b := v.bindings[f.Sym]
+					if f.Impl != nil {
+						b = f.Impl.Decl.Methods[slices.Index(f.Impl.Methods, f.Sym)]
+					}
+					v.mentions(b.Body, func(r refs) { r.group(&FuncGroup{Funcs: []*Func{f}}) })
+				})
+			}
 		case DConst:
 			v.check(d.Sym.Qualified(), func() {
 				v.like(v.bindings[d.Sym], d.Sym, d.Scheme, 0)
@@ -76,6 +86,7 @@ func Verify(p *Program) error {
 					fail("its value depends on the use")
 				}
 				v.general(d.Scheme, func() types.Type { return v.expr(d.Body) })
+				v.mentions(v.bindings[d.Sym].Body, func(r refs) { r.expr(d.Body) })
 			})
 		case DTest:
 			v.check("test "+d.Name, func() { v.expr(d.Body) })
@@ -324,6 +335,34 @@ func (v *verifier) like(b *core.Binding, s *symbol.Symbol, scheme types.Scheme, 
 	if n := lambdas(b.Body); params < n || params > n && !b.PerUse || params > arity(b.Scheme.Ty) {
 		fail("%s has %d parameters, and in the typed tree %d", s.Name, params, n)
 	}
+}
+
+// mentions requires that a definition only uses what it uses in the typed tree: definitions,
+// externals, constructors, and methods, whether it is known which impl they are from or not.
+func (v *verifier) mentions(tree core.Expr, inIR func(refs)) {
+	known := map[*symbol.Symbol]bool{}
+	core.Walk(tree, func(e core.Expr) bool {
+		switch e := e.(type) {
+		case *core.Var:
+			known[e.Sym] = true
+		case *core.Interp:
+			for _, show := range e.Shows {
+				if by, ok := show.(*core.ByImpl); ok {
+					known[by.Impl.Methods[0].Sym] = true
+				}
+			}
+		}
+		return true
+	})
+	mentioned := func(s *symbol.Symbol) {
+		if f := v.funcs[s]; f != nil && f.Impl != nil {
+			s = f.Method
+		}
+		if s.Kind != symbol.Local && s.Kind != symbol.Dictionary && !known[s] {
+			fail("it mentions %s, which it does not in the typed tree", s.Name)
+		}
+	}
+	inIR(refs{name: mentioned, call: mentioned, made: func(DictDef) {}})
 }
 
 // group checks functions that can jump to each other. outer is the loop of the function that
@@ -967,15 +1006,20 @@ func (v *verifier) pattern(pat Pattern, ty types.Type) {
 		is(types.TBool)
 	case PUnit:
 		is(types.TUnit)
-	case PNil, PCons:
+	case PNil:
+		is(p.Ty)
 		if con.Sym != symbol.List {
 			fail("a pattern for lists and a value of type %s", types.TypeToString(ty))
 		}
-		if cons, ok := p.(PCons); ok {
-			v.pattern(cons.Head, con.Args[0])
-			v.pattern(cons.Tail, ty)
+	case PCons:
+		is(p.Ty)
+		if con.Sym != symbol.List {
+			fail("a pattern for lists and a value of type %s", types.TypeToString(ty))
 		}
+		v.pattern(p.Head, con.Args[0])
+		v.pattern(p.Tail, ty)
 	case PTuple:
+		is(p.Ty)
 		if con.Sym != symbol.Tuple || len(con.Args) != len(p.Pats) {
 			fail("a pattern for %d-tuples and a value of type %s", len(p.Pats), types.TypeToString(ty))
 		}
@@ -983,6 +1027,7 @@ func (v *verifier) pattern(pat Pattern, ty types.Type) {
 			v.pattern(item, con.Args[i])
 		}
 	case PCtor:
+		is(p.Ty)
 		info := v.Type(con.Sym)
 		if info == nil {
 			fail("a pattern for a constructor and a value of type %s", types.TypeToString(ty))
@@ -995,6 +1040,7 @@ func (v *verifier) pattern(pat Pattern, ty types.Type) {
 			v.pattern(arg, types.Substitute(info.Ctors[i].Args[j], info.Params, con.Args))
 		}
 	case PRecord:
+		is(p.Ty)
 		info, args := v.record(ty, p.Type)
 		for i, f := range p.Fields {
 			if slices.ContainsFunc(p.Fields[:i], func(other PRecordField) bool { return other.Name == f.Name }) {

@@ -78,7 +78,7 @@ func Lower(p *core.Program, tests bool) *Program {
 		prog.Start = &main
 	}
 	var declaredFunctions []Decl
-	for _, g := range makeLoops(functions) {
+	for _, g := range topLoops(functions) {
 		declaredFunctions = append(declaredFunctions, DFuncs{*g})
 	}
 	dicts := make([]Decl, len(l.dicts.made))
@@ -317,12 +317,12 @@ func (l *lowerer) callee(v *core.Var) (Callee, bool) {
 // ---------------------------------------------------------------------------
 
 // body lowers the value of a constant, or a test.
-func (l *lowerer) body(e core.Expr) Expr { return loopsIn(sweep(l.expr(e)), false) }
+func (l *lowerer) body(e core.Expr) Expr { return loopsIn(sweep(l.expr(e))) }
 
 // function lowers a definition at top level that is a function.
 func (l *lowerer) function(b *core.Binding) *Func {
 	f := l.makeFunction(&Func{Sym: b.Sym, Scheme: b.Scheme}, b.Body, l.params[b.Sym])
-	f.Body = loopsIn(sweep(f.Body), true)
+	f.Body = sweep(f.Body)
 	return f
 }
 
@@ -340,7 +340,7 @@ func (l *lowerer) method(impl *Impl, i int, b *core.Binding) *Func {
 		Impl:   impl,
 		Method: b.Sym,
 	}, b.Body, l.params[impl.Methods[i]])
-	f.Body = loopsIn(sweep(f.Body), true)
+	f.Body = sweep(f.Body)
 	return f
 }
 
@@ -683,19 +683,19 @@ func lowerPattern(pat core.Pattern) Pattern {
 	case *core.PBool:
 		return PBool{Value: p.Value}
 	case *core.PNil:
-		return PNil{}
+		return PNil{Ty: p.Ty}
 	case *core.PCons:
-		return PCons{Head: lowerPattern(p.Head), Tail: lowerPattern(p.Tail)}
+		return PCons{Head: lowerPattern(p.Head), Tail: lowerPattern(p.Tail), Ty: p.Ty}
 	case *core.PTuple:
-		return PTuple{Pats: lowerPatterns(p.Items)}
+		return PTuple{Pats: lowerPatterns(p.Items), Ty: p.Ty}
 	case *core.PCtor:
-		return PCtor{Sym: p.Sym, Args: lowerPatterns(p.Args)}
+		return PCtor{Sym: p.Sym, Args: lowerPatterns(p.Args), Ty: p.Ty}
 	case *core.PRecord:
 		fields := make([]PRecordField, len(p.Fields))
 		for i, f := range p.Fields {
 			fields[i] = PRecordField{Name: f.Name, Pat: lowerPattern(f.Pat)}
 		}
-		return PRecord{Type: recordOf(p.Ty), Fields: fields}
+		return PRecord{Type: recordOf(p.Ty), Fields: fields, Ty: p.Ty}
 	}
 	return PWild{}
 }

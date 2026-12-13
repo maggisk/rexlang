@@ -433,6 +433,8 @@ type DictDef struct {
 // Patterns (mirrored from AST but part of the IR package)
 // ---------------------------------------------------------------------------
 
+// Pattern is a pattern. Ty is the type of the values that it is compared with. Those
+// without one match any value, or tell the type by what they are.
 type Pattern interface{ patternNode() }
 
 type PWild struct{}
@@ -445,23 +447,29 @@ type PFloat struct{ Value float64 }
 type PString struct{ Value string }
 type PBool struct{ Value bool }
 type PUnit struct{}
-type PNil struct{}
+type PNil struct{ Ty types.Type }
 
 type PCons struct {
 	Head Pattern
 	Tail Pattern
+	Ty   types.Type
 }
 
-type PTuple struct{ Pats []Pattern }
+type PTuple struct {
+	Pats []Pattern
+	Ty   types.Type
+}
 
 type PCtor struct {
 	Sym  *symbol.Symbol // the constructor
 	Args []Pattern
+	Ty   types.Type
 }
 
 type PRecord struct {
 	Type   *symbol.Symbol
 	Fields []PRecordField
+	Ty     types.Type
 }
 
 type PRecordField struct {

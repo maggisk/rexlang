@@ -604,9 +604,26 @@ func (g *goGen) emitConstants() {
 			g.w("var %s any", g.names[c.Sym])
 		}
 	}
+	// Go takes long to compile a very large function
+	const inOne = 100
+	parts := 0
+	for ; parts*inOne < len(g.constants); parts++ {
+		g.w("\nfunc rexInit%d() {", parts)
+		g.indent++
+		g.emitAssignments(g.constants[parts*inOne : min((parts+1)*inOne, len(g.constants))])
+		g.indent--
+		g.w("}")
+	}
 	g.w("\nfunc rexInit() {")
-	g.indent++
-	for _, c := range g.constants {
+	for i := range parts {
+		g.w("\trexInit%d()", i)
+	}
+	g.w("}")
+}
+
+// emitAssignments works out some constants.
+func (g *goGen) emitAssignments(constants []ir.DConst) {
+	for _, c := range constants {
 		g.startFunction()
 		to := goDest{}
 		if c.Sym.Name != "_" {
@@ -622,8 +639,6 @@ func (g *goGen) emitConstants() {
 		g.indent--
 		g.w("}")
 	}
-	g.indent--
-	g.w("}")
 }
 
 // isSimple reports whether an expression is one expression in Go.

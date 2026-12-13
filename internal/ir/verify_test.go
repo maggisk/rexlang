@@ -29,6 +29,8 @@ impl Pair Int where
     one a = a
     other a = 0 - a
 
+ones x = one x
+
 trait Parse a where
     parse : String -> a
 
@@ -460,6 +462,22 @@ func TestVerifyCatchesMistakes(t *testing.T) {
 				return e
 			})
 		}, "argument 1 of String:show"},
+		"another method with the same type": {func(p *ir.Program) {
+			f := function(p, "ones")
+			f.Body = steps(f.Body, func(e ir.Expr) ir.Expr {
+				if c, ok := e.(ir.EComplex); ok {
+					call := c.C.(ir.CCall)
+					call.Sym = call.Sym.Owner
+					for _, d := range p.Decls {
+						if d, ok := d.(ir.DTrait); ok && d.Sym == call.Sym {
+							call.Sym = d.Methods[1].Sym
+						}
+					}
+					return ir.EComplex{C: call}
+				}
+				return e
+			})
+		}, "it mentions other, which it does not in the typed tree"},
 		"a tail call that is no jump": {func(p *ir.Program) {
 			f := function(p, "back")
 			f.Body = steps(f.Body, func(e ir.Expr) ir.Expr {
