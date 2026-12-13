@@ -29,21 +29,14 @@ process.stdout.write("", () => process.exit(ok ? 0 : 1));
 `, jsString("./"+testModule))
 }
 
-func (g *jsGen) emitDTest(d ir.DTest) error {
-	for _, tf := range g.testFuncs {
-		if tf.name != d.Name {
-			continue
-		}
-		g.w("function %s() {", tf.funcName)
-		g.indent = 1
-		g.startFunction()
-		if err := g.emitExprStmt(d.Body, false); err != nil {
-			return err
-		}
-		g.indent = 0
-		g.w("}\n")
-	}
-	return nil
+func (g *jsGen) emitDTest(d ir.DTest) {
+	i := slices.IndexFunc(g.testFuncs, func(t testFuncInfo) bool { return t.name == d.Name })
+	g.w("function %s() {", g.testFuncs[i].funcName)
+	g.indent++
+	g.startFunction()
+	g.emitExpr(d.Body, jsDest{})
+	g.indent--
+	g.w("}\n")
 }
 
 // emitTestRunner emits runTests, which prints what the native test runner
@@ -85,7 +78,7 @@ func (g *jsGen) emitMissingExternals(prog *ir.Program) string {
 	var b strings.Builder
 	for _, d := range prog.Decls {
 		ext, ok := d.(ir.DExternal)
-		if !ok || jsFunctionFor(ext.Sym) != nil || slices.ContainsFunc(g.companions, func(c JSCompanion) bool { return c.Module == ext.Sym.Module }) {
+		if !ok || isInRuntime(ext.Sym) || slices.ContainsFunc(g.companions, func(c JSCompanion) bool { return c.Module == ext.Sym.Module }) {
 			continue
 		}
 		name := g.names[ext.Sym]

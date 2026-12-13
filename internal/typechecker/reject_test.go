@@ -322,12 +322,6 @@ trait T a where
     f : a -> Int
 impl T Name where
     f _ = 1`, 4, []string{"type alias", "String"}},
-		{"an impl for an external type", `
-external type Conn
-trait T a where
-    f : a -> Int
-impl T Conn where
-    f _ = 1`, 4, []string{"external type"}},
 		{"two impls", `
 trait T a where
     f : a -> Int

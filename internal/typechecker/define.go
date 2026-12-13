@@ -92,8 +92,9 @@ func (tc *checker) groupDefinitions() ([][]*definition, error) {
 
 // checkCycles rejects constants that are defined through themselves. For
 // x = f 1 with f n = x + n there is no value to start with. For a constant that
-// only mentions itself inside of a function there would be, but the Go backend
-// cannot create it. uses holds the numbers of the definitions that each uses.
+// only mentions itself inside of a function there would be, but whether it does so is
+// not easy to see, for people either. uses holds the numbers of the definitions that each
+// uses. See also order.go.
 func checkCycles(defs []*definition, uses [][]int) error {
 	for _, component := range resolve.Components(resolve.InOrder(len(defs)), uses) {
 		for _, start := range component {
@@ -105,12 +106,8 @@ func checkCycles(defs []*definition, uses [][]int) error {
 				for i, j := range cycle {
 					names[i] = defs[j].label()
 				}
-				advice := ""
-				if defs[start].pattern == "" {
-					advice = fmt.Sprintf(". Give it a parameter: %s _ = ..., and write %s () where you use it", names[0], names[0])
-				}
 				return errorAt(defs[start].line, "the constant %s is defined through itself: %s. A constant cannot mention itself, not even inside a function%s",
-					names[0], strings.Join(names, " -> "), advice)
+					names[0], strings.Join(names, " -> "), parameterInstead(defs[start]))
 			}
 		}
 	}

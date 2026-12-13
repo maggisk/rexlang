@@ -7,15 +7,6 @@ import (
 	"github.com/maggisk/rexlang/internal/symbol"
 )
 
-// Group is a part of a module that has to be evaluated together: definitions
-// that use each other, or an impl. Recursive says that the definitions do, also
-// if it is a single one that uses itself.
-type Group struct {
-	Definitions []*Definition
-	Recursive   bool
-	Impl        *ast.ImplDecl
-}
-
 // Uses returns the numbers of the definitions that each definition of the module
 // uses, and after those what each impl uses.
 func (m *Module) Uses() [][]int {
@@ -31,34 +22,6 @@ func (m *Module) Uses() [][]int {
 		uses = append(uses, Uses(impl, index))
 	}
 	return uses
-}
-
-// Order returns the definitions and impls of the module in an order in which each
-// comes after what it uses, as far as possible. The backends evaluate constants
-// in this order. uses is the result of Uses.
-func (m *Module) Order(uses [][]int) []Group {
-	// Impls count as nodes after the definitions, but go first: they come right
-	// after what they use, so that what uses them comes later.
-	order := make([]int, 0, len(uses))
-	for i := range m.Impls {
-		order = append(order, len(m.Definitions)+i)
-	}
-	for i := range m.Definitions {
-		order = append(order, i)
-	}
-	var groups []Group
-	for _, component := range Components(order, uses) {
-		if i := component[0]; i >= len(m.Definitions) {
-			groups = append(groups, Group{Impl: &m.Impls[i-len(m.Definitions)]})
-			continue
-		}
-		g := Group{Recursive: len(component) > 1 || slices.Contains(uses[component[0]], component[0])}
-		for _, i := range component {
-			g.Definitions = append(g.Definitions, m.Definitions[i])
-		}
-		groups = append(groups, g)
-	}
-	return groups
 }
 
 // Mentions calls visit for the symbol of every value that an expression

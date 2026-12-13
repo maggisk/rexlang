@@ -122,19 +122,6 @@ func (tc *checker) implTarget(d ast.ImplDecl) (types.TCon, error) {
 	if !ok || con.Sym == symbol.Fun {
 		return fail("impl %s %s: an impl is for a type with a name, a list or a tuple", d.TraitName, tc.print.Type(ty))
 	}
-	if info := tc.types[con.Sym]; info != nil && info.Kind == externalType {
-		name, code := con.Sym.Name, tc.print.Code()
-		own := "My" + name
-		for tc.print.In.Meaning(symbol.Type, own) != nil || tc.print.In.Meaning(symbol.Constructor, own) != nil {
-			own = "My" + own
-		}
-		wrapped := types.TCon{Sym: con.Sym}
-		for _, p := range info.Params {
-			wrapped.Args = append(wrapped.Args, p)
-		}
-		return fail("impl %s %s: %s is an external type, and Rex cannot tell its values apart from others when the program runs. Wrap it in a type of your own:\n\n    type %s = %s %s%s",
-			d.TraitName, name, name, strings.Join(append([]string{own}, paramNames(info.Params)...), " "), own, code.Argument(wrapped), code.Imports("and import what it needs"))
-	}
 	if name, written := writtenType(d.TargetType); tc.types[written] != nil && tc.types[written].Kind == aliasType {
 		code := tc.print.Code()
 		return fail("impl %s %s: %s is a type alias. Write the impl for the type it stands for: impl %s %s%s", d.TraitName, name, name, d.TraitName, code.Argument(ty), code.Imports("and import what it needs"))

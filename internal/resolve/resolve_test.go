@@ -286,45 +286,6 @@ test "two" =
 	}
 }
 
-func TestOrder(t *testing.T) {
-	p, err := programtest.Resolve("native", map[string]string{"Main": `
-text = show T ++ even 1
-
-even n = if n == 0 then "" else odd (n - 1)
-
-odd n = even (n - 1)
-
-type T = T
-
-impl Show T where
-    show _ = prefix
-
-prefix = "T" ++ last
-
-last = "!"
-
-shadow last = last
-`})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	for _, g := range p.Entries[0].Order(p.Entries[0].Uses()) {
-		if g.Impl != nil {
-			got = append(got, "impl")
-			continue
-		}
-		var names []string
-		for _, d := range g.Definitions {
-			names = append(names, d.Sym.Name)
-		}
-		got = append(got, strings.Join(names, "+"))
-	}
-	if want := "last prefix impl even+odd text shadow"; strings.Join(got, " ") != want {
-		t.Errorf("got %s, want %s", strings.Join(got, " "), want)
-	}
-}
-
 func TestNameErrors(t *testing.T) {
 	library := map[string]string{
 		"Lib": `

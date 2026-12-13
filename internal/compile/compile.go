@@ -141,9 +141,6 @@ func (r *Result) IR() (*ir.Program, error) {
 	prog := ir.Lower(r.Types.Program, r.For == Tests)
 	if r.For == Tests || r.For == Program {
 		prog = ir.Shake(prog)
-		if err := prog.Unsupported(); err != nil {
-			return nil, err
-		}
 	}
 	if verifies() {
 		if err := ir.Verify(prog); err != nil {

@@ -2,182 +2,193 @@ package ir
 
 import "github.com/maggisk/rexlang/internal/symbol"
 
-// Shake removes the definitions that cannot run. What runs is main or the tests,
-// what the program does when it starts (_ = ...), the impls, which values can
-// find, and what any of these use. Types always stay.
+// Shake removes everything that cannot run. What runs is main or the tests, what the
+// program does when it starts (_ = ...), and what any of these use. Types always stay.
 func Shake(prog *Program) *Program {
-	uses := map[*symbol.Symbol][]*symbol.Symbol{}
-	var queue []*symbol.Symbol
-	if prog.Main != nil {
-		queue = append(queue, prog.Main)
+	var roots []*symbol.Symbol
+	root := func(s *symbol.Symbol) { roots = append(roots, s) }
+	if prog.Start != nil {
+		refsTo(root).callee(*prog.Start)
 	}
 	for _, d := range prog.Decls {
 		switch d := d.(type) {
-		case DLet:
+		case DConst:
 			if d.Sym.Name == "_" {
-				queue = append(queue, Refs(d.Body)...)
-			} else {
-				uses[d.Sym] = Refs(d.Body)
-			}
-		case DLetRec:
-			for _, b := range d.Bindings {
-				uses[b.Sym] = Refs(EComplex{C: b.Bind})
-			}
-		case DImpl:
-			for _, m := range d.Methods {
-				queue = append(queue, Refs(m.Body)...)
+				Refs(d.Body, root)
 			}
 		case DTest:
-			queue = append(queue, Refs(d.Body)...)
+			Refs(d.Body, root)
 		}
 	}
-	return keep(prog, uses, queue)
+	return keep(prog, roots, true)
 }
 
 // ShakeFrom removes what the given definitions do not use.
-func ShakeFrom(prog *Program, roots []*symbol.Symbol) *Program {
-	uses := map[*symbol.Symbol][]*symbol.Symbol{}
-	Definitions(prog, func(s *symbol.Symbol, body Expr) { uses[s] = Refs(body) })
-	return keep(prog, uses, roots)
-}
+func ShakeFrom(prog *Program, roots []*symbol.Symbol) *Program { return keep(prog, roots, false) }
 
-// keep returns the program with what can be reached from a list of symbols.
-func keep(prog *Program, uses map[*symbol.Symbol][]*symbol.Symbol, queue []*symbol.Symbol) *Program {
+// keep returns the program with what can be reached from a list of symbols. unnamed says
+// whether tests and _ = ... stay.
+func keep(prog *Program, queue []*symbol.Symbol, unnamed bool) *Program {
+	uses := map[*symbol.Symbol]func(refs){}
+	for _, d := range prog.Decls {
+		switch d := d.(type) {
+		case DConst:
+			uses[d.Sym] = func(r refs) { r.expr(d.Body) }
+		case DFuncs:
+			for _, f := range d.Funcs { // they jump to each other, so all or none are used
+				uses[f.Sym] = func(r refs) { r.group(&d.FuncGroup) }
+			}
+		case DDict:
+			uses[d.Sym] = func(r refs) { r.dict(d.DictDef) }
+		}
+	}
 	reachable := map[*symbol.Symbol]bool{}
 	for len(queue) > 0 {
 		s := queue[len(queue)-1]
 		queue = queue[:len(queue)-1]
 		if !reachable[s] {
 			reachable[s] = true
-			queue = append(queue, uses[s]...)
+			if mentions := uses[s]; mentions != nil {
+				mentions(refsTo(func(s *symbol.Symbol) { queue = append(queue, s) }))
+			}
 		}
 	}
-	kept := &Program{Main: prog.Main, Start: prog.Start, Tree: prog.Tree, Missing: prog.Missing}
+
+	kept := &Program{Start: prog.Start, Tests: prog.Tests, Tree: prog.Tree}
+	made, traits := map[*Impl]bool{}, map[*symbol.Symbol]bool{}
 	for _, d := range prog.Decls {
 		used := true
 		switch d := d.(type) {
-		case DLet:
-			used = d.Sym.Name == "_" || reachable[d.Sym]
-		case DLetRec:
-			used = false
-			for _, b := range d.Bindings {
-				used = used || reachable[b.Sym]
-			}
 		case DExternal:
 			used = reachable[d.Sym]
+		case DFuncs:
+			used = reachable[d.Funcs[0].Sym]
+		case DDict:
+			used = reachable[d.Sym]
+		case DConst:
+			used = reachable[d.Sym] || unnamed && d.Sym.Name == "_"
+		case DTest:
+			used = unnamed
 		}
-		if used {
-			kept.Decls = append(kept.Decls, d)
+		if !used {
+			continue
 		}
+		kept.Decls = append(kept.Decls, d)
+		dictionaries(d, func(def DictDef) {
+			made[def.Impl], traits[def.Trait] = true, true
+		}, func(p DictParam) { traits[p.Trait] = true })
+	}
+	// A method of a dictionary can take dictionaries of other traits
+	for more := true; more; {
+		more = false
+		for _, d := range kept.Decls {
+			if t, ok := d.(DTrait); ok && traits[t.Sym] {
+				for _, m := range t.Methods {
+					for _, c := range m.Scheme.Constraints {
+						more = more || !traits[c.Trait]
+						traits[c.Trait] = true
+					}
+				}
+			}
+		}
+	}
+	decls := kept.Decls
+	kept.Decls = nil
+	for _, d := range decls {
+		switch d := d.(type) {
+		case DTrait:
+			if !traits[d.Sym] {
+				continue
+			}
+		case DImpl:
+			if !made[d.Impl] {
+				continue
+			}
+		}
+		kept.Decls = append(kept.Decls, d)
 	}
 	return kept
 }
 
-// Definitions calls visit for every definition that has a name.
-func Definitions(prog *Program, visit func(s *symbol.Symbol, body Expr)) {
-	for _, d := range prog.Decls {
-		switch d := d.(type) {
-		case DLet:
-			if d.Sym.Name != "_" {
-				visit(d.Sym, d.Body)
+// dictionaries calls def for every dictionary that a declaration makes, and param for every
+// one that a function in it gets.
+func dictionaries(d Decl, def func(DictDef), param func(DictParam)) {
+	switch d := d.(type) {
+	case DDict:
+		def(d.DictDef)
+	case DFuncs:
+		d.dictionaries(def, param)
+	case DConst:
+		exprDictionaries(d.Body, def, param)
+	case DTest:
+		exprDictionaries(d.Body, def, param)
+	}
+}
+
+func (g *FuncGroup) dictionaries(def func(DictDef), param func(DictParam)) {
+	for _, f := range g.Funcs {
+		for _, p := range f.Dicts {
+			param(p)
+		}
+		for _, d := range f.Entry {
+			def(d)
+		}
+		exprDictionaries(f.Body, def, param)
+	}
+}
+
+func exprDictionaries(expr Expr, def func(DictDef), param func(DictParam)) {
+	walk(expr, func(e Expr) {
+		switch e := e.(type) {
+		case ELetDict:
+			def(e.DictDef)
+		case EFuncs:
+			for _, g := range e.Groups {
+				for _, f := range g.Funcs {
+					for _, p := range f.Dicts {
+						param(p)
+					}
+					for _, d := range f.Entry {
+						def(d)
+					}
+				}
 			}
-		case DLetRec:
-			for _, b := range d.Bindings {
-				visit(b.Sym, EComplex{C: b.Bind})
-			}
-		}
-	}
-}
-
-// Refs returns the symbols that an expression refers to, in the order in which
-// they occur. Local variables are among them.
-func Refs(expr Expr) []*symbol.Symbol {
-	var refs []*symbol.Symbol
-	exprRefs(expr, &refs)
-	return refs
-}
-
-func exprRefs(expr Expr, refs *[]*symbol.Symbol) {
-	switch e := expr.(type) {
-	case EAtom:
-		atomRefs(refs, e.A)
-	case EComplex:
-		cexprRefs(e.C, refs)
-	case ELet:
-		cexprRefs(e.Bind, refs)
-		exprRefs(e.Body, refs)
-	case ELetRec:
-		for _, b := range e.Bindings {
-			cexprRefs(b.Bind, refs)
-		}
-		exprRefs(e.Body, refs)
-	}
-}
-
-func cexprRefs(c CExpr, refs *[]*symbol.Symbol) {
-	switch e := c.(type) {
-	case CAtom:
-		atomRefs(refs, e.A)
-	case CApp:
-		atomRefs(refs, e.Func, e.Arg)
-	case CBinop:
-		atomRefs(refs, e.Left, e.Right)
-	case CUnaryMinus:
-		atomRefs(refs, e.Expr)
-	case CIf:
-		atomRefs(refs, e.Cond)
-		exprRefs(e.Then, refs)
-		exprRefs(e.Else, refs)
-	case CMatch:
-		atomRefs(refs, e.Scrutinee)
-		for _, arm := range e.Arms {
-			exprRefs(arm.Body, refs)
-		}
-	case CLambda:
-		exprRefs(e.Body, refs)
-	case CRecord:
-		for _, f := range e.Fields {
-			atomRefs(refs, f.Value)
-		}
-	case CFieldAccess:
-		atomRefs(refs, e.Record)
-	case CRecordUpdate:
-		atomRefs(refs, e.Record)
-		for _, u := range e.Updates {
-			atomRefs(refs, u.Value)
-		}
-	case CList:
-		atomRefs(refs, e.Items...)
-	case CTuple:
-		atomRefs(refs, e.Items...)
-	case CStringInterp:
-		atomRefs(refs, e.Parts...)
-	case CAssert:
-		atomRefs(refs, e.Expr)
-	case CBlock:
-		exprRefs(e.Body, refs)
-	}
-}
-
-// Unsupported returns an error if the program needs something that the backends
-// cannot do yet.
-func (p *Program) Unsupported() error {
-	if err := p.Missing[nil]; err != nil {
-		return err
-	}
-	var found error
-	Definitions(p, func(s *symbol.Symbol, _ Expr) {
-		if err := p.Missing[s]; err != nil && found == nil {
-			found = err
 		}
 	})
-	return found
 }
 
-func atomRefs(refs *[]*symbol.Symbol, atoms ...Atom) {
-	for _, a := range atoms {
-		if v, ok := a.(AVar); ok {
-			*refs = append(*refs, v.Sym)
+// walk calls visit for an expression and all expressions in it, also those in functions.
+func walk(expr Expr, visit func(Expr)) {
+	visit(expr)
+	inside := func(c CExpr) {
+		switch c := c.(type) {
+		case CIf:
+			walk(c.Then, visit)
+			walk(c.Else, visit)
+		case CMatch:
+			for _, arm := range c.Arms {
+				walk(arm.Body, visit)
+			}
+		case CLambda:
+			walk(c.Body, visit)
+		case CBlock:
+			walk(c.Body, visit)
 		}
+	}
+	switch e := expr.(type) {
+	case EComplex:
+		inside(e.C)
+	case ELet:
+		inside(e.Bind)
+		walk(e.Body, visit)
+	case EFuncs:
+		for _, g := range e.Groups {
+			for _, f := range g.Funcs {
+				walk(f.Body, visit)
+			}
+		}
+		walk(e.Body, visit)
+	case ELetDict:
+		walk(e.Body, visit)
 	}
 }

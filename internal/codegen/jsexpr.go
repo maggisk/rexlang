@@ -1,0 +1,783 @@
+package codegen
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/maggisk/rexlang/internal/ir"
+	"github.com/maggisk/rexlang/internal/symbol"
+)
+
+// This file translates functions, dictionaries and expressions to JavaScript. A function of
+// Rex that is used as a value takes one argument and returns the next one, until all
+// arguments are there.
+
+// jsDest says what happens with the value of an expression: it is returned, or a variable
+// gets it, or nothing. Then the expression only runs because of what it does.
+type jsDest struct {
+	isReturn bool
+	variable string
+}
+
+// result emits a value.
+func (g *jsGen) result(value string, to jsDest) {
+	switch {
+	case to.isReturn:
+		g.w("return %s;", value)
+	case to.variable != "":
+		g.w("%s = %s;", to.variable, value)
+	case value != "undefined":
+		g.w("void %s;", value)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Dictionaries
+// ---------------------------------------------------------------------------
+
+// jsMethodName returns what a method of a trait is called in a dictionary.
+func jsMethodName(method *symbol.Symbol) string { return "m_" + identifier(method.Name) }
+
+// jsParams returns names for what a method of a dictionary gets.
+func jsParams(m ir.MethodSlot) []string {
+	var names []string
+	for i := range m.Scheme.Constraints[1:] {
+		names = append(names, fmt.Sprintf("d%d", i))
+	}
+	for i := range m.Params {
+		names = append(names, fmt.Sprintf("a%d", i))
+	}
+	return names
+}
+
+// emitNever emits the dictionary of a trait for a type without values.
+func (g *jsGen) emitNever(t ir.DTrait) {
+	g.w("const %s = {", g.never[t.Sym])
+	for _, m := range t.Methods {
+		stop := fmt.Sprintf("{ throw new Error(%s); }", jsString(noValueMessage(m.Sym)))
+		if m.Params == 0 { // mentioning it is no call yet
+			stop = "() => " + stop
+		}
+		g.w("  %s: () => %s,", jsMethodName(m.Sym), stop)
+	}
+	g.w("};\n")
+}
+
+// emitImpl emits the class of the dictionaries of an impl. They hold what the impl needs.
+func (g *jsGen) emitImpl(impl *ir.Impl) {
+	needs, fields, sets := []string{}, []string{}, ""
+	for i := range impl.Decl.Scheme.Constraints {
+		needs = append(needs, fmt.Sprintf("n%d", i))
+		fields = append(fields, "this."+needs[i])
+		sets += fmt.Sprintf(" %s = %s;", fields[i], needs[i])
+	}
+	g.w("class %s {", g.impls[impl])
+	if len(needs) > 0 {
+		g.w("  constructor(%s) {%s }", strings.Join(needs, ", "), sets)
+	}
+	for i, m := range g.traits[impl.Decl.Trait].Methods {
+		params, f := jsParams(m), g.funcs[impl.Methods[i]]
+		more := make([]string, len(f.Params)-m.Params)
+		for j := range more {
+			more[j] = fmt.Sprintf("more%d", j)
+		}
+		g.w("  %s(%s) { return %s; }", jsMethodName(m.Sym), strings.Join(params, ", "),
+			jsLambda(more, fmt.Sprintf("%s(%s)", g.names[f.Sym], strings.Join(slices.Concat(fields, params, more), ", "))))
+	}
+	g.w("}\n")
+}
+
+// newDict returns an expression that makes a dictionary.
+func (g *jsGen) newDict(d ir.DictDef) string {
+	if d.Impl == nil {
+		switch d.Type {
+		case symbol.Int:
+			return "$intNum"
+		case symbol.Float:
+			return "$floatNum"
+		}
+		return g.never[d.Trait]
+	}
+	return fmt.Sprintf("new %s(%s)", g.impls[d.Impl], strings.Join(g.dictNames(d.Needs), ", "))
+}
+
+// dict returns the name of a dictionary.
+func (g *jsGen) dict(d *symbol.Symbol) string {
+	if name := g.names[d]; name != "" {
+		return name
+	}
+	return g.local(d)
+}
+
+func (g *jsGen) dictNames(dicts []*symbol.Symbol) []string {
+	names := make([]string, len(dicts))
+	for i, d := range dicts {
+		names[i] = g.dict(d)
+	}
+	return names
+}
+
+// ---------------------------------------------------------------------------
+// Functions
+// ---------------------------------------------------------------------------
+
+// jsLoop is a loop that the code being emitted is in. Each turn runs one of its functions.
+type jsLoop struct {
+	funcs []*ir.Func
+	which string // the variable that says which function is next, if there are several
+	// next has the variables with what each function gets: dictionaries, then arguments. It is
+	// "" for what never changes
+	next [][]string
+	// calls says that there is no loop after all, and a jump is a call. See waits
+	calls bool
+}
+
+// jsParam is a dictionary or argument that a function gets.
+type jsParam struct {
+	sym   *symbol.Symbol
+	fixed bool
+}
+
+func jsParamsOf(f *ir.Func) []jsParam {
+	var params []jsParam
+	for _, d := range f.Dicts {
+		params = append(params, jsParam{d.Sym, d.Fixed})
+	}
+	for _, p := range f.Params {
+		params = append(params, jsParam{p.Sym, p.Fixed})
+	}
+	return params
+}
+
+// param returns the name of a parameter. Two cannot have the same.
+func (g *jsGen) param(s *symbol.Symbol, i int) string {
+	if s.Name == "_" {
+		return fmt.Sprintf("_%d", i)
+	}
+	return g.local(s)
+}
+
+// waits reports whether a function waits for a message before it is done. What comes after
+// that is in a function of its own, which runs later (see emitLet). From there nothing can
+// go back to the start of a loop, so the function calls itself instead.
+func waits(expr ir.Expr) bool {
+	inside := func(c ir.CExpr) bool {
+		switch c := c.(type) {
+		case ir.CIf:
+			return waits(c.Then) || waits(c.Else)
+		case ir.CMatch:
+			return slices.ContainsFunc(c.Arms, func(arm ir.MatchArm) bool { return waits(arm.Body) })
+		case ir.CBlock:
+			return waits(c.Body)
+		}
+		return false
+	}
+	switch e := expr.(type) {
+	case ir.EComplex:
+		return inside(e.C)
+	case ir.ELet:
+		return isReceive(e.Bind) || inside(e.Bind) || waits(e.Body)
+	case ir.EFuncs:
+		return waits(e.Body)
+	case ir.ELetDict:
+		return waits(e.Body)
+	}
+	return false
+}
+
+// isReceive checks whether something is a call of receive in Std:Process.
+func isReceive(c ir.CExpr) bool {
+	call, ok := c.(ir.CCall)
+	return ok && call.Sym.IsStd("Process", "receive")
+}
+
+// emitFuncs emits functions that can jump to each other, at top level or in a function.
+func (g *jsGen) emitFuncs(group *ir.FuncGroup) {
+	top := group.Funcs[0].Sym.Kind != symbol.Local
+	if top {
+		g.startFunction()
+	}
+	for _, f := range group.Funcs {
+		g.funcs[f.Sym] = f
+	}
+	name := func(f *ir.Func) string {
+		if top {
+			return g.names[f.Sym]
+		}
+		return g.local(f.Sym)
+	}
+	callsOnly := slices.ContainsFunc(group.Funcs, func(f *ir.Func) bool { return waits(f.Body) })
+	if len(group.Funcs) == 1 || callsOnly {
+		for _, f := range group.Funcs {
+			l := jsLoop{funcs: group.Funcs, calls: callsOnly}
+			params, list := jsParamsOf(f), []string{}
+			loops := group.Loop && !callsOnly
+			if loops {
+				l.next = [][]string{nil}
+			}
+			for i, p := range params {
+				name := g.param(p.sym, i)
+				if loops && p.fixed {
+					l.next[0] = append(l.next[0], "")
+				} else if loops {
+					name += "_next"
+					l.next[0] = append(l.next[0], name)
+				}
+				list = append(list, name)
+			}
+			g.w("function %s(%s) {", name(f), strings.Join(list, ", "))
+			g.indent++
+			for _, d := range f.Entry {
+				g.emitNewDict(d)
+			}
+			if loops {
+				g.emitLoop(l)
+			} else {
+				g.loops = append(g.loops, l)
+				g.emitExpr(f.Body, jsDest{isReturn: true})
+				g.loops = g.loops[:len(g.loops)-1]
+			}
+			g.indent--
+			g.w("}")
+		}
+	} else {
+		l := jsLoop{funcs: group.Funcs, which: "which", next: make([][]string, len(group.Funcs))}
+		shared := []string{l.which}
+		for i, f := range group.Funcs {
+			for j := range jsParamsOf(f) {
+				if j+1 == len(shared) {
+					shared = append(shared, fmt.Sprintf("next%d", j))
+				}
+				l.next[i] = append(l.next[i], shared[j+1])
+			}
+		}
+		loop := g.unique("$loop_" + strings.TrimPrefix(name(group.Funcs[0]), "$"))
+		g.w("function %s(%s) {", loop, strings.Join(shared, ", "))
+		g.indent++
+		g.emitLoop(l)
+		g.indent--
+		g.w("}")
+		for i, f := range group.Funcs {
+			params := strings.Join(l.next[i], ", ")
+			g.w("function %s(%s) { return %s(%s); }", name(f), params, loop, strings.Join(slices.Concat([]string{fmt.Sprint(i)}, l.next[i]), ", "))
+		}
+	}
+	if top {
+		g.w("")
+	}
+}
+
+// emitLoop emits a loop that runs until one of its functions returns. Each turn has its own
+// copy of what the function gets, so that a closure keeps the values of its turn.
+func (g *jsGen) emitLoop(l jsLoop) {
+	g.loops = append(g.loops, l)
+	g.w("for (;;) {")
+	g.indent++
+	if l.which != "" {
+		g.w("switch (%s) {", l.which)
+	}
+	for i, f := range l.funcs {
+		if i == len(l.funcs)-1 && l.which != "" {
+			g.w("default: {")
+		} else if l.which != "" {
+			g.w("case %d: {", i)
+		}
+		for j, p := range jsParamsOf(f) {
+			if next := l.next[i][j]; next != "" && p.sym.Name != "_" {
+				g.w("const %s = %s;", g.local(p.sym), next)
+			}
+		}
+		g.emitExpr(f.Body, jsDest{isReturn: true})
+		if l.which != "" {
+			g.w("}")
+		}
+	}
+	if l.which != "" {
+		g.w("}")
+	}
+	g.indent--
+	g.w("}")
+	g.loops = g.loops[:len(g.loops)-1]
+}
+
+// emitJump starts the next round of a loop.
+func (g *jsGen) emitJump(e ir.EJump) {
+	l := g.loops[len(g.loops)-1]
+	args := g.atoms(e.Args)
+	if l.calls {
+		g.w("return %s;", g.callStr(e.Callee, args))
+		return
+	}
+	args = slices.Concat(g.dictNames(e.Dicts), args)
+	i := slices.IndexFunc(l.funcs, func(f *ir.Func) bool { return f.Sym == e.Sym })
+	for j, next := range l.next[i] {
+		if next != "" {
+			g.w("%s = %s;", next, args[j])
+		}
+	}
+	if l.which != "" {
+		g.w("%s = %d;", l.which, i)
+	}
+	g.w("continue;")
+}
+
+func (g *jsGen) emitNewDict(d ir.DictDef) {
+	g.w("const %s = %s;", g.local(d.Sym), g.newDict(d))
+}
+
+func (g *jsGen) emitConst(d ir.DConst) {
+	g.startFunction()
+	switch body := d.Body.(type) {
+	case ir.EAtom:
+		if d.Sym.Name != "_" {
+			g.w("const %s = %s;\n", g.names[d.Sym], g.atom(body.A))
+		}
+		return
+	case ir.EComplex:
+		if d.Sym.Name != "_" && !takesStatements(body.C) {
+			g.w("const %s = %s;\n", g.names[d.Sym], g.cexpr(body.C))
+			return
+		}
+	}
+	// It takes statements
+	start := ""
+	if d.Sym.Name != "_" {
+		start = fmt.Sprintf("const %s = ", g.names[d.Sym])
+	}
+	g.w("%s(() => {", start)
+	g.indent++
+	g.emitExpr(d.Body, jsDest{isReturn: true})
+	g.indent--
+	g.w("})();\n")
+}
+
+// ---------------------------------------------------------------------------
+// Expressions
+// ---------------------------------------------------------------------------
+
+// emitExpr emits an expression as statements.
+func (g *jsGen) emitExpr(expr ir.Expr, to jsDest) {
+	switch e := expr.(type) {
+	case ir.EAtom:
+		g.result(g.atom(e.A), to)
+	case ir.EComplex:
+		g.emitCExpr(e.C, to)
+	case ir.ELet:
+		g.emitLet(e, to)
+	case ir.EFuncs:
+		for _, group := range e.Groups {
+			g.emitFuncs(group)
+		}
+		g.emitExpr(e.Body, to)
+	case ir.ELetDict:
+		g.emitNewDict(e.DictDef)
+		g.emitExpr(e.Body, to)
+	case ir.EJump:
+		g.emitJump(e)
+	default:
+		panic(fmt.Sprintf("unknown expression %T", expr))
+	}
+}
+
+func (g *jsGen) emitLet(e ir.ELet, to jsDest) {
+	name := g.local(e.Sym)
+	switch {
+	case g.usesConcurrency && isReceive(e.Bind):
+		// Instead of waiting for a message, the function ends here, and what comes after
+		// this is called with the message
+		g.w("$receive_cps(%s, (%s) => {", g.atom(e.Bind.(ir.CCall).Args[0]), name)
+		g.indent++
+		g.emitExpr(e.Body, to)
+		g.indent--
+		g.w("});")
+		return
+	case e.Sym.Name == "_":
+		g.emitCExpr(e.Bind, jsDest{})
+	case takesStatements(e.Bind):
+		g.w("let %s;", name)
+		g.emitCExpr(e.Bind, jsDest{variable: name})
+	default:
+		g.w("const %s = %s;", name, g.cexpr(e.Bind))
+	}
+	g.emitExpr(e.Body, to)
+}
+
+// emitCExpr emits a complex expression as statements.
+func (g *jsGen) emitCExpr(c ir.CExpr, to jsDest) {
+	switch c := c.(type) {
+	case ir.CIf:
+		g.w("if (%s) {", g.atom(c.Cond))
+		g.indent++
+		g.emitExpr(c.Then, to)
+		g.indent--
+		g.w("} else {")
+		g.indent++
+		g.emitExpr(c.Else, to)
+		g.indent--
+		g.w("}")
+	case ir.CMatch:
+		g.emitMatch(c, to)
+	case ir.CBlock:
+		g.w("{")
+		g.indent++
+		g.emitExpr(c.Body, to)
+		g.indent--
+		g.w("}")
+	case ir.CAssert:
+		// Anything but true fails, so a defect that yields undefined cannot pass for a
+		// successful assertion
+		g.w("if (%s !== true) throw new Error(%s);", g.atom(c.Expr), jsString("assert failed at "+c.At))
+		g.result("undefined", to)
+	default:
+		g.result(g.cexpr(c), to)
+	}
+}
+
+// cexpr returns a complex expression that takes no statements.
+func (g *jsGen) cexpr(c ir.CExpr) string {
+	switch c := c.(type) {
+	case ir.CAtom:
+		return g.atom(c.A)
+	case ir.CCall:
+		return g.callStr(c.Callee, g.atoms(c.Args))
+	case ir.CPartial:
+		return g.partial(c.Callee, g.atoms(c.Args))
+	case ir.CApp:
+		return fmt.Sprintf("%s(%s)", g.atom(c.Func), g.atom(c.Arg))
+	case ir.CBinop:
+		return g.binop(c)
+	case ir.CUnaryMinus:
+		if c.Num != nil {
+			return fmt.Sprintf("%s.neg(%s)", g.dict(c.Num), g.atom(c.Expr))
+		}
+		return fmt.Sprintf("(-%s)", g.atom(c.Expr))
+	case ir.CLambda:
+		return g.lambda(c)
+	case ir.CRecord:
+		fields := make([]string, len(c.Fields))
+		for i, f := range c.Fields {
+			fields[i] = fmt.Sprintf("%s: %s", f.Name, g.atom(f.Value))
+		}
+		return "{" + strings.Join(fields, ", ") + "}"
+	case ir.CFieldAccess:
+		return fmt.Sprintf("%s.%s", g.atom(c.Record), c.Field)
+	case ir.CRecordUpdate:
+		return g.recordUpdate(c)
+	case ir.CList:
+		list := "null"
+		for _, item := range slices.Backward(c.Items) {
+			list = fmt.Sprintf(`{$tag: "Cons", head: %s, tail: %s}`, g.atom(item), list)
+		}
+		return list
+	case ir.CTuple:
+		return "[" + strings.Join(g.atoms(c.Items), ", ") + "]"
+	case ir.CStringInterp:
+		if len(c.Parts) == 0 {
+			return `""`
+		}
+		parts := make([]string, len(c.Parts))
+		for i, p := range c.Parts {
+			if isType(ir.TypeOf(p), symbol.String) {
+				parts[i] = g.atom(p)
+			} else {
+				parts[i] = fmt.Sprintf("$display(%s)", g.atom(p))
+			}
+		}
+		return "(" + strings.Join(parts, " + ") + ")"
+	}
+	panic(fmt.Sprintf("unknown expression %T", c))
+}
+
+func (g *jsGen) lambda(c ir.CLambda) string {
+	params := make([]string, len(c.Params))
+	for i, p := range c.Params {
+		params[i] = "(" + g.param(p.Sym, i) + ") => "
+	}
+	outer := g.buf
+	g.buf = &strings.Builder{}
+	g.loops = append(g.loops, jsLoop{})
+	g.indent++
+	g.emitExpr(c.Body, jsDest{isReturn: true})
+	g.indent--
+	g.loops = g.loops[:len(g.loops)-1]
+	body := g.buf.String()
+	g.buf = outer
+	return fmt.Sprintf("(%s{\n%s%s})", strings.Join(params, ""), body, strings.Repeat("  ", g.indent))
+}
+
+func (g *jsGen) recordUpdate(c ir.CRecordUpdate) string {
+	if !slices.ContainsFunc(c.Updates, func(u ir.FieldUpdate) bool { return len(u.Path) > 1 }) {
+		text := "{..." + g.atom(c.Record)
+		for _, u := range c.Updates {
+			text += fmt.Sprintf(", %s: %s", u.Path[0], g.atom(u.Value))
+		}
+		return text + "}"
+	}
+	// The records on the path to a field are copied too
+	text := "(() => { const copy = {..." + g.atom(c.Record) + "};"
+	for _, u := range c.Updates {
+		at := "copy"
+		for _, field := range u.Path[:len(u.Path)-1] {
+			at += "." + field
+			text += fmt.Sprintf(" %s = {...%s};", at, at)
+		}
+		text += fmt.Sprintf(" %s.%s = %s;", at, u.Path[len(u.Path)-1], g.atom(u.Value))
+	}
+	return text + " return copy; })()"
+}
+
+// ---------------------------------------------------------------------------
+// Calls
+// ---------------------------------------------------------------------------
+
+// callStr returns the call of a known function with all its arguments.
+func (g *jsGen) callStr(c ir.Callee, args []string) string {
+	if ctor := g.ctors[c.Sym]; ctor != nil {
+		return ctor.value(args)
+	}
+	name := g.function(c)
+	if name == "" {
+		return args[0]
+	}
+	call := fmt.Sprintf("%s(%s)", name, strings.Join(slices.Concat(g.dictNames(c.Dicts), args), ", "))
+	if g.returnsUnit[c.Sym] {
+		return "(void " + call + ")"
+	}
+	return call
+}
+
+// function returns the JavaScript function for a known function that is no constructor. It
+// is "" for one that returns its argument.
+func (g *jsGen) function(c ir.Callee) string {
+	if c.Of != nil && g.traits[c.Sym.Owner].Sym == nil { // of Num
+		return g.dict(c.Of) + "." + identifier(c.Sym.Name)
+	} else if c.Of != nil {
+		return g.dict(c.Of) + "." + jsMethodName(c.Sym)
+	}
+	if name, ok := jsFunctionFor(c.Sym); ok {
+		return name
+	}
+	if c.Sym.Kind == symbol.Local {
+		return g.local(c.Sym)
+	}
+	return g.names[c.Sym]
+}
+
+// partial returns a known function with some of its arguments as a function value.
+func (g *jsGen) partial(c ir.Callee, args []string) string {
+	if c.Params == 1 && len(c.Dicts) == 0 && c.Of == nil && g.ctors[c.Sym] == nil && !g.returnsUnit[c.Sym] {
+		if name := g.function(c); name != "" {
+			return name // it already is one
+		}
+	}
+	missing := make([]string, c.Params-len(args))
+	for i := range missing {
+		missing[i] = fmt.Sprintf("a%d", i)
+	}
+	return jsLambda(missing, g.callStr(c, slices.Concat(args, missing)))
+}
+
+// jsLambda returns a function value that takes parameters one by one.
+func jsLambda(params []string, result string) string {
+	if len(params) > 0 && strings.HasPrefix(result, "{") {
+		result = "(" + result + ")"
+	}
+	for _, p := range slices.Backward(params) {
+		result = fmt.Sprintf("((%s) => %s)", p, result)
+	}
+	return result
+}
+
+// value returns the value that a constructor makes.
+func (c *jsCtorInfo) value(args []string) string {
+	fields := make([]string, 0, len(args)+1)
+	if c.fields == nil {
+		fields = append(fields, "$tag: "+jsString(c.name))
+	}
+	for i, arg := range args {
+		if c.fields != nil {
+			fields = append(fields, fmt.Sprintf("%s: %s", c.fields[i], arg))
+		} else {
+			fields = append(fields, fmt.Sprintf("_%d: %s", i, arg))
+		}
+	}
+	return "{" + strings.Join(fields, ", ") + "}"
+}
+
+// ---------------------------------------------------------------------------
+// Operators
+// ---------------------------------------------------------------------------
+
+func (g *jsGen) binop(c ir.CBinop) string {
+	left, right, ty := g.atom(c.Left), g.atom(c.Right), ir.TypeOf(c.Left)
+	plain := func(op string) string { return fmt.Sprintf("(%s %s %s)", left, op, right) }
+	isFloat := isType(ty, symbol.Float)
+	isOrdered := isFloat || isType(ty, symbol.Int) || isType(ty, symbol.String) // < does what Rex does
+	arithmetic := func(op, method string) string {
+		if c.Num != nil {
+			return fmt.Sprintf("%s.%s(%s, %s)", g.dict(c.Num), method, left, right)
+		}
+		return plain(op)
+	}
+	equal := func(op, not string) string {
+		if isOrdered || isType(ty, symbol.Bool) {
+			return plain(op)
+		}
+		return fmt.Sprintf("%s$eq(%s, %s)", not, left, right)
+	}
+	compared := func(op string) string {
+		if isOrdered {
+			return plain(op)
+		}
+		return fmt.Sprintf("($compare(%s, %s) %s 0)", left, right, op)
+	}
+	switch c.Op {
+	case "Add":
+		return arithmetic("+", "add")
+	case "Sub":
+		return arithmetic("-", "sub")
+	case "Mul":
+		return arithmetic("*", "mul")
+	case "Div":
+		if c.Num == nil && !isFloat {
+			return fmt.Sprintf("Math.trunc(%s / %s)", left, right)
+		}
+		return arithmetic("/", "div")
+	case "Mod":
+		return plain("%")
+	case "Eq":
+		return equal("===", "")
+	case "Neq":
+		return equal("!==", "!")
+	case "Lt":
+		return compared("<")
+	case "Gt":
+		return compared(">")
+	case "Leq":
+		return compared("<=")
+	case "Geq":
+		return compared(">=")
+	case "Concat":
+		return plain("+")
+	case "Cons":
+		return fmt.Sprintf(`{$tag: "Cons", head: %s, tail: %s}`, left, right)
+	}
+	panic("unknown operator " + c.Op)
+}
+
+// ---------------------------------------------------------------------------
+// Pattern matching
+// ---------------------------------------------------------------------------
+
+func (g *jsGen) emitMatch(c ir.CMatch, to jsDest) {
+	scrutinee := g.atom(c.Scrutinee)
+	if v, ok := c.Scrutinee.(ir.AVar); !ok || v.Sym.Kind == symbol.Constructor {
+		scrutinee = "(" + scrutinee + ")"
+	}
+	for i, arm := range c.Arms {
+		conditions, bindings := g.pattern(scrutinee, arm.Pat, nil, nil)
+		switch {
+		case len(conditions) == 0 && i == 0:
+			g.w("{") // it always matches
+		case len(conditions) == 0:
+			g.w("} else {")
+		case i == 0:
+			g.w("if (%s) {", strings.Join(conditions, " && "))
+		default:
+			g.w("} else if (%s) {", strings.Join(conditions, " && "))
+		}
+		g.indent++
+		for _, b := range bindings {
+			g.w("const %s = %s;", g.local(b.sym), b.expr)
+		}
+		g.emitExpr(arm.Body, to)
+		g.indent--
+		if len(conditions) == 0 {
+			g.w("}")
+			return
+		}
+	}
+	g.w("} else {")
+	g.w(`  throw new Error("non-exhaustive match");`)
+	g.w("}")
+}
+
+// pattern adds what has to be true for a value to match a pattern, and its variables.
+func (g *jsGen) pattern(value string, pat ir.Pattern, conditions []string, bindings []patBinding) ([]string, []patBinding) {
+	is := func(format string, args ...any) { conditions = append(conditions, fmt.Sprintf(format, args...)) }
+	inside := func(value string, pat ir.Pattern) { conditions, bindings = g.pattern(value, pat, conditions, bindings) }
+	switch p := pat.(type) {
+	case ir.PVar:
+		bindings = append(bindings, patBinding{p.Sym, value})
+	case ir.PInt:
+		is("%s === %d", value, p.Value)
+	case ir.PFloat:
+		is("%s === %g", value, p.Value)
+	case ir.PString:
+		is("%s === %s", value, jsString(p.Value))
+	case ir.PBool:
+		is("%s === %t", value, p.Value)
+	case ir.PNil:
+		is("%s === null", value)
+	case ir.PCons:
+		is("%s !== null", value)
+		inside(value+".head", p.Head)
+		inside(value+".tail", p.Tail)
+	case ir.PTuple:
+		for i, item := range p.Pats {
+			inside(fmt.Sprintf("%s[%d]", value, i), item)
+		}
+	case ir.PCtor:
+		is("%s.$tag === %s", value, jsString(p.Sym.Name))
+		for i, arg := range p.Args {
+			inside(fmt.Sprintf("%s._%d", value, i), arg)
+		}
+	case ir.PRecord:
+		for _, f := range p.Fields {
+			inside(value+"."+f.Name, f.Pat)
+		}
+	}
+	return conditions, bindings
+}
+
+// ---------------------------------------------------------------------------
+// Atoms
+// ---------------------------------------------------------------------------
+
+func (g *jsGen) atoms(atoms []ir.Atom) []string {
+	list := make([]string, len(atoms))
+	for i, a := range atoms {
+		list[i] = g.atom(a)
+	}
+	return list
+}
+
+func (g *jsGen) atom(a ir.Atom) string {
+	switch a := a.(type) {
+	case ir.AInt:
+		return fmt.Sprint(a.Value)
+	case ir.AFloat:
+		return fmt.Sprintf("%g", a.Value)
+	case ir.AString:
+		return jsString(a.Value)
+	case ir.ABool:
+		return fmt.Sprint(a.Value)
+	case ir.AUnit:
+		return "undefined"
+	case ir.AFunc:
+		return g.partial(a.Callee, nil)
+	case ir.AVar:
+		if ctor := g.ctors[a.Sym]; ctor != nil {
+			return ctor.value(nil)
+		}
+		if name, ok := jsFunctionFor(a.Sym); ok {
+			return name
+		}
+		if a.Sym.Kind == symbol.Local {
+			return g.local(a.Sym)
+		}
+		return g.names[a.Sym]
+	}
+	panic(fmt.Sprintf("unknown atom %T", a))
+}

@@ -123,7 +123,7 @@ func checkUnavailable(t *testing.T, module, target string, e export) string {
 
 var (
 	stdlibName    = regexp.MustCompile(`\bStd\$[\w$]+`)
-	stdlibDefined = regexp.MustCompile(`(?:function|const|let|class) (Std\$[\w$]+)`)
+	stdlibDefined = regexp.MustCompile(`(?:function|const|let|class|as) (Std\$[\w$]+)`)
 )
 
 // undefinedStdlibNames finds stdlib functions that compiled JavaScript uses but

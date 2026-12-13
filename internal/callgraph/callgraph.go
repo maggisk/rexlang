@@ -48,7 +48,7 @@ func Build(prog *ir.Program, of *symbol.Module) *Graph {
 		g.Nodes[node.Name] = node
 		nodes[s] = node.Name
 	}
-	ir.Definitions(prog, func(s *symbol.Symbol, _ ir.Expr) { add(s, false) })
+	ir.Definitions(prog, func(s *symbol.Symbol, _ func(func(*symbol.Symbol))) { add(s, false) })
 	for _, d := range prog.Decls {
 		if ext, ok := d.(ir.DExternal); ok {
 			add(ext.Sym, true)
@@ -57,15 +57,15 @@ func Build(prog *ir.Program, of *symbol.Module) *Graph {
 
 	// Second pass: collect edges from function bodies.
 	seen := make(map[Edge]bool)
-	ir.Definitions(prog, func(s *symbol.Symbol, body ir.Expr) {
-		for _, ref := range ir.Refs(body) {
+	ir.Definitions(prog, func(s *symbol.Symbol, refs func(func(*symbol.Symbol))) {
+		refs(func(ref *symbol.Symbol) {
 			to, ok := nodes[ref]
 			edge := Edge{From: nodes[s], To: to}
 			if ok && edge.From != edge.To && !seen[edge] { // without self-loops, for cleaner graphs
 				seen[edge] = true
 				g.Edges = append(g.Edges, edge)
 			}
-		}
+		})
 	})
 	return g
 }

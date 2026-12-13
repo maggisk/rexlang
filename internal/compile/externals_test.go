@@ -12,6 +12,9 @@ import (
 	"github.com/maggisk/rexlang/internal/modules"
 )
 
+// The compiler checks its own work in these tests.
+func init() { os.Setenv("REX_VERIFY", "1") }
+
 // project writes files to a temporary directory and returns it.
 func project(t *testing.T, files map[string]string) string {
 	t.Helper()
@@ -55,7 +58,7 @@ export external close : Connection -> Result () String
 export external version : String
 `
 	main := func(use string) string {
-		return "import Db as Db\n\nexport\nmain _ =\n    let f = Db." + use + "\n    in 0\n"
+		return "import Db as Db\n\nignore _ = 0\n\nexport\nmain _ =\n    ignore Db." + use + "\n"
 	}
 	tests := []struct {
 		name, use, goFile string

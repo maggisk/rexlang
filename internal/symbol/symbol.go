@@ -56,6 +56,7 @@ const (
 	Constructor             // of a type. A record type has one too
 	Type
 	Trait
+	Dictionary // what the IR makes of evidence, see package ir
 )
 
 // Symbol is one thing that has a name. It never changes after it was made.

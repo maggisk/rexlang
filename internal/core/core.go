@@ -118,10 +118,9 @@ type Module struct {
 	Types     []*Type
 	Traits    []*Trait
 	Externals []*External
-	// Steps are the definitions and impls, each after the definitions that it mentions.
-	// So a constant comes after those that it needs to be evaluated, with one exception
-	// that nothing here takes care of: an impl that its evidence refers to can come
-	// later, and mention constants that do too.
+	// Steps are the definitions and impls, each after the definitions that it mentions. A
+	// constant comes after all constants that it needs to be evaluated, also through
+	// functions and through the impls that evidence refers to. No constant needs itself.
 	Steps []Step
 	Tests []*Test // only of an entry module
 }

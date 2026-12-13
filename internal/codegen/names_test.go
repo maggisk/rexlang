@@ -48,13 +48,6 @@ func TestNames(t *testing.T) {
 			t.Errorf("type: %s, want %s", got, want)
 		}
 	}
-	if got := jsTypeTag(msg); got != "my-app:Pages.Home.Msg" {
-		t.Errorf("$type: %s", got)
-	}
-	msg.Public = true
-	if got := jsTypeTag(msg); got != "Msg" {
-		t.Errorf("$type: %s", got)
-	}
 }
 
 // What the names of a type and a constructor are put together from can be read in
@@ -98,24 +91,20 @@ func TestNamesOfConstructors(t *testing.T) {
 	}
 
 	for _, tt := range []struct {
-		types    []ir.DType
-		goError  string
-		jsErrors bool
+		types []ir.DType
+		want  string
 	}{
 		{[]ir.DType{typ(a, true, "Shape", "Circle"), typ(b, true, "Shape_Circle")},
-			"the constructor Circle of Shape in A and a type called Shape_Circle in B are both called Rex_Shape_Circle", false},
+			"the constructor Circle of Shape in A and a type called Shape_Circle in B are both called Rex_Shape_Circle"},
 		{[]ir.DType{typ(a, true, "A", "B_C"), typ(a, true, "A_B", "C")},
-			"the constructor B_C of A in A and the constructor C of A_B in A are both called Rex_A_B_C", false},
-		{[]ir.DType{typ(a, true, "Row"), typ(b, true, "Row")}, "the modules A and B both have a type called Row", true},
-		{[]ir.DType{typ(a, true, "Row", "Row"), typ(b, true, "Column", "Row")}, "", false},
-		{[]ir.DType{typ(a, true, "Row"), typ(b, false, "Row")}, "", false},
+			"the constructor B_C of A in A and the constructor C of A_B in A are both called Rex_A_B_C"},
+		{[]ir.DType{typ(a, true, "Row"), typ(b, true, "Row")}, "the modules A and B both have a type called Row"},
+		{[]ir.DType{typ(a, true, "Row", "Row"), typ(b, true, "Column", "Row")}, ""},
+		{[]ir.DType{typ(a, true, "Row"), typ(b, false, "Row")}, ""},
 	} {
-		err := checkPublicTypes(tt.types, "Go")
-		if tt.goError == "" && err != nil || tt.goError != "" && (err == nil || !strings.Contains(err.Error(), tt.goError)) {
-			t.Errorf("Go: want %q, got %v", tt.goError, err)
-		}
-		if err := checkPublicTypes(tt.types, "JavaScript"); (err != nil) != tt.jsErrors {
-			t.Errorf("JavaScript: %v", err)
+		err := checkPublicTypes(tt.types)
+		if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+			t.Errorf("want %q, got %v", tt.want, err)
 		}
 	}
 }

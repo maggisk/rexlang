@@ -425,7 +425,7 @@ text v =
 		id    string
 		files map[string]string
 		out   string
-		want  []string // of the error
+		want  []string // of the error. With out, it is only one in Go
 	}{
 		{id: "companion-files-create-types", files: map[string]string{
 			"app/src/Main.rex": show + `
@@ -530,7 +530,7 @@ main _ =
         _ = println (text (V.parse "12"))
     in 0
 `,
-		}, want: []string{"lib:Value and other:Value", "type called Value", "Rename one"}},
+		}, want: []string{"lib:Value and other:Value", "type called Value", "Rename one"}, out: "12\n"},
 	}
 	for _, tt := range tests {
 		for _, target := range targets {
@@ -545,7 +545,7 @@ main _ =
 				app := filepath.Join(dir, "app")
 				compiled, program := compile(t, app, target, "src/Main.rex")
 				problem := ""
-				if tt.want != nil {
+				if tt.want != nil && (target == "native" || tt.out == "") {
 					want := expectation{rejects: tt.want}
 					problem = want.checkRejection(compiled)
 				} else if compiled.exit != 0 {

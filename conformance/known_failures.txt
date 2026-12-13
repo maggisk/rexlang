@@ -13,36 +13,24 @@
 actors/call-an-actor-that-crashes | both | 3 | deadlock in Go; the crash itself reaches the caller in JavaScript
 actors/call-an-actor-that-has-finished | both | 3 | deadlock in Go, undefined in JavaScript
 actors/crash-does-not-spread | browser | 3 | the crash reaches whoever sent the message
-actors/long-lived-loop | both | 3 | each message takes longer than the last; stack overflow in JavaScript
 actors/mailbox-has-no-limit | native | 3 | blocks after 1024 unread messages
 actors/receive-in-helper | browser | 3 | receive gives undefined unless it is the whole value of a let
 actors/receive-in-if | browser | 3 | receive gives undefined unless it is the whole value of a let
 actors/receive-from-another-actor | both | 3 | reads the mailbox of the caller instead, which can hold values of another type
-actors/sends-to-itself | native | 3 | the actor gets nil as its own pid
-commands/program-arguments | native | 3 | main is called with () instead of a list
-commands/test-helper-that-ends-with-assert | native | 3 | Go build error: missing return
 data/five-tuple | native | 3 | Go build error
-data/main-without-arguments | both | 3 | main is called with () instead of a list
 data/match-on-unit | native | 3 | Go build error: the value that is matched is not used
 data/print-does-not-end-the-line | browser | 3 | print ends the line
 data/println-returns-its-argument | browser | 3 | println returns ()
-data/record-equality | browser | 3 | a record from the constructor function carries an extra $type field
-data/unit-at-top-level | native | 3 | Go build error: () is an untyped nil
 numbers/divide-by-zero | browser | 3 | gives Infinity
 numbers/infinity-and-nan | native | 3 | shows +Inf.0 and NaN.0
 numbers/modulo-by-zero | browser | 3 | gives NaN
 numbers/overflow-in-a-constant | native | 3 | Go build error
 numbers/show-float | browser | 3 | 2.0 shows as 2
 numbers/show-large-float | both | 3 | 1e+07 in Go, 10000000 in JavaScript
-recursion/mutual-tail-calls | browser | 3 | stack overflow: tail calls are ordinary calls
-recursion/tail-call | both | 3 | stack overflow: tail calls are ordinary calls
-recursion/tail-call-in-local-function | both | 3 | stack overflow: tail calls are ordinary calls
-recursion/tail-call-in-match-and-let | both | 3 | stack overflow: tail calls are ordinary calls
 show/four-tuple | native | 3 | prints {1 2 3 4}
 show/interpolated-record | both | 3 | prints Card in Go, leaves out the type name in JavaScript
 show/interpolation-uses-show-impl | both | 3 | interpolation ignores the impl
 show/list-of-floats | browser | 3 | a Float without decimals is taken for an Int
-show/lists-and-tuples | browser | 3 | () is shown as [], because both are null
 stdlib/bitwise | browser | 3 | no JavaScript version
 stdlib/datetime | browser | 3 | the same, and now has no JavaScript version
 stdlib/datetime-leap-day | browser | 3 | shows 2024-03-00: DateTime.rex:122 divides by 1461 instead of 1460
@@ -52,9 +40,7 @@ stdlib/json | native | 3 | sorts the keys and prints 1 as 1.0. The tests in Json
 stdlib/list-sort | browser | 3 | no JavaScript version
 stdlib/list-sum-of-floats | both | 3 | sum and product only take Ints
 stdlib/list-with-many-elements | browser | 3 | stack overflow: tail calls are ordinary calls
-stdlib/map | browser | 3 | compare and eq lose their second argument
 stdlib/map-equality | both | 3 | compares the trees, which depend on insertion order
-stdlib/map-with-tuple-keys | browser | 3 | compare and eq lose their second argument
 stdlib/math | browser | 3 | 2.0 shows as 2
 stdlib/parse-numbers | browser | 3 | parses the start of "4x"
 stdlib/random-from-a-seed | browser | 3 | no JavaScript version
@@ -63,45 +49,14 @@ stdlib/result-try | browser | 3 | no JavaScript version
 stdlib/result-try-modulo | both | 3 | reported as DivisionByZero in Go; no JavaScript version
 stdlib/round-half-away-from-zero | browser | 3 | rounds -2.5 to -2
 traits/called-from-a-polymorphic-function | browser | 3 | compare and eq lose their second argument
-traits/compare-and-eq | browser | 3 | compare and eq lose their second argument
-traits/constant-of-a-module-that-uses-an-impl | native | 3 | Go build error: an initialization cycle, because a method refers to all its impls
 traits/float-that-looks-like-an-int | browser | 3 | 2.0 is taken for an Int
-traits/impl-for-a-record | browser | 3 | no instance for a record that was made with braces, because it has no $type
-traits/impl-without-a-lambda | both | 3 | the method returns a function: its impl is taken for one without arguments
-traits/impls-and-constants-that-need-each-other | both | 3 | Go build error: an initialization cycle. In JavaScript a constant is used before it has a value
-traits/instances-for-containers | browser | 3 | a Float without decimals is taken for an Int
 traits/operators-order-tuples-and-lists | both | 3 | tuples and lists always compare as equal
 traits/operators-use-eq-and-ord-impls | both | 3 | operators ignore the impls
-types/num-polymorphic-division | browser | 3 | arithmetic is never polymorphic, and division needs to know the type
-types/signature-with-constraint | browser | 3 | compare and eq lose their second argument
 
 # Step 3: backends on the typed program (test blocks)
 
-examples/json_api.rex: decode user list | browser | 3 | a record from the constructor function carries an extra $type field
-examples/json_decode.rex: andThen for tagged types | browser | 3 | a record from the constructor function carries an extra $type field
-examples/json_decode.rex: decode list of records | browser | 3 | a record from the constructor function carries an extra $type field
-examples/json_decode.rex: decode nested | browser | 3 | a record from the constructor function carries an extra $type field
-examples/json_decode.rex: decode user | browser | 3 | a record from the constructor function carries an extra $type field
-examples/json_decode.rex: decode/with for many fields | browser | 3 | a record from the constructor function carries an extra $type field
-examples/json_decode.rex: nullable fields | browser | 3 | a record from the constructor function carries an extra $type field
-examples/json_decode.rex: optional fields | browser | 3 | a record from the constructor function carries an extra $type field
-examples/map.rex: map operations | browser | 3 | compare and eq lose their second argument
 examples/parallel.rex: pmapN | browser | 3 | no JavaScript version
-examples/traits.rex: built-in Eq | browser | 3 | compare and eq lose their second argument
-examples/traits.rex: built-in Ord | browser | 3 | compare and eq lose their second argument
-examples/traits.rex: compare with concrete Ord type | browser | 3 | compare and eq lose their second argument
 examples/traits.rex: constraint propagation through sort | browser | 3 | no JavaScript version
-examples/traits.rex: eq list | browser | 3 | compare and eq lose their second argument
-examples/traits.rex: eq Maybe | browser | 3 | compare and eq lose their second argument
-examples/traits.rex: eq Result | browser | 3 | compare and eq lose their second argument
-examples/traits.rex: eq tuple | browser | 3 | compare and eq lose their second argument
-examples/traits.rex: maximum and minimum carry Ord | browser | 3 | compare and eq lose their second argument
-examples/traits.rex: multiple constraints | browser | 3 | compare and eq lose their second argument
-examples/traits.rex: ord list | browser | 3 | compare and eq lose their second argument
-examples/traits.rex: ord Maybe | browser | 3 | compare and eq lose their second argument
-examples/traits.rex: ord tuple | browser | 3 | compare and eq lose their second argument
-examples/traits.rex: ordering pattern match | browser | 3 | compare and eq lose their second argument
-examples/traits.rex: show unit | browser | 3 | () is shown as [], because both are null
 examples/traits.rex: sort with concrete Ord type | browser | 3 | no JavaScript version
 examples/traits.rex: sortBy with derived key | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/Bitwise.rex: bitAnd | browser | 3 | no JavaScript version
@@ -114,31 +69,9 @@ internal/stdlib/rexfiles/Json.rex: encodeArr and encodeObj | browser | 3 | expec
 internal/stdlib/rexfiles/Json.rex: stringify number | browser | 3 | expects 1.0, has to expect 1 once stringify prints whole numbers without a decimal point
 internal/stdlib/rexfiles/Json.rex: stringify object | browser | 3 | expects 1.0, has to expect 1 once stringify prints whole numbers without a decimal point
 internal/stdlib/rexfiles/Json/Decode.rex: decodeString with invalid JSON | browser | 3 | expects the wording of Go's JSON parser
-internal/stdlib/rexfiles/Json/Decode.rex: dict decoder | browser | 3 | compare and eq lose their second argument
-internal/stdlib/rexfiles/List.rex: maximum | browser | 3 | compare and eq lose their second argument
-internal/stdlib/rexfiles/List.rex: minimum | browser | 3 | compare and eq lose their second argument
 internal/stdlib/rexfiles/List.rex: sort | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/List.rex: sortBy | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/List.rex: sortWith | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Map.rex: any and all | browser | 3 | compare and eq lose their second argument
-internal/stdlib/rexfiles/Map.rex: difference | browser | 3 | compare and eq lose their second argument
-internal/stdlib/rexfiles/Map.rex: filter | browser | 3 | compare and eq lose their second argument
-internal/stdlib/rexfiles/Map.rex: findMin and findMax | browser | 3 | compare and eq lose their second argument
-internal/stdlib/rexfiles/Map.rex: foldl | browser | 3 | compare and eq lose their second argument
-internal/stdlib/rexfiles/Map.rex: fromList | browser | 3 | compare and eq lose their second argument
-internal/stdlib/rexfiles/Map.rex: insert | browser | 3 | compare and eq lose their second argument
-internal/stdlib/rexfiles/Map.rex: insert replaces existing key | browser | 3 | compare and eq lose their second argument
-internal/stdlib/rexfiles/Map.rex: intersect | browser | 3 | compare and eq lose their second argument
-internal/stdlib/rexfiles/Map.rex: intersectWith | browser | 3 | compare and eq lose their second argument
-internal/stdlib/rexfiles/Map.rex: keys and values | browser | 3 | compare and eq lose their second argument
-internal/stdlib/rexfiles/Map.rex: map | browser | 3 | compare and eq lose their second argument
-internal/stdlib/rexfiles/Map.rex: mapWithKey | browser | 3 | compare and eq lose their second argument
-internal/stdlib/rexfiles/Map.rex: remove | browser | 3 | compare and eq lose their second argument
-internal/stdlib/rexfiles/Map.rex: union | browser | 3 | compare and eq lose their second argument
-internal/stdlib/rexfiles/Map.rex: unionWith | browser | 3 | compare and eq lose their second argument
-internal/stdlib/rexfiles/Map.rex: update | browser | 3 | compare and eq lose their second argument
-internal/stdlib/rexfiles/Maybe.rex: eq | browser | 3 | compare and eq lose their second argument
-internal/stdlib/rexfiles/Maybe.rex: ord | browser | 3 | compare and eq lose their second argument
 internal/stdlib/rexfiles/Parallel.rex: numCPU is positive | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/Process.rex: monitor type checks | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/Process.rex: receiveTimeout type checks | browser | 3 | no JavaScript version
@@ -154,7 +87,6 @@ internal/stdlib/rexfiles/Random.rex: rngMake normalizes seed | browser | 3 | no 
 internal/stdlib/rexfiles/Random.rex: shuffle empty list | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/Random.rex: shuffle preserves length | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/Random.rex: shuffle single element | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Result.rex: eq | browser | 3 | compare and eq lose their second argument
 internal/stdlib/rexfiles/Result.rex: try catches division by zero | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/Result.rex: try catches modulo by zero | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/Result.rex: try returns Ok on success | browser | 3 | no JavaScript version

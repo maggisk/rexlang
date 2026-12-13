@@ -58,8 +58,8 @@ export function endsWith(sfx, s) {
 export function charAt(i, s) {
     const chars = [...s];
     return i >= 0 && i < chars.length
-        ? { $tag: "Just", _0: chars[i], $type: "Maybe" }
-        : { $tag: "Nothing", $type: "Maybe" };
+        ? { $tag: "Just", _0: chars[i] }
+        : { $tag: "Nothing" };
 }
 
 export function substring(start, end, s) {
@@ -69,8 +69,8 @@ export function substring(start, end, s) {
 export function indexOf(sub, s) {
     const i = s.indexOf(sub);
     return i >= 0
-        ? { $tag: "Just", _0: i, $type: "Maybe" }
-        : { $tag: "Nothing", $type: "Maybe" };
+        ? { $tag: "Just", _0: i }
+        : { $tag: "Nothing" };
 }
 
 export function replace(from, to, s) {
@@ -108,27 +108,27 @@ export function lines(s) {
 }
 
 export function charCode(s) {
-    if (s.length === 0) return { $tag: "Nothing", $type: "Maybe" };
-    return { $tag: "Just", _0: s.codePointAt(0), $type: "Maybe" };
+    if (s.length === 0) return { $tag: "Nothing" };
+    return { $tag: "Just", _0: s.codePointAt(0) };
 }
 
 export function fromCharCode(n) {
-    if (n < 0 || n > 0x10FFFF) return { $tag: "Nothing", $type: "Maybe" };
-    return { $tag: "Just", _0: String.fromCodePoint(n), $type: "Maybe" };
+    if (n < 0 || n > 0x10FFFF) return { $tag: "Nothing" };
+    return { $tag: "Just", _0: String.fromCodePoint(n) };
 }
 
 export function parseInt(s) {
     const n = globalThis.parseInt(s, 10);
     return isNaN(n)
-        ? { $tag: "Nothing", $type: "Maybe" }
-        : { $tag: "Just", _0: n, $type: "Maybe" };
+        ? { $tag: "Nothing" }
+        : { $tag: "Just", _0: n };
 }
 
 export function parseFloat(s) {
     const n = globalThis.parseFloat(s);
     return isNaN(n)
-        ? { $tag: "Nothing", $type: "Maybe" }
-        : { $tag: "Just", _0: n, $type: "Maybe" };
+        ? { $tag: "Nothing" }
+        : { $tag: "Just", _0: n };
 }
 
 export function reverse(s) {

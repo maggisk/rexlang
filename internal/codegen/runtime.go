@@ -23,6 +23,21 @@ type RexList struct {
 	Tail *RexList
 }
 
+// rexList returns a value as a list. Nothing at all counts as an empty one.
+func rexList(v any) *RexList {
+	list, _ := v.(*RexList)
+	return list
+}
+
+// rexArgs returns the arguments of the program, for main.
+func rexArgs() *RexList {
+	var args *RexList
+	for i := len(os.Args) - 1; i > 0; i-- {
+		args = &RexList{Head: os.Args[i], Tail: args}
+	}
+	return args
+}
+
 // ---------------------------------------------------------------------------
 // Tuples
 // ---------------------------------------------------------------------------
@@ -91,40 +106,41 @@ func rex_compare(a, b any) int {
 	return 0
 }
 
-func rex_arith(a, b any, op string) any {
-	// Runtime arithmetic dispatch for polymorphic Int/Float operations
-	switch av := a.(type) {
-	case int64:
-		bv := b.(int64)
-		switch op {
-		case "+": return av + bv
-		case "-": return av - bv
-		case "*": return av * bv
-		case "/": return av / bv
-		}
-	case float64:
-		bv := b.(float64)
-		switch op {
-		case "+": return av + bv
-		case "-": return av - bv
-		case "*": return av * bv
-		case "/": return av / bv
-		}
-	}
-	panic(fmt.Sprintf("rex_arith: unsupported types %T %s %T", a, op, b))
+// ---------------------------------------------------------------------------
+// Numbers
+// ---------------------------------------------------------------------------
+
+// A function of a Rex program becomes rex_name, so names without that underscore
+// cannot clash with one.
+
+// rexNum is arithmetic on a type that the code does not know. It is the dictionary of the
+// trait Num.
+type rexNum interface {
+	add(a, b any) any
+	sub(a, b any) any
+	mul(a, b any) any
+	div(a, b any) any
+	neg(a any) any
+	fromInt(n any) any
 }
 
-// A function of a Rex program becomes rex_name, so helpers without that
-// underscore cannot clash with one.
-func rexNegate(a any) any {
-	switch v := a.(type) {
-	case int64:
-		return -v
-	case float64:
-		return -v
-	}
-	panic(fmt.Sprintf("rexNegate: unsupported type %T", a))
-}
+type rexIntNum struct{}
+
+func (rexIntNum) add(a, b any) any  { return a.(int64) + b.(int64) }
+func (rexIntNum) sub(a, b any) any  { return a.(int64) - b.(int64) }
+func (rexIntNum) mul(a, b any) any  { return a.(int64) * b.(int64) }
+func (rexIntNum) div(a, b any) any  { return a.(int64) / b.(int64) }
+func (rexIntNum) neg(a any) any     { return -a.(int64) }
+func (rexIntNum) fromInt(n any) any { return n }
+
+type rexFloatNum struct{}
+
+func (rexFloatNum) add(a, b any) any  { return a.(float64) + b.(float64) }
+func (rexFloatNum) sub(a, b any) any  { return a.(float64) - b.(float64) }
+func (rexFloatNum) mul(a, b any) any  { return a.(float64) * b.(float64) }
+func (rexFloatNum) div(a, b any) any  { return a.(float64) / b.(float64) }
+func (rexFloatNum) neg(a any) any     { return -a.(float64) }
+func (rexFloatNum) fromInt(n any) any { return float64(n.(int64)) }
 
 // ---------------------------------------------------------------------------
 // Display
@@ -279,7 +295,7 @@ func rex_spawn(f any) any {
 				fmt.Fprintln(os.Stderr, r)
 			}
 		}()
-		f.(func(any) any)(nil)
+		f.(func(any) any)(pid)
 	}()
 	return pid
 }

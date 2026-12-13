@@ -70,6 +70,8 @@ func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, erro
 		bindings: map[*symbol.Symbol]*binding{},
 		types:    maps.Clone(builtinTypes),
 		known:    map[*resolve.Module]knowledge{},
+		trees:    map[*symbol.Symbol]*core.Binding{},
+		mentions: map[*core.Binding]*mentioned{},
 	}
 	result := &Result{Program: prog.tree, bindings: prog.bindings}
 	defer func() { result.checks = prog.checks }()
@@ -113,7 +115,9 @@ type program struct {
 	bindings map[*symbol.Symbol]*binding  // of everything at top level
 	types    map[*symbol.Symbol]*TypeInfo // also the built-in ones
 	known    map[*resolve.Module]knowledge
-	checks   int // how often a module was checked
+	checks   int                              // how often a module was checked
+	trees    map[*symbol.Symbol]*core.Binding // of definitions at top level that are complete
+	mentions map[*core.Binding]*mentioned     // see order.go
 }
 
 // checker holds the state of checking one module.
@@ -288,7 +292,9 @@ func (tc *checker) finish() error {
 	if err := tc.finishRequirements(); err != nil {
 		return err
 	}
-	tc.addTree()
+	if err := tc.addTree(); err != nil {
+		return err
+	}
 	tc.known[tc.module] = tc.knowledge.clone()
 	return nil
 }

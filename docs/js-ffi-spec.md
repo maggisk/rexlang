@@ -175,13 +175,14 @@ is `export function split(sep, s)` — first param is first arrow, second is
 second.
 
 **Currying is handled by the compiler**, not the companion. The companion
-always receives all arguments uncurried. The codegen wraps multi-argument
-companions in curried arrow functions:
+always receives all arguments uncurried. A call with all of them is a plain
+call, and where the function is a value, the codegen wraps it in arrow functions:
 
 ```javascript
 // Generated in Main.mjs
-import { split as $Std$String$split } from "./String.mjs";
-const Std$String$split = ((a0) => ((a1) => $Std$String$split(a0, a1)));
+import { split as Std$String$split } from "./String.mjs";
+Std$String$split(",", line)                        // split "," line
+Std$List$map((a0) => Std$String$split(",", a0), x) // map (split ",") x
 ```
 
 **Helper functions** in the companion that aren't `external` are private.
@@ -247,19 +248,19 @@ export const nil = null;
 // -- Maybe --
 
 export function just(val) {
-    return { $tag: "Just", $type: "Maybe", _0: val };
+    return { $tag: "Just", _0: val };
 }
 
-export const nothing = { $tag: "Nothing", $type: "Maybe" };
+export const nothing = { $tag: "Nothing" };
 
 // -- Result --
 
 export function ok(val) {
-    return { $tag: "Ok", $type: "Result", _0: val };
+    return { $tag: "Ok", _0: val };
 }
 
 export function err(msg) {
-    return { $tag: "Err", $type: "Result", _0: msg };
+    return { $tag: "Err", _0: msg };
 }
 
 // -- Tuples --
@@ -269,7 +270,7 @@ export function tuple3(a, b, c) { return [a, b, c]; }
 
 // -- Unit --
 
-export const unit = null;
+export const unit = undefined;
 
 // -- Actor bridge --
 
@@ -316,18 +317,18 @@ functions for ADTs and records:
 
 // type Html = Text String | Element String (List Attribute) (List Html)
 export function Text(a0) {
-    return { $tag: "Text", $type: "Html", _0: a0 };
+    return { $tag: "Text", _0: a0 };
 }
 export function Element(a0, a1, a2) {
-    return { $tag: "Element", $type: "Html", _0: a0, _1: a1, _2: a2 };
+    return { $tag: "Element", _0: a0, _1: a1, _2: a2 };
 }
 
 // type Attribute = Attr String String | Event String (JsRef -> Msg)
 export function Attr(a0, a1) {
-    return { $tag: "Attr", $type: "Attribute", _0: a0, _1: a1 };
+    return { $tag: "Attr", _0: a0, _1: a1 };
 }
 export function Event(a0, a1) {
-    return { $tag: "Event", $type: "Attribute", _0: a0, _1: a1 };
+    return { $tag: "Event", _0: a0, _1: a1 };
 }
 ```
 
@@ -501,7 +502,6 @@ If no companion exists, behavior depends on the builtin:
      that.
    - Emit an `import` of the functions that are used at the top of `Main.mjs`.
      They get names of their own there, so companions can export the same names.
-   - Emit curried wrappers: `const Mod$name = (a0) => (a1) => ...;`
 3. Generate `index.html` with `<script type="module" src="Main.mjs">`.
 
 With `--module=cjs` or `--module=global` everything is in one file, also the
@@ -622,31 +622,31 @@ Companions receive and return Rex values in their JS representation:
 | `Float` | `number` (float) | `3.14` |
 | `String` | `string` | `"hello"` |
 | `Bool` | `boolean` | `true` |
-| `()` | `null` | `null` |
+| `()` | `undefined` | `undefined` |
 | `List a` | cons cells / `null` | `{$tag:"Cons", head:1, tail:null}` |
 | `(a, b)` | array | `[1, "two"]` |
 | `(a, b, c)` | array | `[1, 2, 3]` |
-| `Maybe a` | tagged object | `{$tag:"Just", $type:"Maybe", _0:42}` |
-| `Result a b` | tagged object | `{$tag:"Ok", $type:"Result", _0:val}` |
+| `Maybe a` | tagged object | `{$tag:"Just", _0:42}` |
+| `Result a b` | tagged object | `{$tag:"Ok", _0:val}` |
 | Record | plain object | `{x:10, y:20}` |
-| ADT | tagged object | `{$tag:"Circle", $type:"Shape", _0:5}` |
+| ADT | tagged object | `{$tag:"Circle", _0:5}` |
 | `a -> b` | function | `(a) => b` |
 | `JsRef` | raw JS value | anything |
 
 **ADT field numbering**: constructor arguments are `_0`, `_1`, `_2`, etc.
 Zero-argument constructors have no `_N` fields.
 
-**List cells have no `$type`.** That is how they differ from the values of a
+**List cells have a `tail`.** That is how they differ from the values of a
 program's own type with a constructor called `Cons`. `cons` and `arrayToList` from
 `rex_prelude.mjs` make them.
 
-**The `$type` field**: present on ADT values, says which type it is. Used by
-trait dispatch. Generated constructors in `*.types.mjs` include it. For types of a
-module with a companion, of the Prelude, `Std:Maybe` and `Std:Result` it is the
-name of the type, such as `Shape`. For all others it includes the module
-(`pkg:Pages.Home.Msg`), because two modules can have a type of the same name. Two
-modules with companions and a type of the same name cannot be in one program: the
-compiler says so.
+**`()` is `undefined`**, and `[]` is `null`. So a function with the result `()` does
+not have to return anything. What it does return is ignored, also `null`. Inside
+of another value, as in `Ok ()`, write `unit`.
+
+**Values do not say which type they have.** Trait impls are chosen from types when
+a program is compiled, so nothing looks for it. Companions written before 2026-12
+may still add a `$type` field: it is ignored.
 
 ---
 
@@ -843,8 +843,8 @@ function vdomToNode(vdom) {
   transforms, not function implementations. Same for actor CPS runtime.
 
 - **Currying handled by compiler.** Companions are always uncurried — they
-  receive all arguments. The codegen wraps them in curried form based on
-  the `external` type signature arity.
+  receive all arguments. Where one is used as a value, the codegen wraps it in
+  functions with one parameter each, based on the `external` type signature.
 
 - **Async via actors, not language keywords.** No async/await in Rex.
   Companions use Promises and call `send` to push results into the actor

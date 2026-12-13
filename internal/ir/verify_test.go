@@ -21,6 +21,14 @@ type Place = { city : String, size : Float }
 
 type Tree a = Leaf | Node (Tree a) a (Tree a)
 
+trait Pair a where
+    one : a -> Int
+    other : a -> Int
+
+impl Pair Int where
+    one a = a
+    other a = 0 - a
+
 trait Parse a where
     parse : String -> a
 
@@ -81,6 +89,32 @@ kind x =
         when [] ->
             3
 
+-- loops: one with dictionaries that stay the same and some that do not, one for two
+-- functions, and local ones
+rounds : (Show a, Show b) => Int -> a -> b -> String -> String
+rounds n x y text = if n == 0 then text ++ show [x] else rounds (n - 1) x y (text ++ label 1 [y])
+
+nest : Show a => Int -> a -> String
+nest n x = if n == 0 then show x else nest (n - 1) [x]
+
+back n x = if n == 0 then show x else forth x (n - 1)
+
+forth x n = match n
+    when 0 -> "0"
+    when _ -> back (n - 1) x
+
+more n =
+    let rec up i acc = if i == n then acc else up (i + 1) (i :: acc)
+    in
+    let rec
+        one i = if i == 0 then up 0 [] else two_ (i - 1) i
+        and two_ i j = if i == j then [] else one i
+    in one n
+
+partly = label 1
+
+arithmetic x y = [x + y, x - y, x * y, x / y, -x]
+
 -- two constraints each, so that their order matters: a method, functions that use each
 -- other, and local definitions
 trait Two t where
@@ -103,9 +137,26 @@ local z =
         and down n a b = if n == 0 then (if compare a a == EQ then "e" else "n") else up (n - 1) b a
     in both 1 "a" ++ both "a" 1 ++ up 3 1 "a" ++ down 2 "b" 1 ++ shows 1
 
-twos = local "" ++ ping 3 1 "a" ++ two 1 "x" 2
+twos = local "" ++ ping 3 1 "a" ++ two 1 "x" 2 ++ rounds 1 "" 2 "" ++ nest 2 1 ++ back 1 2 ++ partly 1 ++ show (more 2)
 
-main args = kind [(make (blocks 1), ""), (make (steps args), ""), (older (make ""), "x")]
+-- needs twos, but only through the impl
+late = show (Place "x" 1.0) ++ list (Place "x" 1.0)
+
+list : Show a => a -> String
+list x = show [x]
+
+impl Show Place where
+    show _ = twos
+
+main args = kind [(make (blocks 1), ""), (make (steps args), ""), (older (make late), "x")] + (arithmetic 1 2 |> first2) + (arithmetic 1.5 2.0 |> count)
+
+first2 xs = match xs
+    when [_, x|_] -> x
+    when _ -> 1
+
+count xs = match xs
+    when [] -> 0
+    when [_|rest] -> 1 + count rest
 `
 
 func TestVerifyLowered(t *testing.T) {
@@ -121,26 +172,44 @@ func TestVerifyLowered(t *testing.T) {
 }
 
 // TestVerifyCatchesEveryChange changes one thing at a time in a program that is
-// right: a type, a constraint, a name, evidence, an operator or PerUse. Verify has to
-// notice all of it.
+// right: a type, a constraint, a name, a dictionary, how many arguments something takes, an
+// operator or what is said about loops. Verify has to notice all of it.
 func TestVerifyCatchesEveryChange(t *testing.T) {
 	prog := ir.Lower(checked(t, map[string]string{"Main": manyThings}), false)
-	own := slices.IndexFunc(prog.Decls, func(d ir.Decl) bool {
-		t, ok := d.(ir.DType)
-		return ok && t.Sym.Name == "User"
-	})
-	rest := prog.Decls[own:]
-	stranger := symbol.NewLocal("stranger", diag.Span{})
+	main := prog.Start.Sym.Module
+	own := func(d ir.Decl) bool {
+		switch d := d.(type) {
+		case ir.DTrait:
+			return d.Sym.Module == main
+		case ir.DImpl:
+			return d.Methods[0].Module == main
+		case ir.DFuncs:
+			return d.Funcs[0].Sym.Module == main
+		case ir.DConst:
+			return d.Sym.Module == main
+		}
+		_, isDict := d.(ir.DDict)
+		return isDict
+	}
+	stranger, strangeDict := symbol.NewLocal("stranger", diag.Span{}), &symbol.Symbol{Name: "strange", Kind: symbol.Dictionary}
+	var otherImpl *ir.Impl
+	for _, d := range prog.Decls {
+		if d, ok := d.(ir.DImpl); ok {
+			otherImpl = d.Impl
+		}
+	}
 
 	// change returns a copy of the program with the n-th thing changed, and what
 	// that was. It is "" if there is no such thing.
 	change := func(n int) (*ir.Program, string) {
-		what := ""
+		what, at := "", ""
+		used := map[*symbol.Symbol]bool{} // by the function around this place
+		var parent any
 		replace := func(of, with any) reflect.Value {
 			if n--; n != -1 {
 				return reflect.ValueOf(of)
 			}
-			what = fmt.Sprintf("%T %v", of, of)
+			what = fmt.Sprintf("%T %v to %v in %s", of, of, with, at)
 			return reflect.ValueOf(with)
 		}
 		var copyOf func(v reflect.Value) reflect.Value
@@ -149,6 +218,11 @@ func TestVerifyCatchesEveryChange(t *testing.T) {
 			out.Set(v)
 			switch x := v.Interface().(type) {
 			case *core.Type, *core.Impl, types.Target, *types.Param:
+				return out
+			case *ir.Impl:
+				if x != nil && x != otherImpl {
+					out.Set(replace(x, otherImpl))
+				}
 				return out
 			case []*types.Param:
 				if len(x) > 0 {
@@ -166,22 +240,37 @@ func TestVerifyCatchesEveryChange(t *testing.T) {
 			case types.Type:
 				out.Set(replace(x, types.TList(x)))
 				return out
-			case []core.Evidence:
+			case []*symbol.Symbol:
 				if len(x) > 0 {
 					out.Set(replace(x, x[1:]))
 				}
-				return out
-			case core.Evidence:
-				out.Set(replace(x, core.NoValue{Trait: symbol.Num}))
+				if len(x) > 1 && x[0] != x[1] && what == "" {
+					out.Set(replace(x, append([]*symbol.Symbol{x[1], x[0]}, x[2:]...)))
+				}
 				return out
 			case *symbol.Symbol:
 				// Nobody minds another name for something that is not used
-				if x != nil && x.Name != "_" && (x.Kind != symbol.Local || strings.HasPrefix(x.Name, "_t")) && v.CanInterface() {
+				if x != nil && x.Kind == symbol.Dictionary {
+					if _, isParam := parent.(ir.DictParam); isParam && !used[x] {
+						return out
+					}
+					out.Set(replace(x, strangeDict))
+				} else if x != nil && x.Name != "_" && (x.Kind != symbol.Local || strings.HasPrefix(x.Name, "_t")) && v.CanInterface() {
 					out.Set(replace(x, stranger))
 				}
 				return out
 			}
 			switch v.Kind() {
+			case reflect.Pointer:
+				if !v.IsNil() {
+					if f, ok := v.Interface().(*ir.Func); ok {
+						at = f.Sym.Name
+						clear(used)
+						ir.Refs(f.Body, func(s *symbol.Symbol) { used[s] = true })
+					}
+					out.Set(reflect.New(v.Type().Elem()))
+					out.Elem().Set(copyOf(v.Elem()))
+				}
 			case reflect.Interface:
 				if !v.IsNil() {
 					out.Set(copyOf(v.Elem()))
@@ -193,11 +282,19 @@ func TestVerifyCatchesEveryChange(t *testing.T) {
 				}
 			case reflect.Struct:
 				for i := range v.NumField() {
-					if name := v.Type().Field(i).Name; name == "Op" {
+					switch v.Type().Field(i).Name {
+					case "Op":
 						out.Field(i).Set(replace(v.Field(i).String(), "Nothing"))
-					} else if name == "PerUse" {
+					case "Fixed", "Loop":
 						out.Field(i).Set(replace(v.Field(i).Bool(), !v.Field(i).Bool()))
-					} else {
+					case "Params":
+						if v.Field(i).Kind() == reflect.Int {
+							out.Field(i).Set(replace(int(v.Field(i).Int()), int(v.Field(i).Int())+1))
+							continue
+						}
+						fallthrough
+					default:
+						parent = v.Interface()
 						out.Field(i).Set(copyOf(v.Field(i)))
 					}
 				}
@@ -206,9 +303,10 @@ func TestVerifyCatchesEveryChange(t *testing.T) {
 		}
 		changed := *prog
 		changed.Decls = slices.Clone(prog.Decls)
-		for i, d := range rest {
-			if _, isType := d.(ir.DType); !isType {
-				changed.Decls[own+i] = copyOf(reflect.ValueOf(&d).Elem()).Interface().(ir.Decl)
+		for i, d := range changed.Decls {
+			if own(d) {
+				at = fmt.Sprintf("%T", d)
+				changed.Decls[i] = copyOf(reflect.ValueOf(&d).Elem()).Interface().(ir.Decl)
 			}
 		}
 		return &changed, what
@@ -223,7 +321,7 @@ func TestVerifyCatchesEveryChange(t *testing.T) {
 			t.Errorf("change %d was not noticed: %s", n, what)
 		}
 	}
-	if n < 300 {
+	if n < 1000 {
 		t.Errorf("only %d changes", n)
 	}
 	if err := ir.Verify(prog); err != nil {
@@ -233,67 +331,179 @@ func TestVerifyCatchesEveryChange(t *testing.T) {
 
 // TestVerifyCatchesMistakes breaks a program in ways that a lowering could.
 func TestVerifyCatchesMistakes(t *testing.T) {
-	let := func(p *ir.Program, name string) (int, ir.DLet) {
-		i := slices.IndexFunc(p.Decls, func(d ir.Decl) bool { l, ok := d.(ir.DLet); return ok && l.Sym.Name == name })
-		return i, p.Decls[i].(ir.DLet)
+	constant := func(p *ir.Program, name string) (int, ir.DConst) {
+		i := slices.IndexFunc(p.Decls, func(d ir.Decl) bool { c, ok := d.(ir.DConst); return ok && c.Sym.Name == name })
+		return i, p.Decls[i].(ir.DConst)
+	}
+	function := func(p *ir.Program, name string) (found *ir.Func) {
+		for _, d := range p.Decls {
+			if d, ok := d.(ir.DFuncs); ok {
+				for _, f := range d.Funcs {
+					if f.Sym.Name == name {
+						found = f
+					}
+				}
+			}
+		}
+		return found
 	}
 	impl := func(p *ir.Program, trait, target string) int {
 		return slices.IndexFunc(p.Decls, func(d ir.Decl) bool {
 			l, ok := d.(ir.DImpl)
-			return ok && l.Trait.Name == trait && l.Target.String() == target
+			return ok && l.Decl.Trait.Name == trait && l.Decl.Target.String() == target
 		})
 	}
-	lambda := func(d ir.DLet) ir.CLambda { return d.Body.(ir.EComplex).C.(ir.CLambda) }
+	dict := func(p *ir.Program, name string) (int, ir.DDict) {
+		i := slices.IndexFunc(p.Decls, func(d ir.Decl) bool { x, ok := d.(ir.DDict); return ok && x.Sym.Name == name })
+		return i, p.Decls[i].(ir.DDict)
+	}
+	// steps calls change for each step of a function, and replaces it
+	var steps func(e ir.Expr, change func(ir.Expr) ir.Expr) ir.Expr
+	steps = func(e ir.Expr, change func(ir.Expr) ir.Expr) ir.Expr {
+		switch x := change(e).(type) {
+		case ir.ELet:
+			x.Body = steps(x.Body, change)
+			return x
+		case ir.ELetDict:
+			x.Body = steps(x.Body, change)
+			return x
+		case ir.EComplex:
+			switch c := x.C.(type) {
+			case ir.CIf:
+				c.Then, c.Else = steps(c.Then, change), steps(c.Else, change)
+				x.C = c
+			case ir.CMatch:
+				for i, arm := range c.Arms {
+					c.Arms[i].Body = steps(arm.Body, change)
+				}
+			}
+			return x
+		default:
+			return x
+		}
+	}
 	for name, tt := range map[string]struct {
 		breaks func(p *ir.Program)
 		want   string
 	}{
 		"a constant comes before one that it mentions": {func(p *ir.Program) {
-			i, a := let(p, "a1")
-			j, b := let(p, "a2")
+			i, a := constant(p, "a1")
+			j, b := constant(p, "a2")
 			p.Decls[i], p.Decls[j] = b, a
-		}, "Main.a1 comes later"},
-		"everything the other way round": {func(p *ir.Program) { slices.Reverse(p.Decls) }, "comes later"},
-		"an impl that evidence refers to is gone": {func(p *ir.Program) {
+		}, "a2: it needs Main.a1, which comes later"},
+		"a constant comes before one that only an impl needs": {func(p *ir.Program) {
+			i, a := constant(p, "twos")
+			j, b := constant(p, "late")
+			p.Decls[i], p.Decls[j] = b, a
+		}, "late: it needs Main.twos, which comes later"},
+		"functions after constants": {func(p *ir.Program) { slices.Reverse(p.Decls) }, "comes too late"},
+		"an impl that a dictionary is made of is gone": {func(p *ir.Program) {
 			i := impl(p, "Show", "Int")
 			p.Decls = slices.Delete(p.Decls, i, i+1)
 		}, "the program has no impl Show Int"},
-		"an impl that evidence needs inside is gone": {func(p *ir.Program) {
-			i := impl(p, "Ord", "List")
+		"a dictionary that another one needs is gone": {func(p *ir.Program) {
+			i, _ := dict(p, "Show_Int")
 			p.Decls = slices.Delete(p.Decls, i, i+1)
-		}, "the program has no impl Ord List"},
+		}, "needs Show_Int, which does not exist there"},
+		"a dictionary is there twice": {func(p *ir.Program) {
+			i, d := dict(p, "Show_Int")
+			d.Sym = &symbol.Symbol{Name: "again", Kind: symbol.Dictionary}
+			p.Decls = slices.Insert(p.Decls, i+1, ir.Decl(d))
+		}, "again is the same as Show_Int"},
+		"a dictionary is made for each call instead of once": {func(p *ir.Program) {
+			_, d := dict(p, "Show_String")
+			d.Sym = &symbol.Symbol{Name: "again", Kind: symbol.Dictionary}
+			d.Impl = p.Decls[impl(p, "Show", "Place")].(ir.DImpl).Impl
+			i, _ := dict(p, "Show_Place")
+			p.Decls = slices.Delete(p.Decls, i, i+1)
+			f := function(p, "list")
+			f.Body = ir.ELetDict{DictDef: d.DictDef, Body: f.Body}
+		}, "again depends on nothing, and would be made each time"},
+		"a dictionary is made in each round instead of once": {func(p *ir.Program) {
+			f := function(p, "rounds")
+			f.Body = ir.ELetDict{DictDef: f.Entry[0], Body: f.Body}
+		}, "which exists already"},
+		"a dictionary that changes is made once": {func(p *ir.Program) {
+			f := function(p, "nest")
+			f.Body = steps(f.Body, func(e ir.Expr) ir.Expr {
+				if d, ok := e.(ir.ELetDict); ok {
+					f.Entry = append(f.Entry, d.DictDef)
+					return d.Body
+				}
+				return e
+			})
+		}, "depends on what a jump changes"},
+		"the methods of an impl are swapped": {func(p *ir.Program) {
+			ms := p.Decls[impl(p, "Pair", "Int")].(ir.DImpl).Methods
+			ms[0], ms[1] = ms[1], ms[0]
+		}, "is not its"},
+		"the methods of a trait are swapped": {func(p *ir.Program) {
+			i := slices.IndexFunc(p.Decls, func(d ir.Decl) bool { x, ok := d.(ir.DTrait); return ok && x.Sym.Name == "Pair" })
+			ms := p.Decls[i].(ir.DTrait).Methods
+			ms[0], ms[1] = ms[1], ms[0]
+		}, "stands where"},
+		"a method of the wrong impl": {func(p *ir.Program) {
+			wrong := function(p, "String:show")
+			f := function(p, "Int:two")
+			f.Body = steps(f.Body, func(e ir.Expr) ir.Expr {
+				if let, ok := e.(ir.ELet); ok {
+					if c, ok := let.Bind.(ir.CCall); ok && c.Sym.Name == "Int:show" {
+						c.Sym = wrong.Sym
+						let.Bind = c
+						return let
+					}
+				}
+				return e
+			})
+		}, "argument 1 of String:show"},
+		"a tail call that is no jump": {func(p *ir.Program) {
+			f := function(p, "back")
+			f.Body = steps(f.Body, func(e ir.Expr) ir.Expr {
+				if j, ok := e.(ir.EJump); ok {
+					return ir.EComplex{C: ir.CCall{Callee: j.Callee, Args: j.Args, Ty: j.Ty}}
+				}
+				return e
+			})
+		}, "a tail call of forth is no jump"},
+		"a jump out of the middle": {func(p *ir.Program) {
+			f := function(p, "nest")
+			f.Body = steps(f.Body, func(e ir.Expr) ir.Expr {
+				if j, ok := e.(ir.EJump); ok {
+					s := symbol.NewLocal("x", diag.Span{})
+					return ir.ELet{Sym: s, Scheme: types.Scheme{Ty: types.TString}, Bind: ir.CBlock{Body: j}, Body: ir.EAtom{A: ir.AVar{Sym: s, Ty: types.TString}}}
+				}
+				return e
+			})
+		}, "not from the end of a function"},
 		"a type is gone": {func(p *ir.Program) {
 			i := slices.IndexFunc(p.Decls, func(d ir.Decl) bool { x, ok := d.(ir.DType); return ok && x.Sym.Name == "User" })
 			p.Decls = slices.Delete(p.Decls, i, i+1)
 		}, "User of the program"},
-		"a definition twice": {func(p *ir.Program) { _, d := let(p, "a1"); p.Decls = append(p.Decls, d) }, "Main.a1: it is defined twice"},
-		"an impl twice":      {func(p *ir.Program) { p.Decls = append(p.Decls, p.Decls[impl(p, "Show", "Int")]) }, "impl Show Int: it is there twice"},
+		"a definition twice": {func(p *ir.Program) { _, d := constant(p, "a1"); p.Decls = append(p.Decls, d) }, "Main.a1: it is defined twice"},
+		"an impl twice": {func(p *ir.Program) {
+			i := impl(p, "Show", "Int")
+			p.Decls = slices.Insert(p.Decls, i, p.Decls[i])
+		}, "impl Show Int: it is there twice"},
 		"a match without arms": {func(p *ir.Program) {
-			i, d := let(p, "kind")
-			l := lambda(d)
-			m := l.Body.(ir.EComplex).C.(ir.CMatch)
+			f := function(p, "kind")
+			m := f.Body.(ir.EComplex).C.(ir.CMatch)
 			m.Arms = nil
-			l.Body = ir.EComplex{C: m}
-			d.Body = ir.EComplex{C: l}
-			p.Decls[i] = d
+			f.Body = ir.EComplex{C: m}
 		}, "a match without arms"},
 		"a field twice in a record": {func(p *ir.Program) {
-			_, d := let(p, "make")
-			body := lambda(d).Body
-			for {
-				step, ok := body.(ir.ELet)
-				if !ok {
-					break
+			f := function(p, "make")
+			steps(f.Body, func(e ir.Expr) ir.Expr {
+				if x, ok := e.(ir.EComplex); ok {
+					fields := x.C.(ir.CRecord).Fields
+					fields[1] = fields[0]
 				}
-				body = step.Body
-			}
-			fields := body.(ir.EComplex).C.(ir.CRecord).Fields
-			fields[1] = fields[0]
+				return e
+			})
 		}, "is there twice"},
-		"it starts with something else": {func(p *ir.Program) { _, d := let(p, "a1"); p.Main = d.Sym }, "starts with something else than its main"},
-		"it starts with nothing":        {func(p *ir.Program) { p.Main = nil }, "starts with something else than its main"},
+		"it starts with something else": {func(p *ir.Program) { p.Start.Sym = function(p, "kind").Sym }, "starts with something else than the main"},
+		"it starts with nothing":        {func(p *ir.Program) { p.Start = nil }, "starts with something else than the main"},
 		"a definition that the typed tree does not have": {func(p *ir.Program) {
-			p.Decls = append(p.Decls, ir.DLet{Sym: &symbol.Symbol{Name: "new", Kind: symbol.Value, Module: p.Main.Module}, Scheme: types.Scheme{Ty: types.TInt}, Body: ir.EAtom{A: ir.AInt{}}})
+			p.Decls = append(p.Decls, ir.DConst{Sym: &symbol.Symbol{Name: "new", Kind: symbol.Value, Module: p.Start.Sym.Module}, Scheme: types.Scheme{Ty: types.TInt}, Body: ir.EAtom{A: ir.AInt{}}})
 		}, "the typed tree has no new"},
 	} {
 		p := ir.Lower(checked(t, map[string]string{"Main": manyThings}), false)

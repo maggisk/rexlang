@@ -23,15 +23,15 @@ export function readLine(_prompt) {
 }
 
 export function readFile(_path) {
-    return { $tag: "Err", $type: "Result", _0: "readFile not available in browser" };
+    return { $tag: "Err", _0: "readFile not available in browser" };
 }
 
 export function writeFile(_path, _content) {
-    return { $tag: "Err", $type: "Result", _0: "writeFile not available in browser" };
+    return { $tag: "Err", _0: "writeFile not available in browser" };
 }
 
 export function appendFile(_path, _content) {
-    return { $tag: "Err", $type: "Result", _0: "appendFile not available in browser" };
+    return { $tag: "Err", _0: "appendFile not available in browser" };
 }
 
 export function fileExists(_path) {
@@ -39,5 +39,5 @@ export function fileExists(_path) {
 }
 
 export function listDir(_path) {
-    return { $tag: "Err", $type: "Result", _0: "listDir not available in browser" };
+    return { $tag: "Err", _0: "listDir not available in browser" };
 }

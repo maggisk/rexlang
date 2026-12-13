@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
@@ -449,16 +448,8 @@ func (f *finisher) pattern(pat core.Pattern) {
 
 // addTree adds the module to the typed program, now that its tree is final. What
 // comes after this is only about its tests.
-func (tc *checker) addTree() {
+func (tc *checker) addTree() error {
 	m := &core.Module{ID: tc.module.ID, Source: tc.module.Source}
-	definitions := map[*symbol.Symbol]*core.Binding{}
-	for _, d := range tc.definitions {
-		definitions[d.sym] = d.tree
-	}
-	impls := map[*ast.ImplDecl]*core.Impl{}
-	for i, inst := range tc.impls {
-		impls[&tc.module.Impls[i]] = inst.tree
-	}
 	for _, d := range tc.module.Types {
 		info := tc.types[d.Sym]
 		if info.Kind == aliasType {
@@ -482,20 +473,14 @@ func (tc *checker) addTree() {
 	for _, d := range tc.module.Externals {
 		m.Externals = append(m.Externals, &core.External{Sym: d.Sym, Scheme: tc.bindings[d.Sym].scheme})
 	}
-	for _, g := range tc.module.Order(tc.uses) {
-		if g.Impl != nil {
-			m.Steps = append(m.Steps, core.Step{Impl: impls[g.Impl]})
-			continue
-		}
-		group := &core.Group{Recursive: g.Recursive}
-		for _, d := range g.Definitions {
-			group.Bindings = append(group.Bindings, definitions[d.Sym])
-		}
-		m.Steps = append(m.Steps, core.Step{Group: group})
+	var err error
+	if m.Steps, err = tc.sortDefinitions(); err != nil {
+		return err
 	}
 	tc.tree.Modules = append(tc.tree.Modules, m)
 	if tc.module.Source.Entry {
 		tc.tree.Entries = append(tc.tree.Entries, m)
 	}
 	tc.ownTree = m
+	return nil
 }

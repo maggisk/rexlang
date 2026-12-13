@@ -18,9 +18,10 @@ import (
 //	                 Go                            JavaScript
 //	runtime          rex_eq, RexList, Tuple2       $eq
 //	definitions      rex_Std__List__map            Std$List$map
-//	types            Rex_Pages__Home__Msg          only in $type: "Pages.Home.Msg"
+//	types            Rex_Pages__Home__Msg          nowhere
 //	constructors     Rex_Pages__Home__Msg__Clicked only in $tag: "Clicked"
 //	impls            impl_Show_Msg_show            $impl_Show_Msg_show
+//	dictionaries     trait_Show, dict_Show_Msg     $dict_Show_Msg
 //	local variables  count_3                       count_3
 //
 // A local variable always ends with a number, which no keyword does, and which
@@ -36,8 +37,7 @@ import (
 // function db_Db_rawOpen. A type of such a module, and of those that every
 // companion file knows (the Prelude, Std:Maybe and Std:Result), is called after
 // itself only: Rex_SqlValue, with constructors Rex_SqlValue_SqlText. In
-// JavaScript an external is called what it is called in Rex, and $type is the
-// bare name of the type.
+// JavaScript an external is called what it is called in Rex, and types have no name.
 
 // namer gives symbols the names that they have in the generated code. No two
 // symbols get the same one.
@@ -77,7 +77,7 @@ func (n *namer) local(s *symbol.Symbol) string {
 	if !ok {
 		n.locals++
 		name = fmt.Sprintf("%s_%d", identifier(s.Name), n.locals)
-		for _, start := range []string{"rex", "Rex", "impl_", "dispatch_"} {
+		for _, start := range []string{"rex", "Rex", "impl_", "trait_", "dict_", "loop_"} {
 			if strings.HasPrefix(name, start) {
 				name = "v_" + name
 			}
@@ -179,18 +179,6 @@ func jsDefinitionName(s *symbol.Symbol) string {
 	return modulePath(s.Module, "$", !s.Module.Own) + "$" + identifier(s.Name)
 }
 
-// jsTypeTag returns the $type of the values of a type in JavaScript.
-func jsTypeTag(t ir.DType) string {
-	if t.Public {
-		return t.Sym.Name
-	}
-	module := t.Sym.Module.Path
-	if t.Sym.Module.Package != "" {
-		module = t.Sym.Module.Package + ":" + module
-	}
-	return module + "." + t.Sym.Name
-}
-
 // goFieldName returns what a field of a record is called in Go, where a name has
 // to start with an uppercase letter to be visible for reflection. Companion
 // files use these names: path becomes Path.
@@ -203,10 +191,10 @@ func goFieldName(name string) string {
 	return "X0" + name
 }
 
-// checkPublicTypes makes sure that the types which companion files know by name
-// have different names. In Go, a type and the constructor of another one can
-// clash too: Shape_Circle, and the Circle of Shape.
-func checkPublicTypes(types []ir.DType, language string) error {
+// checkPublicTypes makes sure that the types which Go companion files know by name
+// have different names. A type and the constructor of another one can clash too:
+// Shape_Circle, and the Circle of Shape.
+func checkPublicTypes(types []ir.DType) error {
 	type named struct{ what, module string }
 	first := map[string]named{}
 	var err error
@@ -216,8 +204,8 @@ func checkPublicTypes(types []ir.DType, language string) error {
 		switch {
 		case !ok || err != nil:
 		case other.what == n.what:
-			err = fmt.Errorf("the modules %s and %s both have %s. Companion files in %s know a type by that name alone, so a program cannot have both. Rename one of them",
-				other.module, n.module, n.what, language)
+			err = fmt.Errorf("the modules %s and %s both have %s. Companion files in Go know a type by that name alone, so a program cannot have both. Rename one of them",
+				other.module, n.module, n.what)
 		default:
 			err = fmt.Errorf("%s in %s and %s in %s are both called %s in Go companion files. Rename one of them", other.what, other.module, n.what, n.module, goName)
 		}
@@ -229,10 +217,8 @@ func checkPublicTypes(types []ir.DType, language string) error {
 		module := t.Sym.Module.String()
 		names := publicGoNames(t)
 		add(names.name, named{"a type called " + t.Sym.Name, module})
-		if language == "Go" {
-			for i, c := range t.Ctors {
-				add(names.ctors[i], named{fmt.Sprintf("the constructor %s of %s", c.Sym.Name, t.Sym.Name), module})
-			}
+		for i, c := range t.Ctors {
+			add(names.ctors[i], named{fmt.Sprintf("the constructor %s of %s", c.Sym.Name, t.Sym.Name), module})
 		}
 	}
 	return err

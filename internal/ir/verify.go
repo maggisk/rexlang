@@ -10,24 +10,29 @@ import (
 	"github.com/maggisk/rexlang/internal/types"
 )
 
-// Verify checks that a program makes sense: that types fit together, that names are
-// defined where they are used, that evidence proves what it has to and only refers to
-// impls of the program, and that every definition has the type that it has in the typed
-// tree and comes after those that it mentions. It does for the IR what core.Verify does
-// for the typed tree, and finds what went wrong between the two. It returns the first
-// problem of each definition.
+// Verify checks that a program makes sense, according to what the package comment
+// promises: types fit together, names are defined where they are used, every definition
+// has the type that it has in the typed tree, functions get the dictionaries that their
+// constraints ask for, in that order, every dictionary is made once and has the methods of
+// the right impl, jumps stay in their loop, and constants come after what they need. It
+// does for the IR what core.Verify does for the typed tree, and finds what went wrong
+// between the two. It returns the first problem of each definition.
 //
 // It does not compare what definitions do. The conformance suite finds it if they do
 // something else, or in another order.
 func Verify(p *Program) error {
 	v := &verifier{
-		Scope:    core.NewScope(p.Tree),
-		defined:  map[*symbol.Symbol]int{},
-		types:    map[*symbol.Symbol]bool{},
-		impls:    map[*core.Impl]bool{},
-		evidence: map[*core.ByImpl]bool{},
-		bindings: map[*symbol.Symbol]*core.Binding{},
-		bound:    map[*symbol.Symbol]bool{},
+		Scope:     core.NewScope(p.Tree),
+		program:   p,
+		funcs:     map[*symbol.Symbol]*Func{},
+		constants: map[*symbol.Symbol]int{},
+		declared:  map[*symbol.Symbol]bool{},
+		slots:     map[*symbol.Symbol]MethodSlot{},
+		dicts:     map[*symbol.Symbol]*dictInfo{},
+		impls:     map[*Impl]bool{},
+		bindings:  map[*symbol.Symbol]*core.Binding{},
+		bound:     map[*symbol.Symbol]bool{},
+		proved:    map[proof]bool{},
 	}
 	v.Module = len(p.Tree.Modules) // the modules are one program now
 	for _, m := range p.Tree.Modules {
@@ -44,109 +49,107 @@ func Verify(p *Program) error {
 		}
 		m.Each(func(body core.Expr) { core.Walk(body, local) })
 	}
-	var problems []error
-	check := func(name string, what func()) {
-		defer func() {
-			if r := recover(); r != nil {
-				problem, ok := r.(mistake)
-				if !ok {
-					problem = mistake{fmt.Errorf("%v", r)}
+	v.declare()
+	for _, d := range p.Decls { // what functions refer to
+		switch d := d.(type) {
+		case DTrait:
+			v.check("trait "+d.Sym.Name, func() { v.trait(d) })
+		case DImpl:
+			v.check(d.Impl.name(), func() { v.impl(d.Impl) })
+		case DDict:
+			v.check(d.Sym.Name, func() {
+				if v.made(d.DictDef) {
+					fail("it depends on something, and is made as if it did not")
 				}
-				problems = append(problems, fmt.Errorf("IR of %s: %w", name, problem.error))
-			}
-		}()
-		what()
-	}
-	for i, d := range p.Decls {
-		define := func(s *symbol.Symbol) {
-			check(s.Qualified(), func() {
-				if _, twice := v.defined[s]; twice {
-					fail("it is defined twice")
-				}
-				v.defined[s] = i
 			})
 		}
-		switch d := d.(type) {
-		case DLet:
-			if d.Sym.Name != "_" {
-				define(d.Sym)
-			}
-		case DLetRec:
-			for _, b := range d.Bindings {
-				define(b.Sym)
-			}
-		case DExternal:
-			define(d.Sym)
-		case DType:
-			v.types[d.Sym] = true
-			for _, c := range d.Decl.Ctors {
-				define(c.Sym)
-			}
-		case DImpl:
-			if v.impls[d.Impl] {
-				check(fmt.Sprintf("impl %s %s", d.Trait.Name, d.Target), func() { fail("it is there twice") })
-			}
-			v.impls[d.Impl] = true
-		}
 	}
-	for i, d := range p.Decls {
-		v.at = i
+	for _, d := range p.Decls {
 		switch d := d.(type) {
-		case DLet:
-			check(d.Sym.Qualified(), func() {
-				_, isFunction := d.Body.(EComplex)
-				if isFunction {
-					_, isFunction = d.Body.(EComplex).C.(CLambda)
+		case DFuncs:
+			v.check(d.Funcs[0].Sym.Qualified(), func() { v.group(&d.FuncGroup) })
+		case DConst:
+			v.check(d.Sym.Qualified(), func() {
+				v.like(v.bindings[d.Sym], d.Sym, d.Scheme, 0)
+				if len(d.Scheme.Constraints) > 0 {
+					fail("its value depends on the use")
 				}
-				v.definition(d.Sym, d.Scheme, d.PerUse, isFunction, true)
 				v.general(d.Scheme, func() types.Type { return v.expr(d.Body) })
 			})
-		case DLetRec:
-			for _, b := range d.Bindings {
-				check(b.Sym.Qualified(), func() {
-					v.definition(b.Sym, b.Scheme, false, true, true)
-					v.general(b.Scheme, func() types.Type { return v.cexpr(b.Bind) })
-				})
-			}
-		case DImpl:
-			check(fmt.Sprintf("impl %s %s", d.Trait.Name, d.Target), func() {
-				v.must(v.Own(d.Impl.Scheme.Params))
-				defer v.Enter(d.Impl.Scheme.Params, d.Impl.Scheme.Constraints)()
-				if d.Trait != d.Impl.Trait || d.Target != d.Impl.Target || len(d.Methods) != len(d.Impl.Methods) {
-					fail("it is not what evidence refers to")
-				}
-				for i, m := range d.Methods {
-					v.like(d.Impl.Methods[i], m.Sym, m.Scheme, m.PerUse)
-					v.general(m.Scheme, func() types.Type { return v.expr(m.Body) })
-				}
-			})
 		case DTest:
-			check("test "+d.Name, func() { v.expr(d.Body) })
+			v.check("test "+d.Name, func() { v.expr(d.Body) })
 		}
 	}
-	if p.Main != p.Start.Sym {
-		problems = append(problems, errors.New("the program starts with something else than its main"))
-	}
-	if p.Main != nil {
-		v.at = len(p.Decls)
-		check("start", func() {
-			v.same("main", types.TFun(types.TList(types.TString), types.TInt), v.atom(p.Start))
+	v.order()
+	if p.Start != nil || p.Tree.Start != nil && !p.Tests {
+		v.check("start", func() {
+			if p.Start == nil || p.Tree.Start == nil || p.Start.Sym != p.Tree.Start.Sym {
+				fail("the program starts with something else than the main of the typed tree")
+			}
+			v.same("main", types.TFun(types.TList(types.TString), types.TInt), v.callee(*p.Start))
+			if p.Start.Params != 1 {
+				fail("main takes %d arguments", p.Start.Params)
+			}
 		})
 	}
-	return errors.Join(problems...)
+	return errors.Join(v.problems...)
+}
+
+func (impl *Impl) name() string {
+	return fmt.Sprintf("impl %s %s", impl.Decl.Trait.Name, impl.Decl.Target)
 }
 
 // verifier stops at the first mistake in a definition, with a panic.
 type verifier struct {
 	*core.Scope
-	at       int                              // the number of the declaration
-	defined  map[*symbol.Symbol]int           // at top level of the program, by the number of the declaration
-	types    map[*symbol.Symbol]bool          // of the program
-	impls    map[*core.Impl]bool              // of the program
-	evidence map[*core.ByImpl]bool            // that only refers to those
-	bindings map[*symbol.Symbol]*core.Binding // all that the typed tree has, also local ones
-	bound    map[*symbol.Symbol]bool          // local variables that had a value already
-	inScope  []*symbol.Symbol                 // local variables that have one here
+	program   *Program
+	funcs     map[*symbol.Symbol]*Func // all that were seen, also local ones
+	constants map[*symbol.Symbol]int   // by the number of the declaration
+	declared  map[*symbol.Symbol]bool  // externals, types and constructors of the program
+	slots     map[*symbol.Symbol]MethodSlot
+	dicts     map[*symbol.Symbol]*dictInfo // that exist here
+	impls     map[*Impl]bool
+	bindings  map[*symbol.Symbol]*core.Binding // all that the typed tree has, also local ones
+	bound     map[*symbol.Symbol]bool          // local variables that had a value already
+	inScope   []*symbol.Symbol                 // local variables that have one here
+	dictsHere []*symbol.Symbol                 // the same for dictionaries
+	proved    map[proof]bool
+	loop      *loopInfo // that this is at the end of, or nil
+	problems  []error
+}
+
+// dictInfo is what is known about a dictionary: what it was made of, or the constraint that
+// it was passed for.
+type dictInfo struct {
+	def   *DictDef
+	given types.Constraint
+	open  bool // it depends on one that was passed
+	fixed bool // it is the same in all rounds of the loop
+}
+
+// loopInfo is what is known about the group of functions that is being checked.
+type loopInfo struct {
+	*FuncGroup
+	jumps   int
+	changed map[*symbol.Symbol]bool // parameters for which some jump has another value
+}
+
+func (l *loopInfo) function(s *symbol.Symbol) *Func {
+	if l != nil {
+		for _, f := range l.Funcs {
+			if f.Sym == s {
+				return f
+			}
+		}
+	}
+	return nil
+}
+
+// proof says that a dictionary was found to fit a type. Types are told apart by where their
+// arguments are in memory.
+type proof struct {
+	dict, of *symbol.Symbol
+	args     *types.Type
 }
 
 func (v *verifier) binds(g *core.Group) {
@@ -165,6 +168,20 @@ func (v *verifier) must(err error) {
 	}
 }
 
+// check looks at one declaration.
+func (v *verifier) check(name string, what func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			problem, ok := r.(mistake)
+			if !ok {
+				problem = mistake{fmt.Errorf("%v", r)}
+			}
+			v.problems = append(v.problems, fmt.Errorf("IR of %s: %w", name, problem.error))
+		}
+	}()
+	what()
+}
+
 func (v *verifier) same(what string, want, got types.Type) {
 	if got == nil {
 		fail("%s has no type", what)
@@ -175,59 +192,248 @@ func (v *verifier) same(what string, want, got types.Type) {
 	}
 }
 
-// like requires that a definition has the name and the type of one in the typed tree.
-func (v *verifier) like(b *core.Binding, s *symbol.Symbol, scheme types.Scheme, perUse bool) {
-	if s != b.Sym {
-		fail("%s stands where %s should be", s.Name, b.Sym.Name)
-	}
-	if !slices.Equal(scheme.Params, b.Scheme.Params) || !slices.Equal(scheme.Constraints, b.Scheme.Constraints) || !core.Equal(scheme.Ty, b.Scheme.Ty) {
-		fail("the type of %s, or the order of its type parameters and constraints, is not that of the typed tree", s.Name)
-	}
-	if perUse != b.PerUse {
-		fail("PerUse of %s is %v, and in the typed tree %v", s.Name, perUse, b.PerUse)
-	}
-}
+// ---------------------------------------------------------------------------
+// Declarations
+// ---------------------------------------------------------------------------
 
-// definition does that for a definition. The lowering can add local ones, for values
-// that have no name in the source.
-func (v *verifier) definition(s *symbol.Symbol, scheme types.Scheme, perUse, isFunction, top bool) {
-	if b := v.bindings[s]; b != nil {
-		v.like(b, s, scheme, perUse)
-	} else if top {
-		fail("the typed tree has no %s", s.Name)
-	} else if len(scheme.Constraints) > 0 || perUse {
-		fail("%s needs evidence, but nothing in the typed tree says which", s.Name)
-	}
-	if perUse && isFunction {
-		fail("%s is a function, so nothing is worked out for each use", s.Name)
-	}
-}
-
-// proofs requires that the program has all impls that evidence refers to.
-func (v *verifier) proofs(evidence []core.Evidence) {
-	for _, e := range evidence {
-		if by, ok := e.(*core.ByImpl); ok && !v.evidence[by] {
-			if !v.impls[by.Impl] {
-				fail("the program has no impl %s %s, which evidence refers to", by.Impl.Trait.Name, by.Impl.Target)
+// declare notes what the program has, and that it stands in the right order.
+func (v *verifier) declare() {
+	last := 0
+	for i, d := range v.program.Decls {
+		define := func(s *symbol.Symbol) {
+			v.check(s.Qualified(), func() {
+				_, isConstant := v.constants[s]
+				if v.funcs[s] != nil || isConstant || v.declared[s] {
+					fail("it is defined twice")
+				}
+			})
+		}
+		kind := 0
+		switch d := d.(type) {
+		case DType:
+			define(d.Sym)
+			v.declared[d.Sym] = true
+			for _, c := range d.Decl.Ctors {
+				define(c.Sym)
+				v.declared[c.Sym] = true
 			}
-			v.evidence[by] = true
-			v.proofs(by.Needs)
+		case DExternal:
+			define(d.Sym)
+			v.declared[d.Sym] = true
+		case DTrait:
+			kind = 1
+			for _, m := range d.Methods {
+				v.slots[m.Sym] = m
+			}
+		case DImpl:
+			kind = 2
+			if v.impls[d.Impl] {
+				v.check(d.Impl.name(), func() { fail("it is there twice") })
+			}
+			v.impls[d.Impl] = true
+		case DFuncs:
+			kind = 3
+			for _, f := range d.Funcs {
+				define(f.Sym)
+				v.funcs[f.Sym] = f
+			}
+		case DDict:
+			kind = 4
+		case DConst:
+			kind = 5
+			if d.Sym.Name != "_" {
+				define(d.Sym)
+				v.constants[d.Sym] = i
+			}
+		case DTest:
+			kind = 6
+		}
+		if kind < last {
+			v.problems = append(v.problems, fmt.Errorf("IR: a %T comes too late", d))
+		}
+		last = kind
+	}
+}
+
+func (v *verifier) trait(d DTrait) {
+	t, err := v.Trait(d.Sym)
+	v.must(err)
+	if len(d.Methods) != len(t.Methods) {
+		fail("it has %d methods instead of %d", len(d.Methods), len(t.Methods))
+	}
+	for i, m := range d.Methods {
+		if want := t.Methods[i]; m.Sym != want.Sym || !sameScheme(m.Scheme, want.Scheme) {
+			fail("%s stands where %s should be", m.Sym.Name, want.Sym.Name)
+		}
+		if m.Params < 0 || m.Params > arity(m.Scheme.Ty) {
+			fail("%s takes %d arguments", m.Sym.Name, m.Params)
+		}
+		for _, c := range m.Scheme.Constraints[1:] {
+			if !v.hasTrait(c.Trait) {
+				fail("%s takes a dictionary of %s, which the program does not have", m.Sym.Name, c.Trait.Name)
+			}
 		}
 	}
 }
 
-// general checks a definition. body returns the type of its value.
+func (v *verifier) hasTrait(trait *symbol.Symbol) bool {
+	return trait == symbol.Num || slices.ContainsFunc(v.program.Decls, func(d Decl) bool { t, ok := d.(DTrait); return ok && t.Sym == trait })
+}
+
+// impl checks that the functions of an impl are those for the methods of its trait.
+func (v *verifier) impl(impl *Impl) {
+	if v.Impl(impl.Decl.Trait, impl.Decl.Target) != impl.Decl {
+		fail("the typed tree has another one")
+	}
+	if len(impl.Methods) != len(impl.Decl.Methods) {
+		fail("it has %d methods instead of %d", len(impl.Methods), len(impl.Decl.Methods))
+	}
+	for i, s := range impl.Methods {
+		f, method := v.funcs[s], impl.Decl.Methods[i].Sym
+		if f == nil || f.Impl != impl || f.Method != method {
+			fail("%s is not its %s", s.Name, method.Name)
+		}
+		if slot := v.slots[method]; len(f.Params) < slot.Params {
+			fail("%s takes %d arguments, and in dictionaries %d", method.Name, len(f.Params), slot.Params)
+		}
+	}
+}
+
+func sameScheme(a, b types.Scheme) bool {
+	return slices.Equal(a.Params, b.Params) && slices.Equal(a.Constraints, b.Constraints) && core.Equal(a.Ty, b.Ty)
+}
+
+// like requires that a definition has the type of one in the typed tree, and as many
+// parameters as it was written with. A definition that is evaluated for each use can have
+// more, see lowerer.missing.
+func (v *verifier) like(b *core.Binding, s *symbol.Symbol, scheme types.Scheme, params int) {
+	if b == nil {
+		fail("the typed tree has no %s", s.Name)
+	}
+	if !sameScheme(scheme, b.Scheme) {
+		fail("the type of %s, or the order of its type parameters and constraints, is not that of the typed tree", s.Name)
+	}
+	if n := lambdas(b.Body); params < n || params > n && !b.PerUse || params > arity(b.Scheme.Ty) {
+		fail("%s has %d parameters, and in the typed tree %d", s.Name, params, n)
+	}
+}
+
+// group checks functions that can jump to each other.
+func (v *verifier) group(g *FuncGroup) {
+	loop := &loopInfo{FuncGroup: g, changed: map[*symbol.Symbol]bool{}}
+	for _, f := range g.Funcs {
+		v.function(f, loop)
+	}
+	if g.Loop != (loop.jumps > 0) || len(g.Funcs) > 1 && !g.Loop {
+		fail("Loop is %v for %d functions with %d jumps", g.Loop, len(g.Funcs), loop.jumps)
+	}
+	for _, f := range g.Funcs {
+		fixed := func(s *symbol.Symbol, is bool) {
+			if is != (g.Loop && len(g.Funcs) == 1 && !loop.changed[s]) {
+				fail("Fixed is %v for %s", is, s.Name)
+			}
+		}
+		for _, d := range f.Dicts {
+			fixed(d.Sym, d.Fixed)
+		}
+		for _, p := range f.Params {
+			fixed(p.Sym, p.Fixed)
+		}
+	}
+}
+
+func (v *verifier) function(f *Func, loop *loopInfo) {
+	if f.Impl != nil {
+		i := slices.Index(f.Impl.Methods, f.Sym)
+		if i < 0 {
+			fail("the impl does not have it")
+		}
+		of, b := f.Impl.Decl.Scheme, f.Impl.Decl.Methods[i]
+		if len(f.Scheme.Params) != len(of.Params)+len(b.Scheme.Params) || len(f.Scheme.Constraints) != len(of.Constraints)+len(b.Scheme.Constraints) ||
+			!slices.Equal(f.Scheme.Params[:len(of.Params)], of.Params) || !slices.Equal(f.Scheme.Constraints[:len(of.Constraints)], of.Constraints) {
+			fail("it does not start with the type parameters and constraints of the impl")
+		}
+		own := types.Scheme{Params: f.Scheme.Params[len(of.Params):], Constraints: f.Scheme.Constraints[len(of.Constraints):], Ty: f.Scheme.Ty}
+		v.like(b, f.Sym, own, len(f.Params))
+		if i == 0 { // the methods share them
+			v.must(v.Own(of.Params))
+		}
+		v.must(v.Own(b.Scheme.Params))
+	} else {
+		v.like(v.bindings[f.Sym], f.Sym, f.Scheme, len(f.Params))
+		v.must(v.Own(f.Scheme.Params))
+	}
+	if len(f.Dicts) != len(f.Scheme.Constraints) {
+		fail("%s gets %d dictionaries for %d constraints", f.Sym.Name, len(f.Dicts), len(f.Scheme.Constraints))
+	}
+	defer v.Enter(f.Scheme.Params, f.Scheme.Constraints)()
+	defer v.scope()()
+	for i, d := range f.Dicts {
+		if d.Constraint != f.Scheme.Constraints[i] {
+			fail("%s gets its dictionaries in another order than its constraints", f.Sym.Name)
+		}
+		v.dict(d.Sym, &dictInfo{given: d.Constraint, open: true, fixed: d.Fixed})
+	}
+	v.must(v.Valid(f.Scheme.Ty))
+	if len(f.Entry) > 0 && (!loop.Loop || len(loop.Funcs) > 1) {
+		fail("%s has no loop of its own, but makes dictionaries before it", f.Sym.Name)
+	}
+	for _, d := range f.Entry {
+		if !v.made(d) {
+			fail("%s does not depend on what the function gets", d.Sym.Name)
+		}
+		if !v.dicts[d.Sym].fixed {
+			fail("%s is made once, but depends on what a jump changes", d.Sym.Name)
+		}
+	}
+	v.params(f.Params, f.Scheme.Ty, func(result types.Type) {
+		outer := v.loop
+		v.loop = loop
+		v.same("the result of "+f.Sym.Name, result, v.expr(f.Body))
+		v.loop = outer
+	})
+}
+
+// params gives the parameters of a function their types. inside gets the type of the result.
+func (v *verifier) params(params []Param, ty types.Type, inside func(result types.Type)) {
+	for _, p := range params {
+		param, result, ok := types.SplitFun(ty)
+		if !ok {
+			fail("a function of type %s has %d parameters", types.TypeToString(ty), len(params))
+		}
+		v.same("the parameter "+p.Sym.Name, param, p.Ty)
+		v.bind(p.Sym, types.Scheme{Ty: param})
+		ty = result
+	}
+	inside(ty)
+}
+
+// general checks a value with a type that can have parameters. body returns its type.
 func (v *verifier) general(s types.Scheme, body func() types.Type) {
 	v.must(v.Own(s.Params))
-	leave := v.Enter(s.Params, s.Constraints)
-	defer leave()
+	defer v.Enter(s.Params, nil)()
+	defer v.scope()()
 	v.must(v.Valid(s.Ty))
-	v.same("the definition", s.Ty, body())
+	v.same("the definition", s.Ty, v.notAtEnd(body))
 }
+
+// notAtEnd checks something that is not at the end of a function, so that it cannot jump.
+func (v *verifier) notAtEnd(what func() types.Type) types.Type {
+	defer func(outer *loopInfo) { v.loop = outer }(v.loop)
+	v.loop = nil
+	return what()
+}
+
+// ---------------------------------------------------------------------------
+// Names and dictionaries
+// ---------------------------------------------------------------------------
 
 // bind gives a variable its type.
 func (v *verifier) bind(s *symbol.Symbol, scheme types.Scheme) {
-	if v.bound[s] {
+	if s.Kind != symbol.Local {
+		fail("%s is no local name", s.Name)
+	}
+	if v.bound[s] && s.Name != "_" {
 		fail("%s is bound twice", s.Name)
 	}
 	v.bound[s] = true
@@ -235,46 +441,259 @@ func (v *verifier) bind(s *symbol.Symbol, scheme types.Scheme) {
 	v.inScope = append(v.inScope, s)
 }
 
+func (v *verifier) dict(s *symbol.Symbol, info *dictInfo) {
+	if s.Kind != symbol.Dictionary {
+		fail("%s is no dictionary", s.Name)
+	}
+	if v.dicts[s] != nil {
+		fail("the dictionary %s is there twice", s.Name)
+	}
+	v.dicts[s] = info
+	v.dictsHere = append(v.dictsHere, s)
+}
+
+// made checks how a dictionary is made, and reports whether it depends on one that was
+// passed. From then on it exists.
+func (v *verifier) made(d DictDef) bool {
+	info := &dictInfo{def: &d, fixed: true}
+	switch {
+	case d.Impl == nil:
+		if len(d.Needs) > 0 || !(d.Trait == symbol.Num && (d.Type == symbol.Int || d.Type == symbol.Float) || d.Trait != symbol.Num && d.Type == symbol.Never) {
+			fail("%s is made without an impl", d.Sym.Name)
+		}
+	case d.Impl.Decl.Trait != d.Trait:
+		fail("%s is made of an impl of %s", d.Sym.Name, d.Impl.Decl.Trait.Name)
+	case !v.impls[d.Impl]:
+		fail("the program has no %s, which %s is made of", d.Impl.name(), d.Sym.Name)
+	case len(d.Needs) != len(d.Impl.Decl.Scheme.Constraints):
+		fail("%s gets %d dictionaries for %d constraints", d.Sym.Name, len(d.Needs), len(d.Impl.Decl.Scheme.Constraints))
+	}
+	if d.Trait != symbol.Num && !v.hasTrait(d.Trait) {
+		fail("the program does not have the trait %s, which %s is for", d.Trait.Name, d.Sym.Name)
+	}
+	for i, need := range d.Needs {
+		n := v.dicts[need]
+		if n == nil {
+			fail("%s needs %s, which does not exist there", d.Sym.Name, need.Name)
+		}
+		if c := d.Impl.Decl.Scheme.Constraints[i]; n.trait() != c.Trait {
+			fail("%s needs a dictionary of %s, and gets %s", d.Sym.Name, c.Trait.Name, need.Name)
+		}
+		info.open = info.open || n.open
+		info.fixed = info.fixed && (n.fixed || !n.open)
+	}
+	for s, other := range v.dicts {
+		if def := other.def; def != nil && def.Impl == d.Impl && def.Trait == d.Trait && def.Type == d.Type && slices.Equal(def.Needs, d.Needs) {
+			fail("%s is the same as %s, which exists already", d.Sym.Name, s.Name)
+		}
+	}
+	v.dict(d.Sym, info)
+	return info.open
+}
+
+func (d *dictInfo) trait() *symbol.Symbol {
+	if d.def != nil {
+		return d.def.Trait
+	}
+	return d.given.Trait
+}
+
+// proves requires that a dictionary is the one of a trait for a type.
+func (v *verifier) proves(dict, trait *symbol.Symbol, ty types.Type) {
+	d := v.dicts[dict]
+	if d == nil {
+		fail("the dictionary %s does not exist here", dict.Name)
+	}
+	claim := func(format string, args ...any) {
+		fail("the dictionary for %s (%s): %s", trait.Name, types.TypeToString(ty), fmt.Sprintf(format, args...))
+	}
+	if d.trait() != trait {
+		claim("%s is one of %s", dict.Name, d.trait().Name)
+	}
+	if d.def == nil {
+		if ty != types.Type(d.given.Param) {
+			claim("this is the one for a certain type parameter")
+		}
+		return
+	}
+	con, _ := ty.(types.TCon)
+	if d.def.Impl == nil {
+		if con.Sym != d.def.Type {
+			claim("this is the one for %s", d.def.Type.Name)
+		}
+		if t, err := v.Trait(trait); trait != symbol.Num && (err != nil || !t.TakesValue()) {
+			claim("a method of the trait can run without a value of the type")
+		}
+		return
+	}
+	impl := d.def.Impl.Decl
+	if con.Target() != impl.Target {
+		claim("this is the one for %s", impl.Target)
+	}
+	if len(con.Args) == 0 {
+		return
+	}
+	known := proof{dict: dict, of: con.Sym, args: &con.Args[0]}
+	if v.proved[known] {
+		return
+	}
+	for i, c := range impl.Scheme.Constraints {
+		v.proves(d.def.Needs[i], c.Trait, con.Args[slices.Index(impl.Scheme.Params, c.Param)])
+	}
+	v.proved[known] = true
+}
+
 // scope returns a function that ends the scope of what is bound until then.
 func (v *verifier) scope() (leave func()) {
-	mark := len(v.inScope)
+	mark, dicts := len(v.inScope), len(v.dictsHere)
 	return func() {
 		for _, s := range v.inScope[mark:] {
 			delete(v.Locals, s)
 		}
 		v.inScope = v.inScope[:mark]
+		if len(v.dictsHere) > dicts {
+			clear(v.proved)
+		}
+		for _, s := range v.dictsHere[dicts:] {
+			delete(v.dicts, s)
+		}
+		v.dictsHere = v.dictsHere[:dicts]
 	}
 }
 
-func (v *verifier) atom(a Atom) types.Type {
-	mention := func(s *symbol.Symbol, ty types.Type, args []types.Type, evidence []core.Evidence) {
-		scheme, err := v.Lookup(s)
-		v.must(err)
-		if s.Kind != symbol.Local && s.Kind != symbol.Method && s.Kind != symbol.Builtin {
-			if at, ok := v.defined[s]; !ok {
-				fail("%s is not part of the program", s.Qualified())
-			} else if at > v.at {
-				fail("%s comes later", s.Qualified())
+// callee returns the type that a known function has at one use.
+func (v *verifier) callee(c Callee) types.Type {
+	var scheme types.Scheme
+	params := 0
+	switch f := v.funcs[c.Sym]; {
+	case c.Of != nil:
+		slot, ok := v.slots[c.Sym]
+		if d := v.dicts[c.Of]; d != nil && d.trait() == symbol.Num && c.Sym.IsStd("Math", "fromInt") {
+			for _, m := range v.program.Tree.Modules {
+				for _, e := range m.Externals {
+					if e.Sym == c.Sym {
+						slot, ok = MethodSlot{Sym: e.Sym, Scheme: e.Scheme, Params: 1}, true
+					}
+				}
 			}
 		}
-		used, err := v.Use(scheme, args, evidence)
+		if !ok {
+			fail("%s is no method of a trait of the program", c.Sym.Name)
+		}
+		scheme, params = slot.Scheme, slot.Params
+		if len(c.Types) != len(scheme.Params) {
+			fail("%d types for the %d type parameters of %s", len(c.Types), len(scheme.Params), c.Sym.Name)
+		}
+		v.proves(c.Of, scheme.Constraints[0].Trait, c.Types[0])
+		scheme.Constraints = scheme.Constraints[1:]
+	case f != nil:
+		if c.Sym.Kind == symbol.Local {
+			if _, err := v.Lookup(c.Sym); err != nil {
+				v.must(err)
+			}
+		}
+		scheme, params = f.Scheme, len(f.Params)
+	default:
+		var err error
+		scheme, err = v.Lookup(c.Sym)
 		v.must(err)
-		v.proofs(evidence)
-		v.same(s.Name, used, ty)
+		switch c.Sym.Kind {
+		case symbol.Builtin:
+		case symbol.External, symbol.Constructor:
+			if !v.declared[c.Sym] {
+				fail("%s is not part of the program", c.Sym.Qualified())
+			}
+		case symbol.Method:
+			fail("%s is called without a dictionary", c.Sym.Name)
+		default:
+			fail("%s is no function of the program", c.Sym.Qualified())
+		}
+		if params = arity(scheme.Ty); params == 0 {
+			fail("%s is called, but is a value", c.Sym.Name)
+		}
+		if c.Sym.Kind == symbol.External { // host code gets no dictionaries
+			scheme.Constraints = nil
+		}
 	}
+	if c.Params != params {
+		fail("%s takes %d arguments, not %d", c.Sym.Name, params, c.Params)
+	}
+	if len(c.Types) != len(scheme.Params) {
+		fail("%d types for the %d type parameters of %s", len(c.Types), len(scheme.Params), c.Sym.Name)
+	}
+	if len(c.Dicts) != len(scheme.Constraints) {
+		fail("%d dictionaries for the %d constraints of %s", len(c.Dicts), len(scheme.Constraints), c.Sym.Name)
+	}
+	for _, ty := range c.Types {
+		v.must(v.Valid(ty))
+	}
+	for i, constraint := range scheme.Constraints {
+		v.proves(c.Dicts[i], constraint.Trait, c.Types[slices.Index(scheme.Params, constraint.Param)])
+	}
+	return types.Substitute(scheme.Ty, scheme.Params, c.Types)
+}
+
+// call checks the arguments of a known function and returns what it results in.
+func (v *verifier) call(c Callee, args []Atom) types.Type {
+	ty := v.callee(c)
+	for i, arg := range args {
+		param, result, ok := types.SplitFun(ty)
+		if !ok {
+			fail("%s has too many arguments", c.Sym.Name)
+		}
+		v.same(fmt.Sprintf("argument %d of %s", i+1, c.Sym.Name), param, v.atom(arg))
+		ty = result
+	}
+	return ty
+}
+
+func (v *verifier) atom(a Atom) types.Type {
 	switch a := a.(type) {
 	case AVar:
-		mention(a.Sym, a.Ty, a.Types, a.Evidence)
-	case AImplRef:
-		mention(a.Method, a.Ty, a.Types, a.Evidence)
-		if by, ok := a.Evidence[0].(*core.ByImpl); !ok || by.Impl.Target != a.Target || !v.impls[by.Impl] {
-			fail("%s refers to the impl for %s, but the evidence does not", a.Method.Name, a.Target)
+		if v.funcs[a.Sym] != nil {
+			fail("%s is a function, and stands where a value should be", a.Sym.Name)
 		}
+		scheme, err := v.Lookup(a.Sym)
+		v.must(err)
+		_, isConstant := v.constants[a.Sym]
+		if a.Sym.Kind != symbol.Local && !isConstant && !v.declared[a.Sym] {
+			fail("%s is not part of the program", a.Sym.Qualified())
+		}
+		if a.Sym.Kind == symbol.External {
+			scheme.Constraints = nil
+		}
+		if !isConstant && a.Sym.Kind != symbol.Local && arity(scheme.Ty) > 0 {
+			fail("%s is a function, and stands where a value should be", a.Sym.Name)
+		}
+		used, err := v.Use(scheme, a.Types, nil)
+		v.must(err)
+		v.same(a.Sym.Name, used, a.Ty)
+	case AFunc:
+		if a.Params == 0 {
+			fail("%s is worked out for each use, and stands where a value should be", a.Sym.Name)
+		}
+		v.same(a.Sym.Name, v.callee(a.Callee), a.Ty)
 	case nil:
 		fail("an atom is missing")
 	}
 	return TypeOf(a)
 }
+
+// num checks the dictionary for arithmetic. There is one if the type is a type parameter.
+func (v *verifier) num(dict *symbol.Symbol, ty types.Type) {
+	if dict != nil {
+		if _, ok := ty.(*types.Param); !ok {
+			fail("a dictionary for arithmetic with %s", types.TypeToString(ty))
+		}
+		v.proves(dict, symbol.Num, ty)
+	} else if con, _ := ty.(types.TCon); con.Sym != symbol.Int && con.Sym != symbol.Float {
+		fail("arithmetic with %s", types.TypeToString(ty))
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Expressions
+// ---------------------------------------------------------------------------
 
 // expr returns the type of an expression.
 func (v *verifier) expr(expr Expr) types.Type {
@@ -283,37 +702,89 @@ func (v *verifier) expr(expr Expr) types.Type {
 	case EAtom:
 		return v.atom(e.A)
 	case EComplex:
-		return v.cexpr(e.C)
+		if call, ok := e.C.(CCall); ok && v.loop.function(call.Sym) != nil {
+			fail("a tail call of %s is no jump", call.Sym.Name)
+		}
+		return v.cexpr(e.C, true)
 	case ELet:
-		_, isFunction := e.Bind.(CLambda)
-		v.definition(e.Sym, e.Scheme, e.PerUse, isFunction, false)
-		v.general(e.Scheme, func() types.Type { return v.cexpr(e.Bind) })
+		if len(e.Scheme.Constraints) > 0 {
+			fail("%s depends on the use, but is no function", e.Sym.Name)
+		}
+		if b := v.bindings[e.Sym]; b != nil {
+			v.like(b, e.Sym, e.Scheme, 0)
+		}
+		v.general(e.Scheme, func() types.Type { return v.cexpr(e.Bind, false) })
 		v.bind(e.Sym, e.Scheme)
 		return v.expr(e.Body)
-	case ELetRec:
-		for _, b := range e.Bindings {
-			v.bind(b.Sym, b.Scheme)
-		}
-		for _, b := range e.Bindings {
-			if _, ok := b.Bind.(CLambda); !ok {
-				fail("%s uses itself, but is no function", b.Sym.Name)
+	case EFuncs:
+		for _, g := range e.Groups {
+			for _, f := range g.Funcs {
+				if v.funcs[f.Sym] != nil {
+					fail("%s is defined twice", f.Sym.Name)
+				}
+				v.funcs[f.Sym] = f
+				v.bind(f.Sym, f.Scheme)
 			}
-			v.definition(b.Sym, b.Scheme, false, true, false)
-			v.general(b.Scheme, func() types.Type { return v.cexpr(b.Bind) })
+		}
+		for _, g := range e.Groups {
+			v.notAtEnd(func() types.Type { v.group(g); return nil })
 		}
 		return v.expr(e.Body)
+	case ELetDict:
+		if !v.made(e.DictDef) {
+			fail("%s depends on nothing, and would be made each time", e.Sym.Name)
+		}
+		return v.expr(e.Body)
+	case EJump:
+		to := v.loop.function(e.Sym)
+		if to == nil {
+			fail("a jump to %s, which is not in this loop, or not from the end of a function", e.Sym.Name)
+		}
+		if len(e.Args) != e.Params {
+			fail("a jump to %s with %d arguments", e.Sym.Name, len(e.Args))
+		}
+		v.same("the result of a jump", e.Ty, v.call(e.Callee, e.Args))
+		v.loop.jumps++
+		for i, p := range to.Params {
+			if arg, ok := e.Args[i].(AVar); !ok || arg.Sym != p.Sym {
+				v.loop.changed[p.Sym] = true
+			}
+		}
+		for i, d := range to.Dicts {
+			if e.Dicts[i] != d.Sym {
+				v.loop.changed[d.Sym] = true
+			}
+		}
+		return e.Ty
 	}
 	fail("unknown expression %T", expr)
 	return nil
 }
 
-func (v *verifier) cexpr(c CExpr) types.Type {
-	number := func(evidence core.Evidence, ty types.Type) { v.must(v.Proves(evidence, symbol.Num, ty)) }
+// cexpr returns the type of a complex expression. last says that its value is the result
+// of a function.
+func (v *verifier) cexpr(c CExpr, last bool) types.Type {
+	if !last {
+		defer func(outer *loopInfo) { v.loop = outer }(v.loop)
+		v.loop = nil
+	}
 	switch c := c.(type) {
 	case CAtom:
 		return v.atom(c.A)
 	case CBlock:
-		return v.expr(c.Body)
+		return v.notAtEnd(func() types.Type { return v.expr(c.Body) })
+	case CCall:
+		if len(c.Args) != c.Params {
+			fail("a call of %s with %d of %d arguments", c.Sym.Name, len(c.Args), c.Params)
+		}
+		v.same("the result of "+c.Sym.Name, v.call(c.Callee, c.Args), c.Ty)
+		return c.Ty
+	case CPartial:
+		if len(c.Args) == 0 || len(c.Args) >= c.Params {
+			fail("%s lacks arguments, but has %d of %d", c.Sym.Name, len(c.Args), c.Params)
+		}
+		v.same(c.Sym.Name, v.call(c.Callee, c.Args), c.Ty)
+		return c.Ty
 	case CApp:
 		v.same("the function", types.TFun(v.atom(c.Arg), c.Ty), v.atom(c.Func))
 		return c.Ty
@@ -321,7 +792,7 @@ func (v *verifier) cexpr(c CExpr) types.Type {
 		left, right := v.atom(c.Left), v.atom(c.Right)
 		switch c.Op {
 		case "Add", "Sub", "Mul", "Div":
-			number(c.Number, left)
+			v.num(c.Num, left)
 			v.same("the result of "+c.Op, left, c.Ty)
 		case "Mod":
 			v.same("the left side of %", types.TInt, left)
@@ -341,7 +812,7 @@ func (v *verifier) cexpr(c CExpr) types.Type {
 		v.same("the right side of "+c.Op, left, right)
 		return c.Ty
 	case CUnaryMinus:
-		number(c.Number, c.Ty)
+		v.num(c.Num, c.Ty)
 		v.same("the operand of -", c.Ty, v.atom(c.Expr))
 		return c.Ty
 	case CIf:
@@ -362,14 +833,14 @@ func (v *verifier) cexpr(c CExpr) types.Type {
 		}
 		return c.Ty
 	case CLambda:
-		param, result, ok := types.SplitFun(c.Ty)
-		if !ok {
-			fail("the type of a lambda is %s", types.TypeToString(c.Ty))
+		if len(c.Params) == 0 {
+			fail("a function without parameters")
 		}
 		v.must(v.Valid(c.Ty))
 		defer v.scope()()
-		v.bind(c.Param, types.Scheme{Ty: param})
-		v.same("the result of a lambda", result, v.expr(c.Body))
+		v.params(c.Params, c.Ty, func(result types.Type) {
+			v.same("the result of a lambda", result, v.notAtEnd(func() types.Type { return v.expr(c.Body) }))
+		})
 		return c.Ty
 	case CRecord:
 		info, args := v.record(c.Ty, c.Type)
@@ -431,7 +902,7 @@ func (v *verifier) cexpr(c CExpr) types.Type {
 func (v *verifier) record(ty types.Type, want *symbol.Symbol) (*core.Type, []types.Type) {
 	con, _ := ty.(types.TCon)
 	info := v.Type(con.Sym)
-	if info == nil || !info.Record || con.Sym != want || !v.types[want] {
+	if info == nil || !info.Record || con.Sym != want || !v.declared[want] {
 		fail("%s is not the record type %s of the program", types.TypeToString(ty), want.Name)
 	}
 	return info, con.Args
@@ -477,7 +948,7 @@ func (v *verifier) pattern(pat Pattern, ty types.Type) {
 			fail("a pattern for a constructor and a value of type %s", types.TypeToString(ty))
 		}
 		i := slices.IndexFunc(info.Ctors, func(c *core.Ctor) bool { return c.Sym == p.Sym })
-		if i < 0 || len(info.Ctors[i].Args) != len(p.Args) || !v.types[info.Sym] {
+		if i < 0 || len(info.Ctors[i].Args) != len(p.Args) || !v.declared[info.Sym] {
 			fail("%s is no constructor of %s", p.Sym.Name, info.Sym.Name)
 		}
 		for j, arg := range p.Args {
@@ -493,5 +964,77 @@ func (v *verifier) pattern(pat Pattern, ty types.Type) {
 		}
 	default:
 		fail("unknown pattern %T", pat)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// The order of constants
+// ---------------------------------------------------------------------------
+
+// order requires that every constant comes after all that evaluating it can need. That is
+// what it mentions, what those mention, and so on. A method of an impl counts if its
+// function is mentioned, and also if two things come together: the dictionary of the impl is
+// made, and the method is called of some dictionary.
+func (v *verifier) order() {
+	mentions := map[*symbol.Symbol]func(refs){}
+	for _, d := range v.program.Decls {
+		switch d := d.(type) {
+		case DFuncs:
+			for _, f := range d.Funcs {
+				mentions[f.Sym] = func(r refs) { r.group(&FuncGroup{Funcs: []*Func{f}}) }
+			}
+		case DDict:
+			mentions[d.Sym] = func(r refs) { r.dict(d.DictDef) }
+		case DConst:
+			if d.Sym.Name != "_" {
+				mentions[d.Sym] = func(r refs) { r.expr(d.Body) }
+			}
+		}
+	}
+	for i, d := range v.program.Decls {
+		constant, ok := d.(DConst)
+		if !ok {
+			continue
+		}
+		reached, impls, calls := map[*symbol.Symbol]bool{}, map[*Impl]bool{}, map[*symbol.Symbol]bool{}
+		var queue []*symbol.Symbol
+		reach := func(s *symbol.Symbol) {
+			if !reached[s] {
+				reached[s] = true
+				queue = append(queue, s)
+			}
+		}
+		method := func(impl *Impl, method *symbol.Symbol) {
+			if i := methodIndex(impl.Decl, method); i >= 0 && impls[impl] && calls[method] {
+				reach(impl.Methods[i])
+			}
+		}
+		r := refs{name: reach, made: func(d DictDef) {
+			if d.Impl != nil && !impls[d.Impl] {
+				impls[d.Impl] = true
+				for called := range calls {
+					method(d.Impl, called)
+				}
+			}
+		}, call: func(s *symbol.Symbol) {
+			if !calls[s] {
+				calls[s] = true
+				for impl := range impls {
+					method(impl, s)
+				}
+			}
+		}}
+		r.expr(constant.Body)
+		for len(queue) > 0 {
+			s := queue[0]
+			queue = queue[1:]
+			if at, isConstant := v.constants[s]; isConstant && at >= i {
+				v.problems = append(v.problems, fmt.Errorf("IR of %s: it needs %s, which comes later", constant.Sym.Qualified(), s.Qualified()))
+				break
+			}
+			if m := mentions[s]; m != nil {
+				m(r)
+			}
+		}
 	}
 }

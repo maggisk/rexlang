@@ -30,7 +30,7 @@ func JSCompanions(prog *ir.Program, sourceOf func(*symbol.Module) string) []JSCo
 	var companions []JSCompanion
 	for _, d := range prog.Decls {
 		ext, ok := d.(ir.DExternal)
-		if !ok || jsFunctionFor(ext.Sym) != nil || slices.ContainsFunc(companions, func(c JSCompanion) bool { return c.Module == ext.Sym.Module }) {
+		if !ok || isInRuntime(ext.Sym) || slices.ContainsFunc(companions, func(c JSCompanion) bool { return c.Module == ext.Sym.Module }) {
 			continue
 		}
 		m := ext.Sym.Module

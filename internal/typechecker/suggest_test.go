@@ -273,8 +273,6 @@ func TestSuggestionsWork(t *testing.T) {
 		{"an impl for certain arguments", "import A as A\n\ntrait Size a where\n    size : a -> Int\n\nimpl Size (A.P Int) where\n    size _ = 1\n", ""},
 		{"an impl for lists of something", "trait Size a where\n    size : a -> Int\n\nimpl Size [Int] where\n    size _ = 1\n", ""},
 		{"an impl for an alias", "import Std:Maybe (Maybe)\n\ntype alias Name a = Maybe a\n\ntrait Size a where\n    size : a -> Int\n\nimpl Size (Name a) where\n    size _ = 1\n", ""},
-		{"an impl for an external type", "import Std:Process (Pid)\n\ntype MyPid = MyPid\n\nimpl Show (Pid a) where\n    show _ = \"pid\"\n", ""},
-		{"an impl for an external type of a module with a name", "import Std:Process as P\n\nimpl Show (P.Pid a) where\n    show _ = \"pid\"\n", ""},
 		// Other code
 		{"too few arguments", "import Std:Map as M\n\nf : M.Map -> Int\nf _ = 1\n", ""},
 		{"a method that only returns the type", "trait Default a where\n    def : a\n\nimpl Default Int where\n    def = 0\n\nx = def\n", ""},

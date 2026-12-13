@@ -1,7 +1,7 @@
 package ir_test
 
 import (
-	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,8 +18,28 @@ func lowerCode(t *testing.T, code string) *ir.Program {
 	t.Helper()
 	p := checked(t, map[string]string{"Main": code})
 	prog := ir.Lower(p, false)
-	p.Modules = p.Modules[:len(p.Modules)-1]
-	return &ir.Program{Decls: prog.Decls[len(ir.Lower(p, false).Decls):]}
+	if err := ir.Verify(prog); err != nil {
+		t.Errorf("%v\n%s", err, ir.ProgramToString(prog))
+	}
+	main := p.Entries[0].ID
+	prog.Decls = slices.DeleteFunc(prog.Decls, func(d ir.Decl) bool {
+		switch d := d.(type) {
+		case ir.DType:
+			return d.Sym.Module != main
+		case ir.DExternal:
+			return d.Sym.Module != main
+		case ir.DTrait:
+			return d.Sym.Module != main
+		case ir.DImpl:
+			return d.Methods[0].Module != main
+		case ir.DFuncs:
+			return d.Funcs[0].Sym.Module != main
+		case ir.DConst:
+			return d.Sym.Module != main
+		}
+		return false
+	})
+	return prog
 }
 
 // checked returns the typed tree of a program.
@@ -77,8 +97,8 @@ func TestLowerFunctionDef(t *testing.T) {
 func TestLowerApp(t *testing.T) {
 	prog := lowerCode(t, "f x = x\ny = f 42\n")
 	s := ir.ProgramToString(prog)
-	if !strings.Contains(s, "f[Int] 42") {
-		t.Fatalf("expected application f 42, got:\n%s", s)
+	if !strings.Contains(s, "f[Int](42)") {
+		t.Fatalf("expected the call f(42), got:\n%s", s)
 	}
 }
 
@@ -178,19 +198,20 @@ func TestLowerKeepsVariablesApart(t *testing.T) {
 	prog := lowerCode(t, `
 f x =
     let x = x + 1
-    in \x -> x
+    in (x, \x -> x)
 `)
-	outer := prog.Decls[0].(ir.DLet).Body.(ir.EComplex).C.(ir.CLambda)
-	let := outer.Body.(ir.ELet)
-	inner := let.Body.(ir.EComplex).C.(ir.CLambda)
-	if used := let.Bind.(ir.CBinop).Left.(ir.AVar).Sym; used != outer.Param {
+	f := prog.Decls[0].(ir.DFuncs).Funcs[0]
+	let := f.Body.(ir.ELet)
+	inner := let.Body.(ir.ELet).Bind.(ir.CLambda)
+	if used := let.Bind.(ir.CBinop).Left.(ir.AVar).Sym; used != f.Params[0].Sym {
 		t.Error("the let uses another x than the parameter")
 	}
-	if result := inner.Body.(ir.EAtom).A.(ir.AVar).Sym; result != inner.Param || result == let.Sym || let.Sym == outer.Param {
+	if result := inner.Body.(ir.EAtom).A.(ir.AVar).Sym; result != inner.Params[0].Sym || result == let.Sym || let.Sym == f.Params[0].Sym {
 		t.Error("the inner x is not the parameter of the lambda")
 	}
 }
 
+// What cannot run is left out: impls that nothing uses, methods of dictionaries included.
 func TestShake(t *testing.T) {
 	p := checked(t, map[string]string{
 		"Main": `
@@ -198,16 +219,26 @@ import Lib (used)
 
 type T = T
 
+type U = U
+
 impl Show T where
     show _ = helper
 
+impl Show U where
+    show _ = unusedHelper
+
+impl Eq T where
+    eq _ _ = true
+
 helper = "T"
+
+unusedHelper = "U"
 
 unused = used 1
 
-_ = effect 1
+_ = effect T
 
-effect x = x
+effect x = show [x]
 
 a x = b x
 
@@ -217,17 +248,39 @@ main _ = a 0
 `,
 		"Lib": "export\nused x = x\n",
 	})
-	prog := ir.Lower(p, false)
+	prog := ir.Shake(ir.Lower(p, false))
+	if err := ir.Verify(prog); err != nil {
+		t.Error(err)
+	}
 	var got []string
-	ir.Definitions(ir.Shake(prog), func(s *symbol.Symbol, _ ir.Expr) { got = append(got, s.Name) })
-	if want := "helper effect a b main"; strings.Join(got, " ") != want {
+	ir.Definitions(prog, func(s *symbol.Symbol, _ func(func(*symbol.Symbol))) { got = append(got, s.Name) })
+	if want := "effect a b main helper"; strings.Join(got, " ") != want {
 		t.Errorf("kept %v, want %s", got, want)
+	}
+	got = nil
+	for _, d := range prog.Decls {
+		switch d := d.(type) {
+		case ir.DTrait:
+			got = append(got, "trait "+d.Sym.Name)
+		case ir.DImpl:
+			got = append(got, "impl "+d.Decl.Target.String())
+		case ir.DDict:
+			got = append(got, d.Sym.Name)
+		case ir.DFuncs:
+			if d.Funcs[0].Impl != nil {
+				got = append(got, d.Funcs[0].Sym.Name)
+			}
+		}
+	}
+	if want := "trait Show, impl T, List:show, T:show, Show_T"; strings.Join(got, ", ") != want {
+		t.Errorf("kept %s, want %s", strings.Join(got, ", "), want)
 	}
 }
 
-// The text of IR shows everything that decides which impl runs.
+// The whole of what the package comment describes, as text.
 func TestPrint(t *testing.T) {
-	prog := lowerCode(t, `
+	for _, tt := range []struct{ name, code, want string }{
+		{"traits", `
 trait Parse a where
     parse : String -> a
 
@@ -251,73 +304,308 @@ blocks x =
     in (pairs, describe x ++ describe 1, parse "" + 1, x + x)
 
 main _ = 0
-`)
-	want := strings.TrimSpace(`
-impl Parse Int
-  parse = \_ -> 1
+`, `
+trait Parse = parse/1
 
-impl Parse List [a] (Parse a)
-  parse = \s -> let _t = parse[a]{Parse a} s
+impl Parse Int = Int:parse
+
+impl Parse List [a] (Parse a) = List:parse
+
+Int:parse = \_ -> 1
+
+List:parse [a] (Parse a) = \{Parse_a} s -> let _t = Parse_a.parse[a](s)
 in [_t]
 
-label [a, b] (Ord a, Show b) = \a -> \b -> let _t = compare[a]{Ord a} a
-in let _t = _t a
+label [a, b] (Ord a, Show b) = \{Ord_a, Show_b} a b -> let _t = Ord_a.compare[a](a, a)
 in let _t = _t Eq EQ
 in if _t then
-    show[b]{Show b} b
+    Show_b.show[b](b)
 else
     ""
 
-least [a] (Ord a) per use = []
+least [a] (Ord a) = \{Ord_a} -> []
 
-blocks [a, b] (Num a, Ord a, Show a) = \x -> let pairs [d] = { let _t = []
+blocks [a, b] (Num a, Ord a, Show a) = \{Num_a, Ord_a, Show_a} x -> let pairs [d] = { let _t = []
 in let _t = []
 in [_t, _t] }
-in let describe [c] (Show c) per use = { let _t = []
-in let _t = [least[_]{Ord _}, _t]
-in label[[[_]], c]{Ord List[[_]]{Ord List[_]{Ord _}}, Show c} _t }
-in let _t = describe[a]{Show a} x
-in let _t = describe[Int]{Show Int} 1
+in let describe [c] (Show c) = \{Show_c} -> let _t = least[_]{Ord_Never}()
+in let _t = []
+in let _t = [_t, _t]
+in label[[[_]], c]{Ord_List, Show_c}(_t, ..)
+in let _t = describe[a]{Show_a}()
+in let _t = _t x
+in let _t = describe[Int]{Show_Int}()
+in let _t = _t 1
 in let _t = _t Concat _t
-in let _t = Int:parse[Int]{Parse Int} ""
+in let _t = Int:parse("")
 in let _t = _t Add 1
-in let _t = x Add{Num a} x
+in let _t = x Add{Num_a} x
 in (pairs[b], _t, _t, _t)
-`)
-	if got := ir.ProgramToString(prog); !strings.Contains(got, want) {
-		t.Errorf("got\n%s", got)
+
+main [a] = \_ -> 0
+`},
+		{"dictionaries", `
+type Rose a = Rose a [Rose a]
+
+impl Show (Rose a) where
+    show r =
+        match r
+            when Rose x rest ->
+                show x ++ show rest
+
+-- one is made, outside of the function that is passed on, but not if n is 0
+pick : (Show a, Eq a) => Int -> a -> [Int] -> String
+pick n x ns =
+    if n == 0 then
+        show x
+    else if n == 1 then
+        both [x] [x]
+    else
+        each (\m -> both [x] [m]) ns
+
+both : (Show a, Show b) => a -> b -> String
+both x y = show x ++ show y
+
+each f ns =
+    match ns
+        when [] ->
+            ""
+        when [n|rest] ->
+            f n ++ each f rest
+
+-- polymorphic recursion needs another one for each call
+nest : Show a => Int -> a -> String
+nest n x = if n == 0 then show x else nest (n - 1) [x]
+
+-- here it is the same in each round
+rounds : Show a => Int -> a -> String -> String
+rounds n x text = if n == 0 then text else rounds (n - 1) x (text ++ both [x] 1)
+
+main _ = 0
+`, `
+impl Show Rose [a] (Show a) = Rose:show
+
+Rose:show [a] (Show a) = \{Show_a} r -> match r
+  when Rose x rest ->
+    let _t = Show_a.show[a](x)
+in dict Show_Rose = impl Show Rose{Show_a}
+in let _t = List:show[Rose a]{Show_Rose}(rest)
+in _t Concat _t
+
+pick [a] (Show a, Eq a) = \{Show_a, Eq_a} n x ns -> let _t = n Eq 0
+in if _t then
+    Show_a.show[a](x)
+else
+    let _t = n Eq 1
+in dict Show_List = impl Show List{Show_a}
+in if _t then
+      let _t = [x]
+in let _t = [x]
+in both[[a], [a]]{Show_List, Show_List}(_t, _t)
+  else
+      let _t = \m -> let _t = [x]
+in let _t = [m]
+in both[[a], [Int]]{Show_List, Show_List}(_t, _t)
+in each[Int](_t, ns)
+
+both [a, b] (Show a, Show b) = \{Show_a, Show_b} x y -> let _t = Show_a.show[a](x)
+in let _t = Show_b.show[b](y)
+in _t Concat _t
+
+each [a] = \f ns -> match ns
+  when [] ->
+    ""
+  when [n | rest] ->
+    let _t = f n
+in let _t = each[a](f, rest)
+in _t Concat _t
+
+loop nest [a] (Show a) = \{Show_a} n x -> let _t = n Eq 0
+in if _t then
+    Show_a.show[a](x)
+else
+    let _t = n Sub 1
+in let _t = [x]
+in dict Show_List = impl Show List{Show_a}
+in jump nest[[a]]{Show_List}(_t, _t)
+
+loop rounds [a] (Show a) = \{Show_a!} n x! text -> dict Show_List = impl Show List{Show_a}
+in let _t = n Eq 0
+in if _t then
+    text
+else
+    let _t = n Sub 1
+in let _t = [x]
+in let _t = both[[a], Int]{Show_List, Show_Int}(_t, 1)
+in let _t = text Concat _t
+in jump rounds[a]{Show_a}(_t, x, _t)
+
+main [a] = \_ -> 0
+`},
+		{"a dictionary that one place makes for two", `
+f : Show a => Bool -> a -> String
+f b x = (if b then g [x] else "") ++ g [x]
+
+g : Show a => a -> String
+g x = show x
+
+main _ = 0
+`, `
+f [a] (Show a) = \{Show_a} b x -> dict Show_List = impl Show List{Show_a}
+in let _t = if b then
+      let _t = [x]
+in g[[a]]{Show_List}(_t)
+  else
+      ""
+`},
+		{"tail calls", `
+isEven n = if n == 0 then true else isOdd (n - 1)
+
+isOdd n = n != 0 && isEven (n - 1)
+
+notInTheLoop n = isEven n
+
+count n = let rec go i acc = if i == n then acc else i + 1 |> (go |> flip) acc
+    in go 0 0
+
+flip f a b = f b a
+
+main _ = 0
+`, `
+loop isEven = \n -> let _t = n Eq 0
+in if _t then
+    true
+else
+    let _t = n Sub 1
+in jump isOdd(_t)
+and isOdd = \n -> let _t = n Neq 0
+in if _t then
+    let _t = n Sub 1
+in jump isEven(_t)
+else
+    false
+
+notInTheLoop = \n -> isEven(n)
+`},
+		{"applications", `
+add a b = a + b
+
+twice f x = f (f x)
+
+values x y =
+    let
+        all = add x y
+        some = add x
+        none = add
+        more = twice (add x) y
+        unknown = (if x == 1 then add else none) x y
+        piped = x |> add y
+        constructors = (Pair x, Pair x y, Pair)
+    in (all, some, none, more, (unknown, piped, constructors))
+
+type Pair = Pair Int Int
+
+main _ = 0
+`, `
+values [a] (Num a) = \{Num_a} x y -> let all = add[Int]{Num_Int}(x, y)
+in let some = add[Int]{Num_Int}(x, ..)
+in let none [b] (Num b) = \{Num_b} _a _a -> add[b]{Num_b}(_a, _a)
+in let _t = add[Int]{Num_Int}(x, ..)
+in let more = twice[Int](_t, y)
+in let _t = x Eq 1
+in let _t = if _t then
+      add[Int]{Num_Int}
+  else
+      none[Int]{Num_Int}
+in let _t = _t x
+in let unknown = _t y
+in let piped = add[Int]{Num_Int}(y, x)
+in let _t = Pair(x, ..)
+in let _t = Pair(x, y)
+in let constructors = (_t, _t, Pair)
+in let _t = (unknown, piped, constructors)
+in (all, some, none[a]{Num_a}, more, _t)
+`},
+		{"a method that has to get its arguments one by one", `
+trait Talk a where
+    talk : a -> Int -> String
+
+type A = A
+
+type B = B
+
+impl Talk A where
+    talk = talkA 1
+
+talkA n a m = showInt n
+
+impl Talk B where
+    talk b =
+        let text = error "no"
+        in \n -> text
+
+both : Talk a => a -> String
+both a = talk a (f 1)
+
+f x = x
+
+main _ = 0
+`, `
+trait Talk = talk/1
+
+impl Talk A = A:talk
+
+impl Talk B = B:talk
+
+A:talk = \_a _a -> talkA[A, Int](1, _a, _a)
+
+B:talk = \b -> let text [a] = error[a]("no")
+in \n -> text[String]
+
+both [a] (Talk a) = \{Talk_a} a -> let _t = Talk_a.talk[a](a)
+in let _t = f[Int](1)
+in _t _t
+`},
+	} {
+		got := ir.ProgramToString(lowerCode(t, tt.code))
+		for _, want := range strings.Split(strings.TrimSpace(tt.want), "\n\n") {
+			if !strings.Contains(got+"\n\n", want) {
+				t.Errorf("%s: no\n%s\n\nin\n%s", tt.name, want, got)
+			}
+		}
 	}
 }
 
-// A general local definition keeps its steps to itself. One that needs evidence is left
-// out if nothing uses it: nothing would say which.
-func TestLowerLocalDefinitions(t *testing.T) {
+// Values that nothing uses are gone, and so is what only they use. What can do something
+// stays.
+func TestLowerUnused(t *testing.T) {
 	prog := lowerCode(t, `
-label : (Ord a, Show b) => a -> b -> String
-label a b = if compare a a == EQ then show b else ""
-
-blocks x =
+f x =
     let
-        pairs = [[], []]
-        describe = label [[x], []]
-        unused = label [x]
-        dropped = show
-    in (pairs, describe x ++ describe 1)
+        pairs = [x]
+        unused = [pairs]
+        describe = sort
+        other y = y
+        helper y = other y
+        _ = error "x"
+        kept = error "y"
+    in 1
+
+sort : Ord a => [a] -> [a]
+sort xs = xs
+
+_ = sort
 
 main _ = 0
 `)
-	body := prog.Decls[1].(ir.DLet).Body.(ir.EComplex).C.(ir.CLambda).Body
-	var got []string
-	for {
-		let, ok := body.(ir.ELet)
-		if !ok {
-			break
-		}
-		_, isBlock := let.Bind.(ir.CBlock)
-		got = append(got, fmt.Sprintf("%s per use: %v, block: %v", let.Sym.Name, let.PerUse, isBlock))
-		body = let.Body
-	}
-	if want := "pairs per use: false, block: true\ndescribe per use: true, block: true"; !strings.HasPrefix(strings.Join(got, "\n"), want) || strings.Contains(strings.Join(got, " "), "unused") {
-		t.Errorf("got\n%s", strings.Join(got, "\n"))
+	want := `sort [a] (Ord a) = \{Ord_a} xs -> xs
+
+f [a] = \x -> let _ [b] = error[b]("x")
+in let _ [c] = error[c]("y")
+in 1
+
+main [a] = \_ -> 0`
+	if got := ir.ProgramToString(prog); got != want {
+		t.Errorf("got\n%s", got)
 	}
 }

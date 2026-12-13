@@ -370,7 +370,7 @@ Int:parse "12"          -- the same, with the type in front
 show (parse "12")       -- Error: cannot tell which impl of Parse 'parse' needs here
 ```
 
-Passing such a choice on to callers, as in `two s = [parse s, parse s]` without a type, is accepted by the type checker but cannot be compiled yet.
+Such a choice can be passed on to callers. `two s = [parse s, parse s]` has the type `Parse a => String -> [a]`, and each use of `two` decides which `parse` runs.
 
 That can also matter for a method that takes a value. `show []` is fine: whatever is in the list, there is none to show. But if a trait has both `encode : a -> String` and `decode : String -> a`, an impl for lists can need an impl for what is in them even if they are empty. So `encode []` is an error, until something says what kind of list it is.
 
@@ -388,8 +388,6 @@ A signature with a constraint asks for something else. Then the definition is wo
 empty : Ord k => M.Map k v
 empty = M.fromList []                -- import Std:Map as M
 ```
-
-(The type checker knows this difference, but the generated code does not yet: it works out such a definition once.)
 
 Calling a constrained function with a type that lacks the required instance is a compile-time error:
 
@@ -638,7 +636,7 @@ match try (\_ -> 10 / 0)
         0
 ```
 
-- **Deep recursion** — tail calls are not optimized yet, so a long loop overflows the stack: after some millions of calls in a native binary, after a few thousand in JavaScript.
+- **Deep recursion** — a function that calls itself at its end is a loop and needs no stack, and so do functions that call each other there. Other recursion uses the stack: some millions of calls are fine in a native binary, some thousands in JavaScript.
 - **Full mailboxes** — in a native binary an actor's mailbox holds 1024 messages. After that `send` waits until the actor reads one.
 - **`==` in a polymorphic function** — `same x y = x == y` accepts functions, because `==` does not ask for `Eq` yet. Trait methods and what uses them, such as `sort`, do ask: `sort [(\x -> x)]` is a compile error.
 - **Reading another actor's mailbox** — `receive pid` always reads the mailbox of the actor that calls it, whatever `pid` is. Only pass it your own.

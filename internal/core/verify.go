@@ -20,7 +20,8 @@ import (
 // particular it does not ask whether a program is one that Rex accepts. It takes
 // what definitions say about their types as given while it looks at bodies, and
 // compares every body with that. So it does not notice another literal of the same type,
-// or that Var.ByType is lost.
+// or that Var.ByType is lost. That constants come after what they need through evidence is
+// checked in the IR.
 func Verify(p *Program) (err error) {
 	v := &verifier{
 		Scope: NewScope(p),

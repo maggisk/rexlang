@@ -86,12 +86,12 @@ func GoSignature(d ir.DExternal) string {
 	case "result":
 		result = "(" + inside(0) + ", error)"
 	}
-	if fi.arity == 0 {
+	if len(fi.params) == 0 {
 		return fmt.Sprintf("var %s %s", CompanionName(d.Sym), goTypeForExternalParam(fi.retType))
 	}
-	params := make([]string, fi.arity)
+	params := make([]string, len(fi.params))
 	for i, p := range fi.params {
-		params[i] = fmt.Sprintf("a%d %s", i+1, goTypeForExternalParam(p.ty))
+		params[i] = fmt.Sprintf("a%d %s", i+1, goTypeForExternalParam(p))
 	}
 	return fmt.Sprintf("func %s(%s) %s {\n\tpanic(\"%s is not written yet\")\n}", CompanionName(d.Sym), strings.Join(params, ", "), result, d.Sym.Name)
 }
@@ -117,31 +117,26 @@ func EmitGoTests(prog *ir.Program) (string, error) {
 
 func newGoGen(testMode bool) *goGen {
 	return &goGen{
-		buf:      &strings.Builder{},
-		namer:    newNamer(),
-		funcs:    map[*symbol.Symbol]*goFuncInfo{},
-		ctors:    map[*symbol.Symbol]*goCtorInfo{},
-		records:  map[*symbol.Symbol]*goRecordInfo{},
-		dispatch: map[*symbol.Symbol]*goDispatcher{},
-		impls:    map[goImplKey]*goImplCase{},
-		testMode: testMode,
+		buf:       &strings.Builder{},
+		namer:     newNamer(),
+		funcs:     map[*symbol.Symbol]*ir.Func{},
+		externals: map[*symbol.Symbol]*goExternal{},
+		ctors:     map[*symbol.Symbol]*goCtorInfo{},
+		records:   map[*symbol.Symbol]*goRecordInfo{},
+		traits:    map[*symbol.Symbol]*goTrait{},
+		impls:     map[*ir.Impl]string{},
+		testMode:  testMode,
 	}
 }
 
 // ---------------------------------------------------------------------------
-// Types
+// Generator state
 // ---------------------------------------------------------------------------
 
-type goFuncInfo struct {
-	arity   int
-	params  []goParamInfo
-	retType types.Type // of an external
-	body    ir.Expr
-}
-
-type goParamInfo struct {
-	sym *symbol.Symbol // nil for an external
-	ty  types.Type
+// goExternal is the type of an external, split up.
+type goExternal struct {
+	params  []types.Type
+	retType types.Type
 }
 
 // goCtorInfo describes a constructor of a type that is not a record.
@@ -155,29 +150,13 @@ type goRecordInfo struct {
 	fields []string // as in Rex
 }
 
-// goDispatcher finds the impl of a trait method for a value.
-type goDispatcher struct {
+// goTrait describes the dictionaries of a trait: an interface with the methods. never is
+// the dictionary of a type without values, if the program needs it.
+type goTrait struct {
 	goName string
-	trait  *symbol.Symbol
-	method *symbol.Symbol
-	cases  []*goImplCase
+	decl   ir.DTrait
+	never  string
 }
-
-type goImplKey struct {
-	method *symbol.Symbol
-	target types.Target
-}
-
-// goImplCase is a method of an impl.
-type goImplCase struct {
-	target types.Target
-	goName string
-	arity  int // how many lambdas its body starts with
-}
-
-// ---------------------------------------------------------------------------
-// Generator state
-// ---------------------------------------------------------------------------
 
 type goGen struct {
 	buf         *strings.Builder
@@ -185,14 +164,15 @@ type goGen struct {
 	tempCounter int
 
 	*namer
-	funcs     map[*symbol.Symbol]*goFuncInfo
+	funcs     map[*symbol.Symbol]*ir.Func // at top level, and those local ones that were seen
+	externals map[*symbol.Symbol]*goExternal
 	typeNames map[*symbol.Symbol]goTypeNames   // of types with constructors and records
 	ctors     map[*symbol.Symbol]*goCtorInfo   // but not those of records
 	records   map[*symbol.Symbol]*goRecordInfo // by the type
-	dispatch  map[*symbol.Symbol]*goDispatcher // by the method
-	impls     map[goImplKey]*goImplCase
-	// The same in the order of the program, because a map has none
-	dispatchers []*goDispatcher
+	traits    map[*symbol.Symbol]*goTrait
+	impls     map[*ir.Impl]string // the struct that is the dictionary of an impl
+	constants []ir.DConst
+	loops     []goLoop // around this place
 
 	// test mode support
 	testMode  bool
@@ -213,6 +193,7 @@ func (g *goGen) fresh() string {
 // Output helpers
 // ---------------------------------------------------------------------------
 
+// w writes a line.
 func (g *goGen) w(format string, args ...any) {
 	for i := 0; i < g.indent; i++ {
 		g.buf.WriteByte('\t')
@@ -221,20 +202,12 @@ func (g *goGen) w(format string, args ...any) {
 	g.buf.WriteByte('\n')
 }
 
-func (g *goGen) wn(format string, args ...any) {
-	// write without newline
-	for i := 0; i < g.indent; i++ {
-		g.buf.WriteByte('\t')
-	}
-	fmt.Fprintf(g.buf, format, args...)
-}
-
 // ---------------------------------------------------------------------------
 // Main emit
 // ---------------------------------------------------------------------------
 
 func (g *goGen) emit(prog *ir.Program) (string, error) {
-	if err := checkPublicTypes(Types(prog), "Go"); err != nil {
+	if err := checkPublicTypes(Types(prog)); err != nil {
 		return "", err
 	}
 	// Phase 1: analyze
@@ -247,8 +220,6 @@ func (g *goGen) emit(prog *ir.Program) (string, error) {
 	out.WriteString("package main\n\n")
 	if g.testMode && len(g.testFuncs) > 0 {
 		out.WriteString("import (\n\t\"fmt\"\n\t\"os\"\n\t\"strings\"\n)\n\n")
-	} else if g.testMode {
-		out.WriteString("import \"fmt\"\n\n")
 	} else {
 		out.WriteString("import (\n\t\"fmt\"\n\t\"os\"\n)\n\n")
 	}
@@ -257,16 +228,26 @@ func (g *goGen) emit(prog *ir.Program) (string, error) {
 	out.WriteString(emitGoTypes(Types(prog), g.typeNames))
 	out.WriteString(g.emitTypeNames(Types(prog)))
 
-	// Emit trait dispatch functions
-	out.WriteString(g.emitTraitDispatchers())
-
-	// Emit top-level functions
 	g.buf = out
 	for _, d := range prog.Decls {
-		if err := g.emitDecl(d); err != nil {
-			return "", err
+		switch d := d.(type) {
+		case ir.DTrait:
+			g.emitTrait(g.traits[d.Sym])
+		case ir.DImpl:
+			g.emitImpl(d.Impl)
+		case ir.DFuncs:
+			g.emitFuncs(&d.FuncGroup)
+		case ir.DDict:
+			g.w("var %s %s = %s", g.names[d.Sym], g.dictType(d.Trait), g.newDict(d.DictDef))
+		case ir.DExternal:
+			g.emitDExternal(d.Sym)
+		case ir.DTest:
+			if g.testMode {
+				g.emitDTest(d)
+			}
 		}
 	}
+	g.emitConstants()
 
 	// Emit Go main()
 	if g.testMode {
@@ -279,7 +260,8 @@ func (g *goGen) emit(prog *ir.Program) (string, error) {
 		out.WriteString("\t\t\tos.Exit(1)\n")
 		out.WriteString("\t\t}\n")
 		out.WriteString("\t}()\n")
-		fmt.Fprintf(out, "\tos.Exit(int(%s(nil).(int64)))\n", g.names[prog.Main])
+		out.WriteString("\trexInit()\n")
+		fmt.Fprintf(out, "\tos.Exit(int(%s.(int64)))\n", g.callStr(*prog.Start, []string{"rexArgs()"}))
 		out.WriteString("}\n")
 	}
 
@@ -288,6 +270,15 @@ func (g *goGen) emit(prog *ir.Program) (string, error) {
 
 func (g *goGen) emitTestMain(out *strings.Builder) {
 	out.WriteString("\nfunc main() {\n")
+	out.WriteString("\tfunc() {\n")
+	out.WriteString("\t\tdefer func() {\n")
+	out.WriteString("\t\t\tif r := recover(); r != nil {\n")
+	out.WriteString("\t\t\t\tfmt.Fprintf(os.Stderr, \"FAIL: the tests did not start — %v\\n\", r)\n")
+	out.WriteString("\t\t\t\tos.Exit(1)\n")
+	out.WriteString("\t\t\t}\n")
+	out.WriteString("\t\t}()\n")
+	out.WriteString("\t\trexInit()\n")
+	out.WriteString("\t}()\n")
 	if len(g.testFuncs) == 0 {
 		out.WriteString("\tfmt.Println(\"0 passed, 0 failed\")\n")
 		out.WriteString("}\n")
@@ -334,16 +325,20 @@ func (g *goGen) analyze(prog *ir.Program) {
 	g.typeNames = g.goTypeNames(Types(prog))
 	for _, d := range prog.Decls {
 		switch d := d.(type) {
-		case ir.DLet:
+		case ir.DConst:
 			if d.Sym.Name != "_" {
 				g.global(d.Sym, goDefinitionName(d.Sym))
 			}
-			g.funcs[d.Sym] = analyzeGoFunc(d.Body)
+			g.constants = append(g.constants, d)
 
-		case ir.DLetRec:
-			for _, b := range d.Bindings {
-				g.global(b.Sym, goDefinitionName(b.Sym))
-				g.funcs[b.Sym] = analyzeGoFunc(ir.EComplex{C: b.Bind})
+		case ir.DFuncs:
+			for _, f := range d.Funcs {
+				if f.Impl != nil {
+					g.global(f.Sym, implName(f.Impl.Decl.Trait, f.Impl.Decl.Target, f.Method))
+				} else {
+					g.global(f.Sym, goDefinitionName(f.Sym))
+				}
+				g.funcs[f.Sym] = f
 			}
 
 		case ir.DType:
@@ -355,30 +350,21 @@ func (g *goGen) analyze(prog *ir.Program) {
 				g.ctors[c.Sym] = &goCtorInfo{goName: names.ctors[i], arity: c.Args}
 			}
 
+		case ir.DTrait:
+			g.traits[d.Sym] = &goTrait{goName: g.unique("trait_" + identifier(d.Sym.Name)), decl: d}
+
 		case ir.DImpl:
-			for _, m := range d.Methods {
-				impl := &goImplCase{
-					target: d.Target,
-					goName: g.unique(implName(d.Trait, d.Target, m.Sym)),
-					arity:  len(analyzeGoFunc(m.Body).params),
-				}
-				g.impls[goImplKey{m.Sym, d.Target}] = impl
-				dispatcher := g.dispatch[m.Sym]
-				if dispatcher == nil {
-					dispatcher = &goDispatcher{
-						goName: g.unique("dispatch_" + identifier(d.Trait.Name) + "_" + identifier(m.Sym.Name)),
-						trait:  d.Trait,
-						method: m.Sym,
-					}
-					g.dispatch[m.Sym] = dispatcher
-					g.dispatchers = append(g.dispatchers, dispatcher)
-				}
-				dispatcher.cases = append(dispatcher.cases, impl)
+			g.impls[d.Impl] = g.unique(fmt.Sprintf("dict_%s_%s", identifier(d.Decl.Trait.Name), identifier(d.Decl.Target.String())))
+
+		case ir.DDict:
+			g.global(d.Sym, "dict_"+identifier(d.Sym.Name)+"_of")
+			if d.Type == symbol.Never {
+				g.traits[d.Trait].never = g.unique("dict_" + identifier(d.Trait.Name) + "_of_nothing")
 			}
 
 		case ir.DExternal:
 			g.global(d.Sym, goDefinitionName(d.Sym))
-			g.funcs[d.Sym] = analyzeGoExternal(d)
+			g.externals[d.Sym] = analyzeGoExternal(d)
 
 		case ir.DTest:
 			if g.testMode {
@@ -391,36 +377,15 @@ func (g *goGen) analyze(prog *ir.Program) {
 	}
 }
 
-// analyzeGoFunc splits a definition into its parameters and its body.
-func analyzeGoFunc(body ir.Expr) *goFuncInfo {
-	fi := &goFuncInfo{}
+func analyzeGoExternal(d ir.DExternal) *goExternal {
+	e := &goExternal{retType: d.Scheme.Ty}
 	for {
-		e, ok := body.(ir.EComplex)
+		param, result, ok := types.SplitFun(e.retType)
 		if !ok {
-			break
+			return e
 		}
-		lam, ok := e.C.(ir.CLambda)
-		if !ok {
-			break
-		}
-		fi.params = append(fi.params, goParamInfo{sym: lam.Param})
-		fi.arity++
-		body = lam.Body
-	}
-	fi.body = body
-	return fi
-}
-
-func analyzeGoExternal(d ir.DExternal) *goFuncInfo {
-	fi := &goFuncInfo{retType: d.Scheme.Ty}
-	for {
-		param, result, ok := types.SplitFun(fi.retType)
-		if !ok {
-			return fi
-		}
-		fi.params = append(fi.params, goParamInfo{ty: param})
-		fi.arity++
-		fi.retType = result
+		e.params = append(e.params, param)
+		e.retType = result
 	}
 }
 
@@ -505,138 +470,171 @@ func RuntimeSource() string {
 }
 
 // ---------------------------------------------------------------------------
-// Trait dispatch
+// Dictionaries
 // ---------------------------------------------------------------------------
 
-func (g *goGen) emitTraitDispatchers() string {
-	var b strings.Builder
-	for _, d := range g.dispatchers {
-		fmt.Fprintf(&b, "func %s(args ...any) any {\n", d.goName)
-		// Support curried calls for multi-arg methods (e.g., eq, compare)
-		if d.cases[0].arity > 1 {
-			b.WriteString("\tif len(args) == 1 {\n")
-			fmt.Fprintf(&b, "\t\treturn func(b any) any { return %s(args[0], b) }\n", d.goName)
-			b.WriteString("\t}\n")
-		}
-		b.WriteString("\tv := args[0]\n")
-		// Handle nil (Unit) before the type switch
-		for _, c := range d.cases {
-			if c.target.Type == symbol.Unit {
-				fmt.Fprintf(&b, "\tif v == nil { return %s(args...) }\n", c.goName)
-			}
-		}
-		b.WriteString("\tswitch v.(type) {\n")
-		for _, c := range d.cases {
-			if c.target.Type != symbol.Unit { // already handled above
-				fmt.Fprintf(&b, "\tcase %s:\n", g.goTypeForDispatch(c.target))
-				fmt.Fprintf(&b, "\t\treturn %s(args...)\n", c.goName)
-			}
-		}
-		b.WriteString("\tdefault:\n")
-		fmt.Fprintf(&b, "\t\tpanic(\"no %s.%s instance\")\n", d.trait.Name, d.method.Name)
-		b.WriteString("\t}\n")
-		b.WriteString("}\n\n")
+// dictType returns the Go type of the dictionaries of a trait.
+func (g *goGen) dictType(trait *symbol.Symbol) string {
+	if trait == symbol.Num {
+		return "rexNum"
 	}
-	return b.String()
+	return g.traits[trait].goName
 }
 
-func (g *goGen) goTypeForDispatch(target types.Target) string {
-	switch target.Type {
-	case symbol.Int:
-		return "int64"
-	case symbol.Float:
-		return "float64"
-	case symbol.String:
-		return "string"
-	case symbol.Bool:
-		return "bool"
-	case symbol.List:
-		return "*RexList"
-	case symbol.Tuple:
-		return target.String()
+// goMethodName returns what a method of a trait is called in the interface.
+func goMethodName(method *symbol.Symbol) string { return "m_" + identifier(method.Name) }
+
+// methodParams returns the parameters of a method of a dictionary, and their names.
+func (g *goGen) methodParams(m ir.MethodSlot) (params string, dicts, args []string) {
+	var list []string
+	for i, c := range m.Scheme.Constraints[1:] {
+		dicts = append(dicts, fmt.Sprintf("d%d", i))
+		list = append(list, dicts[i]+" "+g.dictType(c.Trait))
 	}
-	return g.typeNames[target.Type].name
+	for i := range m.Params {
+		args = append(args, fmt.Sprintf("a%d", i))
+		list = append(list, args[i]+" any")
+	}
+	return strings.Join(list, ", "), dicts, args
+}
+
+// emitTrait emits the interface of a trait's dictionaries, and the dictionary of a type
+// without values.
+func (g *goGen) emitTrait(t *goTrait) {
+	g.w("type %s interface {", t.goName)
+	for _, m := range t.decl.Methods {
+		params, _, _ := g.methodParams(m)
+		g.w("\t%s(%s) any", goMethodName(m.Sym), params)
+	}
+	g.w("}\n")
+	if t.never == "" {
+		return
+	}
+	g.w("type %s struct{}\n", t.never)
+	for _, m := range t.decl.Methods {
+		params, _, _ := g.methodParams(m)
+		stop := fmt.Sprintf("panic(%q)", noValueMessage(m.Sym))
+		if m.Params == 0 { // mentioning it is no call yet
+			stop = fmt.Sprintf("return func(any) any { %s }", stop)
+		}
+		g.w("func (%s) %s(%s) any { %s }", t.never, goMethodName(m.Sym), params, stop)
+	}
+	g.w("")
+}
+
+// noValueMessage says what went wrong if a method runs for a type that has no values. That
+// takes a value which cannot exist.
+func noValueMessage(method *symbol.Symbol) string {
+	return fmt.Sprintf("%s was called for a value of a type that has none", method.Name)
+}
+
+// emitImpl emits the struct that is the dictionary of an impl. It holds what the impl needs.
+func (g *goGen) emitImpl(impl *ir.Impl) {
+	g.w("type %s struct {", g.impls[impl])
+	needs := make([]string, len(impl.Decl.Scheme.Constraints))
+	for i, c := range impl.Decl.Scheme.Constraints {
+		needs[i] = fmt.Sprintf("d.n%d", i)
+		g.w("\tn%d %s", i, g.dictType(c.Trait))
+	}
+	g.w("}\n")
+	for i, m := range g.traits[impl.Decl.Trait].decl.Methods {
+		params, dicts, args := g.methodParams(m)
+		f := g.funcs[impl.Methods[i]]
+		g.w("func (d %s) %s(%s) any { return %s }", g.impls[impl], goMethodName(m.Sym), params,
+			goPartial(g.names[f.Sym], slices.Concat(needs, dicts, args), len(f.Params)-m.Params))
+	}
+	g.w("")
+}
+
+// newDict returns an expression that makes a dictionary.
+func (g *goGen) newDict(d ir.DictDef) string {
+	if d.Impl == nil {
+		switch d.Type {
+		case symbol.Int:
+			return "rexIntNum{}"
+		case symbol.Float:
+			return "rexFloatNum{}"
+		}
+		return g.traits[d.Trait].never + "{}"
+	}
+	needs := make([]string, len(d.Needs))
+	for i, n := range d.Needs {
+		needs[i] = g.dict(n)
+	}
+	return fmt.Sprintf("%s{%s}", g.impls[d.Impl], strings.Join(needs, ", "))
+}
+
+// dict returns the name of a dictionary.
+func (g *goGen) dict(d *symbol.Symbol) string {
+	if name := g.names[d]; name != "" {
+		return name
+	}
+	return g.local(d)
 }
 
 // ---------------------------------------------------------------------------
-// Emit declarations
+// Declarations
 // ---------------------------------------------------------------------------
 
-func (g *goGen) emitDecl(d ir.Decl) error {
-	switch d := d.(type) {
-	case ir.DLet:
-		return g.emitDLet(d)
-	case ir.DLetRec:
-		for _, b := range d.Bindings {
-			if err := g.emitDefinition(b.Sym); err != nil {
-				return err
-			}
-		}
-	case ir.DImpl:
-		return g.emitDImpl(d)
-	case ir.DExternal:
-		return g.emitDExternal(d.Sym)
-	case ir.DTest:
-		if g.testMode {
-			return g.emitDTest(d)
+// emitConstants emits the constants, and a function that gives them their values in the
+// order of the program. If they were initialized where they are declared, Go would work out
+// an order itself, without knowing which methods a dictionary leads to.
+func (g *goGen) emitConstants() {
+	for _, c := range g.constants {
+		if c.Sym.Name != "_" {
+			g.w("var %s any", g.names[c.Sym])
 		}
 	}
-	return nil
-}
-
-func (g *goGen) emitDLet(d ir.DLet) error {
-	// _ bindings: side-effect-only, always emit
-	if d.Sym.Name == "_" {
-		g.buf.WriteString("var _ = ")
+	g.w("\nfunc rexInit() {")
+	g.indent++
+	for _, c := range g.constants {
 		g.startFunction()
-		if err := g.emitExprInline(d.Body); err != nil {
-			return err
+		to := goDest{}
+		if c.Sym.Name != "_" {
+			to = assignTo(g.names[c.Sym])
 		}
-		g.buf.WriteString("\n\n")
-		return nil
+		if isSimple(c.Body) {
+			g.emitExpr(c.Body, to)
+			continue
+		}
+		g.w("{")
+		g.indent++
+		g.emitExpr(c.Body, to)
+		g.indent--
+		g.w("}")
 	}
-	return g.emitDefinition(d.Sym)
+	g.indent--
+	g.w("}")
 }
 
-func (g *goGen) emitDefinition(sym *symbol.Symbol) error {
-	fi := g.funcs[sym]
+// isSimple reports whether an expression is one expression in Go.
+func isSimple(expr ir.Expr) bool {
+	e, isComplex := expr.(ir.EComplex)
+	_, isAtom := expr.(ir.EAtom)
+	return isAtom || isComplex && !takesStatements(e.C)
+}
+
+func (g *goGen) emitDTest(d ir.DTest) {
+	i := slices.IndexFunc(g.testFuncs, func(t testFuncInfo) bool { return t.name == d.Name })
+	g.w("func %s() {", g.testFuncs[i].funcName)
+	g.indent++
 	g.startFunction()
-	if fi.arity == 0 {
-		// Top-level value (not a function) — emit as var any to keep polymorphic
-		fmt.Fprintf(g.buf, "var %s any = ", g.names[sym])
-		if err := g.emitExprInline(fi.body); err != nil {
-			return err
-		}
-		g.buf.WriteString("\n\n")
-		return nil
-	}
-
-	fmt.Fprintf(g.buf, "func %s(", g.names[sym])
-	for i, p := range fi.params {
-		if i > 0 {
-			g.buf.WriteString(", ")
-		}
-		fmt.Fprintf(g.buf, "%s any", g.local(p.sym))
-	}
-	g.buf.WriteString(") any {\n")
-	g.indent = 1
-	if err := g.emitExprStmt(fi.body, true); err != nil {
-		return err
-	}
-	g.buf.WriteString("}\n\n")
-	g.indent = 0
-	return nil
+	g.emitExpr(d.Body, goDest{})
+	g.indent--
+	g.w("}\n")
 }
 
-func (g *goGen) emitDExternal(sym *symbol.Symbol) error {
-	fi := g.funcs[sym]
+// emitDExternal emits a function that takes and returns values of Rex, and calls the one in
+// the companion file.
+func (g *goGen) emitDExternal(sym *symbol.Symbol) {
+	fi := g.externals[sym]
 	goName := g.names[sym]
 	compName := CompanionName(sym)
 
-	if fi.arity == 0 {
+	if len(fi.params) == 0 {
 		// Zero-arity: variable
 		fmt.Fprintf(g.buf, "var %s any = %s\n\n", goName, compName)
-		return nil
+		return
 	}
 
 	// Determine wrapper pattern from return type
@@ -658,7 +656,7 @@ func (g *goGen) emitDExternal(sym *symbol.Symbol) error {
 		if i > 0 {
 			callArgs.WriteString(", ")
 		}
-		goTy := goTypeForExternalParam(p.ty)
+		goTy := goTypeForExternalParam(p)
 		if goTy == "any" {
 			fmt.Fprintf(&callArgs, "p%d", i)
 		} else {
@@ -688,991 +686,4 @@ func (g *goGen) emitDExternal(sym *symbol.Symbol) error {
 	}
 
 	g.buf.WriteString("}\n\n")
-	return nil
-}
-
-func (g *goGen) emitDTest(d ir.DTest) error {
-	// Find the test info from analyze phase
-	for _, ti := range g.testFuncs {
-		if ti.name == d.Name {
-			fmt.Fprintf(g.buf, "func %s() {\n", ti.funcName)
-			g.indent = 1
-			g.startFunction()
-			if err := g.emitExprStmt(d.Body, false); err != nil {
-				return err
-			}
-			g.buf.WriteString("}\n\n")
-			g.indent = 0
-			return nil
-		}
-	}
-	return nil
-}
-
-func (g *goGen) emitDImpl(d ir.DImpl) error {
-	for _, m := range d.Methods {
-		fi := analyzeGoFunc(m.Body)
-		fmt.Fprintf(g.buf, "func %s(args ...any) any {\n", g.impls[goImplKey{m.Sym, d.Target}].goName)
-		g.indent = 1
-		g.startFunction()
-		for i, p := range fi.params {
-			if p.sym.Name == "_" {
-				g.w("_ = args[%d]", i)
-			} else {
-				g.w("%s := args[%d]", g.local(p.sym), i)
-				g.w("_ = %s", g.local(p.sym))
-			}
-		}
-		if err := g.emitExprStmt(fi.body, true); err != nil {
-			return err
-		}
-		g.buf.WriteString("}\n\n")
-		g.indent = 0
-	}
-	return nil
-}
-
-// ---------------------------------------------------------------------------
-// Emit expressions
-// ---------------------------------------------------------------------------
-
-// emitExprStmt emits an expression as a statement. If isReturn is true,
-// the result is returned.
-func (g *goGen) emitExprStmt(expr ir.Expr, isReturn bool) error {
-	switch e := expr.(type) {
-	case ir.EAtom:
-		if isReturn {
-			g.wn("return ")
-			g.emitAtom(e.A)
-			g.buf.WriteByte('\n')
-		} else if _, isUnit := e.A.(ir.AUnit); !isUnit {
-			// Skip bare unit in non-return position (bare `nil` is invalid Go)
-			g.wn("_ = ")
-			g.emitAtom(e.A)
-			g.buf.WriteByte('\n')
-		}
-		return nil
-
-	case ir.EComplex:
-		return g.emitCExprStmt(e.C, isReturn)
-
-	case ir.ELet:
-		if unfolded, ok := ir.Unfold(e); ok {
-			return g.emitExprStmt(unfolded, isReturn)
-		}
-		// CAssert bindings: emit as statement (no variable needed)
-		if _, isAssert := e.Bind.(ir.CAssert); isAssert {
-			if err := g.emitCExprStmt(e.Bind, false); err != nil {
-				return err
-			}
-			return g.emitExprStmt(e.Body, isReturn)
-		}
-		varName := g.local(e.Sym)
-		// Use explicit any type to avoid Go type issues when value is used polymorphically
-		g.wn("var %s any = ", varName)
-		if err := g.emitCExprInline(e.Bind); err != nil {
-			return err
-		}
-		g.buf.WriteByte('\n')
-		return g.emitExprStmt(e.Body, isReturn)
-
-	case ir.ELetRec:
-		// Declare variables first, then assign (for mutual recursion)
-		for _, b := range e.Bindings {
-			g.w("var %s any", g.local(b.Sym))
-		}
-		for _, b := range e.Bindings {
-			g.wn("%s = ", g.local(b.Sym))
-			if err := g.emitCExprInline(b.Bind); err != nil {
-				return err
-			}
-			g.buf.WriteByte('\n')
-		}
-		return g.emitExprStmt(e.Body, isReturn)
-	}
-	return fmt.Errorf("unknown expr type: %T", expr)
-}
-
-// emitExprInline emits an expression as an inline value (for var initializers etc).
-func (g *goGen) emitExprInline(expr ir.Expr) error {
-	switch e := expr.(type) {
-	case ir.EAtom:
-		g.emitAtom(e.A)
-		return nil
-	case ir.EComplex:
-		return g.emitCExprInline(e.C)
-	default:
-		// Complex expressions that need statements: wrap in IIFE
-		g.buf.WriteString("func() any {\n")
-		g.indent++
-		if err := g.emitExprStmt(expr, true); err != nil {
-			return err
-		}
-		g.indent--
-		for i := 0; i < g.indent; i++ {
-			g.buf.WriteByte('\t')
-		}
-		g.buf.WriteString("}()")
-		return nil
-	}
-}
-
-// emitCExprStmt emits a complex expression as a statement.
-func (g *goGen) emitCExprStmt(c ir.CExpr, isReturn bool) error {
-	switch c := c.(type) {
-	case ir.CIf:
-		g.w("if %s {", g.atomToBool(c.Cond))
-		g.indent++
-		if err := g.emitExprStmt(c.Then, isReturn); err != nil {
-			return err
-		}
-		g.indent--
-		g.w("} else {")
-		g.indent++
-		if err := g.emitExprStmt(c.Else, isReturn); err != nil {
-			return err
-		}
-		g.indent--
-		g.w("}")
-		return nil
-
-	case ir.CMatch:
-		return g.emitMatch(c, isReturn)
-
-	case ir.CAssert:
-		g.wn("if !(any(")
-		g.emitAtom(c.Expr)
-		fmt.Fprintf(g.buf, ").(bool)) { panic(%q) }\n", "assert failed at "+c.At)
-		return nil
-
-	default:
-		if isReturn {
-			g.wn("return ")
-		} else { // Go rejects most values that nothing uses
-			g.wn("var _ any = ")
-		}
-		if err := g.emitCExprInline(c); err != nil {
-			return err
-		}
-		g.buf.WriteByte('\n')
-		return nil
-	}
-}
-
-// emitCExprInline emits a complex expression as an inline value.
-func (g *goGen) emitCExprInline(c ir.CExpr) error {
-	switch c := c.(type) {
-	case ir.CAtom:
-		g.emitAtom(c.A)
-		return nil
-
-	case ir.CApp:
-		return g.emitApp(c)
-
-	case ir.CBinop:
-		return g.emitBinop(c)
-
-	case ir.CUnaryMinus:
-		switch {
-		case isType(c.Ty, symbol.Int):
-			g.buf.WriteString("(-")
-			g.emitAtomAsInt(c.Expr)
-			g.buf.WriteString(")")
-		case isType(c.Ty, symbol.Float):
-			g.buf.WriteString("(-")
-			g.emitAtomAsFloat(c.Expr)
-			g.buf.WriteString(")")
-		default: // any type of number
-			g.buf.WriteString("rexNegate(")
-			g.emitAtom(c.Expr)
-			g.buf.WriteString(")")
-		}
-		return nil
-
-	case ir.CIf:
-		// Inline if → Go ternary via IIFE
-		g.buf.WriteString("func() any {\n")
-		g.indent++
-		g.w("if %s {", g.atomToBool(c.Cond))
-		g.indent++
-		if err := g.emitExprStmt(c.Then, true); err != nil {
-			return err
-		}
-		g.indent--
-		g.w("} else {")
-		g.indent++
-		if err := g.emitExprStmt(c.Else, true); err != nil {
-			return err
-		}
-		g.indent--
-		g.w("}")
-		g.indent--
-		for i := 0; i < g.indent; i++ {
-			g.buf.WriteByte('\t')
-		}
-		g.buf.WriteString("}()")
-		return nil
-
-	case ir.CMatch:
-		// Inline match → IIFE
-		g.buf.WriteString("func() any {\n")
-		g.indent++
-		if err := g.emitMatch(c, true); err != nil {
-			return err
-		}
-		g.indent--
-		for i := 0; i < g.indent; i++ {
-			g.buf.WriteByte('\t')
-		}
-		g.buf.WriteString("}()")
-		return nil
-
-	case ir.CLambda:
-		return g.emitLambda(c)
-
-	case ir.CRecord:
-		return g.emitRecord(c)
-
-	case ir.CFieldAccess:
-		return g.emitFieldAccess(c)
-
-	case ir.CRecordUpdate:
-		return g.emitRecordUpdate(c)
-
-	case ir.CList:
-		return g.emitList(c)
-
-	case ir.CTuple:
-		return g.emitTuple(c)
-
-	case ir.CStringInterp:
-		return g.emitStringInterp(c)
-
-	case ir.CAssert:
-		// As inline expression, wrap in IIFE
-		g.buf.WriteString("func() any { if !(any(")
-		g.emitAtom(c.Expr)
-		fmt.Fprintf(g.buf, ").(bool)) { panic(%q) }; return nil }()", "assert failed at "+c.At)
-		return nil
-	}
-	return fmt.Errorf("unknown cexpr type: %T", c)
-}
-
-// ---------------------------------------------------------------------------
-// Application
-// ---------------------------------------------------------------------------
-
-func (g *goGen) emitApp(c ir.CApp) error {
-	// Static impl method call (Type:member arg) — direct call, no dispatch
-	if ref, ok := c.Func.(ir.AImplRef); ok {
-		impl := g.impls[goImplKey{ref.Method, ref.Target}]
-		switch {
-		case impl.arity == 1:
-			fmt.Fprintf(g.buf, "%s(", impl.goName)
-			g.emitAtom(c.Arg)
-			g.buf.WriteString(")")
-		case impl.arity > 1:
-			g.emitPartialApp(impl.goName, impl.arity, c.Arg)
-		default:
-			// Value-bodied member that evaluates to a function
-			fmt.Fprintf(g.buf, "rex__apply(%s(), ", impl.goName)
-			g.emitAtom(c.Arg)
-			g.buf.WriteString(")")
-		}
-		return nil
-	}
-
-	if v, ok := c.Func.(ir.AVar); ok {
-		if name := goBuiltins[v.Sym]; name != "" {
-			fmt.Fprintf(g.buf, "%s(", name)
-			g.emitAtom(c.Arg)
-			g.buf.WriteString(")")
-			return nil
-		}
-		if d := g.dispatch[v.Sym]; d != nil {
-			fmt.Fprintf(g.buf, "%s(", d.goName)
-			g.emitAtom(c.Arg)
-			g.buf.WriteString(")")
-			return nil
-		}
-		// Known top-level function: direct call or partial application
-		if fi := g.funcs[v.Sym]; fi != nil && fi.arity == 1 {
-			fmt.Fprintf(g.buf, "%s(", g.names[v.Sym])
-			g.emitAtom(c.Arg)
-			g.buf.WriteString(")")
-			return nil
-		} else if fi != nil && fi.arity > 1 {
-			// Return a closure that collects the remaining arguments
-			g.emitPartialApp(g.names[v.Sym], fi.arity, c.Arg)
-			return nil
-		}
-	}
-
-	// Unknown / variable function: use rex__apply
-	g.buf.WriteString("rex__apply(")
-	g.emitAtom(c.Func)
-	g.buf.WriteString(", ")
-	g.emitAtom(c.Arg)
-	g.buf.WriteString(")")
-	return nil
-}
-
-// goBuiltins are the functions of the runtime for what exists without an import.
-var goBuiltins = map[*symbol.Symbol]string{
-	symbol.ShowInt:   "rex_showInt",
-	symbol.ShowFloat: "rex_showFloat",
-	symbol.Not:       "rex_not",
-	symbol.Error:     "rex_error",
-	symbol.Todo:      "rex_todo",
-}
-
-// emitPartialApp emits a closure that captures the first arg and waits for remaining args.
-// For a 2-arg function f, emitPartialApp("f", 2, arg) emits:
-//
-//	func(a1 any) any { return f(arg, a1) }
-//
-// For a 3-arg function, it nests further.
-func (g *goGen) emitPartialApp(goName string, arity int, firstArg ir.Atom) {
-	remaining := arity - 1
-	// Build nested closures from outside in
-	var params []string
-	for i := 0; i < remaining; i++ {
-		param := fmt.Sprintf("_pa%d", i)
-		params = append(params, param)
-		fmt.Fprintf(g.buf, "func(%s any) any { return ", param)
-	}
-	// Innermost: call the function with all args
-	fmt.Fprintf(g.buf, "%s(", goName)
-	g.emitAtom(firstArg)
-	for _, p := range params {
-		fmt.Fprintf(g.buf, ", %s", p)
-	}
-	g.buf.WriteString(")")
-	// Close all the nested functions
-	for range params {
-		g.buf.WriteString(" }")
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Binary operators
-// ---------------------------------------------------------------------------
-
-func (g *goGen) emitBinop(c ir.CBinop) error {
-	switch c.Op {
-	case "Add":
-		return g.emitArithBinop(c, "+")
-	case "Sub":
-		return g.emitArithBinop(c, "-")
-	case "Mul":
-		return g.emitArithBinop(c, "*")
-	case "Div":
-		// Avoid compile-time constant division by zero — use runtime variable
-		if isLiteralZero(c.Right) {
-			g.buf.WriteString("func() int64 { d := int64(0); return ")
-			g.emitAtomAsInt(c.Left)
-			g.buf.WriteString(" / d }()")
-			return nil
-		}
-		return g.emitArithBinop(c, "/")
-	case "Mod":
-		// Avoid compile-time constant modulo by zero — use explicit panic with distinct message
-		if isLiteralZero(c.Right) {
-			g.buf.WriteString("func() int64 { panic(\"runtime error: modulo by zero\") }()")
-			return nil
-		}
-		g.buf.WriteString("(")
-		g.emitAtomAsInt(c.Left)
-		g.buf.WriteString(" % ")
-		g.emitAtomAsInt(c.Right)
-		g.buf.WriteString(")")
-		return nil
-	case "Eq":
-		g.buf.WriteString("rex_eq(")
-		g.emitAtom(c.Left)
-		g.buf.WriteString(", ")
-		g.emitAtom(c.Right)
-		g.buf.WriteString(")")
-		return nil
-	case "Neq":
-		g.buf.WriteString("!rex_eq(")
-		g.emitAtom(c.Left)
-		g.buf.WriteString(", ")
-		g.emitAtom(c.Right)
-		g.buf.WriteString(")")
-		return nil
-	case "Lt":
-		g.buf.WriteString("(rex_compare(")
-		g.emitAtom(c.Left)
-		g.buf.WriteString(", ")
-		g.emitAtom(c.Right)
-		g.buf.WriteString(") < 0)")
-		return nil
-	case "Gt":
-		g.buf.WriteString("(rex_compare(")
-		g.emitAtom(c.Left)
-		g.buf.WriteString(", ")
-		g.emitAtom(c.Right)
-		g.buf.WriteString(") > 0)")
-		return nil
-	case "Leq":
-		g.buf.WriteString("(rex_compare(")
-		g.emitAtom(c.Left)
-		g.buf.WriteString(", ")
-		g.emitAtom(c.Right)
-		g.buf.WriteString(") <= 0)")
-		return nil
-	case "Geq":
-		g.buf.WriteString("(rex_compare(")
-		g.emitAtom(c.Left)
-		g.buf.WriteString(", ")
-		g.emitAtom(c.Right)
-		g.buf.WriteString(") >= 0)")
-		return nil
-	case "Concat":
-		g.buf.WriteString("(")
-		g.emitAtomAsString(c.Left)
-		g.buf.WriteString(" + ")
-		g.emitAtomAsString(c.Right)
-		g.buf.WriteString(")")
-		return nil
-	case "Cons":
-		g.buf.WriteString("&RexList{Head: ")
-		g.emitAtom(c.Left)
-		g.buf.WriteString(", Tail: ")
-		g.emitAtomAsList(c.Right)
-		g.buf.WriteString("}")
-		return nil
-	}
-	return fmt.Errorf("unknown binop: %s", c.Op)
-}
-
-func (g *goGen) emitArithBinop(c ir.CBinop, op string) error {
-	switch {
-	case isType(c.Ty, symbol.Float):
-		g.buf.WriteString("(")
-		g.emitAtomAsFloat(c.Left)
-		fmt.Fprintf(g.buf, " %s ", op)
-		g.emitAtomAsFloat(c.Right)
-		g.buf.WriteString(")")
-	case isType(c.Ty, symbol.Int):
-		g.buf.WriteString("(")
-		g.emitAtomAsInt(c.Left)
-		fmt.Fprintf(g.buf, " %s ", op)
-		g.emitAtomAsInt(c.Right)
-		g.buf.WriteString(")")
-	default:
-		// Any type of number — the values decide at run time
-		fmt.Fprintf(g.buf, "rex_arith(")
-		g.emitAtom(c.Left)
-		fmt.Fprintf(g.buf, ", ")
-		g.emitAtom(c.Right)
-		fmt.Fprintf(g.buf, ", %q)", op)
-	}
-	return nil
-}
-
-// ---------------------------------------------------------------------------
-// Lambda / closure
-// ---------------------------------------------------------------------------
-
-func (g *goGen) emitLambda(c ir.CLambda) error {
-	fmt.Fprintf(g.buf, "func(%s any) any {\n", g.local(c.Param))
-	g.indent++
-	if err := g.emitExprStmt(c.Body, true); err != nil {
-		return err
-	}
-	g.indent--
-	for i := 0; i < g.indent; i++ {
-		g.buf.WriteByte('\t')
-	}
-	g.buf.WriteString("}")
-	return nil
-}
-
-// ---------------------------------------------------------------------------
-// Records
-// ---------------------------------------------------------------------------
-
-func (g *goGen) emitRecord(c ir.CRecord) error {
-	fmt.Fprintf(g.buf, "%s{", g.records[c.Type].goName)
-	for i, f := range c.Fields {
-		if i > 0 {
-			g.buf.WriteString(", ")
-		}
-		fmt.Fprintf(g.buf, "%s: ", goFieldName(f.Name))
-		g.emitAtom(f.Value)
-	}
-	g.buf.WriteString("}")
-	return nil
-}
-
-func (g *goGen) emitFieldAccess(c ir.CFieldAccess) error {
-	g.emitAtom(c.Record)
-	fmt.Fprintf(g.buf, ".(%s).%s", g.records[c.Type].goName, goFieldName(c.Field))
-	return nil
-}
-
-func (g *goGen) emitRecordUpdate(c ir.CRecordUpdate) error {
-	g.buf.WriteString("func() any {\n")
-	g.indent++
-	g.w("copy := any(%s).(%s)", g.atomStr(c.Record), g.records[c.Updates[0].Types[0]].goName)
-	for _, u := range c.Updates {
-		g.emitFieldUpdate("copy", u)
-	}
-	g.w("return copy")
-	g.indent--
-	for i := 0; i < g.indent; i++ {
-		g.buf.WriteByte('\t')
-	}
-	g.buf.WriteString("}()")
-	return nil
-}
-
-func (g *goGen) emitFieldUpdate(varName string, u ir.FieldUpdate) {
-	// Nested path: clone each intermediate record
-	last := len(u.Path) - 1
-	outer, inners := make([]string, last), make([]string, last)
-	for i, field := range u.Path[:last] {
-		outer[i] = varName
-		inners[i] = g.fresh()
-		g.w("%s := %s.%s.(%s)", inners[i], varName, goFieldName(field), g.records[u.Types[i+1]].goName)
-		varName = inners[i]
-	}
-	g.wn("%s.%s = ", varName, goFieldName(u.Path[last]))
-	g.emitAtom(u.Value)
-	g.buf.WriteByte('\n')
-	// Write back up the chain
-	for i := last - 1; i >= 0; i-- {
-		g.w("%s.%s = %s", outer[i], goFieldName(u.Path[i]), inners[i])
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Lists
-// ---------------------------------------------------------------------------
-
-func (g *goGen) emitList(c ir.CList) error {
-	if len(c.Items) == 0 {
-		g.buf.WriteString("(*RexList)(nil)")
-		return nil
-	}
-	// Build cons list from right to left
-	g.buf.WriteString("&RexList{Head: ")
-	g.emitAtom(c.Items[0])
-	for i := 1; i < len(c.Items); i++ {
-		g.buf.WriteString(", Tail: &RexList{Head: ")
-		g.emitAtom(c.Items[i])
-	}
-	// Close with nil tails
-	g.buf.WriteString(", Tail: (*RexList)(nil)")
-	for i := 1; i < len(c.Items); i++ {
-		g.buf.WriteString("}")
-	}
-	g.buf.WriteString("}")
-	return nil
-}
-
-// ---------------------------------------------------------------------------
-// Tuples
-// ---------------------------------------------------------------------------
-
-func (g *goGen) emitTuple(c ir.CTuple) error {
-	if len(c.Items) == 0 {
-		g.buf.WriteString("nil") // unit
-		return nil
-	}
-	fmt.Fprintf(g.buf, "Tuple%d{", len(c.Items))
-	for i, item := range c.Items {
-		if i > 0 {
-			g.buf.WriteString(", ")
-		}
-		g.emitAtom(item)
-	}
-	g.buf.WriteString("}")
-	return nil
-}
-
-// ---------------------------------------------------------------------------
-// String interpolation
-// ---------------------------------------------------------------------------
-
-func (g *goGen) emitStringInterp(c ir.CStringInterp) error {
-	if len(c.Parts) == 0 {
-		g.buf.WriteString(`""`)
-		return nil
-	}
-	if len(c.Parts) == 1 {
-		g.buf.WriteString("rex_display(")
-		g.emitAtom(c.Parts[0])
-		g.buf.WriteString(")")
-		return nil
-	}
-	// Use a builder pattern for multiple parts
-	parts := make([]string, 0, len(c.Parts))
-	for _, p := range c.Parts {
-		if s, ok := p.(ir.AString); ok {
-			parts = append(parts, fmt.Sprintf("%q", s.Value))
-		} else {
-			parts = append(parts, fmt.Sprintf("rex_display(%s)", g.atomStr(p)))
-		}
-	}
-	g.buf.WriteString(strings.Join(parts, " + "))
-	return nil
-}
-
-// ---------------------------------------------------------------------------
-// Pattern matching
-// ---------------------------------------------------------------------------
-
-func (g *goGen) emitMatch(c ir.CMatch, isReturn bool) error {
-	scrutVar := g.atomStr(c.Scrutinee)
-	if v, ok := c.Scrutinee.(ir.AVar); ok && v.Sym.Kind == symbol.Constructor {
-		scrutVar = "any(" + scrutVar + ")" // a struct
-	}
-
-	for i, arm := range c.Arms {
-		cond, bindings := g.patternCondition(scrutVar, arm.Pat)
-
-		if cond == "" || cond == "true" {
-			// Unconditional (wildcard, variable)
-			if i > 0 {
-				g.w("} else {")
-			}
-			g.indent++
-			for _, b := range bindings {
-				g.w("var %s any = %s", g.local(b.sym), b.expr)
-				g.w("_ = %s", g.local(b.sym))
-			}
-			if err := g.emitExprStmt(arm.Body, isReturn); err != nil {
-				return err
-			}
-			g.indent--
-			if i > 0 {
-				g.w("}")
-			}
-			return nil
-		}
-
-		if i == 0 {
-			g.w("if %s {", cond)
-		} else {
-			g.w("} else if %s {", cond)
-		}
-		g.indent++
-		for _, b := range bindings {
-			g.w("var %s any = %s", g.local(b.sym), b.expr)
-			g.w("_ = %s", g.local(b.sym))
-		}
-		if err := g.emitExprStmt(arm.Body, isReturn); err != nil {
-			return err
-		}
-		g.indent--
-	}
-
-	if len(c.Arms) > 0 {
-		g.w("} else {")
-		g.indent++
-		g.w(`panic("non-exhaustive match")`)
-		g.indent--
-		g.w("}")
-	}
-	return nil
-}
-
-type patBinding struct {
-	sym  *symbol.Symbol
-	expr string
-}
-
-func (g *goGen) patternCondition(scrutExpr string, pat ir.Pattern) (string, []patBinding) {
-	switch p := pat.(type) {
-	case ir.PWild:
-		return "true", nil
-
-	case ir.PVar:
-		return "true", []patBinding{{sym: p.Sym, expr: scrutExpr}}
-
-	case ir.PInt:
-		return fmt.Sprintf("rex_eq(%s, int64(%d))", scrutExpr, p.Value), nil
-
-	case ir.PFloat:
-		return fmt.Sprintf("rex_eq(%s, float64(%g))", scrutExpr, p.Value), nil
-
-	case ir.PString:
-		return fmt.Sprintf("rex_eq(%s, %q)", scrutExpr, p.Value), nil
-
-	case ir.PBool:
-		if p.Value {
-			return fmt.Sprintf("rex_eq(%s, true)", scrutExpr), nil
-		}
-		return fmt.Sprintf("rex_eq(%s, false)", scrutExpr), nil
-
-	case ir.PUnit:
-		return "true", nil
-
-	case ir.PNil:
-		return fmt.Sprintf("(%s.(*RexList) == nil || %s == nil)", scrutExpr, scrutExpr), nil
-
-	case ir.PCons:
-		return g.emitConsPattern(scrutExpr, p)
-
-	case ir.PTuple:
-		var conds []string
-		var bindings []patBinding
-		for i, subPat := range p.Pats {
-			fieldExpr := fmt.Sprintf("%s.(Tuple%d).F%d", scrutExpr, len(p.Pats), i)
-			c, b := g.patternCondition(fieldExpr, subPat)
-			if c != "" && c != "true" {
-				conds = append(conds, c)
-			}
-			bindings = append(bindings, b...)
-		}
-		cond := "true"
-		if len(conds) > 0 {
-			cond = strings.Join(conds, " && ")
-		}
-		return cond, bindings
-
-	case ir.PCtor:
-		castExpr := fmt.Sprintf("%s.(%s)", scrutExpr, g.ctors[p.Sym].goName)
-
-		var conds []string
-		var bindings []patBinding
-		conds = append(conds, fmt.Sprintf("func() bool { _, ok := %s; return ok }()", castExpr))
-
-		for i, subPat := range p.Args {
-			fieldExpr := fmt.Sprintf("%s.F%d", castExpr, i)
-			c, b := g.patternCondition(fieldExpr, subPat)
-			if c != "" && c != "true" {
-				conds = append(conds, c)
-			}
-			bindings = append(bindings, b...)
-		}
-
-		return strings.Join(conds, " && "), bindings
-
-	case ir.PRecord:
-		structName := g.records[p.Type].goName
-		var bindings []patBinding
-		var conds []string
-		for _, f := range p.Fields {
-			fieldExpr := fmt.Sprintf("%s.(%s).%s", scrutExpr, structName, goFieldName(f.Name))
-			c, b := g.patternCondition(fieldExpr, f.Pat)
-			if c != "" && c != "true" {
-				conds = append(conds, c)
-			}
-			bindings = append(bindings, b...)
-		}
-		cond := "true"
-		if len(conds) > 0 {
-			cond = strings.Join(conds, " && ")
-		}
-		return cond, bindings
-	}
-	return "true", nil
-}
-
-func (g *goGen) emitConsPattern(scrutExpr string, p ir.PCons) (string, []patBinding) {
-	cond := fmt.Sprintf("func() bool { l, ok := %s.(*RexList); return ok && l != nil }()", scrutExpr)
-
-	var bindings []patBinding
-
-	// Get head and tail
-	headExpr := fmt.Sprintf("(%s.(*RexList)).Head", scrutExpr)
-	tailExpr := fmt.Sprintf("any((%s.(*RexList)).Tail)", scrutExpr)
-
-	headCond, headBindings := g.patternCondition(headExpr, p.Head)
-	tailCond, tailBindings := g.patternCondition(tailExpr, p.Tail)
-
-	bindings = append(bindings, headBindings...)
-	bindings = append(bindings, tailBindings...)
-
-	var allConds []string
-	allConds = append(allConds, cond)
-	if headCond != "" && headCond != "true" {
-		allConds = append(allConds, headCond)
-	}
-	if tailCond != "" && tailCond != "true" {
-		allConds = append(allConds, tailCond)
-	}
-
-	return strings.Join(allConds, " && "), bindings
-}
-
-// ---------------------------------------------------------------------------
-// Atoms
-// ---------------------------------------------------------------------------
-
-func (g *goGen) emitAtom(a ir.Atom) {
-	g.buf.WriteString(g.atomStr(a))
-}
-
-func (g *goGen) atomStr(a ir.Atom) string {
-	switch a := a.(type) {
-	case ir.AInt:
-		return fmt.Sprintf("int64(%d)", a.Value)
-	case ir.AFloat:
-		return fmt.Sprintf("float64(%g)", a.Value)
-	case ir.AString:
-		return fmt.Sprintf("%q", a.Value)
-	case ir.ABool:
-		if a.Value {
-			return "true"
-		}
-		return "false"
-	case ir.AUnit:
-		return "nil"
-	case ir.AImplRef:
-		// Static impl method reference (Type:member) — no runtime dispatch.
-		impl := g.impls[goImplKey{a.Method, a.Target}]
-		if impl.arity == 0 {
-			// Value-bodied member (e.g. decoder = ...) — evaluate it
-			return impl.goName + "()"
-		}
-		return g.buildCurriedClosure(impl.goName, impl.arity)
-	case ir.AVar:
-		return g.varStr(a.Sym)
-	}
-	return "nil"
-}
-
-// varStr returns a variable, definition or constructor as a value.
-func (g *goGen) varStr(sym *symbol.Symbol) string {
-	if name := goBuiltins[sym]; name != "" {
-		return fmt.Sprintf("func(v any) any { return %s(v) }", name)
-	}
-	switch sym.Kind {
-	case symbol.Local:
-		return g.local(sym)
-	case symbol.Method:
-		if d := g.dispatch[sym]; d != nil {
-			return fmt.Sprintf("func(a any) any { return %s(a) }", d.goName)
-		}
-		// No type has an impl, so nothing can call it
-		return fmt.Sprintf("func(a any) any { panic(\"no %s.%s instance\") }", sym.Owner.Name, sym.Name)
-	case symbol.Constructor:
-		if ri := g.records[sym.Owner]; ri != nil {
-			return g.recordAsClosure(ri)
-		}
-		ci := g.ctors[sym]
-		if ci.arity == 0 {
-			return ci.goName + "{}"
-		}
-		return g.ctorAsClosure(ci)
-	}
-	if fi := g.funcs[sym]; fi != nil && fi.arity > 0 {
-		return g.buildCurriedClosure(g.names[sym], fi.arity)
-	}
-	return g.names[sym]
-}
-
-func (g *goGen) ctorAsClosure(ci *goCtorInfo) string {
-	fields := make([]string, ci.arity)
-	for i := range fields {
-		fields[i] = fmt.Sprintf("F%d", i)
-	}
-	return curriedStruct(ci.goName, fields)
-}
-
-func (g *goGen) recordAsClosure(ri *goRecordInfo) string {
-	fields := make([]string, len(ri.fields))
-	for i, f := range ri.fields {
-		fields[i] = goFieldName(f)
-	}
-	return curriedStruct(ri.goName, fields)
-}
-
-// curriedStruct returns a function that takes the fields of a struct one by one.
-func curriedStruct(goName string, fields []string) string {
-	values := make([]string, len(fields))
-	for i, f := range fields {
-		values[i] = fmt.Sprintf("%s: a%d", f, i)
-	}
-	result := fmt.Sprintf("%s{%s}", goName, strings.Join(values, ", "))
-	for i := len(fields) - 1; i >= 0; i-- {
-		result = fmt.Sprintf("func(a%d any) any { return %s }", i, result)
-	}
-	return result
-}
-
-func (g *goGen) buildCurriedClosure(goName string, arity int) string {
-	if arity == 1 {
-		return fmt.Sprintf("func(a any) any { return %s(a) }", goName)
-	}
-	// Build nested closures
-	var params []string
-	for i := 0; i < arity; i++ {
-		params = append(params, fmt.Sprintf("a%d", i))
-	}
-
-	// Innermost call
-	callArgs := strings.Join(params, ", ")
-	result := fmt.Sprintf("%s(%s)", goName, callArgs)
-
-	// Wrap from inside out
-	for i := arity - 1; i >= 0; i-- {
-		result = fmt.Sprintf("func(%s any) any { return %s }", params[i], result)
-	}
-	return result
-}
-
-// ---------------------------------------------------------------------------
-// Typed atom accessors
-// ---------------------------------------------------------------------------
-
-func (g *goGen) emitAtomAsInt(a ir.Atom) {
-	if _, ok := a.(ir.AInt); ok {
-		g.emitAtom(a)
-		return
-	}
-	g.buf.WriteString(g.atomStr(a))
-	g.buf.WriteString(".(int64)")
-}
-
-func (g *goGen) emitAtomAsFloat(a ir.Atom) {
-	if _, ok := a.(ir.AFloat); ok {
-		g.emitAtom(a)
-		return
-	}
-	g.buf.WriteString(g.atomStr(a))
-	g.buf.WriteString(".(float64)")
-}
-
-func (g *goGen) emitAtomAsString(a ir.Atom) {
-	if _, ok := a.(ir.AString); ok {
-		g.emitAtom(a)
-		return
-	}
-	g.buf.WriteString(g.atomStr(a))
-	g.buf.WriteString(".(string)")
-}
-
-func (g *goGen) emitAtomAsList(a ir.Atom) {
-	s := g.atomStr(a)
-	// If it's already a *RexList literal, don't cast
-	if strings.HasPrefix(s, "&RexList") || strings.HasPrefix(s, "(*RexList)(nil)") {
-		g.buf.WriteString(s)
-		return
-	}
-	fmt.Fprintf(g.buf, "func() *RexList { if v, ok := %s.(*RexList); ok { return v }; return nil }()", s)
-}
-
-func (g *goGen) atomToBool(a ir.Atom) string {
-	if b, ok := a.(ir.ABool); ok {
-		if b.Value {
-			return "true"
-		}
-		return "false"
-	}
-	return fmt.Sprintf("%s.(bool)", g.atomStr(a))
-}
-
-// ---------------------------------------------------------------------------
-// Go type helpers
-// ---------------------------------------------------------------------------
-
-func isLiteralZero(a ir.Atom) bool {
-	v, ok := a.(ir.AInt)
-	return ok && v.Value == 0
 }

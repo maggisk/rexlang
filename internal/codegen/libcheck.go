@@ -35,7 +35,7 @@ type Tuple4 struct{ F0, F1, F2, F3 any }
 // those that companion files find in a program.
 func GenerateLibTypes(pkgName string, modules [][]ir.DType) ([]string, error) {
 	all := slices.Concat(modules...)
-	if err := checkPublicTypes(all, "Go"); err != nil {
+	if err := checkPublicTypes(all); err != nil {
 		return nil, err
 	}
 	names := newNamer().goTypeNames(all)
@@ -81,19 +81,19 @@ export const nil = null;
 // -- Maybe --
 
 export function just(val) {
-    return { $tag: "Just", $type: "Maybe", _0: val };
+    return { $tag: "Just", _0: val };
 }
 
-export const nothing = { $tag: "Nothing", $type: "Maybe" };
+export const nothing = { $tag: "Nothing" };
 
 // -- Result --
 
 export function ok(val) {
-    return { $tag: "Ok", $type: "Result", _0: val };
+    return { $tag: "Ok", _0: val };
 }
 
 export function err(msg) {
-    return { $tag: "Err", $type: "Result", _0: msg };
+    return { $tag: "Err", _0: msg };
 }
 
 // -- Tuples --
@@ -103,7 +103,8 @@ export function tuple3(a, b, c) { return [a, b, c]; }
 
 // -- Unit --
 
-export const unit = null;
+// () is undefined, so a function that returns nothing returns ().
+export const unit = undefined;
 
 // -- Actor bridge --
 
@@ -133,11 +134,10 @@ func GenerateJSTypes(moduleName string, types []ir.DType) string {
 			continue
 		}
 		fmt.Fprintf(&b, "// type %s\n", t.Sym.Name)
-		tag := jsString(jsTypeTag(t))
 		for _, ctor := range t.Ctors {
 			name := ctor.Sym.Name
 			if ctor.Args == 0 {
-				fmt.Fprintf(&b, "export const %s = { $tag: %q, $type: %s };\n", name, name, tag)
+				fmt.Fprintf(&b, "export const %s = { $tag: %q };\n", name, name)
 				continue
 			}
 			params := make([]string, ctor.Args)
@@ -146,8 +146,8 @@ func GenerateJSTypes(moduleName string, types []ir.DType) string {
 				params[i] = fmt.Sprintf("a%d", i)
 				fields[i] = fmt.Sprintf("_%d: a%d", i, i)
 			}
-			fmt.Fprintf(&b, "export function %s(%s) {\n    return { $tag: %q, $type: %s, %s };\n}\n",
-				name, strings.Join(params, ", "), name, tag, strings.Join(fields, ", "))
+			fmt.Fprintf(&b, "export function %s(%s) {\n    return { $tag: %q, %s };\n}\n",
+				name, strings.Join(params, ", "), name, strings.Join(fields, ", "))
 		}
 		b.WriteString("\n")
 	}

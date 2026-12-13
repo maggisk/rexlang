@@ -11,41 +11,99 @@ import (
 	"github.com/maggisk/rexlang/internal/types"
 )
 
-// Lower turns a typed program into IR. Every definition and impl comes after the
-// definitions that it mentions, see core.Module. With tests, the result has the tests of the entry module. Otherwise it
-// starts with its main, if the type checker was asked for that.
+// Lower turns a typed program into IR. With tests, the result has the tests of the entry
+// module. Otherwise it starts with its main, if the type checker was asked for that.
 func Lower(p *core.Program, tests bool) *Program {
 	entry := p.Entries[0]
-	l := &lowerer{entry: entry.Source, tree: p, prog: &Program{Tree: p, Missing: map[*symbol.Symbol]error{}}}
+	l := &lowerer{
+		entry:     entry.Source,
+		tree:      p,
+		params:    map[*symbol.Symbol]int{},
+		slots:     map[*symbol.Symbol]int{},
+		impls:     map[*core.Impl]*Impl{},
+		dicts:     newDicts(),
+		constants: map[*symbol.Symbol]bool{},
+	}
+	var used []*core.Module
 	for _, m := range p.Modules {
 		if !m.Source.ForTests || tests {
-			l.module(m)
+			used = append(used, m)
 		}
 	}
+	l.prepare(used)
+	var declared, traits, impls, constants, last []Decl
+	var functions []*FuncGroup
+	for _, m := range used {
+		l.source = m.Source
+		for _, t := range Types(m) {
+			declared = append(declared, t)
+		}
+		for _, e := range m.Externals {
+			declared = append(declared, DExternal{Sym: e.Sym, Scheme: e.Scheme})
+		}
+		for _, t := range m.Traits {
+			d := DTrait{Sym: t.Sym}
+			for _, method := range t.Methods {
+				d.Methods = append(d.Methods, MethodSlot{Sym: method.Sym, Scheme: method.Scheme, Params: l.slots[method.Sym]})
+			}
+			traits = append(traits, d)
+		}
+		for _, step := range m.Steps {
+			if step.Impl != nil {
+				impl := l.impls[step.Impl]
+				impls = append(impls, DImpl{impl})
+				for i, b := range step.Impl.Methods {
+					functions = append(functions, &FuncGroup{Funcs: []*Func{l.method(impl, i, b)}})
+				}
+				continue
+			}
+			for _, b := range step.Group.Bindings {
+				switch {
+				case !l.constants[b.Sym]:
+					functions = append(functions, &FuncGroup{Funcs: []*Func{l.function(b)}})
+				case !b.PerUse: // otherwise it is _ = sort, of which nothing says what it sorts
+					constants = append(constants, DConst{Sym: b.Sym, Scheme: b.Scheme, Body: l.body(b.Body)})
+				}
+			}
+		}
+	}
+	prog := &Program{Tree: p, Tests: tests}
 	if tests {
-		l.source, l.current = entry.Source, nil
+		l.source = entry.Source
 		for _, t := range entry.Tests {
-			l.add(DTest{Name: t.Name, Body: l.body(t.Body)})
+			last = append(last, DTest{Name: t.Name, Body: l.body(t.Body)})
 		}
-	} else if start := p.Start; start != nil {
-		l.prog.Main = start.Sym
-		l.prog.Start = AVar{Sym: start.Sym, Ty: start.Ty, Types: start.Types, Evidence: start.Evidence}
+	} else if p.Start != nil {
+		main, _ := l.callee(p.Start)
+		prog.Start = &main
 	}
-	return l.prog
+	var declaredFunctions []Decl
+	for _, g := range makeLoops(functions) {
+		declaredFunctions = append(declaredFunctions, DFuncs{*g})
+	}
+	dicts := make([]Decl, len(l.dicts.made))
+	for i, d := range l.dicts.made {
+		dicts[i] = DDict{d}
+	}
+	prog.Decls = slices.Concat(declared, traits, impls, declaredFunctions, dicts, constants, last)
+	return prog
 }
 
 // lowerer holds the state of lowering a program.
 type lowerer struct {
-	tree    *core.Program
-	prog    *Program
-	entry   *modules.Module
-	source  *modules.Module // of the module that is being lowered
-	current *symbol.Symbol  // the definition at top level, or nil for what always runs
-	// How often what was not left out mentions each local variable
-	mentions map[*symbol.Symbol]int
-}
+	tree   *core.Program
+	entry  *modules.Module
+	source *modules.Module // of the module that is being lowered
 
-func (l *lowerer) add(d Decl) { l.prog.Decls = append(l.prog.Decls, d) }
+	// How many arguments every known function takes at once. A definition or local name that
+	// is not here is a value. A constant that is worked out for each use takes 0
+	params map[*symbol.Symbol]int
+	slots  map[*symbol.Symbol]int // the same for the methods of dictionaries
+	impls  map[*core.Impl]*Impl
+	// The definitions at top level that are evaluated once, or not at all
+	constants map[*symbol.Symbol]bool
+	dicts     *dicts
+}
 
 // at says where a line of the module is. Only the file that the program starts
 // with goes without its name.
@@ -82,61 +140,303 @@ func Types(m *core.Module) []DType {
 	return types
 }
 
-func (l *lowerer) module(m *core.Module) {
-	l.source = m.Source
-	for _, t := range Types(m) {
-		l.add(t)
-	}
-	for _, e := range m.Externals {
-		l.add(DExternal{Sym: e.Sym, Scheme: e.Scheme})
-	}
-	for _, step := range m.Steps {
-		switch {
-		case step.Impl != nil:
-			l.current = nil
-			d := DImpl{Trait: step.Impl.Trait, Target: step.Impl.Target, Impl: step.Impl}
-			for _, b := range step.Impl.Methods {
-				d.Methods = append(d.Methods, ImplMethodDef{Sym: b.Sym, Scheme: b.Scheme, PerUse: b.PerUse, Body: l.body(b.Body)})
+// ---------------------------------------------------------------------------
+// What is known before any body is looked at
+// ---------------------------------------------------------------------------
+
+// prepare finds out how many arguments everything takes that a module declares.
+func (l *lowerer) prepare(used []*core.Module) {
+	for _, m := range used {
+		for _, t := range m.Types {
+			for _, c := range t.Ctors {
+				if len(c.Args) > 0 {
+					l.params[c.Sym] = len(c.Args)
+				}
 			}
-			l.add(d)
-		case step.Group.Recursive && len(step.Group.Bindings) > 1:
-			var d DLetRec
+		}
+		for _, t := range m.Traits {
+			for _, method := range t.Methods {
+				l.slots[method.Sym] = arity(method.Scheme.Ty)
+			}
+		}
+		for _, e := range m.Externals {
+			if n := arity(e.Scheme.Ty); n > 0 {
+				l.params[e.Sym] = n
+			}
+		}
+		for _, step := range m.Steps {
+			if step.Impl != nil {
+				impl := &Impl{Decl: step.Impl}
+				for _, b := range step.Impl.Methods {
+					name := step.Impl.Target.String() + ":" + b.Sym.Name
+					s := &symbol.Symbol{Name: name, Kind: symbol.Value, Module: m.ID, Owner: step.Impl.Trait, Line: step.Impl.Line}
+					impl.Methods = append(impl.Methods, s)
+					l.params[s] = lambdas(b.Body)
+				}
+				l.impls[step.Impl] = impl
+				continue
+			}
 			for _, b := range step.Group.Bindings {
-				l.current = b.Sym
-				d.Bindings = append(d.Bindings, RecBinding{Sym: b.Sym, Scheme: b.Scheme, Bind: function(l.body(b.Body))})
+				if n := lambdas(b.Body); n > 0 || b.PerUse && b.Sym.Name != "_" {
+					l.params[b.Sym] = n
+				} else {
+					l.constants[b.Sym] = true
+				}
 			}
-			l.add(d)
-		default:
-			b := step.Group.Bindings[0]
-			l.current = b.Sym
-			if b.Sym.Name == "_" { // it runs, although nothing mentions it
-				l.current = nil
+		}
+	}
+	// Each definition comes after those that it mentions, so this finds chains too
+	for _, m := range used {
+		for _, step := range m.Steps {
+			if step.Impl != nil {
+				for i, b := range step.Impl.Methods {
+					n := lambdas(b.Body) + l.missing(b)
+					l.params[l.impls[step.Impl].Methods[i]] = n
+					l.slots[b.Sym] = min(l.slots[b.Sym], n)
+				}
+				continue
 			}
-			l.add(DLet{Sym: b.Sym, Scheme: b.Scheme, PerUse: b.PerUse, Body: l.body(b.Body)})
+			for _, b := range step.Group.Bindings {
+				if b.PerUse && !l.constants[b.Sym] {
+					l.params[b.Sym] = l.missing(b)
+				}
+			}
 		}
 	}
 }
 
-// body lowers the body of a definition at top level, of a method or of a test.
-func (l *lowerer) body(e core.Expr) Expr {
-	l.mentions = map[*symbol.Symbol]int{}
-	l.count(e, 1)
-	return l.expr(e)
+// arity returns how many arguments a function of a type takes, as far as the type
+// shows.
+func arity(ty types.Type) int {
+	n := 0
+	for _, result, ok := types.SplitFun(ty); ok; _, result, ok = types.SplitFun(result) {
+		n++
+	}
+	return n
 }
 
-// count adds how often an expression mentions each local variable, or takes that
-// away.
-func (l *lowerer) count(e core.Expr, by int) {
-	core.Walk(e, func(e core.Expr) bool {
-		if v, ok := e.(*core.Var); ok && v.Sym.Kind == symbol.Local {
-			l.mentions[v.Sym] += by
+// lambdas returns how many parameters a definition is written with.
+func lambdas(body core.Expr) int {
+	n := 0
+	for lambda, ok := body.(*core.Lambda); ok; lambda, ok = body.(*core.Lambda) {
+		n, body = n+1, lambda.Body
+	}
+	return n
+}
+
+// missing returns how many more parameters a definition that is evaluated for each use can
+// have. In
+//
+//	impl Show Card where
+//	    show = showCard
+//
+// the body is a known function that lacks arguments, and evaluating it does nothing. So
+// this is the same as show a = showCard a, and then everything that calls show can do so
+// with its argument.
+func (l *lowerer) missing(b *core.Binding) int {
+	body := b.Body
+	for lambda, ok := body.(*core.Lambda); ok; lambda, ok = body.(*core.Lambda) {
+		body = lambda.Body
+	}
+	args := 0
+	for app, ok := body.(*core.App); ok; app, ok = body.(*core.App) {
+		switch arg := app.Arg.(type) {
+		case *core.Int, *core.Float, *core.String, *core.Bool, *core.Unit:
+		case *core.Var:
+			if n, known := l.known(arg); known && n == 0 {
+				return 0 // this is worked out for each use too
+			}
+		default:
+			return 0
 		}
-		return true
-	})
+		args, body = args+1, app.Func
+	}
+	if v, ok := body.(*core.Var); ok {
+		if n, _ := l.known(v); n > args {
+			return min(n-args, arity(b.Body.Type())-lambdas(b.Body))
+		}
+	}
+	return 0
 }
 
-// function returns the value of a definition that uses itself, which is a lambda.
-func function(body Expr) CExpr { return body.(EComplex).C.(CLambda) }
+// known returns how many arguments something takes that has a name, if it is a known
+// function.
+func (l *lowerer) known(v *core.Var) (int, bool) {
+	switch {
+	case v.Sym.Kind == symbol.Method:
+		if by, ok := v.Evidence[0].(*core.ByImpl); ok {
+			return l.params[l.impls[by.Impl].Methods[methodIndex(by.Impl, v.Sym)]], true
+		}
+		return l.slots[v.Sym], true
+	case v.Sym.Kind == symbol.Builtin:
+		return 1, true
+	}
+	n, ok := l.params[v.Sym]
+	return n, ok
+}
+
+func methodIndex(impl *core.Impl, method *symbol.Symbol) int {
+	return slices.IndexFunc(impl.Methods, func(b *core.Binding) bool { return b.Sym == method })
+}
+
+// callee returns a known function together with the types and the dictionaries of one use.
+func (l *lowerer) callee(v *core.Var) (Callee, bool) {
+	n, known := l.known(v)
+	if !known {
+		return Callee{}, false
+	}
+	c := Callee{Sym: v.Sym, Types: v.Types, Params: n}
+	evidence := v.Evidence
+	if v.Sym.Kind == symbol.External { // host code does not get any
+		evidence = nil
+	}
+	if v.Sym.Kind == symbol.Method {
+		if by, ok := evidence[0].(*core.ByImpl); ok {
+			c.Sym = l.impls[by.Impl].Methods[methodIndex(by.Impl, v.Sym)]
+			c.Types = slices.Concat(by.Types, v.Types[1:])
+			evidence = slices.Concat(by.Needs, evidence[1:])
+		} else {
+			c.Of = l.dicts.of(evidence[0], l)
+			evidence = evidence[1:]
+		}
+	}
+	for _, e := range evidence {
+		c.Dicts = append(c.Dicts, l.dicts.of(e, l))
+	}
+	return c, true
+}
+
+// ---------------------------------------------------------------------------
+// Definitions
+// ---------------------------------------------------------------------------
+
+// body lowers the value of a constant, or a test.
+func (l *lowerer) body(e core.Expr) Expr { return localLoops(sweep(l.expr(e))) }
+
+// function lowers a definition at top level that is a function.
+func (l *lowerer) function(b *core.Binding) *Func {
+	f := l.makeFunction(&Func{Sym: b.Sym, Scheme: b.Scheme}, b.Body, l.params[b.Sym])
+	f.Body = sweep(f.Body)
+	return f
+}
+
+// method lowers a method of an impl. Its function has the type parameters and constraints
+// of the impl, and after those its own.
+func (l *lowerer) method(impl *Impl, i int, b *core.Binding) *Func {
+	of := impl.Decl.Scheme
+	f := l.makeFunction(&Func{
+		Sym: impl.Methods[i],
+		Scheme: types.Scheme{
+			Params:      slices.Concat(of.Params, b.Scheme.Params),
+			Constraints: slices.Concat(of.Constraints, b.Scheme.Constraints),
+			Ty:          b.Scheme.Ty,
+		},
+		Impl:   impl,
+		Method: b.Sym,
+	}, b.Body, l.params[impl.Methods[i]])
+	f.Body = sweep(f.Body)
+	return f
+}
+
+// makeFunction completes a function with a certain number of parameters.
+func (l *lowerer) makeFunction(f *Func, body core.Expr, params int) *Func {
+	for _, c := range f.Scheme.Constraints {
+		f.Dicts = append(f.Dicts, DictParam{Sym: l.dicts.param(c), Constraint: c})
+	}
+	if len(f.Dicts) > 0 {
+		l.dicts.enter(f.Dicts)
+	}
+	f.Params, f.Body = l.lambda(body, params)
+	if len(f.Dicts) > 0 {
+		f.Body = l.dicts.leave(sweep(f.Body))
+	}
+	return f
+}
+
+// lambda lowers a function. If it has more parameters than lambdas, the rest are passed on
+// to what the innermost one returns, see missing.
+func (l *lowerer) lambda(body core.Expr, params int) ([]Param, Expr) {
+	list := make([]Param, 0, params)
+	ty := body.Type()
+	for len(list) < params {
+		param, result, _ := types.SplitFun(ty)
+		p := Param{Ty: param}
+		if lambda, ok := body.(*core.Lambda); ok {
+			p.Sym, body = lambda.Param, lambda.Body
+		} else {
+			p.Sym = l.fresh("a")
+			arg := &core.Var{Node: core.Node{Ty: param, At: body.Place()}, Sym: p.Sym}
+			body = &core.App{Node: core.Node{Ty: result, At: body.Place()}, Func: body, Arg: arg}
+		}
+		ty = result
+		list = append(list, p)
+	}
+	return list, l.expr(body)
+}
+
+// let lowers a local definition. What nothing mentions is removed later, see sweep. That
+// includes a value with a constraint, such as let f = sort in 1, for which no use says which
+// impl it needs: it is a function without parameters.
+func (l *lowerer) let(e *core.Let) Expr {
+	for _, b := range e.Group.Bindings { // so that mentions find them
+		if n := lambdas(b.Body); n > 0 {
+			l.params[b.Sym] = n
+		} else if b.PerUse {
+			l.params[b.Sym] = l.missing(b)
+		}
+	}
+	b := e.Group.Bindings[0]
+	if _, isFunction := l.params[b.Sym]; isFunction {
+		functions := EFuncs{}
+		for _, b := range e.Group.Bindings {
+			f := l.makeFunction(&Func{Sym: b.Sym, Scheme: b.Scheme}, b.Body, l.params[b.Sym])
+			functions.Groups = append(functions.Groups, &FuncGroup{Funcs: []*Func{f}})
+		}
+		functions.Body = l.expr(e.Body)
+		return functions
+	}
+	value := l.expr(b.Body)
+	let := ELet{Sym: b.Sym, Scheme: b.Scheme, Body: l.expr(e.Body)}
+	if len(b.Scheme.Params) > 0 {
+		switch value.(type) {
+		case ELet, EFuncs, ELetDict:
+			value = EComplex{C: CBlock{Body: value}}
+		}
+	}
+	return bind(value, let)
+}
+
+// bind puts a let around an expression that can take several steps: the let binds
+// the result of the last one.
+func bind(value Expr, let ELet) Expr {
+	switch v := value.(type) {
+	case EAtom:
+		let.Bind = CAtom{A: v.A}
+	case EComplex:
+		let.Bind = v.C
+	case ELet:
+		v.Body = bind(v.Body, let)
+		return v
+	case EFuncs:
+		v.Body = bind(v.Body, let)
+		return v
+	}
+	if result, ok := let.Body.(EAtom); ok { // let x = f y in x ends with the call
+		if v, ok := result.A.(AVar); ok && v.Sym == let.Sym && len(let.Scheme.Params) == 0 {
+			return EComplex{C: let.Bind}
+		}
+	}
+	return let
+}
+
+// doesNothing reports whether evaluating something only makes a value.
+func doesNothing(c CExpr) bool {
+	switch c.(type) {
+	case CAtom, CPartial, CLambda, CRecord, CFieldAccess, CRecordUpdate, CList, CTuple:
+		return true
+	}
+	return false
+}
 
 // ---------------------------------------------------------------------------
 // Expressions
@@ -157,21 +457,20 @@ func (l *lowerer) expr(expr core.Expr) Expr {
 	case *core.Unit:
 		return EAtom{A: AUnit{}}
 	case *core.Var:
-		return EAtom{A: l.variable(e)}
+		callee, known := l.callee(e)
+		switch {
+		case !known:
+			return EAtom{A: AVar{Sym: e.Sym, Ty: e.Ty, Types: e.Types}}
+		case callee.Params == 0:
+			return EComplex{C: CCall{Callee: callee, Ty: e.Ty}}
+		}
+		return EAtom{A: AFunc{Callee: callee, Ty: e.Ty}}
 
 	case *core.Lambda:
-		return EComplex{C: CLambda{Param: e.Param, Body: l.expr(e.Body), Ty: e.Ty}}
+		params, body := l.lambda(e, lambdas(e))
+		return EComplex{C: CLambda{Params: params, Body: body, Ty: e.Ty}}
 	case *core.App:
-		if e.Pipe {
-			return l.atom(e.Arg, func(arg Atom) Expr {
-				return l.atom(e.Func, func(fn Atom) Expr { return EComplex{C: CApp{Func: fn, Arg: arg, Ty: e.Ty}} })
-			})
-		}
-		return l.atom(e.Func, func(fn Atom) Expr {
-			return l.atom(e.Arg, func(arg Atom) Expr {
-				return EComplex{C: CApp{Func: fn, Arg: arg, Ty: e.Ty}}
-			})
-		})
+		return l.application(e, func(f function, arg Atom) Expr { return EComplex{C: f.applied(arg, e.Ty)} })
 	case *core.Let:
 		return l.let(e)
 	case *core.If:
@@ -190,12 +489,12 @@ func (l *lowerer) expr(expr core.Expr) Expr {
 	case *core.Binary:
 		return l.atom(e.Left, func(left Atom) Expr {
 			return l.atom(e.Right, func(right Atom) Expr {
-				return EComplex{C: CBinop{Op: e.Op, Left: left, Right: right, Ty: e.Ty, Number: e.Number}}
+				return EComplex{C: CBinop{Op: e.Op, Left: left, Right: right, Ty: e.Ty, Num: l.number(e.Number)}}
 			})
 		})
 	case *core.Negate:
 		return l.atom(e.Expr, func(a Atom) Expr {
-			return EComplex{C: CUnaryMinus{Expr: a, Ty: e.Ty, Number: e.Number}}
+			return EComplex{C: CUnaryMinus{Expr: a, Ty: e.Ty, Num: l.number(e.Number)}}
 		})
 
 	case *core.List:
@@ -248,106 +547,68 @@ func (l *lowerer) expr(expr core.Expr) Expr {
 // recordOf returns the record type that the type of a record is.
 func recordOf(ty types.Type) *symbol.Symbol { return ty.(types.TCon).Sym }
 
-// variable returns the atom for something with a name.
-//
-// Until impls are passed along (plan step 3), the impl of a trait method is found
-// from its first argument while the program runs. That needs a value of the type
-// that the impl is for. For a method that does not start with one, the atom says
-// which impl it is. If only the caller of the definition knows that, the backends
-// have no way to find out yet.
-func (l *lowerer) variable(e *core.Var) Atom {
-	if e.Sym.Kind == symbol.Method {
-		scheme := l.tree.SchemeOf(e.Sym)
-		arg, _, ok := types.SplitFun(scheme.Ty)
-		dispatches := ok && arg == types.Type(scheme.Params[0])
-		switch by := e.Evidence[0].(type) {
-		case *core.ByImpl:
-			if e.ByType || !dispatches {
-				return AImplRef{Method: e.Sym, Target: by.Impl.Target, Ty: e.Ty, Types: e.Types, Evidence: e.Evidence}
+// number returns the dictionary for arithmetic on a type parameter, or nil if the type is
+// known.
+func (l *lowerer) number(evidence core.Evidence) *symbol.Symbol {
+	if given, ok := evidence.(core.Given); ok {
+		return l.dicts.of(given, l)
+	}
+	return nil
+}
+
+// function is what stands before an argument: a function value, or a known function that
+// lacks arguments. Giving it fewer than it needs does nothing. So the call can wait until
+// the others are worked out, and then take all of them at once.
+type function struct {
+	value Atom // or nil
+	Callee
+	args []Atom
+}
+
+// applied returns the application to one more argument, with a result of type ty.
+func (f function) applied(arg Atom, ty types.Type) CExpr {
+	args := slices.Concat(f.args, []Atom{arg})
+	switch {
+	case f.value != nil:
+		return CApp{Func: f.value, Arg: arg, Ty: ty}
+	case len(args) < f.Params:
+		return CPartial{Callee: f.Callee, Args: args, Ty: ty}
+	}
+	return CCall{Callee: f.Callee, Args: args, Ty: ty}
+}
+
+// application lowers the parts of an application, in the order in which they have to be
+// evaluated.
+func (l *lowerer) application(e *core.App, k func(function, Atom) Expr) Expr {
+	if e.Pipe {
+		return l.atom(e.Arg, func(arg Atom) Expr {
+			return l.toCall(e.Func, func(f function) Expr { return k(f, arg) })
+		})
+	}
+	return l.toCall(e.Func, func(f function) Expr {
+		return l.atom(e.Arg, func(arg Atom) Expr { return k(f, arg) })
+	})
+}
+
+// toCall lowers an expression that is applied to an argument.
+func (l *lowerer) toCall(expr core.Expr, k func(function) Expr) Expr {
+	switch e := expr.(type) {
+	case *core.Var:
+		if callee, known := l.callee(e); known && callee.Params > 0 {
+			return k(function{Callee: callee})
+		}
+	case *core.App:
+		return l.application(e, func(f function, arg Atom) Expr {
+			switch c := f.applied(arg, e.Ty).(type) {
+			case CPartial:
+				return k(function{Callee: c.Callee, args: c.Args})
+			default:
+				tmp := l.fresh("t")
+				return ELet{Sym: tmp, Scheme: types.Scheme{Ty: e.Ty}, Bind: c, Body: k(function{value: AVar{Sym: tmp, Ty: e.Ty}})}
 			}
-		case core.Given:
-			if !dispatches && l.prog.Missing[l.current] == nil {
-				l.prog.Missing[l.current] = l.source.Report(diag.Errorf("Not supported yet", int(e.At.Line),
-					"this use of '%s' works for every type with %s, and whoever uses it says which one. The compiler accepts that, but cannot make a program of it yet. Write the method for one type instead, in the form Type:%s", e.Sym.Name, e.Sym.Owner.Name, e.Sym.Name))
-			}
-		}
+		})
 	}
-	return AVar{Sym: e.Sym, Ty: e.Ty, Types: e.Types, Evidence: e.Evidence}
-}
-
-// let lowers a local definition. A value that nothing mentions is worked out
-// anyway, since that can do something. A function is left out, and so is a value with a
-// constraint: that does nothing (see core.Binding), and no use says which impl it needs.
-func (l *lowerer) let(e *core.Let) Expr {
-	rest := l.expr(e.Body) // first, because it can turn out that this mentions less
-	if e.Group.Recursive {
-		return l.letRec(e.Group.Bindings, rest)
-	}
-	b := e.Group.Bindings[0]
-	let := ELet{Sym: b.Sym, Scheme: b.Scheme, PerUse: b.PerUse, Body: rest}
-	if l.mentions[b.Sym] == 0 {
-		if _, isFunction := b.Body.(*core.Lambda); isFunction || b.PerUse {
-			l.count(b.Body, -1)
-			return rest
-		}
-		let.Sym = symbol.NewLocal("_", diag.Span{})
-	}
-	value := l.expr(b.Body)
-	if len(b.Scheme.Params) > 0 {
-		switch value.(type) {
-		case ELet, ELetRec:
-			value = EComplex{C: CBlock{Body: value}}
-		}
-	}
-	return bind(value, let)
-}
-
-// letRec lowers functions that use each other, or one that uses itself.
-func (l *lowerer) letRec(group []*core.Binding, rest Expr) Expr {
-	all := func(by int) {
-		for _, b := range group {
-			l.count(b.Body, by)
-		}
-	}
-	all(-1)
-	if !slices.ContainsFunc(group, func(b *core.Binding) bool { return l.mentions[b.Sym] > 0 }) {
-		return rest
-	}
-	all(1)
-	bindings := make([]RecBinding, len(group))
-	for i, b := range group {
-		bindings[i] = RecBinding{Sym: b.Sym, Scheme: b.Scheme, Bind: function(l.expr(b.Body))}
-	}
-	return ELetRec{Bindings: bindings, Body: rest}
-}
-
-// bind puts a let around an expression that can take several steps: the let binds
-// the result of the last one.
-func bind(value Expr, let ELet) Expr {
-	switch v := value.(type) {
-	case EAtom:
-		let.Bind = CAtom{A: v.A}
-	case EComplex:
-		let.Bind = v.C
-	case ELet:
-		v.Body = bind(v.Body, let)
-		return v
-	case ELetRec:
-		v.Body = bind(v.Body, let)
-		return v
-	}
-	return let
-}
-
-// Unfold returns a let whose value is a block as a chain of lets. The steps of the
-// block lose the scope that their types need, so this is only for backends that do
-// not look at type parameters.
-func Unfold(let ELet) (Expr, bool) {
-	block, ok := let.Bind.(CBlock)
-	if !ok {
-		return nil, false
-	}
-	return bind(block.Body, let), true
+	return l.atom(expr, func(a Atom) Expr { return k(function{value: a}) })
 }
 
 // atom lowers an expression to an atom, inserting let bindings for complex
