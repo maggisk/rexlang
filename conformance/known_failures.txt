@@ -17,6 +17,7 @@ commands/two-programs-in-one-directory | native | 2 | all programs share one bui
 modules/aliases-string-then-list | both | 2 | imports of an already loaded module get no alias
 modules/imported-impl-calls-helper | both | 2 | names in impl bodies are not resolved in their own module
 modules/length-of-list-and-string | native | 2 | String.length gets the type of List.length; Go build error
+modules/main-from-another-module | both | 2 | the generated code starts a main that is not there
 modules/names-and-alias-of-one-module | both | 2 | imports of an already loaded module get no alias
 modules/package-and-app-share-a-module-name | both | 2 | the app's module is used in place of the package's
 modules/package-module-imports-sibling | both | 2 | imports inside a package module are not resolved
@@ -26,10 +27,13 @@ modules/qualified-type | both | 2 | A.Click is undefined in the generated code
 modules/record-type-not-imported | both | 2 | record types are visible without importing them
 modules/two-models | both | 2 | types are known by their bare name only
 modules/types-with-one-name-stay-apart | both | 2 | types are known by their bare name only
+names/import-used-in-an-impl | native | 2 | names in impl bodies are not resolved; Go build error
 names/let-hides-let | both | 2 | both become one variable in the generated code
 names/local-hides-import | both | 2 | the import replaces the local name
 names/same-as-runtime-functions | both | 2 | clashes with functions of the generated runtime
 names/top-level-hides-prelude | both | 2 | 'error' is also a function of the generated runtime
+names/trait-method-named-like-an-import | both | 2 | the import runs instead of the trait method
+names/two-traits-with-one-method | both | 2 | the later trait wins
 stdlib/datetime | native | 2 | Show instances call helpers that are undefined in the generated code
 types/main-is-missing | both | 2 | rex build and rex --compile do not look at main
 
@@ -148,6 +152,7 @@ commands/test-helper-that-ends-with-assert | native | 3 | Go build error: missin
 data/discarded-values | browser | 3 | syntax error in the generated code
 data/five-tuple | native | 3 | Go build error
 data/main-without-arguments | both | 3 | main is called with () instead of a list
+data/match-on-unit | native | 3 | Go build error: the value that is matched is not used
 data/print-does-not-end-the-line | browser | 3 | print ends the line
 data/println-returns-its-argument | browser | 3 | println returns ()
 data/record-equality | browser | 3 | a record from the constructor function carries an extra $type field
