@@ -63,9 +63,10 @@ func TestRandomPrograms(t *testing.T) {
 				for i, result := range g.results {
 					show += fmt.Sprintf("        _ = println \"%d.%d: ${%s}\"\n", seed, i, result)
 				}
-				// A program can leave a type open that a trait needs to know. All others are right
+				// A program can leave a type open that a trait or a field needs to know. All others
+				// are right
 				if _, err := checkProgram("native", complete(own, show)); err != nil {
-					if !strings.Contains(err.Error(), "cannot tell which impl") {
+					if !strings.Contains(err.Error(), "cannot tell which impl") && !strings.Contains(err.Error(), "of a value of unknown type") {
 						t.Fatalf("%v\nin\n%s", err, own)
 					}
 					rejected++
