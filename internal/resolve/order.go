@@ -16,25 +16,32 @@ type Group struct {
 	Impl        *ast.ImplDecl
 }
 
-// Order returns the definitions and impls of the module in an order in which each
-// comes after what it uses, as far as possible. The backends evaluate constants
-// in this order.
-func (m *Module) Order() []Group {
-	index := map[*symbol.Symbol]int{}
+// Uses returns the numbers of the definitions that each definition of the module
+// uses, and after those what each impl uses.
+func (m *Module) Uses() [][]int {
+	index := make(map[*symbol.Symbol]int, len(m.Definitions))
 	for i, d := range m.Definitions {
 		index[d.Sym] = i
 	}
+	uses := make([][]int, 0, len(m.Definitions)+len(m.Impls))
+	for _, d := range m.Definitions {
+		uses = append(uses, Uses(d.Body, index))
+	}
+	for _, impl := range m.Impls {
+		uses = append(uses, Uses(impl, index))
+	}
+	return uses
+}
+
+// Order returns the definitions and impls of the module in an order in which each
+// comes after what it uses, as far as possible. The backends evaluate constants
+// in this order. uses is the result of Uses.
+func (m *Module) Order(uses [][]int) []Group {
 	// Impls count as nodes after the definitions, but go first: they come right
 	// after what they use, so that what uses them comes later.
-	uses := make([][]int, len(m.Definitions)+len(m.Impls))
-	for i, d := range m.Definitions {
-		uses[i] = Uses(d.Body, index)
-	}
 	order := make([]int, 0, len(uses))
-	for i, impl := range m.Impls {
-		node := len(m.Definitions) + i
-		uses[node] = Uses(impl, index)
-		order = append(order, node)
+	for i := range m.Impls {
+		order = append(order, len(m.Definitions)+i)
 	}
 	for i := range m.Definitions {
 		order = append(order, i)

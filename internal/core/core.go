@@ -64,25 +64,29 @@ type Program struct {
 	// List String to Int. It is nil if no main was asked for.
 	Start *Var
 
+	// What the modules declare, once somebody asked for it. It has indexed modules
 	schemes map[*symbol.Symbol]types.Scheme
 	types   map[*symbol.Symbol]*Type
+	indexed int
 }
 
-// Add adds a module to the program.
-func (p *Program) Add(m *Module) {
-	p.Modules = append(p.Modules, m)
+func (p *Program) index() {
 	if p.schemes == nil {
 		p.schemes, p.types = map[*symbol.Symbol]types.Scheme{}, map[*symbol.Symbol]*Type{}
 	}
-	m.declared(func(s *symbol.Symbol, scheme types.Scheme) { p.schemes[s] = scheme })
-	for _, t := range m.Types {
-		p.types[t.Sym] = t
+	for ; p.indexed < len(p.Modules); p.indexed++ {
+		m := p.Modules[p.indexed]
+		m.declared(func(s *symbol.Symbol, scheme types.Scheme) { p.schemes[s] = scheme })
+		for _, t := range m.Types {
+			p.types[t.Sym] = t
+		}
 	}
 }
 
 // SchemeOf returns the type of what a module defines at top level, or of what is
 // built into the language.
 func (p *Program) SchemeOf(s *symbol.Symbol) types.Scheme {
+	p.index()
 	if scheme, ok := p.schemes[s]; ok {
 		return scheme
 	}
@@ -90,7 +94,10 @@ func (p *Program) SchemeOf(s *symbol.Symbol) types.Scheme {
 }
 
 // TypeOf returns the declaration of a type, or nil for a built-in one.
-func (p *Program) TypeOf(s *symbol.Symbol) *Type { return p.types[s] }
+func (p *Program) TypeOf(s *symbol.Symbol) *Type {
+	p.index()
+	return p.types[s]
+}
 
 // Module is a module of the program.
 type Module struct {

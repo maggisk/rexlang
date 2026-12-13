@@ -12,14 +12,14 @@ import (
 // Scope is what is known at one place of a program while something checks it: the
 // tree here (see Verify), or what is made of it later.
 type Scope struct {
-	Program *Program
-	Locals  map[*symbol.Symbol]types.Scheme
+	Locals map[*symbol.Symbol]types.Scheme
 	// Module is the number of the module that this is in. It can use what is
 	// declared there and in the modules before.
 	Module int
 
 	declared map[*symbol.Symbol]int // values, types and traits, by the number of the module
 	schemes  map[*symbol.Symbol]types.Scheme
+	types    map[*symbol.Symbol]*Type
 	params   map[*types.Param]bool // those that stand for something here
 	given    map[types.Constraint]bool
 	owned    map[*types.Param]bool // those that belong to something already
@@ -36,10 +36,10 @@ type implKey struct {
 // NewScope returns the scope outside of all definitions of a program.
 func NewScope(p *Program) *Scope {
 	s := &Scope{
-		Program:  p,
 		Locals:   map[*symbol.Symbol]types.Scheme{},
 		declared: map[*symbol.Symbol]int{},
 		schemes:  map[*symbol.Symbol]types.Scheme{},
+		types:    map[*symbol.Symbol]*Type{},
 		params:   map[*types.Param]bool{},
 		given:    map[types.Constraint]bool{},
 		owned:    map[*types.Param]bool{},
@@ -54,6 +54,7 @@ func NewScope(p *Program) *Scope {
 		})
 		for _, t := range m.Types {
 			s.declared[t.Sym] = i
+			s.types[t.Sym] = t
 		}
 		for _, t := range m.Traits {
 			s.declared[t.Sym] = i
@@ -132,6 +133,9 @@ func (s *Scope) Enter(params []*types.Param, constraints []types.Constraint) (le
 	}
 }
 
+// Type returns the declaration of a type, or nil for a built-in one.
+func (s *Scope) Type(sym *symbol.Symbol) *Type { return s.types[sym] }
+
 // Trait returns a trait, or nil for Num.
 func (s *Scope) Trait(trait *symbol.Symbol) (*Trait, error) {
 	if t := s.traits[trait]; t != nil || trait == symbol.Num {
@@ -165,7 +169,7 @@ func (s *Scope) Valid(ty types.Type) error {
 		want, ok := builtinTypes[t.Sym]
 		if t.Sym == symbol.Tuple {
 			want, ok = max(len(t.Args), 2), true
-		} else if info := s.Program.TypeOf(t.Sym); info != nil {
+		} else if info := s.Type(t.Sym); info != nil {
 			want, ok = len(info.Params), true
 		}
 		if !ok {

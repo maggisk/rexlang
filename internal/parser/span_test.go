@@ -15,20 +15,20 @@ import (
 // textAt returns a piece of a source.
 func textAt(source string, at diag.Span) string {
 	lines := strings.Split(source, "\n")
-	if at.Line < 1 || at.EndLine < at.Line || at.EndLine > len(lines) {
+	if at.Line < 1 || at.EndLine < at.Line || int(at.EndLine) > len(lines) {
 		return fmt.Sprintf("<nothing at %v>", at)
 	}
 	var out []string
 	for n := at.Line; n <= at.EndLine; n++ {
 		line := []rune(lines[n-1])
-		from, to := 1, len(line)+1
+		from, to := int32(1), int32(len(line)+1)
 		if n == at.Line {
 			from = at.Col
 		}
 		if n == at.EndLine {
 			to = at.EndCol
 		}
-		if from < 1 || to > len(line)+1 || from > to {
+		if from < 1 || int(to) > len(line)+1 || from > to {
 			return fmt.Sprintf("<nothing at %v>", at)
 		}
 		out = append(out, string(line[from-1:to-1]))

@@ -26,7 +26,7 @@ func (tc *checker) pattern(pat ast.Pattern, ty types.Type) (core.Pattern, shape,
 	case ast.PWild:
 		return &core.PWild{Node: node(ty, p.At)}, shape{}, nil
 	case ast.PVar:
-		tc.bind(p.Sym, &binding{scheme: types.Scheme{Ty: ty}})
+		tc.locals[p.Sym] = local{ty: ty}
 		return &core.PVar{Node: node(ty, p.At), Sym: p.Sym}, shape{}, nil
 	case ast.PUnit:
 		return &core.PUnit{Node: node(ty, p.At)}, shape{ctor: unitCtor}, fits(types.TUnit)

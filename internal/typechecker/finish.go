@@ -145,7 +145,7 @@ func (f *finisher) typ(ty types.Type) types.Type {
 					t.Args[i] = f.typ(arg)
 				}
 			}
-			return t
+			return ty
 		}
 		return types.Map(t, func(leaf types.Type) types.Type { return f.typ(leaf) })
 	}
@@ -179,7 +179,7 @@ func (f *finisher) evidence(trait *symbol.Symbol, ty types.Type, at core.Expr) c
 	}
 	inst := f.tc.instances[instanceKey{trait, con.Target()}]
 	if inst == nil {
-		f.problems = append(f.problems, f.tc.lacksInstance(trait, ty, at.Place().Line))
+		f.problems = append(f.problems, f.tc.lacksInstance(trait, ty, int(at.Place().Line)))
 		return nil
 	}
 	if trait == symbol.Num {
@@ -211,7 +211,7 @@ func (t *Trait) takesValue() bool {
 func (f *finisher) whichImpl(trait *symbol.Symbol, at *core.Var) {
 	tc, name := f.tc, at.Sym.Name
 	problem := func(advice string) error {
-		return errorAt(at.At.Line, "cannot tell which impl of %s '%s' needs here: its type is %s, and nothing says what _ is. Say it in a signature%s",
+		return errorAt(int(at.At.Line), "cannot tell which impl of %s '%s' needs here: its type is %s, and nothing says what _ is. Say it in a signature%s",
 			tc.print.Symbols(trait)[0], name, tc.print.Type(at.Ty), advice)
 	}
 	if at.Sym.Kind != symbol.Method || at.Sym.Owner != trait {
@@ -420,7 +420,7 @@ func (tc *checker) addTree() {
 	for _, d := range tc.module.Externals {
 		m.Externals = append(m.Externals, &core.External{Sym: d.Sym, Scheme: tc.bindings[d.Sym].scheme})
 	}
-	for _, g := range tc.module.Order() {
+	for _, g := range tc.module.Order(tc.uses) {
 		if g.Impl != nil {
 			m.Steps = append(m.Steps, core.Step{Impl: impls[g.Impl]})
 			continue
@@ -431,7 +431,7 @@ func (tc *checker) addTree() {
 		}
 		m.Steps = append(m.Steps, core.Step{Group: group})
 	}
-	tc.tree.Add(m)
+	tc.tree.Modules = append(tc.tree.Modules, m)
 	if tc.module.Source.Entry {
 		tc.tree.Entries = append(tc.tree.Entries, m)
 	}

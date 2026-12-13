@@ -118,6 +118,7 @@ type checker struct {
 	knowledge
 
 	definitions []*definition
+	uses        [][]int                        // what the definitions and impls use, see resolve.Module.Uses
 	impls       []*instance                    // those of this module
 	required    []requirement                  // see requirements.go, also for the next three
 	inferred    []inferredDefinition           // without a signature and with type parameters
@@ -136,17 +137,18 @@ type checker struct {
 	print        types.Printer // prints types for the reader of the module
 	withField    map[string][]*TypeInfo
 
-	lastID int
-	line   int       // of the expression that is being checked
-	trail  *[]change // where attempt records changes to variables
+	lastID int32
+	line   int  // of the expression that is being checked
+	trying bool // attempt records changes to variables in trail
+	trail  []change
 	frame
 }
 
 // frame is the state of checking one group of top-level definitions, impl method
 // or test.
 type frame struct {
-	locals   map[*symbol.Symbol]*binding
-	level    int
+	locals   map[*symbol.Symbol]local
+	level    int32
 	fields   []*fieldUse  // fields of records of a type that is not known yet
 	numbers  []*types.Var // what has to be a number
 	compared []comparison // what is compared with == or <
@@ -155,7 +157,18 @@ type frame struct {
 	undecided *definition
 }
 
-func newFrame() frame { return frame{locals: map[*symbol.Symbol]*binding{}} }
+// startFrame starts with a new group, method or test.
+func (tc *checker) startFrame() {
+	clear(tc.locals)
+	tc.frame = frame{locals: tc.locals}
+}
+
+// local is what a local name stands for: a value of one type, such as a parameter,
+// or a definition.
+type local struct {
+	ty      types.Type
+	binding *binding
+}
 
 // checker returns the checker for a module. The modules it imports have been
 // checked.
@@ -167,7 +180,8 @@ func (p *program) checker(m *resolve.Module) *checker {
 		general:      map[*symbol.Symbol]*binding{},
 		typesInScope: m.TypesInScope(),
 		print:        types.Printer{In: m.Names()},
-		frame:        newFrame(),
+		uses:         m.Uses(),
+		frame:        frame{locals: map[*symbol.Symbol]local{}},
 	}
 	for _, imported := range m.Imports {
 		tc.knowledge.add(p.known[imported])
@@ -181,9 +195,10 @@ func (tc *checker) fresh() *types.Var {
 	return &types.Var{ID: tc.lastID, Level: tc.level}
 }
 
-// lookup returns the type of a name.
+// lookup returns the type of a definition, or nil for a parameter and what a
+// pattern binds.
 func (tc *checker) lookup(s *symbol.Symbol) *binding {
-	if b := tc.locals[s]; b != nil {
+	if b := tc.locals[s].binding; b != nil {
 		return b
 	}
 	if b := tc.bindings[s]; b != nil {
@@ -191,9 +206,6 @@ func (tc *checker) lookup(s *symbol.Symbol) *binding {
 	}
 	return builtinValues[s]
 }
-
-// bind gives a local name its type.
-func (tc *checker) bind(s *symbol.Symbol, b *binding) { tc.locals[s] = b }
 
 // checkModule checks the declarations of a module. starts says that the program
 // starts with its main.
@@ -273,7 +285,7 @@ func (tc *checker) checkMain() error {
 	if _, ok := main.body.(ast.Fun); !ok {
 		return errorAt(main.line, "main has to be a function, because the program starts by calling it: main args = ...")
 	}
-	tc.frame = newFrame()
+	tc.startFrame()
 	tc.line = main.line
 	b := tc.bindings[main.sym]
 	want := types.TFun(types.TList(types.TString), types.TInt)

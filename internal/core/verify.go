@@ -85,7 +85,7 @@ type verifier struct {
 func (v *verifier) fail(at interface{ Place() diag.Span }, format string, args ...any) {
 	place := v.current.ID.String()
 	if at != nil && v.current.Source != nil {
-		file, line := v.current.Source.Locate(at.Place().Line)
+		file, line := v.current.Source.Locate(int(at.Place().Line))
 		place = fmt.Sprintf("%s:%d:%d", file.Name, line, at.Place().Col)
 	}
 	v.problems = append(v.problems, fmt.Sprintf("%s: %s: %s", place, v.where, fmt.Sprintf(format, args...)))
@@ -546,7 +546,7 @@ func (v *verifier) expr(expr Expr) {
 // record returns the record type that a type is.
 func (v *verifier) record(at Expr, ty types.Type) (*Type, []types.Type) {
 	if con, ok := ty.(types.TCon); ok {
-		if info := v.Program.TypeOf(con.Sym); info != nil && info.Record {
+		if info := v.Type(con.Sym); info != nil && info.Record {
 			return info, con.Args
 		}
 	}
@@ -612,7 +612,7 @@ func (v *verifier) pattern(pat Pattern, ty types.Type, names *[]*symbol.Symbol) 
 			v.pattern(item, con.Args[i], names)
 		}
 	case *PCtor:
-		info := v.Program.TypeOf(con.Sym)
+		info := v.Type(con.Sym)
 		if info == nil || info.Record || len(info.Params) != len(con.Args) {
 			v.fail(pat, "a pattern for a constructor and a value of type %s", show(ty)[0])
 			return
@@ -626,7 +626,7 @@ func (v *verifier) pattern(pat Pattern, ty types.Type, names *[]*symbol.Symbol) 
 			v.pattern(arg, types.Substitute(info.Ctors[i].Args[j], info.Params, con.Args), names)
 		}
 	case *PRecord:
-		info := v.Program.TypeOf(con.Sym)
+		info := v.Type(con.Sym)
 		if info == nil || !info.Record {
 			v.fail(pat, "a pattern for a record and a value of type %s", show(ty)[0])
 			return

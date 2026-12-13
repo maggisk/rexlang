@@ -37,8 +37,8 @@ type TCon struct {
 // the type is known, Is points to it, and every type that contains the
 // variable has changed with it.
 type Var struct {
-	ID     int
-	Level  int              // how many enclosing definitions it was created in
+	ID     int32
+	Level  int32            // how many enclosing definitions it was created in
 	Is     Type             // what it turned out to be, or nil
 	Rigid  string           // its name in a signature: it stands for any type, so it is not worked out
 	Traits []*symbol.Symbol // the traits it must have, or for a rigid variable: is known to have

@@ -240,13 +240,14 @@ func (tc *checker) inferFieldAccess(e ast.FieldAccess) (*core.Access, error) {
 	return &core.Access{Node: node(use.ty, e.At), Record: tree, Field: e.Field}, tc.useField(use)
 }
 
-func (tc *checker) checkRecordUpdate(e ast.RecordUpdate, want expected) (core.Expr, error) {
+func (tc *checker) checkRecordUpdate(expr ast.Expr, want expected) (core.Expr, error) {
+	e := expr.(ast.RecordUpdate)
 	tree, record, err := tc.infer(e.Record)
 	if err != nil {
 		return nil, err
 	}
 	// An update changes no types
-	if err := tc.expect(e, want, record); err != nil {
+	if err := tc.expect(expr, want, record); err != nil {
 		return nil, err
 	}
 	var with []string
@@ -288,7 +289,8 @@ func (tc *checker) namedRecord(name string, ctor *symbol.Symbol) (*TypeInfo, err
 	return info, nil
 }
 
-func (tc *checker) checkRecordCreate(e ast.RecordCreate, want expected) (core.Expr, error) {
+func (tc *checker) checkRecordCreate(expr ast.Expr, want expected) (core.Expr, error) {
+	e := expr.(ast.RecordCreate)
 	info, err := tc.namedRecord(e.TypeName, e.Sym)
 	if err != nil {
 		return nil, err

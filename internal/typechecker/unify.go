@@ -31,20 +31,19 @@ type change struct {
 }
 
 func (tc *checker) record(v *types.Var) {
-	if tc.trail != nil {
-		*tc.trail = append(*tc.trail, change{v, *v})
+	if tc.trying {
+		tc.trail = append(tc.trail, change{v, *v})
 	}
 }
 
 // attempt is like unify, but leaves everything as it was when it fails.
 func (tc *checker) attempt(a, b types.Type) *clash {
 	numbers, required := len(tc.numbers), len(tc.required)
-	var trail []change
-	tc.trail = &trail
+	tc.trying, tc.trail = true, tc.trail[:0]
 	c := tc.unify(a, b)
-	tc.trail = nil
+	tc.trying = false
 	if c != nil {
-		for _, ch := range slices.Backward(trail) {
+		for _, ch := range slices.Backward(tc.trail) {
 			*ch.v = ch.before
 		}
 		tc.numbers = tc.numbers[:numbers]
@@ -154,7 +153,7 @@ func (tc *checker) reach(v *types.Var, ty types.Type) *clash {
 }
 
 // lower makes the variables in a type belong to an outer level.
-func (tc *checker) lower(ty types.Type, level int) {
+func (tc *checker) lower(ty types.Type, level int32) {
 	switch t := tc.prune(ty).(type) {
 	case *types.Var:
 		if t.Level > level && t.Rigid == "" {

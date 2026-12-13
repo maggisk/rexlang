@@ -60,29 +60,29 @@ func (tc *checker) expect(e ast.Expr, want expected, found types.Type) error {
 func (tc *checker) checkExpr(expr ast.Expr, want expected) (core.Expr, error) {
 	switch e := expr.(type) {
 	case ast.IntLit:
-		return &core.Int{Node: node(types.TInt, e.At), Value: e.Value}, tc.expect(e, want, types.TInt)
+		return &core.Int{Node: node(types.TInt, e.At), Value: e.Value}, tc.expect(expr, want, types.TInt)
 	case ast.FloatLit:
-		return &core.Float{Node: node(types.TFloat, e.At), Value: e.Value}, tc.expect(e, want, types.TFloat)
+		return &core.Float{Node: node(types.TFloat, e.At), Value: e.Value}, tc.expect(expr, want, types.TFloat)
 	case ast.StringLit:
-		return &core.String{Node: node(types.TString, e.At), Value: e.Value}, tc.expect(e, want, types.TString)
+		return &core.String{Node: node(types.TString, e.At), Value: e.Value}, tc.expect(expr, want, types.TString)
 	case ast.BoolLit:
-		return &core.Bool{Node: node(types.TBool, e.At), Value: e.Value}, tc.expect(e, want, types.TBool)
+		return &core.Bool{Node: node(types.TBool, e.At), Value: e.Value}, tc.expect(expr, want, types.TBool)
 	case ast.UnitLit:
-		return &core.Unit{Node: node(types.TUnit, e.At)}, tc.expect(e, want, types.TUnit)
+		return &core.Unit{Node: node(types.TUnit, e.At)}, tc.expect(expr, want, types.TUnit)
 
 	case ast.Var:
 		if e.Sym == symbol.Todo {
 			tc.warn(e.Line, "todo remains in code").Todo = true
 		}
 		v := tc.use(e.Sym, e.At)
-		return v, tc.expect(e, want, v.Ty)
+		return v, tc.expect(expr, want, v.Ty)
 
 	case ast.TypeMember:
 		v, err := tc.inferTypeMember(e)
 		if err != nil {
 			return nil, err
 		}
-		return v, tc.expect(e, want, v.Ty)
+		return v, tc.expect(expr, want, v.Ty)
 
 	case ast.StringInterp:
 		tc.mentionsTrait(tc.source.Prelude.Show)
@@ -93,16 +93,16 @@ func (tc *checker) checkExpr(expr ast.Expr, want expected) (core.Expr, error) {
 				return nil, err
 			}
 		}
-		return tree, tc.expect(e, want, types.TString)
+		return tree, tc.expect(expr, want, types.TString)
 
 	case ast.TaggedTemplate:
-		return tc.checkTaggedTemplate(e, want)
+		return tc.checkTaggedTemplate(expr, want)
 
 	case ast.UnaryMinus:
-		return tc.checkNegation(e, want)
+		return tc.checkNegation(expr, want)
 
 	case ast.Binop:
-		return tc.checkBinop(e, want)
+		return tc.checkBinop(expr, want)
 
 	case ast.If:
 		cond, err := tc.check(e.Cond, expected{types.TBool, because{kind: becauseCondition}})
@@ -118,13 +118,13 @@ func (tc *checker) checkExpr(expr ast.Expr, want expected) (core.Expr, error) {
 		return &core.If{Node: node(want.ty, e.At), Cond: cond, Then: then, Else: other}, err
 
 	case ast.Match:
-		return tc.checkMatch(e, want)
+		return tc.checkMatch(expr, want)
 
 	case ast.Fun:
-		return tc.checkFun(e, want)
+		return tc.checkFun(expr, want)
 
 	case ast.App:
-		return tc.checkApp(e, want)
+		return tc.checkApp(expr, want)
 
 	case ast.Let:
 		return tc.checkLet(e.At, e.InExpr, want, func() (inside, error) { return tc.defineLet(e) })
@@ -167,24 +167,24 @@ func (tc *checker) checkExpr(expr ast.Expr, want expected) (core.Expr, error) {
 		return tree, nil
 
 	case ast.RecordCreate:
-		return tc.checkRecordCreate(e, want)
+		return tc.checkRecordCreate(expr, want)
 
 	case ast.FieldAccess:
 		tree, err := tc.inferFieldAccess(e)
 		if err != nil {
 			return nil, err
 		}
-		return tree, tc.expect(e, want, tree.Ty)
+		return tree, tc.expect(expr, want, tree.Ty)
 
 	case ast.RecordUpdate:
-		return tc.checkRecordUpdate(e, want)
+		return tc.checkRecordUpdate(expr, want)
 
 	case ast.Assert:
 		cond, err := tc.check(e.Expr, expected{types.TBool, because{kind: becauseAssert}})
 		if err != nil {
 			return nil, err
 		}
-		return &core.Assert{Node: node(types.TUnit, e.At), Expr: cond}, tc.expect(e, want, types.TUnit)
+		return &core.Assert{Node: node(types.TUnit, e.At), Expr: cond}, tc.expect(expr, want, types.TUnit)
 
 	case ast.TypeDecl, ast.Import, ast.Export, ast.TraitDecl, ast.ImplDecl, ast.TypeAnnotation, ast.ExternalDecl, ast.TestDecl:
 		return nil, errorAt(0, "this declaration can only stand at the top level of a module")
@@ -195,6 +195,9 @@ func (tc *checker) checkExpr(expr ast.Expr, want expected) (core.Expr, error) {
 // use returns one mention of a name. Which impls it needs follows from what its
 // types turn out to be.
 func (tc *checker) use(s *symbol.Symbol, at diag.Span) *core.Var {
+	if l := tc.locals[s]; l.ty != nil {
+		return &core.Var{Node: node(l.ty, at), Sym: s}
+	}
 	b := tc.lookup(s)
 	tc.mentionsName(b)
 	if b.undecided != nil {
@@ -246,7 +249,8 @@ func (tc *checker) checkLet(at diag.Span, in ast.Expr, want expected, define fun
 	return definition(body, at), nil
 }
 
-func (tc *checker) checkFun(e ast.Fun, want expected) (core.Expr, error) {
+func (tc *checker) checkFun(expr ast.Expr, want expected) (core.Expr, error) {
+	e := expr.(ast.Fun)
 	param, result, ok := types.SplitFun(want.ty)
 	var mismatch *clash
 	var ty types.Type
@@ -255,7 +259,7 @@ func (tc *checker) checkFun(e ast.Fun, want expected) (core.Expr, error) {
 		ty = types.TFun(param, result)
 		mismatch = tc.attempt(want.ty, ty)
 	}
-	tc.bind(e.Sym, &binding{scheme: types.Scheme{Ty: param}})
+	tc.locals[e.Sym] = local{ty: param}
 	body, err := tc.check(e.Body, expected{result, want.why.result()})
 	if err == nil && mismatch != nil {
 		err = tc.explain(mismatch, want, ty, e)
@@ -265,8 +269,10 @@ func (tc *checker) checkFun(e ast.Fun, want expected) (core.Expr, error) {
 
 // checkApp checks a function with all its arguments at once. What is expected
 // of the result is compared first, so that it is known inside the arguments.
-func (tc *checker) checkApp(e ast.App, want expected) (core.Expr, error) {
-	apps := []ast.App{e} // from the outside, so the last argument comes first
+func (tc *checker) checkApp(expr ast.Expr, want expected) (core.Expr, error) {
+	e := expr.(ast.App)
+	var few [4]ast.App
+	apps := append(few[:0], e) // from the outside, so the last argument comes first
 	head := e.Func
 	for {
 		app, ok := head.(ast.App)
@@ -319,7 +325,7 @@ func (tc *checker) checkApp(e ast.App, want expected) (core.Expr, error) {
 	if known {
 		return tree, nil
 	}
-	return tree, tc.expect(e, want, ty)
+	return tree, tc.expect(expr, want, ty)
 }
 
 // calledName returns what a function is called in the source, or "".
@@ -335,7 +341,8 @@ func calledName(head ast.Expr) string {
 	return ""
 }
 
-func (tc *checker) checkTaggedTemplate(e ast.TaggedTemplate, want expected) (core.Expr, error) {
+func (tc *checker) checkTaggedTemplate(expr ast.Expr, want expected) (core.Expr, error) {
+	e := expr.(ast.TaggedTemplate)
 	tag := tc.use(e.Sym, e.At)
 	elem, result := tc.fresh(), tc.fresh()
 	texts, values := types.TList(types.TString), types.TList(elem)
@@ -354,10 +361,11 @@ func (tc *checker) checkTaggedTemplate(e ast.TaggedTemplate, want expected) (cor
 		}
 	}
 	tree := &core.App{Node: node(types.TFun(values, result), e.At), Func: tag, Arg: textList}
-	return &core.App{Node: node(result, e.At), Func: tree, Arg: valueList}, tc.expect(e, want, result)
+	return &core.App{Node: node(result, e.At), Func: tree, Arg: valueList}, tc.expect(expr, want, result)
 }
 
-func (tc *checker) checkMatch(e ast.Match, want expected) (core.Expr, error) {
+func (tc *checker) checkMatch(expr ast.Expr, want expected) (core.Expr, error) {
+	e := expr.(ast.Match)
 	scrutinee, value, err := tc.infer(e.Scrutinee)
 	if err != nil {
 		return nil, err

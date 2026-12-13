@@ -179,7 +179,7 @@ func (inst *instance) targetType() types.Type {
 // ---------------------------------------------------------------------------
 
 func (tc *checker) checkImplMethod(inst *instance, m ast.ImplMethod) error {
-	tc.frame = newFrame()
+	tc.startFrame()
 	tc.level = 1
 	method, _ := inst.trait.method(m.Name)
 	checked := checkedMethod{

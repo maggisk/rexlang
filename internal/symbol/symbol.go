@@ -73,7 +73,7 @@ type Symbol struct {
 // NewLocal returns a symbol for something that only part of a definition sees. at
 // is where its name stands, or the zero Span if it has none in the source.
 func NewLocal(name string, at diag.Span) *Symbol {
-	return &Symbol{Name: name, Kind: Local, Line: at.Line, At: at}
+	return &Symbol{Name: name, Kind: Local, Line: int(at.Line), At: at}
 }
 
 // IsStd reports whether this is what a module of the standard library defines

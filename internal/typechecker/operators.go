@@ -7,7 +7,8 @@ import (
 	"github.com/maggisk/rexlang/internal/types"
 )
 
-func (tc *checker) checkBinop(e ast.Binop, want expected) (core.Expr, error) {
+func (tc *checker) checkBinop(expr ast.Expr, want expected) (core.Expr, error) {
+	e := expr.(ast.Binop)
 	sign := ast.BinopSym[e.Op]
 	// both checks operands that have to be of a certain type
 	both := func(ty types.Type) (left, right core.Expr, err error) {
@@ -18,7 +19,7 @@ func (tc *checker) checkBinop(e ast.Binop, want expected) (core.Expr, error) {
 		return left, right, err
 	}
 	binary := func(ty types.Type, left, right core.Expr) (core.Expr, error) {
-		return &core.Binary{Node: node(ty, e.At), Op: e.Op, Left: left, Right: right}, tc.expect(e, want, ty)
+		return &core.Binary{Node: node(ty, e.At), Op: e.Op, Left: left, Right: right}, tc.expect(expr, want, ty)
 	}
 	switch e.Op {
 	case "Add", "Sub", "Mul", "Div":
@@ -66,7 +67,7 @@ func (tc *checker) checkBinop(e ast.Binop, want expected) (core.Expr, error) {
 		} else {
 			tree.Then, tree.Else = &core.Bool{Node: node(types.TBool, e.At), Value: true}, right
 		}
-		return tree, tc.expect(e, want, types.TBool)
+		return tree, tc.expect(expr, want, types.TBool)
 
 	case "Lt", "Gt", "Leq", "Geq", "Eq", "Neq":
 		left, ty, err := tc.infer(e.Left)
@@ -115,7 +116,8 @@ func (tc *checker) isNumber(ty types.Type, sign string, e ast.Expr) error {
 	return nil
 }
 
-func (tc *checker) checkNegation(e ast.UnaryMinus, want expected) (core.Expr, error) {
+func (tc *checker) checkNegation(expr ast.Expr, want expected) (core.Expr, error) {
+	e := expr.(ast.UnaryMinus)
 	operand, ty, err := tc.infer(e.Expr)
 	if err != nil {
 		return nil, err
@@ -123,7 +125,7 @@ func (tc *checker) checkNegation(e ast.UnaryMinus, want expected) (core.Expr, er
 	if err := tc.isNumber(ty, "-", e.Expr); err != nil {
 		return nil, err
 	}
-	return &core.Negate{Node: node(ty, e.At), Expr: operand}, tc.expect(e, want, ty)
+	return &core.Negate{Node: node(ty, e.At), Expr: operand}, tc.expect(expr, want, ty)
 }
 
 func isCon(ty types.Type, s *symbol.Symbol) bool {

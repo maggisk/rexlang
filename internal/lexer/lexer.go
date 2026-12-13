@@ -92,7 +92,7 @@ func tokenize(source string, line, indent int) ([]Token, error) {
 		if err := skipWhitespace(); err != nil {
 			return nil, err
 		}
-		at := diag.Span{Line: line, Col: column()}
+		at := diag.Span{Line: int32(line), Col: int32(column())}
 		if pos >= n {
 			at.EndLine, at.EndCol = at.Line, at.Col
 			tokens = append(tokens, Token{Kind: TokEOF, Line: line, Col: pos - lineStart, At: at})
@@ -463,7 +463,7 @@ func tokenize(source string, line, indent int) ([]Token, error) {
 		default:
 			return nil, lexErr(fmt.Sprintf("unexpected character: %c", c))
 		}
-		at.EndLine, at.EndCol = line, column()
+		at.EndLine, at.EndCol = int32(line), int32(column())
 		tokens[len(tokens)-1].At = at
 	}
 

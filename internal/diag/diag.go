@@ -17,10 +17,11 @@ const (
 
 // Span is a piece of the source: from a line and column up to another, which is
 // right after it. Lines are those of a module, so they say the file too. Both start
-// at 1, and columns count characters. It is the zero Span if unknown.
+// at 1, and columns count characters. It is the zero Span if unknown. There is one
+// in every node of a program, so it is small.
 type Span struct {
-	Line, Col       int
-	EndLine, EndCol int
+	Line, Col       int32
+	EndLine, EndCol int32
 }
 
 // To returns the piece from the start of one span to the end of another.

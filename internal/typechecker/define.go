@@ -56,7 +56,7 @@ func usesOf(defs []*definition) [][]int {
 // forms a group of its own.
 func (tc *checker) groupDefinitions() ([][]*definition, error) {
 	defs := tc.definitions
-	uses := usesOf(defs)
+	uses := tc.uses[:len(defs)]
 	if err := checkCycles(defs, uses); err != nil {
 		return nil, err
 	}
@@ -139,7 +139,7 @@ func shortestCycle(start int, uses [][]int) []int {
 
 // checkGroup checks the definitions of a group and makes their types known.
 func (tc *checker) checkGroup(group []*definition) error {
-	tc.frame = newFrame()
+	tc.startFrame()
 	if group[0].sig != nil {
 		return tc.checkSigned(group[0])
 	}
@@ -211,7 +211,7 @@ func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*bind
 	for i, d := range defs {
 		tys[i] = tc.fresh()
 		if recursive {
-			tc.bind(d.sym, &binding{scheme: types.Scheme{Ty: tys[i]}, mentions: &mentions[i]})
+			tc.locals[d.sym] = local{binding: &binding{scheme: types.Scheme{Ty: tys[i]}, mentions: &mentions[i]}}
 		}
 	}
 	trees := make([]*core.Binding, len(defs))
@@ -418,7 +418,7 @@ func (tc *checker) define(defs []*definition, recursive bool) (inside, error) {
 			return nil, err
 		}
 		for i, d := range members {
-			tc.bind(d.sym, bindings[i])
+			tc.locals[d.sym] = local{binding: bindings[i]}
 			if len(bindings[i].scheme.Params) > 0 || bindings[i].group != nil {
 				tc.general[d.sym] = bindings[i]
 			}
@@ -480,7 +480,7 @@ func (tc *checker) checkTest(test *resolve.Test) (core.Expr, error) {
 		// New impls stay known, because what the test requires is settled later
 		tc.knowledge.add(imported)
 	}
-	tc.frame = newFrame()
+	tc.startFrame()
 	tc.level = 1
 	var steps []testStep
 	for _, expr := range test.Body {
@@ -514,7 +514,7 @@ func (tc *checker) checkTest(test *resolve.Test) (core.Expr, error) {
 		tree = &core.Let{Node: node(tree.Type(), at), Group: &core.Group{Bindings: []*core.Binding{ignored}}, Body: tree}
 	}
 	if tree == nil { // only imports
-		at := diag.Span{Line: test.Line, Col: 1, EndLine: test.Line, EndCol: 2}
+		at := diag.Span{Line: int32(test.Line), Col: 1, EndLine: int32(test.Line), EndCol: 2}
 		tree = &core.Unit{Node: node(types.TUnit, at)}
 	}
 	return tree, nil
@@ -578,7 +578,7 @@ func unknowns(ty types.Type) []*types.Var {
 // modules can see one that is not worked out, they could disagree about it.
 // Otherwise no value of that type can ever come up.
 func (tc *checker) finishTypes() error {
-	tc.frame = newFrame()
+	tc.startFrame()
 	for _, u := range tc.unfinished {
 		tc.line = u.def.line
 		for _, v := range unknowns(u.binding.scheme.Ty) {

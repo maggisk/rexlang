@@ -309,7 +309,7 @@ shadow last = last
 		t.Fatal(err)
 	}
 	var got []string
-	for _, g := range p.Entries[0].Order() {
+	for _, g := range p.Entries[0].Order(p.Entries[0].Uses()) {
 		if g.Impl != nil {
 			got = append(got, "impl")
 			continue

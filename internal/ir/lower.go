@@ -232,7 +232,7 @@ func (l *lowerer) expr(expr core.Expr) Expr {
 		})
 
 	case *core.Assert:
-		return l.atom(e.Expr, func(a Atom) Expr { return EComplex{C: CAssert{Expr: a, At: l.at(e.At.Line)}} })
+		return l.atom(e.Expr, func(a Atom) Expr { return EComplex{C: CAssert{Expr: a, At: l.at(int(e.At.Line))}} })
 	}
 	panic(fmt.Sprintf("unknown expression %T", expr))
 }
@@ -259,7 +259,7 @@ func (l *lowerer) variable(e *core.Var) Atom {
 			}
 		case core.Given:
 			if !dispatches && l.prog.Missing[l.current] == nil {
-				l.prog.Missing[l.current] = l.source.Report(diag.Errorf("Not supported yet", e.At.Line,
+				l.prog.Missing[l.current] = l.source.Report(diag.Errorf("Not supported yet", int(e.At.Line),
 					"this use of '%s' works for every type with %s, and whoever uses it says which one. The compiler accepts that, but cannot make a program of it yet. Write the method for one type instead, in the form Type:%s", e.Sym.Name, e.Sym.Owner.Name, e.Sym.Name))
 			}
 		}

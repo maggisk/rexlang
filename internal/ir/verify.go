@@ -310,7 +310,7 @@ func (v *verifier) cexpr(c CExpr) types.Type {
 // record returns the record type that a type is, which has to be a certain one.
 func (v *verifier) record(ty types.Type, want *symbol.Symbol) (*core.Type, []types.Type) {
 	con, _ := ty.(types.TCon)
-	info := v.Program.TypeOf(con.Sym)
+	info := v.Type(con.Sym)
 	if info == nil || !info.Record || con.Sym != want {
 		fail("%s is not the record type %s", types.TypeToString(ty), want.Name)
 	}
@@ -352,7 +352,7 @@ func (v *verifier) pattern(pat Pattern, ty types.Type) {
 			v.pattern(item, con.Args[i])
 		}
 	case PCtor:
-		info := v.Program.TypeOf(con.Sym)
+		info := v.Type(con.Sym)
 		if info == nil {
 			fail("a pattern for a constructor and a value of type %s", types.TypeToString(ty))
 		}
