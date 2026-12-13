@@ -106,14 +106,17 @@ func (r *resolver) test(t *Test) error {
 	for alias, m := range outer.aliases {
 		r.top.aliases[alias] = m
 	}
-	imported := map[string]*symbol.Symbol{} // by this test
+	// By this test, which can hide what the module imports, but not import two
+	// things under one name
+	imported, aliases := map[string]*symbol.Symbol{}, map[string]bool{}
 	body := make([]ast.Expr, 0, len(t.Body))
 	for _, expr := range t.Body {
 		var err error
 		switch e := expr.(type) {
 		case ast.Import:
-			if e.Alias != "" {
-				delete(r.top.aliases, e.Alias) // hides one of the module
+			if e.Alias != "" && !aliases[e.Alias] {
+				aliases[e.Alias] = true
+				delete(r.top.aliases, e.Alias)
 			}
 			var m *Module
 			m, err = r.importModule(e, func(s *symbol.Symbol, name string, line int) error {

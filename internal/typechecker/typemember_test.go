@@ -180,6 +180,33 @@ f = Int:render
 	}
 }
 
+// Traits that the module does not name cannot make one that it names ambiguous.
+func TestTypeMemberPrefersNamedTraits(t *testing.T) {
+	library := map[string]string{
+		"Card": "export type Card = Card\n",
+		"A":    "import Card (Card)\nexport trait A a where\n    draw : a -> Int\nimpl A Card where\n    draw _ = 1\n",
+		"B":    "import Card (Card)\nexport trait B a where\n    draw : a -> String\nimpl B Card where\n    draw _ = \"b\"\nexport\nother = 1\n",
+	}
+	for code, want := range map[string]string{
+		"import A (A)\nimport B (other)\n":                      "Card -> Int",
+		"import A as X\nimport B (other)\n":                     "Card -> Int",
+		"import B (B)\nimport A as X\n":                         "", // both have a name
+		"import Uses (both)\n":                                  "", // none has one
+		"import Uses (both)\nimport B as B\n":                   "Card -> String",
+		"import Uses (both)\ntrait A a where\n    y : a -> a\n": "Card -> String", // A is another one here
+	} {
+		library["Uses"] = "import A as A\nimport B as B\nexport\nboth = 1\n"
+		p, err := checkWith(library, "import Card (Card)\n"+code+"\nf = Card:draw\n")
+		if want == "" {
+			if err == nil || !strings.Contains(err.Error(), "ambiguous") {
+				t.Errorf("%s: got %v", code, err)
+			}
+		} else if err != nil || types.SchemeToString(p.typeOf(t, "f")) != want {
+			t.Errorf("%s: want %s, got %v", code, want, err)
+		}
+	}
+}
+
 // --- Return-position rule ---
 
 func TestReturnPositionBareCallRejected(t *testing.T) {

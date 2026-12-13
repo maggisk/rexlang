@@ -7,6 +7,7 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ir"
@@ -149,7 +150,9 @@ func GenerateJSTypes(moduleName string, types []ir.DType) string {
 		for i, name := range t.Fields {
 			params[i], fields[i] = name, name
 			if jsReserved[name] { // a field can be called class, a parameter cannot
-				params[i] = name + "_"
+				for params[i] == name || slices.Contains(t.Fields, params[i]) {
+					params[i] += "_"
+				}
 				fields[i] = name + ": " + params[i]
 			}
 		}

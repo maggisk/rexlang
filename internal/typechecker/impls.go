@@ -232,7 +232,6 @@ func (tc *checker) inferTypeMember(e ast.TypeMember) (types.Type, error) {
 	if info.Kind == aliasType {
 		return nil, errorAt(e.Line, "'%s' is a type alias — use the concrete type name in '%s'", e.TypeName, form)
 	}
-	var found []*Trait
 	var providing, defining []*symbol.Symbol
 	for s, trait := range tc.traits {
 		if _, ok := trait.method(e.Member); !ok || tc.module.Hides(s) {
@@ -240,8 +239,17 @@ func (tc *checker) inferTypeMember(e ast.TypeMember) (types.Type, error) {
 		}
 		defining = append(defining, s)
 		if tc.instances[instanceKey{s, types.Target{Type: e.Sym}}] != nil {
-			found = append(found, trait)
 			providing = append(providing, s)
+		}
+	}
+	if len(providing) > 1 {
+		// A trait that the module knows by name comes before one that it only has
+		// to do with because of what it imports
+		named := func(s *symbol.Symbol) bool {
+			return tc.print.In.Meaning(symbol.Trait, s.Name) == s || tc.print.In.Alias(s) != ""
+		}
+		if slices.ContainsFunc(providing, named) {
+			providing = slices.DeleteFunc(providing, func(s *symbol.Symbol) bool { return !named(s) })
 		}
 	}
 	slices.SortFunc(providing, compareSymbols)
@@ -249,12 +257,12 @@ func (tc *checker) inferTypeMember(e ast.TypeMember) (types.Type, error) {
 	switch {
 	case len(defining) == 0:
 		return nil, errorAt(e.Line, "unknown member '%s' in '%s' — no trait in scope defines a method '%s'", e.Member, form, e.Member)
-	case len(found) == 0:
+	case len(providing) == 0:
 		return nil, errorAt(e.Line, "no impl provides '%s' — trait %s defines '%s' but has no impl for type %s", form, strings.Join(tc.print.Symbols(defining...), " or "), e.Member, e.TypeName)
-	case len(found) > 1:
+	case len(providing) > 1:
 		return nil, errorAt(e.Line, "'%s' is ambiguous — traits %s both define '%s' with an impl for %s", form, joinAnd(tc.print.Symbols(providing...)), e.Member, e.TypeName)
 	}
-	trait := found[0]
+	trait := tc.traits[providing[0]]
 	method, _ := trait.method(e.Member)
 	e.Method.Sym = method.sym
 	args := make([]types.Type, len(info.Params))

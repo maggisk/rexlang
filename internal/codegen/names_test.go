@@ -167,8 +167,8 @@ func TestFieldNames(t *testing.T) {
 
 func TestJSTypesOfRecordWithReservedNames(t *testing.T) {
 	record := &symbol.Symbol{Name: "Attr", Module: &symbol.Module{Path: "Html"}}
-	got := GenerateJSTypes("Html", []ir.DType{{Sym: record, Record: record, Fields: []string{"class", "id"}}})
-	if want := "export function Attr(class_, id) {\n    return { class: class_, id };\n}\n"; !strings.Contains(got, want) {
+	got := GenerateJSTypes("Html", []ir.DType{{Sym: record, Record: record, Fields: []string{"class", "id", "class_", "new"}}})
+	if want := "export function Attr(class__, id, class_, new_) {\n    return { class: class__, id, class_, new: new_ };\n}\n"; !strings.Contains(got, want) {
 		t.Errorf("got %s", got)
 	}
 }

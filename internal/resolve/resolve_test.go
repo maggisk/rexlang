@@ -398,6 +398,10 @@ export trait Shape a where
 		{"two imports", "import Lib (size)\nimport Pages.Other (size)\n", 2, []string{"'size' is imported from Lib (line 1) and from Pages.Other", "import Pages.Other as Other", "Other.size"}},
 		{"two modules with one alias", "import Lib as L\nimport Pages.Other as L\n", 2, []string{"two modules are imported as L"}},
 		{"two imports in a test", "test \"t\" =\n    import Lib (size)\n    import Pages.Other (size)\n    assert true\n", 3, []string{"imports 'size' twice"}},
+		{"two modules with one alias in a test", "test \"t\" =\n    import Lib as L\n    import Pages.Other as L\n    assert true\n", 3, []string{"two modules are imported as L: Lib and Pages.Other"}},
+		{"a trait with a lowercase name", "x = 1\n\ntrait a a where\n    x : a -> Int\n", 3, []string{"trait name must start with uppercase, got 'a'"}},
+		{"a trait without methods", "x = 1\n\ntrait A a where\n", 3, []string{"trait 'A' must have at least one method"}},
+		{"a test without a body", "x = 1\n\ntest \"t\" =\n", 3, []string{"test 't' has empty body"}},
 		{"a pattern with one name twice", "f x =\n    match x\n        when (a, a) ->\n            a\n", 3, []string{"uses the name 'a' twice"}},
 		{"a let rec with one name twice", "f = let rec a = 1 and a = 2 in a\n", 1, []string{"defines 'a' twice"}},
 

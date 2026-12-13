@@ -1732,7 +1732,7 @@ func (p *parser) parseTraitDecl() (ast.Expr, error) {
 		return nil, err
 	}
 	if !isUppercase(traitName) {
-		return nil, &ParseError{Msg: fmt.Sprintf("trait name must start with uppercase, got '%s'", traitName)}
+		return nil, &ParseError{Msg: fmt.Sprintf("trait name must start with uppercase, got '%s'", traitName), Line: line}
 	}
 	param, err := p.expectIdent()
 	if err != nil {
@@ -1763,7 +1763,7 @@ func (p *parser) parseTraitDecl() (ast.Expr, error) {
 		methods = append(methods, ast.TraitMethod{Name: mname, Type: mtype, Line: mline})
 	}
 	if len(methods) == 0 {
-		return nil, &ParseError{Msg: fmt.Sprintf("trait '%s' must have at least one method", traitName)}
+		return nil, &ParseError{Msg: fmt.Sprintf("trait '%s' must have at least one method", traitName), Line: line}
 	}
 	return ast.TraitDecl{Name: traitName, Param: param, Methods: methods, Line: line}, nil
 }
@@ -1874,7 +1874,7 @@ func (p *parser) parseTest() (ast.Expr, error) {
 	}
 	p.caseArmCol = saved
 	if len(body) == 0 {
-		return nil, &ParseError{Msg: fmt.Sprintf("test '%s' has empty body", name)}
+		return nil, &ParseError{Msg: fmt.Sprintf("test '%s' has empty body", name), Line: testLine}
 	}
 	return ast.TestDecl{Name: name, Line: testLine, Body: body}, nil
 }
