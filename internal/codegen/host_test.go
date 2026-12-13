@@ -95,7 +95,8 @@ func app_Host_look(n int64, named any) any {
 	case 1:
 		return Rex_Look_Far{F0: n, F1: named.(Rex_Named)}
 	}
-	return Rex_Look_Many{n, 0.5, named.(Rex_Named).Name, true, Tuple2{n, 1.5}, (*RexList)(nil)}
+	// Without the last field, which is a list
+	return Rex_Look_Many{F0: n, F1: 0.5, F2: named.(Rex_Named).Name, F3: true, F4: Tuple2{n, 1.5}}
 }
 
 func app_Host_sideOf(look any) any {

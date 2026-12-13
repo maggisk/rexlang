@@ -654,7 +654,7 @@ func TestLongListsAreMadeOfAnArray(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if is := strings.Contains(files["main.go"], "rexListOf("); is != want {
+		if is := strings.Contains(files["main.go"], "rexListOf(rexData1)") && strings.Contains(files["main.go"], "\nvar rexData1 = []any{int64(1), "); is != want {
 			t.Errorf("%d elements: made of an array is %v", length, is)
 		}
 	}
