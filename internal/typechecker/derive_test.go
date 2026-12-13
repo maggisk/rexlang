@@ -660,11 +660,62 @@ func TestDerivedImplsThatOnlyATestUses(t *testing.T) {
 			{"    let same x = Left x 1 == Right 1 x\n    assert (same 1)\n    assert (same \"\")", ""},
 			{"    assert (Left 1 next == Left 1 next)", "no Eq instance for type Int -> Int"},
 		} {
-			_, err := checkWith(nil, "import Std:Maybe (Just)\n\ntype Wrap a = Wrap a\n\ntype Deep a = Deep (Wrap a) (Maybe2 a)\n\ntype Maybe2 a = None | Some (Deep a)\n\ntype Two a b = Left a b | Right b a\n\nid x = x\n\nnext : Int -> Int\nnext n = n + 1\n\n" +module+
+			_, err := checkWith(nil, "import Std:Maybe (Just)\n\ntype Wrap a = Wrap a\n\ntype Deep a = Deep (Wrap a) (Maybe2 a)\n\ntype Maybe2 a = None | Some (Deep a)\n\ntype Two a b = Left a b | Right b a\n\nid x = x\n\nnext : Int -> Int\nnext n = n + 1\n\n"+module+
 				"test \"t\" =\n"+tt.test+"\n")
 			if tt.err == "" && err != nil || tt.err != "" && (err == nil || !strings.Contains(err.Error(), tt.err)) {
 				t.Errorf("%s: want %q, got %v\n%s", name, tt.err, err, tt.test)
 			}
+		}
+	}
+}
+
+// An impl can need another one that gives a value, and then it matters which type that is for. An
+// operator or a string has no name that the error could mention.
+func TestOperatorsThatNeedAnUndecidedImpl(t *testing.T) {
+	const start = `
+trait Default a where
+    default : a
+
+impl Default Int where
+    default = 0
+
+type Wrap a = Wrap (Opt a)
+
+type Opt a = None | Some a
+
+getOr x =
+    match x
+        when None ->
+            default
+        when Some v ->
+            v
+
+impl Eq (Opt a) where
+    eq x y = getOr x == getOr y
+
+impl Ord (Opt a) where
+    compare x y = compare (getOr x) (getOr y)
+
+impl Show (Opt a) where
+    show x = show (getOr x)
+
+opt _ = None
+
+`
+	for _, tt := range []struct{ code, want string }{
+		{"x = None == None", "cannot tell which impl of Default (==) needs here: it compares values of type Opt _, and nothing says what _ is. Use a definition at top level here, with a signature that says it"},
+		{"x = [None] >= []", "cannot tell which impl of Default (>=) needs here: it compares values of type [Opt _], and nothing says what _ is. Use a definition at top level here, with a signature that says it"},
+		{"x = Wrap None != Wrap None", "cannot tell which impl of Default (!=) needs here: it compares values of type Wrap _, and nothing says what _ is. Use a definition at top level here, with a signature that says it"},
+		{"x = \"a ${opt 1}\"", "cannot tell which impl of Default ${...} needs here: it shows a value of type Opt _, and nothing says what _ is. Use a definition at top level here, with a signature that says it"},
+		{"x = \"a ${None}\"", "cannot tell which impl of Default ${...} needs here: it shows a value of type Opt _, and nothing says what _ is. Use a definition at top level here, with a signature that says it"},
+		{"x = eq None None", "cannot tell which impl of Default 'eq' needs here: its type is Opt _ -> Opt _ -> Bool, and nothing says what _ is"},
+		{"x =\n    let y = None\n    in \"${y}\"", "cannot tell which impl of Default ${...} needs here: it shows a value of type Opt _, and nothing says what _ is. Use a definition at top level here, with a signature that says it"},
+	} {
+		_, err := checkWith(nil, start+tt.code+"\n")
+		if err == nil || !strings.HasPrefix(diag.Of(err).Msg, tt.want) {
+			t.Errorf("%s\ngot  %v\nwant %s", tt.code, err, tt.want)
+		} else if line := diag.Of(err).Line - strings.Count(start, "\n"); line != strings.Count(tt.code, "\n")+1 {
+			t.Errorf("%s\nreported on line %d", tt.code, line)
 		}
 	}
 }

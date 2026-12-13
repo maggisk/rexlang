@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
@@ -219,16 +220,25 @@ func (f *finisher) undecided(v types.Type) types.Type {
 // Evidence
 // ---------------------------------------------------------------------------
 
-// evidence returns the evidence that a type has a trait, which an expression
-// needs.
-func (f *finisher) evidence(trait *symbol.Symbol, ty types.Type, at core.Expr) core.Evidence {
+// asker is what needs evidence: the mention of a name, or something without one.
+type asker struct {
+	at      core.Expr
+	mention *core.Var
+	// Without a mention, what it looks like in the source, such as (==), and what it does with
+	// values of which type: it compares values of type Int
+	sign, does string
+	of         types.Type
+}
+
+// evidence returns the evidence that a type has a trait, which something needs.
+func (f *finisher) evidence(trait *symbol.Symbol, ty types.Type, from asker) core.Evidence {
 	con, ok := ty.(types.TCon)
 	if !ok {
 		return core.Given{Constraint: types.Constraint{Trait: trait, Param: ty.(*types.Param)}}
 	}
 	if con.Sym == symbol.Never && trait != symbol.Num {
 		if !f.tc.noValueNeeds(trait) {
-			f.whichImpl(trait, at.(*core.Var))
+			f.whichImpl(trait, from)
 		}
 		return core.NoValue{Trait: trait}
 	}
@@ -237,7 +247,7 @@ func (f *finisher) evidence(trait *symbol.Symbol, ty types.Type, at core.Expr) c
 		inst = f.tc.shownFunction()
 	}
 	if inst == nil {
-		f.problems = append(f.problems, f.tc.lacksInstance(trait, ty, int(at.Place().Line)))
+		f.problems = append(f.problems, f.tc.lacksInstance(trait, ty, int(from.at.Place().Line)))
 		return nil
 	}
 	if trait == symbol.Num {
@@ -259,7 +269,7 @@ func (f *finisher) evidence(trait *symbol.Symbol, ty types.Type, at core.Expr) c
 	}
 	by := &core.ByImpl{Impl: inst.tree, Types: con.Args, Needs: make([]core.Evidence, len(inst.needs))}
 	for i, n := range inst.needs {
-		by.Needs[i] = f.evidence(n.trait, con.Args[n.argument], at)
+		by.Needs[i] = f.evidence(n.trait, con.Args[n.argument], from)
 	}
 	f.found[key] = by
 	return by
@@ -280,9 +290,18 @@ func (t *Trait) takesValue() bool {
 	})
 }
 
+// sayItInASignature is advice for everything that has a type.
+const sayItInASignature = ". Use a definition at top level here, with a signature that says it"
+
 // whichImpl reports that it matters which type something is, and nothing says it.
-func (f *finisher) whichImpl(trait *symbol.Symbol, at *core.Var) {
-	tc, name := f.tc, at.Sym.Name
+func (f *finisher) whichImpl(trait *symbol.Symbol, from asker) {
+	tc, at := f.tc, from.mention
+	if at == nil {
+		f.problems = append(f.problems, errorAt(int(from.at.Place().Line), "cannot tell which impl of %s %s needs here: it %s of type %s, and nothing says what _ is%s",
+			tc.print.Symbols(trait)[0], from.sign, from.does, tc.print.Type(from.of), sayItInASignature))
+		return
+	}
+	name := at.Sym.Name
 	isMethod := at.Sym.Kind == symbol.Method && at.Sym.Owner == trait
 	advice := ""
 	if isMethod && isCon(at.Types[0], symbol.Never) {
@@ -348,7 +367,7 @@ func (f *finisher) expr(expr core.Expr) {
 		constraints := evidenceFor(e.Sym, b.scheme)
 		e.Evidence = make([]core.Evidence, len(constraints))
 		for i, c := range constraints {
-			e.Evidence[i] = f.evidence(c.Trait, e.Types[slices.Index(b.scheme.Params, c.Param)], e)
+			e.Evidence[i] = f.evidence(c.Trait, e.Types[slices.Index(b.scheme.Params, c.Param)], asker{at: e, mention: e})
 		}
 	case *core.Lambda:
 		e.Ty = f.typ(e.Ty)
@@ -379,18 +398,19 @@ func (f *finisher) expr(expr core.Expr) {
 		e.Ty = f.typ(e.Ty)
 		f.expr(e.Left)
 		f.expr(e.Right)
+		operator := asker{at: e, sign: "(" + ast.BinopSym[e.Op] + ")", does: "compares values", of: e.Left.Type()}
 		switch e.Op {
 		case "Add", "Sub", "Mul", "Div":
-			e.Evidence = f.evidence(symbol.Num, e.Ty, e)
+			e.Evidence = f.evidence(symbol.Num, e.Ty, operator)
 		default:
 			if trait := f.tc.traitOfOperator(e.Op); trait != nil {
-				e.Evidence = f.evidence(trait, e.Left.Type(), e)
+				e.Evidence = f.evidence(trait, e.Left.Type(), operator)
 			}
 		}
 	case *core.Negate:
 		e.Ty = f.typ(e.Ty)
 		f.expr(e.Expr)
-		e.Evidence = f.evidence(symbol.Num, e.Ty, e)
+		e.Evidence = f.evidence(symbol.Num, e.Ty, asker{at: e})
 	case *core.List:
 		e.Ty = f.typ(e.Ty)
 		f.exprs(e.Items)
@@ -419,7 +439,7 @@ func (f *finisher) expr(expr core.Expr) {
 		e.Shows = make([]core.Evidence, len(e.Parts))
 		for i, part := range e.Parts {
 			if !isCon(part.Type(), symbol.String) {
-				e.Shows[i] = f.evidence(f.tc.source.Prelude.Show, part.Type(), part)
+				e.Shows[i] = f.evidence(f.tc.source.Prelude.Show, part.Type(), asker{at: part, sign: "${...}", does: "shows a value", of: part.Type()})
 			}
 		}
 	case *core.Assert:

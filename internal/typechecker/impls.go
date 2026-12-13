@@ -334,14 +334,13 @@ func (tc *checker) exampleOfMember(method *symbol.Symbol) string {
 // encode [], nothing says what is in the list, and the impl of encode for lists has to
 // know. The example is for a type that has all impls which are needed.
 func (tc *checker) exampleOfUse(at *core.Var) string {
-	const general = ". Use a definition at top level here, with a signature that says it"
 	names := tc.module.Names() // of the top level, also for something in a test
 	uses := names.Alias(at.Sym)
 	if names.Meaning(at.Sym.Kind, at.Sym.Name) == at.Sym {
 		uses = at.Sym.Name
 	}
 	if uses == "" || len(paramsIn(at.Ty)) > 0 {
-		return general
+		return sayItInASignature
 	}
 	best, needsImport := "", true
 	scheme := tc.lookup(at.Sym).scheme
@@ -369,7 +368,7 @@ func (tc *checker) exampleOfUse(at *core.Var) string {
 		}
 	}
 	if best == "" {
-		return general
+		return sayItInASignature
 	}
 	return ". Say it in a definition at top level and use that here, such as" + best
 }

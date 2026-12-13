@@ -144,7 +144,7 @@ func (f *finisher) makeImpl(inst *instance) {
 	method := inst.trait.Methods[0]
 	f.inDerived = true
 	body := inst.how.Method(tc.shape(inst), tc.source.Prelude, func(trait *symbol.Symbol, ty types.Type) core.Evidence {
-		return f.evidence(trait, ty, nil)
+		return f.evidence(trait, ty, asker{}) // of a type without anything undecided
 	})
 	f.inDerived = false
 	tree := &core.Binding{Sym: method.sym, Body: body}
