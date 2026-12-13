@@ -11,7 +11,6 @@ package compile
 import (
 	"fmt"
 	"maps"
-	"slices"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
@@ -169,12 +168,6 @@ func (r *Result) Definitions() []*symbol.Symbol {
 		}
 	}
 	return names
-}
-
-// companionOf returns the companion file of a module, or nil.
-func (r *Result) companionOf(m *symbol.Module) *modules.File {
-	i := slices.IndexFunc(r.Source.Modules, func(other *modules.Module) bool { return other.ID == m })
-	return r.Source.Modules[i].Companion
 }
 
 // goRequires returns the Go modules that companion files need, with their

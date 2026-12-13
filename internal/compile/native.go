@@ -30,6 +30,9 @@ func (r *Result) Go() (Files, error) {
 		return nil, err
 	}
 	defer r.phase("Go code")()
+	if err := r.checkGoFunctions(prog); err != nil {
+		return nil, err
+	}
 	emit := codegen.EmitGo
 	if r.For == Tests {
 		emit = codegen.EmitGoTests
@@ -44,10 +47,7 @@ func (r *Result) Go() (Files, error) {
 		"go.mod":     goMod("rex_program", r.goRequires()),
 	}
 	for _, m := range codegen.CompanionModules(prog) {
-		file := r.companionOf(m)
-		if file == nil {
-			continue // go build says what is missing
-		}
+		file := r.sourceOf(m).Companion
 		// Go gives names such as x_test.go and x_windows.go a meaning, so they end
 		// with something else. Some file systems ignore case
 		name := strings.ToLower(notInNames.ReplaceAllString(strings.TrimPrefix(m.Package+"_"+m.Path, "_"), "_"))

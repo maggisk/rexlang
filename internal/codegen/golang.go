@@ -72,6 +72,39 @@ func goTypeForExternalParam(ty types.Type) string {
 	return "any"
 }
 
+// GoSignature returns the first lines of the Go function that implements an
+// external, or the variable if it is no function.
+func GoSignature(d ir.DExternal) string {
+	fi := analyzeGoExternal(d)
+	result := goTypeForExternalParam(fi.retType)
+	inside := func(i int) string { return goTypeForExternalParam(fi.retType.(types.TCon).Args[i]) }
+	switch returnKind(fi.retType) {
+	case "maybe":
+		result = "*" + inside(0)
+	case "unit":
+		result = "error"
+	case "result":
+		result = "(" + inside(0) + ", error)"
+	}
+	if fi.arity == 0 {
+		return fmt.Sprintf("var %s %s", CompanionName(d.Sym), goTypeForExternalParam(fi.retType))
+	}
+	params := make([]string, fi.arity)
+	for i, p := range fi.params {
+		params[i] = fmt.Sprintf("a%d %s", i+1, goTypeForExternalParam(p.ty))
+	}
+	return fmt.Sprintf("func %s(%s) %s {\n}", CompanionName(d.Sym), strings.Join(params, ", "), result)
+}
+
+// GoPackageClause returns the line that the companion files of a package start
+// with.
+func GoPackageClause(m *symbol.Module) string {
+	if m.Package == "" {
+		return "package main"
+	}
+	return "package " + identifier(m.Package)
+}
+
 // EmitGo converts an IR program to Go source code.
 func EmitGo(prog *ir.Program) (string, error) {
 	return newGoGen(false).emit(prog)

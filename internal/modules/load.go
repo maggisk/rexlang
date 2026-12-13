@@ -197,7 +197,7 @@ func (l *loader) loadFiles(pkg *Package, path string, files []*File) (*Module, e
 		return nil, err
 	}
 	if hasExternals(m.Decls) {
-		m.Companion = l.companion(pkg, path)
+		m.Companion, m.CompanionName = l.companion(pkg, path)
 	}
 	l.loading = append(l.loading, m)
 	if err := l.imports(m, false); err != nil {
@@ -280,16 +280,23 @@ func modulesIn(src string) []string {
 	return slices.Collect(maps.Keys(found))
 }
 
-// companion returns the file that implements the externals of a module, or nil.
-func (l *loader) companion(pkg *Package, path string) *File {
+// companion returns the file that implements the externals of a module, or nil,
+// and what it should be called.
+func (l *loader) companion(pkg *Package, path string) (*File, string) {
 	rel := strings.ReplaceAll(path, ".", "/")
-	if l.Target == "browser" {
-		return l.readFile(pkg, rel+".mjs")
+	switch {
+	case l.Target == "browser":
+		rel += ".mjs"
+	case pkg.isStd():
+		rel = strings.ToLower(path) + ".go"
+	default:
+		rel += ".go"
 	}
-	if pkg.isStd() {
-		return l.readFile(pkg, strings.ToLower(path)+".go")
+	name := ""
+	if pkg.Src != "" {
+		name = l.display(filepath.Join(pkg.Src, filepath.FromSlash(rel)))
 	}
-	return l.readFile(pkg, rel+".go")
+	return l.readFile(pkg, rel), name
 }
 
 // ModulesOf returns the files of all modules in the project in a directory, for

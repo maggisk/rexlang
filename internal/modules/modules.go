@@ -51,6 +51,9 @@ type Module struct {
 	// The file that implements the externals of the module for the target, if
 	// it has externals and there is such a file.
 	Companion *File
+	// CompanionName is what that file should be called if there is none. It is ""
+	// for a module that cannot have one.
+	CompanionName string
 }
 
 // File is a source file.

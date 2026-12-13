@@ -18,7 +18,7 @@ func (r *Result) JavaScript(mode string) (Files, error) {
 		return nil, err
 	}
 	companions := codegen.JSCompanions(prog, func(m *symbol.Module) string {
-		if file := r.companionOf(m); file != nil {
+		if file := r.sourceOf(m).Companion; file != nil {
 			return file.Text
 		}
 		return ""
