@@ -207,7 +207,10 @@ func (c *goCtor) make(fields []string) goValue {
 	if c.value[0] == '*' {
 		code = "&" + code
 	}
-	return goValue{code, c.of.ty()}
+	if c.of.kind == goInterface {
+		return goValue{code, c.of.name}
+	}
+	return goValue{code, c.value}
 }
 
 // zero returns the zero value of a Go type.

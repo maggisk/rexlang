@@ -198,7 +198,7 @@ type goGen struct {
 	traits    map[*symbol.Symbol]*goTrait
 	impls     map[*ir.Impl]string // the struct that is the dictionary of an impl
 	constants []ir.DConst
-	data      []string     // the arrays data1, data2 and so on, see ir.CList in cexpr
+	data      []string     // the arrays rexData1, rexData2 and so on, see ir.CList in cexpr
 	loops     []*loop      // those of the function that is being emitted which are around this place
 	labels    int          // how many there are
 	tuples    map[int]bool // the sizes of tuples that the program makes or takes apart
@@ -293,7 +293,7 @@ func (g *goGen) emit(prog *ir.Program) (GoCode, error) {
 	}
 	g.emitConstants()
 	for i, array := range g.data {
-		g.w("\nvar data%d = %s", i+1, array)
+		g.w("\nvar rexData%d = %s", i+1, array)
 	}
 	maps.Copy(g.tuples, tupleSizes(prog.Tree.Modules)) // the rest of the program may not mention some
 	for _, size := range slices.Sorted(maps.Keys(g.tuples)) {
@@ -314,8 +314,8 @@ func (g *goGen) emit(prog *ir.Program) (GoCode, error) {
 		out.WriteString("\t\t}\n")
 		out.WriteString("\t}()\n")
 		out.WriteString("\trexInit()\n")
-		main := g.signature(*prog.Start)
-		fmt.Fprintf(out, "\tos.Exit(int(%s))\n", goValue{g.call(*prog.Start, []string{"rexArgs()"}), main.result}.as("int64"))
+		code := g.call(*prog.Start, []string{"rexArgs()"}, g.signature(*prog.Start))
+		fmt.Fprintf(out, "\tos.Exit(int(%s))\n", code.as("int64"))
 		out.WriteString("}\n")
 	}
 

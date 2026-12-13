@@ -508,7 +508,11 @@ func (g *programGen) program() string {
 		b.WriteString(g.declare())
 	}
 	for range 4 + g.Intn(4) {
-		b.WriteString(g.function())
+		if g.Intn(4) == 0 {
+			b.WriteString(g.loop())
+		} else {
+			b.WriteString(g.function())
+		}
 	}
 	for _, f := range g.funcs {
 		for range 2 {
@@ -655,6 +659,107 @@ func (g *programGen) function() string {
 	}
 	g.funcs = append(g.funcs, f)
 	return signature + body + "\n"
+}
+
+// loop returns functions at top level that call each other at their end, and have other parameters.
+func (g *programGen) loop() string {
+	var vars []string
+	if g.Intn(2) == 0 {
+		vars = append(vars, g.name("t"))
+	}
+	result := g.someType(vars, 2)
+	group := make([]rfunc, 1+g.Intn(3))
+	for i := range group {
+		group[i] = rfunc{name: fmt.Sprintf("p%sf%d", g.prefix, len(g.funcs)+i), params: []*rty{plain("Rounds")}, result: result, vars: vars}
+		for _, v := range vars {
+			group[i].params = append(group[i].params, plain(v))
+		}
+		for range g.Intn(4) {
+			group[i].params = append(group[i].params, g.someType(vars, 1))
+		}
+	}
+	code := g.loopBodies(group, rscope{params: vars}, nil, 1, "")
+	signatures := ""
+	for i := range group {
+		needs := ""
+		for _, v := range vars {
+			group[i].needs = map[string][]string{v: slices.Sorted(maps.Keys(g.needs[v]))}
+			for j, trait := range group[i].needs[v] {
+				needs += []string{"(", ", "}[min(j, 1)] + trait + " " + v
+			}
+		}
+		if needs != "" {
+			needs += ") => "
+		}
+		signatures += fmt.Sprintf("%s : %s%s\n\n", group[i].name, needs, strings.ReplaceAll(rfun(append(slices.Clone(group[i].params), result)...).rex(), "Rounds", "Int"))
+	}
+	g.funcs = append(g.funcs, group...)
+	// A signature stands in front of its definition
+	for _, f := range group {
+		signature, rest, _ := strings.Cut(signatures, "\n\n")
+		signatures = rest
+		code = strings.Replace(code, "\n"+f.name+" ", "\n"+signature+"\n"+f.name+" ", 1)
+	}
+	return strings.TrimPrefix(code, "\n")
+}
+
+// loopBodies returns the definitions of functions that can end in calls of each other, and of those
+// in around. Each starts with the number of rounds that are left.
+func (g *programGen) loopBodies(group []rfunc, sc rscope, around []rfunc, indent int, and string) string {
+	code, pad := "", strings.Repeat("    ", indent)
+	for i, f := range group {
+		n := g.name("n")
+		inside, head := sc, f.name+" "+n
+		for _, ty := range f.params[1:] {
+			v := rvar{name: g.name("v"), ty: ty}
+			inside = inside.with(v)
+			head += " " + v.name
+		}
+		if i > 0 && and != "" {
+			head = and + head
+		}
+		code += fmt.Sprintf("\n%s%s =\n%sif %s <= 0 then\n%s%selse\n%s", strings.Repeat("    ", indent-1), head, pad, n,
+			g.block(f.result, inside, 1, indent+1), pad, g.goOn(slices.Concat(group, around), f.result, inside, n, 3, indent+1))
+	}
+	return code
+}
+
+// goOn returns code that ends in calls of some functions, with one round less than n.
+func (g *programGen) goOn(to []rfunc, t *rty, sc rscope, n string, depth, indent int) string {
+	pad := strings.Repeat("    ", indent)
+	kind := g.Intn(7)
+	if depth <= 0 {
+		kind = 0
+	}
+	switch kind {
+	case 1, 2:
+		return fmt.Sprintf("%sif %s then\n%s%selse\n%s", pad, g.expr(rBool, sc, 2), g.goOn(to, t, sc, n, depth-1, indent+1), pad, g.goOn(to, t, sc, n, depth-1, indent+1))
+	case 3:
+		v := rvar{name: g.name("v"), ty: g.someType(sc.params, 2)}
+		return fmt.Sprintf("%slet %s = %s\n%sin\n%s", pad, v.name, g.expr(v.ty, sc, 2), pad, g.goOn(to, t, sc.with(v), n, depth-1, indent))
+	case 4:
+		of := g.someType(sc.params, 2)
+		pat, vars := g.pattern(of, 2)
+		return fmt.Sprintf("%smatch %s\n%s    when %s ->\n%s%s    when _ ->\n%s", pad, g.expr(of, sc, 2), pad, pat,
+			g.goOn(to, t, sc.with(vars...), n, depth-1, indent+2), pad, g.goOn(to, t, sc, n, depth-1, indent+2))
+	case 5: // local functions that go on with those around them
+		group := make([]rfunc, 1+g.Intn(2))
+		for i := range group {
+			group[i] = rfunc{name: g.name("h"), params: []*rty{plain("Rounds")}, result: t}
+			for range 1 + g.Intn(3) {
+				group[i].params = append(group[i].params, g.someType(sc.params, 1))
+			}
+		}
+		code := strings.TrimPrefix(g.loopBodies(group, sc, to, indent+2, "and "), "\n")
+		first := strings.Repeat("    ", indent+1)
+		return fmt.Sprintf("%slet rec\n%s%s%sin\n%s", pad, first, strings.TrimPrefix(code, first), pad, g.goOn(slices.Concat(group, group, to), t, sc, n, depth-1, indent))
+	}
+	f := pickOne(g, to)
+	args := []string{f.name, "(" + n + " - 1)"}
+	for _, p := range f.params[1:] {
+		args = append(args, g.atom(p, sc, 2))
+	}
+	return pad + strings.Join(args, " ") + "\n"
 }
 
 // body returns name params = ... for a function, and notes what it needs. If it repeats, it has one more
@@ -989,9 +1094,18 @@ func (g *programGen) made(t *rty, sc rscope, depth int) string {
 	}
 	args := t.inside(c)
 	if t.decl.record && depth > 0 {
-		if v := g.variable(t, sc); v != "" && kind < 4 {
-			i := g.Intn(len(args))
-			return fmt.Sprintf("{ %s | %s = %s }", v, c.fields[i], g.item(args[i], sc, depth-1))
+		if kind < 4 {
+			i, of := g.Intn(len(args)), g.variable(t, sc)
+			if of == "" || kind == 0 {
+				of = g.atom(t, sc, depth-1)
+			}
+			path, ty := c.fields[i], args[i]
+			if ty.decl != nil && ty.decl.record && g.Intn(3) > 0 { // a field of the record in the field
+				inner := ty.decl.ctors[0]
+				j := g.Intn(len(inner.fields))
+				path, ty = path+"."+inner.fields[j], ty.inside(inner)[j]
+			}
+			return fmt.Sprintf("{ %s | %s = %s }", of, path, g.item(ty, sc, depth-1))
 		}
 		if kind%2 == 0 {
 			parts := make([]string, len(args))

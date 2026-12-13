@@ -657,7 +657,7 @@ func (g *goGen) cexpr(c ir.CExpr) goValue {
 		return g.value(c.A)
 	case ir.CCall:
 		s := g.signature(c.Callee)
-		return goValue{g.call(c.Callee, g.arguments(c.Args, s)), s.result}
+		return g.call(c.Callee, g.arguments(c.Args, s), s)
 	case ir.CPartial:
 		return g.partial(c.Callee, c.Args)
 	case ir.CApp:
@@ -717,7 +717,8 @@ func (g *goGen) cexpr(c ir.CExpr) goValue {
 		for i, item := range c.Items {
 			items[i] = g.as(item, goAny)
 		}
-		return goValue{fmt.Sprintf("%s{%s}", goTupleName(len(c.Items)), strings.Join(items, ", ")), g.goType(c.Ty)}
+		name := goTupleName(len(c.Items))
+		return goValue{name + "{" + strings.Join(items, ", ") + "}", name}
 	case ir.CStringInterp:
 		if len(c.Parts) == 0 {
 			return goValue{`""`, "string"}
@@ -744,7 +745,7 @@ func (g *goGen) array(items []string, isData bool) string {
 	all := "[]any{" + strings.Join(items, ", ") + "}"
 	if isData {
 		g.data = append(g.data, all)
-		return fmt.Sprintf("data%d", len(g.data))
+		return fmt.Sprintf("rexData%d", len(g.data))
 	} else if made := slices.IndexFunc(items, func(item string) bool { return strings.HasSuffix(item, "}") }); made < 0 || len(items) <= inOne {
 		return all
 	}
@@ -861,23 +862,23 @@ func (g *goGen) arguments(args []ir.Atom, of goSignature) []string {
 	return list
 }
 
-// call returns the call of a known function with all its arguments.
-func (g *goGen) call(c ir.Callee, args []string) string {
+// call returns the call of a known function with all its arguments, as arguments returns them.
+func (g *goGen) call(c ir.Callee, args []string, of goSignature) goValue {
 	if c.Sym == symbol.Not {
-		return "(!" + args[0] + ")"
+		return goValue{"(!" + args[0] + ")", of.result}
 	}
 	if c.Sym.Kind == symbol.Constructor {
 		ctor := g.ctors[c.Sym]
 		for i, arg := range args {
 			args[i] = fmt.Sprintf("%s: %s", ctor.fields[i].name, arg)
 		}
-		return ctor.make(args).code
+		return ctor.make(args)
 	}
 	dicts := make([]string, len(c.Dicts))
 	for i, d := range c.Dicts {
 		dicts[i] = g.dict(d)
 	}
-	return fmt.Sprintf("%s(%s)", g.function(c), strings.Join(slices.Concat(dicts, args), ", "))
+	return goValue{fmt.Sprintf("%s(%s)", g.function(c), strings.Join(slices.Concat(dicts, args), ", ")), of.result}
 }
 
 // function returns the Go function for a known function that is no constructor.
@@ -916,7 +917,7 @@ func (g *goGen) partial(c ir.Callee, args []ir.Atom) goValue {
 		missing[i] = fmt.Sprintf("a%d", i)
 		list = append(list, goValue{missing[i], goAny}.as(s.params[len(args)+i]))
 	}
-	return goLambda(missing, goValue{g.call(c, list), s.result})
+	return goLambda(missing, g.call(c, list, s))
 }
 
 // goLambda returns a function value that takes parameters one by one, or the result itself if there
