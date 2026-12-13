@@ -180,8 +180,8 @@ companions in curried arrow functions:
 
 ```javascript
 // Generated in Main.mjs
-import { split } from "./String.mjs";
-const Std$String$split = (a0) => (a1) => split(a0, a1);
+import { split as $Std$String$split } from "./String.mjs";
+const Std$String$split = ((a0) => ((a1) => $Std$String$split(a0, a1)));
 ```
 
 **Helper functions** in the companion that aren't `external` are private.
@@ -493,10 +493,13 @@ If no companion exists, behavior depends on the builtin:
 ### Output emission
 
 1. Compile all Rex code into `Main.mjs` (all modules inlined, as today).
-2. For each module with externals resolved via companion:
-   - Copy the companion `.mjs` to the output directory.
-   - Emit `import { name1, name2 } from "./Companion.mjs"` at top of `Main.mjs`.
-   - Emit curried wrappers: `const Mod$name = (a0) => (a1) => name(a0, a1);`
+2. For each module of which the program uses externals from a companion:
+   - Copy the companion `.mjs` to the output directory. If two modules have
+     companions of the same name, the second one is called `pkg.Module.mjs`.
+   - If the companion imports `./Module.types.mjs`, generate that file too.
+   - Emit an `import` of the functions that are used at the top of `Main.mjs`.
+     They get names of their own there, so companions can export the same names.
+   - Emit curried wrappers: `const Mod$name = (a0) => (a1) => ...;`
 3. Copy `rex_prelude.mjs` to the output directory.
 4. Generate `index.html` with `<script type="module" src="Main.mjs">`.
 
@@ -627,8 +630,13 @@ Companions receive and return Rex values in their JS representation:
 **ADT field numbering**: constructor arguments are `_0`, `_1`, `_2`, etc.
 Zero-argument constructors have no `_N` fields.
 
-**The `$type` field**: present on ADT values, holds the type name. Used by
-trait dispatch. Generated constructors in `*.types.mjs` include it.
+**The `$type` field**: present on ADT values, says which type it is. Used by
+trait dispatch. Generated constructors in `*.types.mjs` include it. For types of a
+module with a companion, of the Prelude, `Std:Maybe` and `Std:Result` it is the
+name of the type, such as `Shape`. For all others it includes the module
+(`pkg:Pages.Home.Msg`), because two modules can have a type of the same name. Two
+modules with companions and a type of the same name cannot be in one program: the
+compiler says so.
 
 ---
 

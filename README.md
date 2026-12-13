@@ -89,10 +89,16 @@ func Std_String_length(s string) int64 {
 Values that only the host language understands, such as a database handle, need a type with a name. Declare it with `external type`. It has no definition in Rex, so Rex code can pass its values around but not look inside:
 
 ```rex
+import Std:Result (Result)
+
 export external type Connection
 
 export external open : String -> Result Connection String
 ```
+
+The Go function for an external is called after the package, the module and the external: `db_Db_open` for `open` in `src/Db.rex` of the package `db`, in the file `src/Db.go` next to it. The same file can use the types of its module: `Rex_SqlValue` for `type SqlValue`, and `Rex_SqlValue_SqlText` for its constructor `SqlText`. `rex check` generates these types next to the file, so that your editor knows them. Names that start with `rex` or `Rex` belong to Rex.
+
+In JavaScript, `src/Db.mjs` exports a function called `open`. See [docs/js-ffi-spec.md](docs/js-ffi-spec.md).
 
 ## Language
 
@@ -373,7 +379,38 @@ import Lib.Helpers as H
 H.sumDoubles [1, 2, 3]    -- 12
 ```
 
-User modules use absolute paths from a `src/` directory in the project root. Dots map to directories: `import Lib.Helpers` resolves to `src/Lib/Helpers.rex`. The entry file must be inside `src/` for user module imports to work. Circular imports produce a clear error.
+User modules use absolute paths from a `src/` directory in the project root. Dots map to directories: `import Lib.Helpers` resolves to `src/Lib/Helpers.rex`. The entry file must be inside `src/` for user module imports to work. Modules cannot import each other: the error shows the circle.
+
+Types and traits are imported by name, like everything else. The constructors of a type have names of their own, so list those that you use. A record type and its constructor share one name. If you leave out an import, the error shows the line to write.
+
+```
+import Std:Maybe (Maybe, Just, Nothing)
+import Pages.Home (Model, Msg, Clicked, update)
+
+first : [a] -> Maybe a
+```
+
+With a name for the module, all of it is available, also in types and patterns:
+
+```
+import Pages.Home as Home
+
+step : Home.Msg -> Home.Model -> Home.Model
+step msg model =
+    match msg
+        when Home.Clicked n ->
+            Home.Model { count = n }
+        when _ ->
+            Home.update msg model
+```
+
+Two modules can both define a type called `Model`. They are different types, and an error that involves both says which one it means.
+
+A name means the innermost thing that has it: a parameter or `let` hides an import, and your own definitions, types and traits hide those that are always there, such as `show` or `Ordering`. Two different things with one name in the same module, for example an import and a definition, are an error.
+
+Trait impls are not imported. They apply everywhere.
+
+A module can have files for one target, next to the one for all: `Page.browser.rex` and `Page.native.rex` add definitions to `Page.rex`.
 
 ### Packages
 
@@ -400,6 +437,10 @@ import utils:Helpers as H
 ```
 
 Git dependencies are cloned to `rex_modules/`. Path dependencies resolve directly. Use `rex.local.toml` (gitignored) to override git deps with local paths during development.
+
+A package can have dependencies of its own. `rex install` fetches those too. A program can contain only one version of a package, so if two packages ask for different ones, that is an error. An override in your `rex.local.toml` counts for all of them.
+
+Inside a package, `import Html` is always its own module, also if your project has one of that name.
 
 ### Exports
 
@@ -441,11 +482,12 @@ toString e =
 From the outside:
 
 ```
-import Email (make, toString)
+import Email (Email, make, toString)
 
+email : Email                       -- OK: the name of the type
 email = make "alice@example.com"    -- OK: smart constructor
 s = toString email                  -- OK: exported accessor
-x = Email "hack"                    -- Error: Email constructor not exported
+x = Email "hack"                    -- Error: the type Email is opaque
 ```
 
 Works with both ADTs and records. For opaque records, field access (`.field`) is also blocked.
@@ -492,6 +534,7 @@ Tests are parsed and type-checked in normal mode but only executed with `--test`
 IO functions return `Result` instead of raising; `getEnv` returns `Maybe`:
 
 ```
+import Std:IO (readFile)
 import Std:Result (withDefault)
 
 contents = withDefault "" (readFile "data.txt")
@@ -657,6 +700,7 @@ make test                                        # everything; needs Node.js
 - [x] Bare top-level bindings — `name params = body` (no `let` needed); implicit self and mutual recursion
 - [x] `todo` builtin — development placeholder; allowed in `rex file.rex`, rejected by `build`/`test`/`compile`
 - [x] User modules — import your own `.rex` files from `src/` directory
+- [x] Qualified names — `Home.update`, `Home.Msg` and `when Home.Clicked n ->` for what a module exports
 - [x] Opaque types — `export opaque type Email = Email String`; type name available for annotations, constructors hidden from importers
 
 ### Stdlib
@@ -674,7 +718,7 @@ make test                                        # everything; needs Node.js
 - [x] `--types` — type query for files
 - [ ] Installable `rex` CLI (`go install`)
 - [x] Better error messages — type errors now include source line numbers
-- [x] Package system — `rex.toml` with git and path dependencies; `rex init`, `rex install`
+- [x] Package system — `rex.toml` with git and path dependencies, also of packages; `rex init`, `rex install`
 
 ### Compilation
 

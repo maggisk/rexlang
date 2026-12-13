@@ -152,19 +152,21 @@ If no companion `.go` files exist, skip Go compilation (pure Rex library).
 
 ### App build changes
 
-The app build pipeline (`.cache/rex-build/`) is mostly unchanged.
-When copying library companions:
+`Result.Go` in `internal/compile/native.go` collects the files of an app. When
+copying library companions:
 
 1. Read companion `.go` file
 2. Rewrite package declaration: `(?m)^package\s+\w+` → `package main`
-3. Write to `.cache/rex-build/pkg_<ns>_<mod>.go`
+3. Write it to the build folder of the program as `<pkg>_<module>_rex.go`
 
-**Important**: there are two companion-copy code paths in `cmd/rex/main.go` —
-one for `rex file.rex` (run mode) and one for `rex build` (build mode). Both
-need the package-name rewrite. Currently both do prefix stripping of
-`//go:build ignore` — replace with regex-based package rewrite.
+**Names of types**: a type of a module that has a companion is called
+`Rex_<Type>`, and so are those of the Prelude, `Std:Maybe` and `Std:Result`
+(`Rex_Ordering_LT`, `Rex_Maybe_Just`, `Rex_Result_Ok`). A type of any other module
+is called `Rex_<pkg>__<Module>__<Type>`, because two modules can have a type of the
+same name. Two modules with companions and a type of the same name cannot be in one
+program: the compiler says so. `rex check` uses the same names.
 
-Types and runtime are generated centrally in the build dir as before:
+Types and runtime are generated centrally in the build dir:
 - `runtime.go` — full runtime (superset of `rex_runtime.go`)
 - Type definitions emitted in `main.go` — covers ALL modules from app + deps
 
