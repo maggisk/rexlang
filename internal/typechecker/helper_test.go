@@ -1,9 +1,11 @@
 package typechecker
 
 import (
+	"fmt"
 	"maps"
 	"testing"
 
+	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/programtest"
 	"github.com/maggisk/rexlang/internal/resolve"
@@ -21,12 +23,12 @@ func (p *checkedProgram) typeOf(t *testing.T, name string) types.Scheme {
 	t.Helper()
 	for _, d := range p.main.Definitions {
 		if d.Sym.Name == name {
-			return p.TypeOf(d.Sym)
+			return p.Program.SchemeOf(d.Sym)
 		}
 	}
 	for _, e := range p.main.Externals {
 		if e.Name == name {
-			return p.TypeOf(e.Sym)
+			return p.Program.SchemeOf(e.Sym)
 		}
 	}
 	t.Fatalf("there is no %s", name)
@@ -41,6 +43,11 @@ func checkWith(library map[string]string, code string) (*checkedProgram, error) 
 		return nil, err
 	}
 	result, err := Check(p, func(*resolve.Module) bool { return true })
+	if err == nil {
+		if problem := core.Verify(result.Program); problem != nil {
+			panic(fmt.Sprintf("the typed tree makes no sense:\n%v\n\n%s", problem, code))
+		}
+	}
 	return &checkedProgram{result, p.Entries[0]}, err
 }
 

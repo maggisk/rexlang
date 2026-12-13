@@ -207,39 +207,89 @@ func TestTypeMemberPrefersNamedTraits(t *testing.T) {
 	}
 }
 
-// --- Return-position rule ---
+// --- Methods that only return the type ---
 
-func TestReturnPositionBareCallRejected(t *testing.T) {
-	code := `
+// Which impl a method uses follows from its type, wherever the type of the impl
+// occurs in that.
+func TestImplFromTheResult(t *testing.T) {
+	const traits = `
 trait Default a where
     def : a
 
 impl Default Int where
     def = 0
 
-x = def
-`
-	expectTypeMemberError(t, "bare return-position method", code,
-		"cannot infer which impl of `def`", "return position", "Type:def")
-}
+impl Default String where
+    def = ""
 
-func TestReturnPositionBareCallWithFunctionTypeRejected(t *testing.T) {
-	// Trait var appears only in the return type of a function — still no
-	// argument to dispatch on.
-	code := `
+type Box a = Box a
+
+impl Default (Box a) where
+    def = Box def
+
 trait Parse a where
     parse : String -> a
 
 impl Parse Int where
-    parse s = 0
+    parse _ = 1
 
-x = parse "42"
+impl Parse Bool where
+    parse _ = true
+
+impl Parse [a] where
+    parse s = [parse s]
+
+unbox b =
+    match b
+        when Box x ->
+            x
 `
-	expectTypeMemberError(t, "bare parse", code,
-		"cannot infer which impl of `parse`", "return position", "Type:parse")
+	for code, want := range map[string]string{
+		// Decided by what is around it
+		"x = def + 1":                                     "Int",
+		"x = def ++ \"\"":                                 "String",
+		"x = if parse \"\" then 1 else 2":                 "Int",
+		"x : [[Int]]\nx = parse \"1\"":                    "[[Int]]",
+		"x = unbox def + 1":                               "Int",
+		"x =\n    let y = def\n    in (y + 1, y + 2)":     "(Int, Int)",
+		"x =\n    let y = def\n    in (y + 1, y ++ \"\")": "error: (++) requires String, got Int",
+		"x = y + 1\n\ny = def":                            "Int",
+		// Decided by everyone who uses it
+		"x : Default a => a\nx = def":                                "Default a => a",
+		"x : Parse a => [a]\nx = [parse \"42\"]":                     "Parse a => [a]",
+		"x s = [parse s, parse \"\"]":                                "Parse a => String -> [a]",
+		"x _ = Box:def":                                              "Default b => a -> Box b",
+		"x s = if parse s then Box def else def":                     "Default a => String -> Box a",
+		"x : Default a => a\nx = y\n\ny : Default a => a\ny = def":   "Default a => a",
+		"x s =\n    let y = parse s\n    in y + y":                   "(Parse a, Num a) => String -> a",
+		"x s =\n    let y = parse s\n    in show y ++ z\n\nz = \"\"": "error: which impl of Parse 'parse' needs here: its type is String -> _",
+		// Decided by nothing
+		"x = def":                              "error: which impl of Default 'def' needs here: its type is _, and nothing says what _ is. Say it in a signature, or write Type:def, such as Int:def",
+		"x = parse \"42\"":                     "error: which impl of Parse 'parse' needs here: its type is String -> _, and nothing says what _ is. Say it in a signature, or write Type:parse, such as Bool:parse",
+		"x = [y]\n\ny = def":                   "error: which impl of Default 'def'",
+		"x = show def":                         "error: which impl of Default 'def' needs here: its type is _, and nothing says what _ is",
+		"x = show (parse \"1\")":               "error: which impl of Parse 'parse' needs here",
+		"x = show (unbox def)":                 "error: which impl of Default 'def' needs here: its type is Box _",
+		"x = show (y \"\")\n\ny s = [parse s]": "error: which impl of Parse 'y' needs here: its type is String -> [_]",
+		"x _ = y 1 def\n\ny n z = if n == 0 then show z else x n": "error: which impl of Default 'def' needs here",
+		// Numbers are Ints, but then there has to be an impl for Int
+		"x = show (parse \"1\" + parse \"2\")": "String",
+		"x = show (first (Box (def + def)))\n\ntrait First a where\n    first : a -> a\n\nimpl First (Box a) where\n    first b = b\n\nimpl Show (Box a) where\n    show b = show (unbox b + unbox b)": "String",
+	} {
+		p, err := checkWith(nil, traits+"\n"+code+"\n")
+		got := ""
+		if err != nil {
+			got = "error: " + err.Error()
+		} else {
+			got = types.SchemeToString(p.typeOf(t, "x"))
+		}
+		if problem, isError := strings.CutPrefix(want, "error: "); isError && (err == nil || !strings.Contains(got, problem)) || !isError && got != want {
+			t.Errorf("%s\ngot %s\nwant %s", code, got, want)
+		}
+	}
 }
 
-func TestReturnPositionQualifiedFormAllowed(t *testing.T) {
+func TestReturnPositionQualifiedForm(t *testing.T) {
 	code := `
 trait Default a where
     def : a
@@ -252,7 +302,7 @@ x = Int:def
 	expectOK(t, "qualified def", code)
 }
 
-func TestReturnPositionArgDispatchStillAllowed(t *testing.T) {
+func TestReturnPositionArgDispatch(t *testing.T) {
 	// Methods with the trait var in argument position keep working bare.
 	code := `
 f = show 42

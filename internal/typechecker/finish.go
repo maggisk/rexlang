@@ -1,0 +1,439 @@
+package typechecker
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/core"
+	"github.com/maggisk/rexlang/internal/symbol"
+	"github.com/maggisk/rexlang/internal/types"
+)
+
+// This file completes the typed tree of a module.
+//
+// While the checker goes through a module, it already builds the tree. But types
+// still contain variables, and it does not know yet what definitions without a
+// signature and impls need (see requirements.go). So about the use of something
+// with a general type, it only notes what its type parameters stand for.
+//
+// At the end of the module all of that is known, and one walk over the tree makes
+// it final:
+//
+//   - A variable that was worked out is replaced by what it stands for.
+//   - A variable that stands for a parameter of a signature, an impl or a method is
+//     replaced by that parameter.
+//   - A variable that nothing decided becomes Int if it has to be a number, and
+//     otherwise Never, which has no values.
+//   - Definitions without signatures that use each other were inferred with one set
+//     of variables. In each body they are replaced by the type parameters of that
+//     definition. A variable that is not in its type is one that nothing decides.
+//
+// Then the evidence for each use follows from the types. For a trait and a type
+// there is at most one impl, so there is nothing to choose. If evidence for Never
+// is needed, it depends on the trait whether it matters which type it is: if every
+// method first takes a value of it, none can ever run.
+
+// finisher holds the state of completing a tree.
+type finisher struct {
+	tc *checker
+	s  *requirementSolver
+	// What the variables of definitions that were inferred together stand for in the
+	// bodies around this place
+	stands map[*types.Param]types.Type
+
+	// Errors. What is wrong with a method itself is in unclear, and goes first:
+	// in f 1 def it is def that needs a type, although f needs it too
+	unclear, problems []error
+}
+
+// finishTrees completes everything that was checked since the last time. s says
+// what each variable needs.
+func (tc *checker) finishTrees(s *requirementSolver) error {
+	f := &finisher{tc: tc, s: s, stands: map[*types.Param]types.Type{}}
+	for _, inst := range tc.impls {
+		link(inst.vars, inst.tree.Scheme.Params)
+		inst.vars = nil
+	}
+	for _, d := range tc.signed {
+		link(d.vars, d.def.sig.scheme.Params)
+	}
+	for _, m := range tc.methods {
+		link(m.vars, m.tree.Scheme.Params)
+		f.body(m.tree)
+	}
+	if tc.ownTree == nil { // otherwise this is about tests
+		for _, d := range tc.definitions {
+			f.binding(d.tree, tc.bindings[d.sym])
+		}
+	}
+	for _, e := range tc.loose {
+		f.expr(e)
+	}
+	tc.signed, tc.methods, tc.loose = nil, nil, nil
+	clear(tc.general)
+	if problems := append(f.unclear, f.problems...); len(problems) > 0 {
+		return first(problems)
+	}
+	return nil
+}
+
+// link makes variables that stood for type parameters stand for nothing else from
+// now on.
+func link(vars []*types.Var, params []*types.Param) {
+	for i, v := range vars {
+		v.Is = params[i]
+	}
+}
+
+// binding completes a definition. b is what the checker found out about its type,
+// or nil if it has no type parameters.
+func (f *finisher) binding(tree *core.Binding, b *binding) {
+	if b == nil {
+		f.expr(tree.Body)
+		tree.Scheme = types.Scheme{Ty: tree.Body.Type()}
+		return
+	}
+	for _, p := range b.group {
+		if i := slices.Index(b.inside, types.Type(p)); i >= 0 {
+			f.stands[p] = b.scheme.Params[i]
+		} else {
+			f.stands[p] = f.undecided(p)
+		}
+	}
+	tree.Scheme = types.Scheme{Params: b.scheme.Params, Constraints: b.scheme.Constraints, Ty: f.typ(b.scheme.Ty)}
+	f.body(tree)
+	for _, p := range b.group {
+		delete(f.stands, p)
+	}
+	b.inside = nil
+}
+
+// body completes the body of a definition or method whose type is final.
+func (f *finisher) body(tree *core.Binding) {
+	f.expr(tree.Body)
+	_, isFunction := tree.Body.(*core.Lambda)
+	tree.PerUse = !isFunction && (len(tree.Scheme.Constraints) > 0 || tree.Sym.Kind == symbol.Method)
+}
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+// typ returns the final form of a type.
+func (f *finisher) typ(ty types.Type) types.Type {
+	switch t := ty.(type) {
+	case *types.Param:
+		if is := f.stands[t]; is != nil {
+			return is
+		}
+	case *types.Var:
+		if t.Is == nil {
+			t.Is = f.undecided(t)
+		}
+		final := f.typ(t.Is)
+		if len(f.stands) == 0 {
+			t.Is = final
+		}
+		return final
+	case types.TCon:
+		if len(f.stands) == 0 {
+			// Replacing a variable by what it is changes no type, so this can be
+			// done in place
+			for i, arg := range t.Args {
+				if _, done := arg.(*types.Param); !done {
+					t.Args[i] = f.typ(arg)
+				}
+			}
+			return t
+		}
+		return types.Map(t, func(leaf types.Type) types.Type { return f.typ(leaf) })
+	}
+	return ty
+}
+
+// undecided returns what becomes of a variable that nothing decides.
+func (f *finisher) undecided(v types.Type) types.Type {
+	if slices.Contains(f.s.needs[v], symbol.Num) {
+		return types.TInt
+	}
+	return types.TNever
+}
+
+// ---------------------------------------------------------------------------
+// Evidence
+// ---------------------------------------------------------------------------
+
+// evidence returns the evidence that a type has a trait, which an expression
+// needs.
+func (f *finisher) evidence(trait *symbol.Symbol, ty types.Type, at core.Expr) core.Evidence {
+	con, ok := ty.(types.TCon)
+	if !ok {
+		return core.Given{Constraint: types.Constraint{Trait: trait, Param: ty.(*types.Param)}}
+	}
+	if con.Sym == symbol.Never && trait != symbol.Num {
+		if !f.tc.traits[trait].takesValue() {
+			f.whichImpl(trait, at.(*core.Var))
+		}
+		return core.NoValue{Trait: trait}
+	}
+	inst := f.tc.instances[instanceKey{trait, con.Target()}]
+	if inst == nil {
+		f.problems = append(f.problems, f.tc.lacksInstance(trait, ty, at.Place().Line))
+		return nil
+	}
+	if trait == symbol.Num {
+		return core.Number{Type: con.Sym}
+	}
+	if len(con.Args) == 0 {
+		if inst.evidence == nil {
+			inst.evidence = &core.ByImpl{Impl: inst.tree}
+		}
+		return inst.evidence
+	}
+	needs := make([]core.Evidence, len(inst.needs))
+	for i, n := range inst.needs {
+		needs[i] = f.evidence(n.trait, con.Args[n.argument], at)
+	}
+	return &core.ByImpl{Impl: inst.tree, Types: con.Args, Needs: needs}
+}
+
+// takesValue reports whether every method of the trait takes a value of the type
+// as its first argument. Then no method can run for a type without values.
+func (t *Trait) takesValue() bool {
+	return !slices.ContainsFunc(t.Methods, func(m traitMethod) bool {
+		arg, _, ok := types.SplitFun(m.scheme.Ty)
+		return !ok || arg != types.Type(m.self())
+	})
+}
+
+// whichImpl reports that it matters which type something is, and nothing says it.
+func (f *finisher) whichImpl(trait *symbol.Symbol, at *core.Var) {
+	tc, name := f.tc, at.Sym.Name
+	problem := func(advice string) error {
+		return errorAt(at.At.Line, "cannot tell which impl of %s '%s' needs here: its type is %s, and nothing says what _ is. Say it in a signature%s",
+			tc.print.Symbols(trait)[0], name, tc.print.Type(at.Ty), advice)
+	}
+	if at.Sym.Kind != symbol.Method || at.Sym.Owner != trait {
+		f.problems = append(f.problems, problem(""))
+		return
+	}
+	example := tc.exampleOfMember(at.Sym)
+	if example != "" {
+		example = ", or write Type:" + name + example
+	}
+	f.unclear = append(f.unclear, problem(example))
+}
+
+// evidenceFor returns the constraints of something for which a use has evidence.
+// A signature in a trait can ask for another trait of the trait's own type. An
+// impl does not need to be told about that, see core.Method.
+func evidenceFor(s *symbol.Symbol, scheme types.Scheme) []types.Constraint {
+	if s.Kind != symbol.Method {
+		return scheme.Constraints
+	}
+	others := slices.DeleteFunc(slices.Clone(scheme.Constraints[1:]), func(c types.Constraint) bool { return c.Param == scheme.Params[0] })
+	return append(scheme.Constraints[:1:1], others...)
+}
+
+// ---------------------------------------------------------------------------
+// The walk
+// ---------------------------------------------------------------------------
+
+func (f *finisher) exprs(exprs []core.Expr) {
+	for _, e := range exprs {
+		f.expr(e)
+	}
+}
+
+func (f *finisher) expr(expr core.Expr) {
+	switch e := expr.(type) {
+	case *core.Int, *core.Float, *core.String, *core.Bool, *core.Unit:
+		// These have a type without variables
+	case *core.Var:
+		e.Ty = f.typ(e.Ty)
+		if len(e.Types) == 0 {
+			return
+		}
+		for i, ty := range e.Types {
+			e.Types[i] = f.typ(ty)
+		}
+		b := f.tc.general[e.Sym]
+		if b == nil {
+			b = f.tc.lookup(e.Sym)
+		}
+		if len(b.scheme.Constraints) == 0 {
+			return
+		}
+		constraints := evidenceFor(e.Sym, b.scheme)
+		e.Evidence = make([]core.Evidence, len(constraints))
+		for i, c := range constraints {
+			e.Evidence[i] = f.evidence(c.Trait, e.Types[slices.Index(b.scheme.Params, c.Param)], e)
+		}
+	case *core.Lambda:
+		e.Ty = f.typ(e.Ty)
+		f.expr(e.Body)
+	case *core.App:
+		e.Ty = f.typ(e.Ty)
+		f.expr(e.Func)
+		f.expr(e.Arg)
+	case *core.Let:
+		e.Ty = f.typ(e.Ty)
+		for _, b := range e.Group.Bindings {
+			f.binding(b, f.tc.general[b.Sym])
+		}
+		f.expr(e.Body)
+	case *core.If:
+		e.Ty = f.typ(e.Ty)
+		f.expr(e.Cond)
+		f.expr(e.Then)
+		f.expr(e.Else)
+	case *core.Match:
+		e.Ty = f.typ(e.Ty)
+		f.expr(e.Scrutinee)
+		for _, arm := range e.Arms {
+			f.pattern(arm.Pat)
+			f.expr(arm.Body)
+		}
+	case *core.Binary:
+		e.Ty = f.typ(e.Ty)
+		f.expr(e.Left)
+		f.expr(e.Right)
+		switch e.Op {
+		case "Add", "Sub", "Mul", "Div":
+			e.Number = f.evidence(symbol.Num, e.Ty, e)
+		}
+	case *core.Negate:
+		e.Ty = f.typ(e.Ty)
+		f.expr(e.Expr)
+		e.Number = f.evidence(symbol.Num, e.Ty, e)
+	case *core.List:
+		e.Ty = f.typ(e.Ty)
+		f.exprs(e.Items)
+	case *core.Tuple:
+		e.Ty = f.typ(e.Ty)
+		f.exprs(e.Items)
+	case *core.Record:
+		e.Ty = f.typ(e.Ty)
+		for _, field := range e.Fields {
+			f.expr(field.Value)
+		}
+	case *core.Access:
+		e.Ty = f.typ(e.Ty)
+		f.expr(e.Record)
+	case *core.Update:
+		e.Ty = f.typ(e.Ty)
+		f.expr(e.Record)
+		for _, c := range e.Changes {
+			for i, part := range c.Path {
+				c.Path[i].Record = f.typ(part.Record)
+			}
+			f.expr(c.Value)
+		}
+	case *core.Interp:
+		f.exprs(e.Parts)
+	case *core.Assert:
+		f.expr(e.Expr)
+	default:
+		panic(fmt.Sprintf("unknown expression %T", expr))
+	}
+}
+
+func (f *finisher) pattern(pat core.Pattern) {
+	switch p := pat.(type) {
+	case *core.PWild:
+		p.Ty = f.typ(p.Ty)
+	case *core.PVar:
+		p.Ty = f.typ(p.Ty)
+	case *core.PInt:
+		p.Ty = f.typ(p.Ty)
+	case *core.PFloat:
+		p.Ty = f.typ(p.Ty)
+	case *core.PString:
+		p.Ty = f.typ(p.Ty)
+	case *core.PBool:
+		p.Ty = f.typ(p.Ty)
+	case *core.PUnit:
+		p.Ty = f.typ(p.Ty)
+	case *core.PNil:
+		p.Ty = f.typ(p.Ty)
+	case *core.PCons:
+		p.Ty = f.typ(p.Ty)
+		f.pattern(p.Head)
+		f.pattern(p.Tail)
+	case *core.PTuple:
+		p.Ty = f.typ(p.Ty)
+		for _, item := range p.Items {
+			f.pattern(item)
+		}
+	case *core.PCtor:
+		p.Ty = f.typ(p.Ty)
+		for _, arg := range p.Args {
+			f.pattern(arg)
+		}
+	case *core.PRecord:
+		p.Ty = f.typ(p.Ty)
+		for _, field := range p.Fields {
+			f.pattern(field.Pat)
+		}
+	default:
+		panic(fmt.Sprintf("unknown pattern %T", pat))
+	}
+}
+
+// ---------------------------------------------------------------------------
+// The module as a whole
+// ---------------------------------------------------------------------------
+
+// addTree adds the module to the typed program, now that its tree is final. What
+// comes after this is only about its tests.
+func (tc *checker) addTree() {
+	m := &core.Module{ID: tc.module.ID, Source: tc.module.Source}
+	definitions := map[*symbol.Symbol]*core.Binding{}
+	for _, d := range tc.definitions {
+		definitions[d.sym] = d.tree
+	}
+	impls := map[*ast.ImplDecl]*core.Impl{}
+	for i, inst := range tc.impls {
+		impls[&tc.module.Impls[i]] = inst.tree
+	}
+	for _, d := range tc.module.Types {
+		info := tc.types[d.Sym]
+		if info.Kind == aliasType {
+			continue
+		}
+		t := &core.Type{Sym: info.Sym, Params: info.Params, Record: info.isRecord(), External: info.Kind == externalType}
+		for _, c := range info.Ctors {
+			t.Ctors = append(t.Ctors, &core.Ctor{Sym: c.sym, Args: c.Args, Fields: c.Fields})
+		}
+		m.Types = append(m.Types, t)
+	}
+	for _, d := range tc.module.Traits {
+		t := &core.Trait{Sym: d.Sym}
+		for _, method := range tc.traits[d.Sym].Methods {
+			scheme := method.scheme
+			scheme.Constraints = evidenceFor(method.sym, scheme)
+			t.Methods = append(t.Methods, &core.Method{Sym: method.sym, Scheme: scheme})
+		}
+		m.Traits = append(m.Traits, t)
+	}
+	for _, d := range tc.module.Externals {
+		m.Externals = append(m.Externals, &core.External{Sym: d.Sym, Scheme: tc.bindings[d.Sym].scheme})
+	}
+	for _, g := range tc.module.Order() {
+		if g.Impl != nil {
+			m.Steps = append(m.Steps, core.Step{Impl: impls[g.Impl]})
+			continue
+		}
+		group := &core.Group{Recursive: g.Recursive}
+		for _, d := range g.Definitions {
+			group.Bindings = append(group.Bindings, definitions[d.Sym])
+		}
+		m.Steps = append(m.Steps, core.Step{Group: group})
+	}
+	tc.tree.Add(m)
+	if tc.module.Source.Entry {
+		tc.tree.Entries = append(tc.tree.Entries, m)
+	}
+	tc.ownTree = m
+}

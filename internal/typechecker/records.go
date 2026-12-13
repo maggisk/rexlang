@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
@@ -16,11 +17,12 @@ import (
 // and the type of the record is not known yet, the question waits until it is.
 type fieldUse struct {
 	record types.Type
-	path   []string // more than one for an update such as { model | user.name = "Ann" }
-	with   []string // the fields that the same expression uses of the record
-	ty     types.Type
-	line   int
-	found  []*ast.Found // where the backends look for the type of each record
+	// The path has more than one part for an update such as { model | user.name =
+	// "Ann" }. The types of the records are filled in once they are known.
+	path []core.PathPart
+	with []string // the fields that the same expression uses of the record
+	ty   types.Type
+	line int
 }
 
 // useField works out the type of a field, now or later.
@@ -36,7 +38,7 @@ func (tc *checker) useField(use *fieldUse) error {
 func (tc *checker) settleField(use *fieldUse) (done bool, err error) {
 	v, unknown := tc.prune(use.record).(*types.Var)
 	if unknown && v.Rigid != "" {
-		return false, errorAt(0, "%s stands for any type, so it has no field '%s'", v.Rigid, use.path[0])
+		return false, errorAt(0, "%s stands for any type, so it has no field '%s'", v.Rigid, use.path[0].Field)
 	}
 	if unknown {
 		candidates := tc.recordsWith(use.with)
@@ -52,7 +54,8 @@ func (tc *checker) settleField(use *fieldUse) (done bool, err error) {
 		}
 	}
 	ty := use.record
-	for i, name := range use.path {
+	for i, part := range use.path {
+		name := part.Field
 		info, args, err := tc.recordType(ty, name)
 		if err != nil {
 			return false, err
@@ -61,14 +64,22 @@ func (tc *checker) settleField(use *fieldUse) (done bool, err error) {
 		if !ok {
 			return false, errorAt(0, "record '%s' has no field '%s'%s", tc.print.Symbols(info.Sym)[0], name, diag.DidYouMean(name, info.Ctors[0].Fields))
 		}
-		use.found[i].Sym = info.Sym
+		use.path[i].Record = ty
 		ty = info.fieldType(index, args)
 	}
 	if c := tc.unify(use.ty, ty); c != nil {
-		name := strings.Join(use.path, ".")
-		return false, tc.explain(c, expected{ty, because{kind: becauseField, name: name, of: tc.print.Type(use.record)}}, use.ty, nil)
+		return false, tc.explain(c, expected{ty, because{kind: becauseField, name: pathText(use.path), of: tc.print.Type(use.record)}}, use.ty, nil)
 	}
 	return true, nil
+}
+
+// pathText returns a path the way the source has it.
+func pathText(path []core.PathPart) string {
+	names := make([]string, len(path))
+	for i, part := range path {
+		names[i] = part.Field
+	}
+	return strings.Join(names, ".")
 }
 
 // recordType returns which record type a type is, to use a field of it.
@@ -206,7 +217,7 @@ func (tc *checker) combineFields() error {
 		symbols[i] = info.Sym
 	}
 	return errorAt(unclear.line, "ambiguous field '%s': the record types %s have it, and nothing says which one this is. Add a signature that does",
-		unclear.path[0], joinAnd(tc.print.Symbols(symbols...)))
+		unclear.path[0].Field, joinAnd(tc.print.Symbols(symbols...)))
 }
 
 func fieldList(fields []string) string {
@@ -220,23 +231,23 @@ func fieldList(fields []string) string {
 // Expressions
 // ---------------------------------------------------------------------------
 
-func (tc *checker) inferFieldAccess(e ast.FieldAccess) (types.Type, error) {
-	record, err := tc.infer(e.Record)
+func (tc *checker) inferFieldAccess(e ast.FieldAccess) (*core.Access, error) {
+	tree, record, err := tc.infer(e.Record)
 	if err != nil {
 		return nil, err
 	}
-	use := &fieldUse{record: record, path: []string{e.Field}, with: []string{e.Field}, ty: tc.fresh(), line: e.Line, found: []*ast.Found{e.Type}}
-	return use.ty, tc.useField(use)
+	use := &fieldUse{record: record, path: []core.PathPart{{Field: e.Field}}, with: []string{e.Field}, ty: tc.fresh(), line: e.Line}
+	return &core.Access{Node: node(use.ty, e.At), Record: tree, Field: e.Field}, tc.useField(use)
 }
 
-func (tc *checker) checkRecordUpdate(e ast.RecordUpdate, want expected) error {
-	record, err := tc.infer(e.Record)
+func (tc *checker) checkRecordUpdate(e ast.RecordUpdate, want expected) (core.Expr, error) {
+	tree, record, err := tc.infer(e.Record)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// An update changes no types
 	if err := tc.expect(e, want, record); err != nil {
-		return err
+		return nil, err
 	}
 	var with []string
 	for _, upd := range e.Updates {
@@ -244,20 +255,27 @@ func (tc *checker) checkRecordUpdate(e ast.RecordUpdate, want expected) error {
 			with = append(with, upd.Path[0])
 		}
 	}
-	for _, upd := range e.Updates {
-		use := &fieldUse{record: record, path: upd.Path, with: with, ty: tc.fresh(), line: e.Line, found: upd.Types}
-		if err := tc.useField(use); err != nil {
-			return err
+	changes := make([]core.Change, len(e.Updates))
+	for i, upd := range e.Updates {
+		path := make([]core.PathPart, len(upd.Path))
+		for j, name := range upd.Path {
+			path[j].Field = name
 		}
-		why := because{kind: becauseField, name: strings.Join(upd.Path, "."), of: "the record"}
+		use := &fieldUse{record: record, path: path, with: with, ty: tc.fresh(), line: e.Line}
+		if err := tc.useField(use); err != nil {
+			return nil, err
+		}
+		why := because{kind: becauseField, name: pathText(path), of: "the record"}
 		if info, _, err := tc.recordType(record, upd.Path[0]); err == nil {
 			why.of = tc.print.Symbols(info.Sym)[0]
 		}
-		if err := tc.check(upd.Value, expected{use.ty, why}); err != nil {
-			return err
+		value, err := tc.check(upd.Value, expected{use.ty, why})
+		if err != nil {
+			return nil, err
 		}
+		changes[i] = core.Change{Path: path, Value: value}
 	}
-	return nil
+	return &core.Update{Node: node(record, e.At), Record: tree, Changes: changes}, nil
 }
 
 // namedRecord returns the type in Name { field = ... }, in an expression or a
@@ -270,10 +288,10 @@ func (tc *checker) namedRecord(name string, ctor *symbol.Symbol) (*TypeInfo, err
 	return info, nil
 }
 
-func (tc *checker) checkRecordCreate(e ast.RecordCreate, want expected) error {
+func (tc *checker) checkRecordCreate(e ast.RecordCreate, want expected) (core.Expr, error) {
 	info, err := tc.namedRecord(e.TypeName, e.Sym)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	args := make([]types.Type, len(info.Params))
 	for i := range args {
@@ -282,29 +300,32 @@ func (tc *checker) checkRecordCreate(e ast.RecordCreate, want expected) error {
 	given := make([]string, 0, len(e.Fields))
 	for _, f := range e.Fields {
 		if _, ok := info.field(f.Name); !ok {
-			return errorAt(0, "unknown field '%s' in %s%s", f.Name, e.TypeName, diag.DidYouMean(f.Name, info.Ctors[0].Fields))
+			return nil, errorAt(0, "unknown field '%s' in %s%s", f.Name, e.TypeName, diag.DidYouMean(f.Name, info.Ctors[0].Fields))
 		}
 		if slices.Contains(given, f.Name) {
-			return errorAt(0, "field '%s' is given twice in %s", f.Name, e.TypeName)
+			return nil, errorAt(0, "field '%s' is given twice in %s", f.Name, e.TypeName)
 		}
 		given = append(given, f.Name)
 	}
 	for _, name := range info.Ctors[0].Fields {
 		if !slices.Contains(given, name) {
-			return errorAt(0, "missing field '%s' in %s", name, e.TypeName)
+			return nil, errorAt(0, "missing field '%s' in %s", name, e.TypeName)
 		}
 	}
 	ty := info.applied(args)
 	mismatch := tc.attempt(want.ty, ty)
-	for _, f := range e.Fields {
+	fields := make([]core.Field, len(e.Fields))
+	for i, f := range e.Fields {
 		index, _ := info.field(f.Name)
 		why := because{kind: becauseField, name: f.Name, of: e.TypeName}
-		if err := tc.check(f.Value, expected{info.fieldType(index, args), why}); err != nil {
-			return err
+		value, err := tc.check(f.Value, expected{info.fieldType(index, args), why})
+		if err != nil {
+			return nil, err
 		}
+		fields[i] = core.Field{Name: f.Name, Value: value}
 	}
 	if mismatch != nil {
-		return tc.explain(mismatch, want, ty, e)
+		return nil, tc.explain(mismatch, want, ty, e)
 	}
-	return nil
+	return &core.Record{Node: node(ty, e.At), Fields: fields}, nil
 }

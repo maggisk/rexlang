@@ -2,101 +2,105 @@ package typechecker
 
 import (
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
-func (tc *checker) checkBinop(e ast.Binop, want expected) error {
+func (tc *checker) checkBinop(e ast.Binop, want expected) (core.Expr, error) {
 	sign := ast.BinopSym[e.Op]
-	operand := func(ty types.Type) expected {
-		return expected{ty, because{kind: becauseOperand, name: sign}}
-	}
-	both := func(ty types.Type) error {
-		if err := tc.check(e.Left, operand(ty)); err != nil {
-			return err
+	// both checks operands that have to be of a certain type
+	both := func(ty types.Type) (left, right core.Expr, err error) {
+		operand := expected{ty, because{kind: becauseOperand, name: sign}}
+		if left, err = tc.check(e.Left, operand); err == nil {
+			right, err = tc.check(e.Right, operand)
 		}
-		return tc.check(e.Right, operand(ty))
+		return left, right, err
+	}
+	binary := func(ty types.Type, left, right core.Expr) (core.Expr, error) {
+		return &core.Binary{Node: node(ty, e.At), Op: e.Op, Left: left, Right: right}, tc.expect(e, want, ty)
 	}
 	switch e.Op {
 	case "Add", "Sub", "Mul", "Div":
-		ty, err := tc.inferArithmetic(e, sign)
+		left, ty, err := tc.infer(e.Left)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		return tc.expect(e, want, ty)
+		if err := tc.isNumber(ty, sign, e.Left); err != nil {
+			return nil, err
+		}
+		right, rightType, err := tc.infer(e.Right)
+		if err != nil {
+			return nil, err
+		}
+		if err := tc.isNumber(rightType, sign, e.Right); err != nil {
+			return nil, err
+		}
+		if c := tc.attempt(ty, rightType); c != nil {
+			return nil, tc.explain(c, expected{ty, because{kind: becauseArithmetic, name: sign, left: e.Left}}, rightType, e.Right)
+		}
+		return binary(ty, left, right)
 
 	case "Mod":
-		if err := both(types.TInt); err != nil {
-			return err
+		left, right, err := both(types.TInt)
+		if err != nil {
+			return nil, err
 		}
-		return tc.expect(e, want, types.TInt)
+		return binary(types.TInt, left, right)
 
 	case "Concat":
-		if err := both(types.TString); err != nil {
-			return err
+		left, right, err := both(types.TString)
+		if err != nil {
+			return nil, err
 		}
-		return tc.expect(e, want, types.TString)
+		return binary(types.TString, left, right)
 
 	case "And", "Or":
-		if err := both(types.TBool); err != nil {
-			return err
+		left, right, err := both(types.TBool)
+		if err != nil {
+			return nil, err
 		}
-		return tc.expect(e, want, types.TBool)
+		tree := &core.If{Node: node(types.TBool, e.At), Cond: left}
+		if e.Op == "And" {
+			tree.Then, tree.Else = right, &core.Bool{Node: node(types.TBool, e.At)}
+		} else {
+			tree.Then, tree.Else = &core.Bool{Node: node(types.TBool, e.At), Value: true}, right
+		}
+		return tree, tc.expect(e, want, types.TBool)
 
 	case "Lt", "Gt", "Leq", "Geq", "Eq", "Neq":
-		left, err := tc.infer(e.Left)
+		left, ty, err := tc.infer(e.Left)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		right, err := tc.infer(e.Right)
+		right, rightType, err := tc.infer(e.Right)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if c := tc.attempt(left, right); c != nil {
-			return tc.explain(c, expected{left, because{kind: becauseCompared, name: sign, left: e.Left}}, right, e.Right)
+		if c := tc.attempt(ty, rightType); c != nil {
+			return nil, tc.explain(c, expected{ty, because{kind: becauseCompared, name: sign, left: e.Left}}, rightType, e.Right)
 		}
-		tc.compared = append(tc.compared, comparison{e.Op, left, e.Line})
+		tc.compared = append(tc.compared, comparison{e.Op, ty, e.Line})
 		tc.mentionsTrait(tc.traitOfOperator(e.Op))
-		return tc.expect(e, want, types.TBool)
+		return binary(types.TBool, left, right)
 
 	case "Cons":
 		elem, mismatch := tc.elementOf(want)
-		if err := tc.check(e.Left, elem); err != nil {
-			return err
+		left, err := tc.check(e.Left, elem)
+		if err != nil {
+			return nil, err
 		}
 		list := types.TList(elem.ty)
-		if err := tc.check(e.Right, expected{list, because{kind: becauseTail}}); err != nil {
-			return err
+		right, err := tc.check(e.Right, expected{list, because{kind: becauseTail}})
+		if err != nil {
+			return nil, err
 		}
 		if mismatch != nil {
-			return tc.explain(mismatch, want, list, e)
+			return nil, tc.explain(mismatch, want, list, e)
 		}
-		return nil
+		return &core.Binary{Node: node(list, e.At), Op: e.Op, Left: left, Right: right}, nil
 	}
-	return errorAt(0, "unknown operator: %s", e.Op)
-}
-
-// inferArithmetic returns the type of both sides of an arithmetic operator and
-// its result: some type of numbers.
-func (tc *checker) inferArithmetic(e ast.Binop, sign string) (types.Type, error) {
-	left, err := tc.infer(e.Left)
-	if err != nil {
-		return nil, err
-	}
-	if err := tc.isNumber(left, sign, e.Left); err != nil {
-		return nil, err
-	}
-	right, err := tc.infer(e.Right)
-	if err != nil {
-		return nil, err
-	}
-	if err := tc.isNumber(right, sign, e.Right); err != nil {
-		return nil, err
-	}
-	if c := tc.attempt(left, right); c != nil {
-		return nil, tc.explain(c, expected{left, because{kind: becauseArithmetic, name: sign, left: e.Left}}, right, e.Right)
-	}
-	return left, nil
+	return nil, errorAt(0, "unknown operator: %s", e.Op)
 }
 
 func (tc *checker) isNumber(ty types.Type, sign string, e ast.Expr) error {
@@ -111,15 +115,15 @@ func (tc *checker) isNumber(ty types.Type, sign string, e ast.Expr) error {
 	return nil
 }
 
-func (tc *checker) checkNegation(e ast.UnaryMinus, want expected) error {
-	ty, err := tc.infer(e.Expr)
+func (tc *checker) checkNegation(e ast.UnaryMinus, want expected) (core.Expr, error) {
+	operand, ty, err := tc.infer(e.Expr)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := tc.isNumber(ty, "-", e.Expr); err != nil {
-		return err
+		return nil, err
 	}
-	return tc.expect(e, want, ty)
+	return &core.Negate{Node: node(ty, e.At), Expr: operand}, tc.expect(e, want, ty)
 }
 
 func isCon(ty types.Type, s *symbol.Symbol) bool {

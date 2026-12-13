@@ -90,7 +90,7 @@ func (g *jsGen) emitMissingExternals(prog *ir.Program) string {
 		}
 		name := g.names[ext.Sym]
 		throw := fmt.Sprintf("{ throw new Error(%s); }", jsString(ext.Sym.Qualified()+" is not available on the browser target"))
-		if arityOf(ext.Ty) > 0 {
+		if arityOf(ext.Scheme.Ty) > 0 {
 			fmt.Fprintf(&b, "const %s = () => %s;\n", name, throw)
 		} else {
 			fmt.Fprintf(&b, "Object.defineProperty(globalThis, %s, { get() %s });\n", jsString(name), throw)

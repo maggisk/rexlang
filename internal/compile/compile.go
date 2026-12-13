@@ -3,7 +3,7 @@
 //
 //	modules.Load       files → parsed modules
 //	resolve.Resolve    names → symbols
-//	typechecker        types
+//	typechecker        types; the typed program (package core)
 //	ir.Lower, Shake    one program in A-normal form
 //	codegen            Go or JavaScript (native.go, browser.go)
 package compile
@@ -11,9 +11,11 @@ package compile
 import (
 	"fmt"
 	"maps"
+	"os"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/ir"
 	"github.com/maggisk/rexlang/internal/modules"
@@ -122,6 +124,11 @@ func (r *Result) check() error {
 	var err error
 	r.Types, err = typechecker.Check(r.Program, starts)
 	r.Warnings = r.Types.Warnings
+	if err == nil && verifies() {
+		if problem := core.Verify(r.Types.Program); problem != nil {
+			return internalError(problem)
+		}
+	}
 	return err
 }
 
@@ -131,16 +138,21 @@ func (r *Result) IR() (*ir.Program, error) {
 		return r.ir, nil
 	}
 	defer r.phase("Lowering")()
-	prog, err := ir.Lower(r.Program, ir.Options{Tests: r.For == Tests, TypeOf: r.Types.TypeOf})
-	if err != nil {
-		return nil, internalError(err)
-	}
+	prog := ir.Lower(r.Types.Program, r.For == Tests)
 	if r.For == Tests || r.For == Program {
 		prog = ir.Shake(prog)
+		if err := prog.Unsupported(); err != nil {
+			return nil, err
+		}
 	}
 	r.ir = prog
 	return prog, nil
 }
+
+// verifies reports whether the typed program and the IR are checked for mistakes
+// that the compiler made. Our tests ask for it. It takes a while and can find
+// nothing that a user of rex could do something about.
+func verifies() bool { return os.Getenv("REX_VERIFY") != "" }
 
 // Reachable returns the program with only what the given definitions use.
 func (r *Result) Reachable(from []*symbol.Symbol) (*ir.Program, error) {

@@ -5,28 +5,35 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/ir"
 	"github.com/maggisk/rexlang/internal/programtest"
+	"github.com/maggisk/rexlang/internal/resolve"
 	"github.com/maggisk/rexlang/internal/symbol"
+	"github.com/maggisk/rexlang/internal/typechecker"
 )
 
 // lowerCode lowers a program and returns what it declares itself.
 func lowerCode(t *testing.T, code string) *ir.Program {
 	t.Helper()
-	p, err := programtest.Resolve("native", map[string]string{"Main": code})
+	p := checked(t, map[string]string{"Main": code})
+	prog := ir.Lower(p, false)
+	p.Modules = p.Modules[:len(p.Modules)-1]
+	return &ir.Program{Decls: prog.Decls[len(ir.Lower(p, false).Decls):]}
+}
+
+// checked returns the typed tree of a program.
+func checked(t *testing.T, sources map[string]string) *core.Program {
+	t.Helper()
+	p, err := programtest.Resolve("native", sources)
 	if err != nil {
 		t.Fatal(err)
 	}
-	prog, err := ir.Lower(p, ir.Options{})
+	result, err := typechecker.Check(p, func(*resolve.Module) bool { return true })
 	if err != nil {
-		t.Fatalf("lower error: %v", err)
+		t.Fatal(err)
 	}
-	p.Modules = p.Modules[:len(p.Modules)-1]
-	others, err := ir.Lower(p, ir.Options{})
-	if err != nil {
-		t.Fatalf("lower error: %v", err)
-	}
-	return &ir.Program{Decls: prog.Decls[len(others.Decls):]}
+	return result.Program
 }
 
 func TestLowerLiteral(t *testing.T) {
@@ -185,7 +192,7 @@ f x =
 }
 
 func TestShake(t *testing.T) {
-	p, err := programtest.Resolve("native", map[string]string{
+	p := checked(t, map[string]string{
 		"Main": `
 import Lib (used)
 
@@ -210,13 +217,7 @@ main _ = a 0
 `,
 		"Lib": "export\nused x = x\n",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	prog, err := ir.Lower(p, ir.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	prog := ir.Lower(p, false)
 	var got []string
 	ir.Definitions(ir.Shake(prog), func(s *symbol.Symbol, _ ir.Expr) { got = append(got, s.Name) })
 	if want := "helper effect a b main"; strings.Join(got, " ") != want {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
@@ -160,7 +161,7 @@ func (tc *checker) finishRequirements() error {
 	for _, d := range tc.signed {
 		var lacks []types.Constraint
 		for i, p := range d.def.sig.scheme.Params {
-			for _, trait := range s.unmet(d.vars[i], d.vars[i].(*types.Var).Traits) {
+			for _, trait := range s.unmet(d.vars[i], d.vars[i].Traits) {
 				lacks = append(lacks, types.Constraint{Trait: trait, Param: p})
 			}
 		}
@@ -176,37 +177,59 @@ func (tc *checker) finishRequirements() error {
 		}
 	}
 	if len(problems) > 0 {
-		return slices.MinFunc(problems, func(a, b error) int {
-			return diag.Of(a).Line - diag.Of(b).Line
-		})
+		return first(problems)
 	}
-	for _, b := range tc.inferred {
+	for _, d := range tc.inferred {
+		b := d.binding
 		b.scheme.Constraints = nil // some are known already, but now all are, in order
 		for i, p := range b.scheme.Params {
 			for _, trait := range s.unmet(b.inside[i], nil) {
 				b.scheme.Constraints = append(b.scheme.Constraints, types.Constraint{Trait: trait, Param: p})
 			}
 		}
-		b.inside = nil
+	}
+	for _, d := range tc.inferred {
+		// What was known about constraints while the definition was inferred is taken
+		// care of, see keepOneType. Only an impl of this module can add some later
+		if b := d.binding; len(b.scheme.Constraints) > 0 && !tc.mayKeepConstraints(b.scheme.Ty, b.makesCells) && !tc.isValue(d.def.body) {
+			c := b.scheme.Constraints[0]
+			s := tc.print.Types(b.scheme.Ty, c.Param)
+			problems = append(problems, errorAt(d.def.line, "the constant '%s' has the type %s, and needs %s %s, but nothing says what %s is. Each use could choose another type, and there is only one value. Give it a parameter: %s _ = ..., and write %s () where you use it",
+				d.def.label(), s[0], tc.print.Symbols(c.Trait)[0], s[1], s[1], d.def.label(), d.def.label()))
+		}
+	}
+	if len(problems) > 0 {
+		return first(problems)
 	}
 	for _, inst := range tc.impls {
+		needs := &inst.tree.Scheme
 		for i, v := range inst.vars {
 			for _, trait := range s.unmet(v, nil) {
 				inst.needs = append(inst.needs, need{trait, i})
+				needs.Constraints = append(needs.Constraints, types.Constraint{Trait: trait, Param: needs.Params[i]})
 			}
 		}
-		inst.vars = nil
 	}
-	// That settles the module. What comes now is only about its tests
-	tc.required, tc.signed, tc.methods, tc.inferred = nil, nil, nil, nil
-	return nil
+	tc.required, tc.inferred = nil, nil
+	return tc.finishTrees(s)
+}
+
+// first returns the error that comes first in the source.
+func first(problems []error) error {
+	return slices.MinFunc(problems, func(a, b error) int { return diag.Of(a).Line - diag.Of(b).Line })
+}
+
+// inferredDefinition is a definition without a signature, at top level or local.
+type inferredDefinition struct {
+	def     *definition
+	binding *binding
 }
 
 // signedDefinition is a definition with a signature, and the variables that
 // stand for the parameters of the signature in its body.
 type signedDefinition struct {
 	def  *definition
-	vars []types.Type
+	vars []*types.Var
 }
 
 // checkedMethod is a method of an impl, and the variables of its type that do
@@ -218,6 +241,7 @@ type checkedMethod struct {
 	line   int
 	params []*types.Param
 	vars   []*types.Var
+	tree   *core.Binding
 }
 
 // signatureLacks reports what the body of a definition needs of the type

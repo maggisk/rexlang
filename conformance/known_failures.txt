@@ -29,15 +29,12 @@ data/print-does-not-end-the-line | browser | 3 | print ends the line
 data/println-returns-its-argument | browser | 3 | println returns ()
 data/record-equality | browser | 3 | a record from the constructor function carries an extra $type field
 data/unit-at-top-level | native | 3 | Go build error: () is an untyped nil
-data/unused-names | native | 3 | Go build error
 numbers/divide-by-zero | browser | 3 | gives Infinity
-numbers/float-division | browser | 3 | division drops the fraction unless the type is written next to it
 numbers/infinity-and-nan | native | 3 | shows +Inf.0 and NaN.0
 numbers/modulo-by-zero | browser | 3 | gives NaN
 numbers/overflow-in-a-constant | native | 3 | Go build error
 numbers/show-float | browser | 3 | 2.0 shows as 2
 numbers/show-large-float | both | 3 | 1e+07 in Go, 10000000 in JavaScript
-recursion/constant-in-let-rec | both | 3 | the constant is compiled to a function; crash in Go, its source text in JavaScript
 recursion/mutual-tail-calls | browser | 3 | stack overflow: tail calls are ordinary calls
 recursion/tail-call | both | 3 | stack overflow: tail calls are ordinary calls
 recursion/tail-call-in-local-function | both | 3 | stack overflow: tail calls are ordinary calls
@@ -69,7 +66,6 @@ stdlib/round-half-away-from-zero | browser | 3 | rounds -2.5 to -2
 traits/called-from-a-polymorphic-function | browser | 3 | compare and eq lose their second argument
 traits/compare-and-eq | browser | 3 | compare and eq lose their second argument
 traits/constant-of-a-module-that-uses-an-impl | native | 3 | Go build error: an initialization cycle, because a method refers to all its impls
-traits/dispatch-on-second-argument | both | 3 | the impl is looked up from the first argument at run time
 traits/float-that-looks-like-an-int | browser | 3 | 2.0 is taken for an Int
 traits/impl-for-a-record | browser | 3 | no instance for a record that was made with braces, because it has no $type
 traits/impl-without-a-lambda | both | 3 | the method returns a function: its impl is taken for one without arguments
@@ -77,8 +73,6 @@ traits/impls-and-constants-that-need-each-other | both | 3 | Go build error: an 
 traits/instances-for-containers | browser | 3 | a Float without decimals is taken for an Int
 traits/operators-order-tuples-and-lists | both | 3 | tuples and lists always compare as equal
 traits/operators-use-eq-and-ord-impls | both | 3 | operators ignore the impls
-traits/result-decides-the-impl | both | 3 | a compile error that asks for the form Type:parse
-traits/type-inside-the-argument | both | 3 | the impl is looked up from the first argument at run time
 types/num-polymorphic-division | browser | 3 | arithmetic is never polymorphic, and division needs to know the type
 types/signature-with-constraint | browser | 3 | compare and eq lose their second argument
 

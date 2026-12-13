@@ -262,7 +262,7 @@ func (tc *checker) findCellMakers(more map[instanceKey]*instance) {
 // for it. It returns nil if there is none. The definition that the expression is
 // from has just been checked. fixed holds variables that are no problem.
 func (tc *checker) sharedVariable(expr ast.Expr, ty types.Type, fixed []*types.Var) *types.Var {
-	if tc.cells == nil || isValue(expr) {
+	if tc.cells == nil || tc.isValue(expr) {
 		return nil
 	}
 	var found *types.Var
@@ -299,16 +299,38 @@ func (tc *checker) sharedByMethod(inst *instance, body ast.Expr, ty types.Type) 
 }
 
 // isValue reports whether evaluating an expression does nothing.
-func isValue(expr ast.Expr) bool {
+func (tc *checker) isValue(expr ast.Expr) bool {
+	other := func(e ast.Expr) bool { return !tc.isValue(e) }
 	switch e := expr.(type) {
-	case ast.Fun, ast.Var, ast.IntLit, ast.FloatLit, ast.StringLit, ast.BoolLit, ast.UnitLit:
+	case ast.Fun, ast.IntLit, ast.FloatLit, ast.StringLit, ast.BoolLit, ast.UnitLit:
 		return true
+	case ast.Var:
+		// A constant with constraints is worked out where it is used
+		b := tc.lookup(e.Sym)
+		if b == nil {
+			b = tc.general[e.Sym] // at the end of the module
+		}
+		return b == nil || len(b.scheme.Constraints) == 0 || isCon(b.scheme.Ty, symbol.Fun)
 	case ast.ListLit:
-		return !slices.ContainsFunc(e.Items, func(e ast.Expr) bool { return !isValue(e) })
+		return !slices.ContainsFunc(e.Items, other)
 	case ast.TupleLit:
-		return !slices.ContainsFunc(e.Items, func(e ast.Expr) bool { return !isValue(e) })
+		return !slices.ContainsFunc(e.Items, other)
 	case ast.RecordCreate:
-		return !slices.ContainsFunc(e.Fields, func(f ast.RecordFieldExpr) bool { return !isValue(f.Value) })
+		return !slices.ContainsFunc(e.Fields, func(f ast.RecordFieldExpr) bool { return other(f.Value) })
+	case ast.App:
+		for {
+			if other(e.Arg) {
+				return false
+			}
+			switch f := e.Func.(type) {
+			case ast.App:
+				e = f
+			case ast.Var:
+				return f.Sym.Kind == symbol.Constructor
+			default:
+				return false
+			}
+		}
 	}
 	return false
 }

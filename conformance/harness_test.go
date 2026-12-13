@@ -28,6 +28,7 @@ const (
 var targets = []string{"native", "browser"}
 
 func TestMain(m *testing.M) {
+	os.Setenv("REX_VERIFY", "1") // rex checks its own work, see compile.verifies
 	code := m.Run()
 	if rexDir != "" {
 		os.RemoveAll(rexDir)

@@ -336,7 +336,7 @@ func (g *jsGen) useCompanions(prog *ir.Program) {
 			host := "$" + name
 			imp.functions = append(imp.functions, ext.Sym.Name)
 			imp.names = append(imp.names, host)
-			g.wrappers = append(g.wrappers, fmt.Sprintf("const %s = %s;", name, curried(host, arityOf(ext.Ty))))
+			g.wrappers = append(g.wrappers, fmt.Sprintf("const %s = %s;", name, curried(host, arityOf(ext.Scheme.Ty))))
 		}
 		g.imports = append(g.imports, imp)
 	}
@@ -746,6 +746,10 @@ func (g *jsGen) emitExprStmt(expr ir.Expr, isReturn bool) error {
 		return g.emitCExprStmt(e.C, isReturn)
 
 	case ir.ELet:
+		if unfolded, ok := ir.Unfold(e); ok {
+			return g.emitExprStmt(unfolded, isReturn)
+		}
+
 		// CPS transform for receive(pid): instead of blocking, set _resume callback
 		if g.usesConcurrency && isReceiveCall(e.Bind) {
 			varName := g.local(e.Sym)
@@ -1039,14 +1043,15 @@ func (g *jsGen) emitBinop(c ir.CBinop) error {
 		g.buf.WriteString(")")
 		return nil
 	case "Div":
-		if isType(c.Ty, symbol.Float) || isFloatAtom(c.Left) || isFloatAtom(c.Right) {
+		if isType(c.Ty, symbol.Float) {
 			g.buf.WriteString("(")
 			g.emitAtom(c.Left)
 			g.buf.WriteString(" / ")
 			g.emitAtom(c.Right)
 			g.buf.WriteString(")")
 		} else {
-			// Integer division: Math.trunc
+			// Integer division. If this is for any type of number, it is wrong for
+			// Floats (plan step 3)
 			g.buf.WriteString("Math.trunc(")
 			g.emitAtom(c.Left)
 			g.buf.WriteString(" / ")

@@ -258,7 +258,7 @@ func (o options) showTypes(path string) {
 	names := r.Definitions()
 	schemes := make([]types.Scheme, len(names))
 	for i, s := range names {
-		schemes[i] = r.Types.TypeOf(s)
+		schemes[i] = r.Types.Program.SchemeOf(s)
 	}
 	for i, ty := range (types.Printer{In: r.Entry.Names()}).Schemes(schemes...) {
 		fmt.Printf("%s : %s\n", names[i].Name, ty)

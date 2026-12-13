@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
@@ -26,6 +27,9 @@ type instance struct {
 	vars  []*types.Var
 
 	makesCells *cellSource // if some method can create cells. See binding
+
+	tree     *core.Impl
+	evidence *core.ByImpl // for a type without arguments. It is the same for all uses
 }
 
 func (inst *instance) open() bool { return inst.vars != nil }
@@ -91,8 +95,11 @@ func (tc *checker) declareImpl(d ast.ImplDecl) error {
 		return errorAt(0, "impl %s %s is missing: %s", d.TraitName, name, strings.Join(missing, ", "))
 	}
 	inst := &instance{trait: trait, target: target, decl: d}
+	inst.tree = &core.Impl{Trait: d.Trait, Target: target, Scheme: types.Scheme{Ty: con}, Methods: make([]*core.Binding, len(trait.Methods)), Line: d.Line}
 	for _, arg := range con.Args {
-		v := tc.rigid(arg.(*types.Param).Name)
+		p := arg.(*types.Param)
+		inst.tree.Scheme.Params = append(inst.tree.Scheme.Params, p)
+		v := tc.rigid(p.Name)
 		v.Level = 1 // that of the methods
 		inst.vars = append(inst.vars, v)
 	}
@@ -187,6 +194,8 @@ func (tc *checker) checkImplMethod(inst *instance, m ast.ImplMethod) error {
 		taken[v.Rigid] = true
 	}
 	vars := []types.Type{inst.targetType()}
+	own := []types.Type{inst.tree.Scheme.Ty}
+	tree := &core.Binding{Sym: method.sym}
 	for _, p := range method.scheme.Params[1:] {
 		shown := p.Name
 		for i := 0; taken[shown] || shown != p.Name && paramCalled(method.scheme.Params, shown) != nil; i++ {
@@ -196,12 +205,23 @@ func (tc *checker) checkImplMethod(inst *instance, m ast.ImplMethod) error {
 		v := tc.rigid(shown)
 		vars = append(vars, v)
 		checked.vars, checked.params = append(checked.vars, v), append(checked.params, p)
+		param := &types.Param{Name: shown}
+		own = append(own, param)
+		tree.Scheme.Params = append(tree.Scheme.Params, param)
+	}
+	tree.Scheme.Ty = types.Substitute(method.scheme.Ty, method.scheme.Params, own)
+	for _, c := range evidenceFor(method.sym, method.scheme)[1:] {
+		param := own[slices.Index(method.scheme.Params, c.Param)].(*types.Param)
+		tree.Scheme.Constraints = append(tree.Scheme.Constraints, types.Constraint{Trait: c.Trait, Param: param})
 	}
 	want := tc.applied(method.scheme, vars)
 	why := because{kind: becauseMethod, name: m.Name, of: checked.impl, whole: want}
-	if err := tc.check(m.Body, expected{want, why}); err != nil {
+	var err error
+	if tree.Body, err = tc.check(m.Body, expected{want, why}); err != nil {
 		return err
 	}
+	index := slices.IndexFunc(inst.trait.Methods, func(other traitMethod) bool { return other.sym == method.sym })
+	checked.tree, inst.tree.Methods[index] = tree, tree
 	if err := tc.finishFrame(); err != nil {
 		return err
 	}
@@ -220,22 +240,13 @@ func (tc *checker) rigid(name string) *types.Var {
 	return v
 }
 
-// rigidVariables does the same for the parameters of a signature.
-func (tc *checker) rigidVariables(params []*types.Param) []types.Type {
-	vars := make([]types.Type, len(params))
-	for i, p := range params {
-		vars[i] = tc.rigid(p.Name)
-	}
-	return vars
-}
-
 // exampleOfMember returns an example of Type:member for a method, for a type that
 // has an impl, with the import that it may need. It prefers one without. If there is
 // no example, it returns "".
 func (tc *checker) exampleOfMember(method *symbol.Symbol) string {
 	best, needsImport := "", true
-	for key := range tc.instances {
-		if key.trait != method.Owner || key.target.Type == symbol.Tuple {
+	for key, inst := range tc.instances {
+		if key.trait != method.Owner || len(inst.tree.Scheme.Params) > 0 { // that needs more than the type
 			continue
 		}
 		code := tc.print.Code()
@@ -258,7 +269,7 @@ func (tc *checker) exampleOfMember(method *symbol.Symbol) string {
 
 // inferTypeMember finds the method that Type:member stands for: the one of the
 // only trait that has a method with that name and an impl for the type.
-func (tc *checker) inferTypeMember(e ast.TypeMember) (types.Type, error) {
+func (tc *checker) inferTypeMember(e ast.TypeMember) (*core.Var, error) {
 	form := e.TypeName + ":" + e.Member
 	info := tc.types[e.Sym]
 	if info.Kind == aliasType {
@@ -296,7 +307,6 @@ func (tc *checker) inferTypeMember(e ast.TypeMember) (types.Type, error) {
 	}
 	trait := tc.traits[providing[0]]
 	method, _ := trait.method(e.Member)
-	e.Method.Sym = method.sym
 	args := make([]types.Type, len(info.Params))
 	for i := range args {
 		args[i] = tc.fresh()
@@ -308,5 +318,5 @@ func (tc *checker) inferTypeMember(e ast.TypeMember) (types.Type, error) {
 		return nil, tc.explain(c, expected{ty: self}, target, e)
 	}
 	tc.mentionsTrait(trait.Sym)
-	return ty, nil
+	return &core.Var{Node: node(ty, e.At), Sym: method.sym, Types: vars, ByType: true}, nil
 }

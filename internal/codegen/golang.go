@@ -412,7 +412,7 @@ func analyzeGoFunc(body ir.Expr) *goFuncInfo {
 }
 
 func analyzeGoExternal(d ir.DExternal) *goFuncInfo {
-	fi := &goFuncInfo{retType: d.Ty}
+	fi := &goFuncInfo{retType: d.Scheme.Ty}
 	for {
 		param, result, ok := types.SplitFun(fi.retType)
 		if !ok {
@@ -756,6 +756,9 @@ func (g *goGen) emitExprStmt(expr ir.Expr, isReturn bool) error {
 		return g.emitCExprStmt(e.C, isReturn)
 
 	case ir.ELet:
+		if unfolded, ok := ir.Unfold(e); ok {
+			return g.emitExprStmt(unfolded, isReturn)
+		}
 		// CAssert bindings: emit as statement (no variable needed)
 		if _, isAssert := e.Bind.(ir.CAssert); isAssert {
 			if err := g.emitCExprStmt(e.Bind, false); err != nil {
@@ -869,12 +872,16 @@ func (g *goGen) emitCExprInline(c ir.CExpr) error {
 		return g.emitBinop(c)
 
 	case ir.CUnaryMinus:
-		switch c.Expr.(type) {
-		case ir.AInt, ir.AFloat:
+		switch {
+		case isType(c.Ty, symbol.Int):
 			g.buf.WriteString("(-")
-			g.emitAtom(c.Expr)
+			g.emitAtomAsInt(c.Expr)
 			g.buf.WriteString(")")
-		default:
+		case isType(c.Ty, symbol.Float):
+			g.buf.WriteString("(-")
+			g.emitAtomAsFloat(c.Expr)
+			g.buf.WriteString(")")
+		default: // any type of number
 			g.buf.WriteString("rexNegate(")
 			g.emitAtom(c.Expr)
 			g.buf.WriteString(")")
@@ -1154,22 +1161,21 @@ func (g *goGen) emitBinop(c ir.CBinop) error {
 }
 
 func (g *goGen) emitArithBinop(c ir.CBinop, op string) error {
-	isFloat := isType(c.Ty, symbol.Float) || isFloatAtom(c.Left) || isFloatAtom(c.Right)
-	isInt := isType(c.Ty, symbol.Int) || isIntAtom(c.Left) || isIntAtom(c.Right)
-	if isFloat {
+	switch {
+	case isType(c.Ty, symbol.Float):
 		g.buf.WriteString("(")
 		g.emitAtomAsFloat(c.Left)
 		fmt.Fprintf(g.buf, " %s ", op)
 		g.emitAtomAsFloat(c.Right)
 		g.buf.WriteString(")")
-	} else if isInt {
+	case isType(c.Ty, symbol.Int):
 		g.buf.WriteString("(")
 		g.emitAtomAsInt(c.Left)
 		fmt.Fprintf(g.buf, " %s ", op)
 		g.emitAtomAsInt(c.Right)
 		g.buf.WriteString(")")
-	} else {
-		// Unknown type — use runtime dispatch
+	default:
+		// Any type of number — the values decide at run time
 		fmt.Fprintf(g.buf, "rex_arith(")
 		g.emitAtom(c.Left)
 		fmt.Fprintf(g.buf, ", ")
@@ -1687,26 +1693,6 @@ func (g *goGen) atomToBool(a ir.Atom) string {
 // ---------------------------------------------------------------------------
 // Go type helpers
 // ---------------------------------------------------------------------------
-
-func isIntAtom(a ir.Atom) bool {
-	switch v := a.(type) {
-	case ir.AInt:
-		return true
-	case ir.AVar:
-		return isType(v.Ty, symbol.Int)
-	}
-	return false
-}
-
-func isFloatAtom(a ir.Atom) bool {
-	switch v := a.(type) {
-	case ir.AFloat:
-		return true
-	case ir.AVar:
-		return isType(v.Ty, symbol.Float)
-	}
-	return false
-}
 
 func isLiteralZero(a ir.Atom) bool {
 	v, ok := a.(ir.AInt)

@@ -14,6 +14,7 @@ import (
 	"github.com/maggisk/rexlang/internal/manifest"
 	"github.com/maggisk/rexlang/internal/modules"
 	"github.com/maggisk/rexlang/internal/resolve"
+	"github.com/maggisk/rexlang/internal/symbol"
 )
 
 // Project is a library of which every module has been checked. Writing the files
@@ -23,7 +24,7 @@ type Project struct {
 	*Result
 
 	manifest *manifest.Manifest
-	types    map[*resolve.Module][]ir.DType
+	types    map[*symbol.Module][]ir.DType
 }
 
 // CheckProject checks every module of the project in a directory.
@@ -39,7 +40,7 @@ func CheckProject(dir, target string) (*Project, error) {
 	if err != nil {
 		return nil, errorf("%v", err)
 	}
-	p := &Project{Dir: dir, Result: &Result{Options: Options{Target: target, For: Editing}}, manifest: m, types: map[*resolve.Module][]ir.DType{}}
+	p := &Project{Dir: dir, Result: &Result{Options: Options{Target: target, For: Editing}}, manifest: m, types: map[*symbol.Module][]ir.DType{}}
 	for i, e := range entries {
 		if rel, err := filepath.Rel(dir, e); err == nil {
 			entries[i] = rel
@@ -51,8 +52,8 @@ func CheckProject(dir, target string) (*Project, error) {
 	if err := p.check(); err != nil {
 		return p, err
 	}
-	for _, m := range p.Program.Entries {
-		p.types[m] = ir.Types(m)
+	for _, m := range p.Types.Program.Entries {
+		p.types[m.ID] = ir.Types(m)
 	}
 	return p, nil
 }
@@ -79,7 +80,7 @@ func (p *Project) CheckGo() (bool, error) {
 	}
 	types := make([][]ir.DType, len(p.Program.Entries))
 	for i, m := range p.Program.Entries {
-		types[i] = p.types[m]
+		types[i] = p.types[m.ID]
 	}
 	files, err := codegen.GenerateLibTypes(name, types)
 	if err != nil {
@@ -139,7 +140,7 @@ func (p *Project) CheckJavaScript() ([]string, error) {
 		return nil, err
 	}
 	for _, m := range p.Program.Entries {
-		if text := codegen.GenerateJSTypes(m.ID.Path, p.types[m]); text != "" {
+		if text := codegen.GenerateJSTypes(m.ID.Path, p.types[m.ID]); text != "" {
 			path := nextTo(m, ".types.mjs")
 			if err := writeGenerated(path, text); err != nil {
 				return nil, err

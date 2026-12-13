@@ -3,12 +3,16 @@
 package programtest
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/maggisk/rexlang/internal/modules"
 	"github.com/maggisk/rexlang/internal/resolve"
 )
+
+// The compiler checks its own work in all tests that use this package.
+func init() { os.Setenv("REX_VERIFY", "1") }
 
 // Dir is where the files of these programs seem to be.
 const Dir = "/rex-test"

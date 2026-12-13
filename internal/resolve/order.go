@@ -8,9 +8,11 @@ import (
 )
 
 // Group is a part of a module that has to be evaluated together: definitions
-// that use each other, or an impl.
+// that use each other, or an impl. Recursive says that the definitions do, also
+// if it is a single one that uses itself.
 type Group struct {
 	Definitions []*Definition
+	Recursive   bool
 	Impl        *ast.ImplDecl
 }
 
@@ -43,7 +45,7 @@ func (m *Module) Order() []Group {
 			groups = append(groups, Group{Impl: &m.Impls[i-len(m.Definitions)]})
 			continue
 		}
-		var g Group
+		g := Group{Recursive: len(component) > 1 || slices.Contains(uses[component[0]], component[0])}
 		for _, i := range component {
 			g.Definitions = append(g.Definitions, m.Definitions[i])
 		}

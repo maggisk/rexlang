@@ -27,6 +27,7 @@
 //	unify.go       making types equal, and the traits types must have
 //	impls.go       impls
 //	requirements.go which traits type variables need
+//	finish.go      the typed tree: final types, and which impls each use needs
 //	cells.go       why an actor has one type of message
 //	usage.go       what the values of a type are made of
 //	errors.go      error messages
@@ -37,6 +38,7 @@ import (
 	"slices"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/resolve"
 	"github.com/maggisk/rexlang/internal/symbol"
@@ -49,17 +51,11 @@ type Result struct {
 	// modules of other packages they only say when a todo is left: a program with
 	// one is not finished, but nobody here can do something about the rest.
 	Warnings []*diag.Diagnostic
+	// Program is the typed program. After an error it only has the modules that
+	// come before it.
+	Program *core.Program
 
 	bindings map[*symbol.Symbol]*binding
-}
-
-// TypeOf returns the type of what a module defines at top level.
-func (r *Result) TypeOf(s *symbol.Symbol) types.Scheme {
-	b := r.bindings[s]
-	if b == nil {
-		b = builtinValues[s]
-	}
-	return b.scheme
 }
 
 // Check checks the types of a program. If one of the entry modules is going to
@@ -68,11 +64,12 @@ func (r *Result) TypeOf(s *symbol.Symbol) types.Scheme {
 func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, error) {
 	prog := &program{
 		source:   p,
+		tree:     &core.Program{},
 		bindings: map[*symbol.Symbol]*binding{},
 		types:    maps.Clone(builtinTypes),
 		known:    map[*resolve.Module]knowledge{},
 	}
-	result := &Result{bindings: prog.bindings}
+	result := &Result{Program: prog.tree, bindings: prog.bindings}
 	warn := func(tc *checker) {
 		slices.SortStableFunc(tc.warnings, func(a, b *diag.Diagnostic) int { return a.Line - b.Line })
 		for _, w := range tc.warnings {
@@ -108,6 +105,7 @@ func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, erro
 // program holds what is known about all modules.
 type program struct {
 	source   *resolve.Program
+	tree     *core.Program
 	bindings map[*symbol.Symbol]*binding  // of everything at top level
 	types    map[*symbol.Symbol]*TypeInfo // also the built-in ones
 	known    map[*resolve.Module]knowledge
@@ -120,12 +118,15 @@ type checker struct {
 	knowledge
 
 	definitions []*definition
-	impls       []*instance        // those of this module
-	required    []requirement      // see requirements.go, also for the next three
-	inferred    []*binding         // top-level definitions without a signature
-	signed      []signedDefinition // those with one
-	methods     []checkedMethod    // of impls
-	unfinished  []unfinishedType
+	impls       []*instance                    // those of this module
+	required    []requirement                  // see requirements.go, also for the next three
+	inferred    []inferredDefinition           // without a signature and with type parameters
+	signed      []signedDefinition             // those with one
+	methods     []checkedMethod                // of impls
+	unfinished  []unfinishedType               // see finishTypes
+	ownTree     *core.Module                   // see finish.go, also for the next two
+	general     map[*symbol.Symbol]*binding    // local definitions with type parameters
+	loose       []core.Expr                    // of the tree, but in no definition
 	cellTraits  map[*symbol.Symbol]*cellSource // traits of which an impl can create cells, see cells.go
 	warnings    []*diag.Diagnostic
 
@@ -159,7 +160,15 @@ func newFrame() frame { return frame{locals: map[*symbol.Symbol]*binding{}} }
 // checker returns the checker for a module. The modules it imports have been
 // checked.
 func (p *program) checker(m *resolve.Module) *checker {
-	tc := &checker{program: p, module: m, knowledge: builtinKnowledge.clone(), typesInScope: m.TypesInScope(), print: types.Printer{In: m.Names()}, frame: newFrame()}
+	tc := &checker{
+		program:      p,
+		module:       m,
+		knowledge:    builtinKnowledge.clone(),
+		general:      map[*symbol.Symbol]*binding{},
+		typesInScope: m.TypesInScope(),
+		print:        types.Printer{In: m.Names()},
+		frame:        newFrame(),
+	}
 	for _, imported := range m.Imports {
 		tc.knowledge.add(p.known[imported])
 	}
@@ -232,6 +241,7 @@ func (tc *checker) checkModule(starts bool) error {
 	if err := tc.finishRequirements(); err != nil {
 		return err
 	}
+	tc.addTree()
 	tc.known[m] = tc.knowledge.clone()
 	return nil
 }
@@ -243,9 +253,12 @@ func (tc *checker) checkTests() error {
 		return nil
 	}
 	for _, test := range tc.module.Tests {
-		if err := tc.checkTest(test); err != nil {
+		tree, err := tc.checkTest(test)
+		if err != nil {
 			return diag.AtLine(err, test.Line)
 		}
+		tc.loose = append(tc.loose, tree)
+		tc.ownTree.Tests = append(tc.ownTree.Tests, &core.Test{Name: test.Name, Line: test.Line, Body: tree})
 	}
 	return tc.finishRequirements()
 }
@@ -264,11 +277,13 @@ func (tc *checker) checkMain() error {
 	tc.line = main.line
 	b := tc.bindings[main.sym]
 	want := types.TFun(types.TList(types.TString), types.TInt)
-	ty, _ := tc.instantiate(b)
+	ty, args := tc.instantiate(b)
 	if c := tc.unify(want, ty); c != nil {
 		s := tc.print.Symbols(symbol.String, symbol.Int)
 		return errorAt(main.line, "main must have type List %s -> %s, got %s", s[0], s[1], tc.print.Scheme(b.scheme))
 	}
+	tc.tree.Start = &core.Var{Node: node(want, main.sym.At), Sym: main.sym, Types: args}
+	tc.loose = append(tc.loose, tc.tree.Start)
 	return nil
 }
 

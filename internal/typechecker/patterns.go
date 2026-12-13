@@ -6,13 +6,14 @@ import (
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
 // pattern checks that a pattern fits values of a type, and gives its variables
-// their types. It returns what the pattern matches.
-func (tc *checker) pattern(pat ast.Pattern, ty types.Type) (shape, error) {
+// their types. It returns the pattern in the typed tree, and what it matches.
+func (tc *checker) pattern(pat ast.Pattern, ty types.Type) (core.Pattern, shape, error) {
 	// fits compares with the type that the pattern is for
 	fits := func(of types.Type) error {
 		if c := tc.unify(ty, of); c != nil {
@@ -20,41 +21,44 @@ func (tc *checker) pattern(pat ast.Pattern, ty types.Type) (shape, error) {
 		}
 		return nil
 	}
-	literal := func(of types.Type, text string) (shape, error) {
-		return shape{ctor: &Ctor{Name: text}}, fits(of)
-	}
+	literal := func(text string) shape { return shape{ctor: &Ctor{Name: text}} }
 	switch p := pat.(type) {
 	case ast.PWild:
-		return shape{}, nil
+		return &core.PWild{Node: node(ty, p.At)}, shape{}, nil
 	case ast.PVar:
 		tc.bind(p.Sym, &binding{scheme: types.Scheme{Ty: ty}})
-		return shape{}, nil
+		return &core.PVar{Node: node(ty, p.At), Sym: p.Sym}, shape{}, nil
 	case ast.PUnit:
-		return shape{ctor: unitCtor}, fits(types.TUnit)
+		return &core.PUnit{Node: node(ty, p.At)}, shape{ctor: unitCtor}, fits(types.TUnit)
 	case ast.PBool:
+		ctor := falseCtor
 		if p.Value {
-			return shape{ctor: trueCtor}, fits(types.TBool)
+			ctor = trueCtor
 		}
-		return shape{ctor: falseCtor}, fits(types.TBool)
+		return &core.PBool{Node: node(ty, p.At), Value: p.Value}, shape{ctor: ctor}, fits(types.TBool)
 	case ast.PInt:
-		return literal(types.TInt, fmt.Sprint(p.Value))
+		return &core.PInt{Node: node(ty, p.At), Value: p.Value}, literal(fmt.Sprint(p.Value)), fits(types.TInt)
 	case ast.PFloat:
 		text := fmt.Sprint(p.Value)
 		if !strings.ContainsAny(text, ".e") {
 			text += ".0"
 		}
-		return literal(types.TFloat, text)
+		return &core.PFloat{Node: node(ty, p.At), Value: p.Value}, literal(text), fits(types.TFloat)
 	case ast.PString:
-		return literal(types.TString, fmt.Sprintf("%q", p.Value))
+		return &core.PString{Node: node(ty, p.At), Value: p.Value}, literal(fmt.Sprintf("%q", p.Value)), fits(types.TString)
 	case ast.PNil:
-		return shape{ctor: nilCtor}, fits(types.TList(tc.fresh()))
+		return &core.PNil{Node: node(ty, p.At)}, shape{ctor: nilCtor}, fits(types.TList(tc.fresh()))
 
 	case ast.PCons:
 		elem := tc.fresh()
 		if err := fits(types.TList(elem)); err != nil {
-			return shape{}, err
+			return nil, shape{}, err
 		}
-		return tc.patterns(consCtor, []ast.Pattern{p.Head, p.Tail}, []types.Type{elem, ty})
+		parts, s, err := tc.patterns(consCtor, []ast.Pattern{p.Head, p.Tail}, []types.Type{elem, ty})
+		if err != nil {
+			return nil, s, err
+		}
+		return &core.PCons{Node: node(ty, p.At), Head: parts[0], Tail: parts[1]}, s, nil
 
 	case ast.PTuple:
 		elems := make([]types.Type, len(p.Pats))
@@ -62,75 +66,78 @@ func (tc *checker) pattern(pat ast.Pattern, ty types.Type) (shape, error) {
 			elems[i] = tc.fresh()
 		}
 		if err := fits(types.TTuple(elems)); err != nil {
-			return shape{}, err
+			return nil, shape{}, err
 		}
-		return tc.patterns(tupleCtor(len(elems)), p.Pats, elems)
+		items, s, err := tc.patterns(tupleCtor(len(elems)), p.Pats, elems)
+		return &core.PTuple{Node: node(ty, p.At), Items: items}, s, err
 
 	case ast.PCtor:
 		ctor := tc.bindings[p.Sym].ctor
 		if ctor.Type.isRecord() {
-			return shape{}, errorAt(0, "%s is a record, so match it with braces: %s", p.Name, recordPatternExample(p.Name, ctor))
+			return nil, shape{}, errorAt(0, "%s is a record, so match it with braces: %s", p.Name, recordPatternExample(p.Name, ctor))
 		}
 		if len(p.Args) != len(ctor.Args) {
-			return shape{}, errorAt(0, "the constructor %s has %s, but the pattern has %s", p.Name, plural(len(ctor.Args), "argument"), count(len(p.Args)))
+			return nil, shape{}, errorAt(0, "the constructor %s has %s, but the pattern has %s", p.Name, plural(len(ctor.Args), "argument"), count(len(p.Args)))
 		}
 		args := make([]types.Type, len(ctor.Type.Params))
 		for i := range args {
 			args[i] = tc.fresh()
 		}
 		if err := fits(ctor.Type.applied(args)); err != nil {
-			return shape{}, err
+			return nil, shape{}, err
 		}
 		tys := make([]types.Type, len(ctor.Args))
 		for i, arg := range ctor.Args {
 			tys[i] = types.Substitute(arg, ctor.Type.Params, args)
 		}
-		return tc.patterns(ctor, p.Args, tys)
+		parts, s, err := tc.patterns(ctor, p.Args, tys)
+		return &core.PCtor{Node: node(ty, p.At), Sym: p.Sym, Args: parts}, s, err
 
 	case ast.PRecord:
 		info, err := tc.namedRecord(p.TypeName, p.Sym)
 		if err != nil {
-			return shape{}, err
+			return nil, shape{}, err
 		}
 		args := make([]types.Type, len(info.Params))
 		for i := range args {
 			args[i] = tc.fresh()
 		}
 		if err := fits(info.applied(args)); err != nil {
-			return shape{}, err
+			return nil, shape{}, err
 		}
 		ctor := info.Ctors[0]
+		tree := &core.PRecord{Node: node(ty, p.At), Fields: make([]core.PField, len(p.Fields))}
 		// Fields that the pattern leaves out can be anything
 		s := shape{ctor: ctor, args: make([]shape, len(ctor.Fields))}
-		var seen []string
-		for _, f := range p.Fields {
+		for i, f := range p.Fields {
 			index, ok := info.field(f.Name)
 			if !ok {
-				return shape{}, errorAt(0, "record '%s' has no field '%s'%s", p.TypeName, f.Name, diag.DidYouMean(f.Name, ctor.Fields))
+				return nil, shape{}, errorAt(0, "record '%s' has no field '%s'%s", p.TypeName, f.Name, diag.DidYouMean(f.Name, ctor.Fields))
 			}
-			if slices.Contains(seen, f.Name) {
-				return shape{}, errorAt(0, "the pattern has the field '%s' twice", f.Name)
+			if slices.ContainsFunc(p.Fields[:i], func(other ast.PRecordField) bool { return other.Name == f.Name }) {
+				return nil, shape{}, errorAt(0, "the pattern has the field '%s' twice", f.Name)
 			}
-			seen = append(seen, f.Name)
-			if s.args[index], err = tc.pattern(f.Pat, info.fieldType(index, args)); err != nil {
-				return shape{}, err
+			tree.Fields[i].Name = f.Name
+			if tree.Fields[i].Pat, s.args[index], err = tc.pattern(f.Pat, info.fieldType(index, args)); err != nil {
+				return nil, shape{}, err
 			}
 		}
-		return s, nil
+		return tree, s, nil
 	}
-	return shape{}, errorAt(0, "unknown pattern %T", pat)
+	return nil, shape{}, errorAt(0, "unknown pattern %T", pat)
 }
 
 // patterns checks the patterns for the arguments of a constructor.
-func (tc *checker) patterns(ctor *Ctor, pats []ast.Pattern, tys []types.Type) (shape, error) {
+func (tc *checker) patterns(ctor *Ctor, pats []ast.Pattern, tys []types.Type) ([]core.Pattern, shape, error) {
+	trees := make([]core.Pattern, len(pats))
 	s := shape{ctor: ctor, args: make([]shape, len(pats))}
 	for i, p := range pats {
 		var err error
-		if s.args[i], err = tc.pattern(p, tys[i]); err != nil {
-			return shape{}, err
+		if trees[i], s.args[i], err = tc.pattern(p, tys[i]); err != nil {
+			return nil, shape{}, err
 		}
 	}
-	return s, nil
+	return trees, s, nil
 }
 
 func recordPatternExample(name string, ctor *Ctor) string {

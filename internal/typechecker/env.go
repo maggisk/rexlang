@@ -3,6 +3,7 @@ package typechecker
 import (
 	"maps"
 
+	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
@@ -18,8 +19,16 @@ type binding struct {
 
 	// The traits that its parameters need are not all known yet, because the
 	// module is not finished. Until then, inside has what stands for each of
-	// the parameters in the definition itself. See requirements.go.
+	// the parameters in the definition itself. See requirements.go. If others
+	// were inferred together with it, group has what stands for the parameters of
+	// all of them.
 	inside []types.Type
+	group  []*types.Param
+
+	// For a definition that is being inferred, where it is mentioned in its own body
+	// and in those of the others in its group. All of these have the same type,
+	// which only becomes general afterwards.
+	mentions *[]*core.Var
 
 	undecided *definition // when nothing decides a part of the type, see finishTypes
 }
@@ -154,17 +163,11 @@ var builtinTypes = func() map[*symbol.Symbol]*TypeInfo {
 // builtinValues gives the types of the functions that are built into the
 // language.
 var builtinValues = func() map[*symbol.Symbol]*binding {
-	fromString := func() types.Scheme {
-		a := &types.Param{Name: "a"}
-		return types.Scheme{Params: []*types.Param{a}, Ty: types.TFun(types.TString, a)}
+	bindings := map[*symbol.Symbol]*binding{}
+	for s, scheme := range core.Builtins {
+		bindings[s] = &binding{scheme: scheme}
 	}
-	return map[*symbol.Symbol]*binding{
-		symbol.Not:       {scheme: types.Scheme{Ty: types.TFun(types.TBool, types.TBool)}},
-		symbol.Error:     {scheme: fromString()},
-		symbol.Todo:      {scheme: fromString()},
-		symbol.ShowInt:   {scheme: types.Scheme{Ty: types.TFun(types.TInt, types.TString)}},
-		symbol.ShowFloat: {scheme: types.Scheme{Ty: types.TFun(types.TFloat, types.TString)}},
-	}
+	return bindings
 }()
 
 // builtinKnowledge has the trait of numbers.

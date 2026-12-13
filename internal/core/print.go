@@ -1,0 +1,284 @@
+package core
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/types"
+)
+
+// show returns types as text. Type parameters without a name get one.
+func show(tys ...types.Type) []string { return types.Printer{}.Types(tys...) }
+
+// String returns a binding as text, for tests and for looking at what the checker
+// makes of a program. Every name is followed by the types it is used at and the
+// evidence:
+//
+//	nested [a] (Show a) : Int -> a -> String =
+//	    \n -> \x -> ... nested[List a]{Show List[a]{Show a}} ...
+func (b *Binding) String() string { return newPrinter().binding(b, "") }
+
+// String returns an impl as text, in the same way.
+func (i *Impl) String() string {
+	p := newPrinter()
+	out := fmt.Sprintf("impl %s %s%s", i.Trait.Name, i.Target, p.scheme(i.Scheme))
+	for _, m := range i.Methods {
+		out += "\n" + indent(p.binding(m, ""))
+	}
+	return out
+}
+
+// String returns a test as text.
+func (t *Test) String() string { return newPrinter().expr(t.Body) }
+
+// printer gives type parameters names that stay the same in a whole text.
+type printer struct {
+	names map[*types.Param]*types.Param
+	taken map[string]bool
+}
+
+func newPrinter() *printer {
+	return &printer{names: map[*types.Param]*types.Param{}, taken: map[string]bool{}}
+}
+
+func (p *printer) param(param *types.Param) *types.Param {
+	if named := p.names[param]; named != nil {
+		return named
+	}
+	name := param.Name
+	for i := 0; name == "" || p.taken[name]; i++ {
+		name = types.Letters(i)
+	}
+	p.taken[name] = true
+	named := &types.Param{Name: name}
+	p.names[param] = named
+	return named
+}
+
+func (p *printer) typ(ty types.Type) string {
+	return show(types.Map(ty, func(leaf types.Type) types.Type {
+		if param, ok := leaf.(*types.Param); ok {
+			return p.param(param)
+		}
+		return leaf
+	}))[0]
+}
+
+func (p *printer) types(tys []types.Type) string {
+	if len(tys) == 0 {
+		return ""
+	}
+	parts := make([]string, len(tys))
+	for i, ty := range tys {
+		parts[i] = p.typ(ty)
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
+}
+
+func (p *printer) evidence(evidence []Evidence) string {
+	if len(evidence) == 0 {
+		return ""
+	}
+	parts := make([]string, len(evidence))
+	for i, e := range evidence {
+		switch e := e.(type) {
+		case *ByImpl:
+			parts[i] = fmt.Sprintf("%s %s%s%s", e.Impl.Trait.Name, e.Impl.Target, p.types(e.Types), p.evidence(e.Needs))
+		case Given:
+			parts[i] = e.Trait.Name + " " + p.param(e.Param).Name
+		case Number:
+			parts[i] = "Num " + e.Type.Name
+		case NoValue:
+			parts[i] = e.Trait.Name + " _"
+		default:
+			parts[i] = fmt.Sprintf("%T", e)
+		}
+	}
+	return "{" + strings.Join(parts, ", ") + "}"
+}
+
+func (p *printer) scheme(s types.Scheme) string {
+	out := ""
+	if len(s.Params) > 0 {
+		names := make([]string, len(s.Params))
+		for i, param := range s.Params {
+			names[i] = p.param(param).Name
+		}
+		out += " [" + strings.Join(names, ", ") + "]"
+	}
+	if len(s.Constraints) > 0 {
+		parts := make([]string, len(s.Constraints))
+		for i, c := range s.Constraints {
+			parts[i] = c.Trait.Name + " " + p.param(c.Param).Name
+		}
+		out += " (" + strings.Join(parts, ", ") + ")"
+	}
+	return out
+}
+
+func (p *printer) binding(b *Binding, prefix string) string {
+	perUse := ""
+	if b.PerUse {
+		perUse = " per use"
+	}
+	return fmt.Sprintf("%s%s%s : %s =%s\n%s", prefix, b.Sym.Name, p.scheme(b.Scheme), p.typ(b.Scheme.Ty), perUse, indent(p.expr(b.Body)))
+}
+
+func indent(text string) string { return "    " + strings.ReplaceAll(text, "\n", "\n    ") }
+
+func (p *printer) exprs(exprs []Expr) string {
+	parts := make([]string, len(exprs))
+	for i, e := range exprs {
+		parts[i] = p.expr(e)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// atom returns an expression as a part of another one.
+func (p *printer) atom(expr Expr) string {
+	switch expr.(type) {
+	case *App, *Lambda, *Let, *If, *Match, *Binary, *Negate, *Assert:
+		return "(" + p.expr(expr) + ")"
+	}
+	return p.expr(expr)
+}
+
+func (p *printer) expr(expr Expr) string {
+	switch e := expr.(type) {
+	case *Int:
+		return fmt.Sprint(e.Value)
+	case *Float:
+		return fmt.Sprintf("%g:Float", e.Value)
+	case *String:
+		return fmt.Sprintf("%q", e.Value)
+	case *Bool:
+		return fmt.Sprint(e.Value)
+	case *Unit:
+		return "()"
+	case *Var:
+		return e.Sym.Name + p.types(e.Types) + p.evidence(e.Evidence)
+	case *Lambda:
+		return "\\" + e.Param.Name + " -> " + p.expr(e.Body)
+	case *App:
+		if _, curried := e.Func.(*App); curried {
+			return p.expr(e.Func) + " " + p.atom(e.Arg)
+		}
+		return p.atom(e.Func) + " " + p.atom(e.Arg)
+	case *Let:
+		keyword := "let "
+		if e.Group.Recursive {
+			keyword = "let rec "
+		}
+		out := ""
+		for i, b := range e.Group.Bindings {
+			if i > 0 {
+				keyword = "and "
+			}
+			out += p.binding(b, keyword) + "\n"
+		}
+		return out + "in " + p.expr(e.Body)
+	case *If:
+		return fmt.Sprintf("if %s then %s else %s", p.expr(e.Cond), p.atom(e.Then), p.atom(e.Else))
+	case *Match:
+		out := "match " + p.expr(e.Scrutinee)
+		for _, arm := range e.Arms {
+			out += "\n" + indent("when "+p.pattern(arm.Pat)+" -> "+p.expr(arm.Body))
+		}
+		return out
+	case *Binary:
+		number := ""
+		if e.Number != nil {
+			number = p.evidence([]Evidence{e.Number})
+		}
+		return fmt.Sprintf("%s %s%s %s", p.atom(e.Left), ast.BinopSym[e.Op], number, p.atom(e.Right))
+	case *Negate:
+		return "-" + p.evidence([]Evidence{e.Number}) + p.atom(e.Expr)
+	case *List:
+		return "[" + p.exprs(e.Items) + "]"
+	case *Tuple:
+		return "(" + p.exprs(e.Items) + ")"
+	case *Record:
+		parts := make([]string, len(e.Fields))
+		for i, f := range e.Fields {
+			parts[i] = f.Name + " = " + p.expr(f.Value)
+		}
+		return fmt.Sprintf("%s { %s }", p.typ(e.Ty), strings.Join(parts, ", "))
+	case *Access:
+		return p.atom(e.Record) + "." + e.Field
+	case *Update:
+		parts := make([]string, len(e.Changes))
+		for i, c := range e.Changes {
+			for _, part := range c.Path {
+				parts[i] += "." + part.Field
+			}
+			parts[i] += " = " + p.expr(c.Value)
+		}
+		return fmt.Sprintf("{ %s | %s }", p.expr(e.Record), strings.Join(parts, ", "))
+	case *Interp:
+		return "interp(" + p.exprs(e.Parts) + ")"
+	case *Assert:
+		return "assert " + p.atom(e.Expr)
+	}
+	return fmt.Sprintf("<%T>", expr)
+}
+
+func (p *printer) pattern(pat Pattern) string {
+	all := func(pats []Pattern) []string {
+		parts := make([]string, len(pats))
+		for i, sub := range pats {
+			parts[i] = p.pattern(sub)
+		}
+		return parts
+	}
+	switch q := pat.(type) {
+	case *PWild:
+		return "_"
+	case *PVar:
+		return q.Sym.Name
+	case *PInt:
+		return fmt.Sprint(q.Value)
+	case *PFloat:
+		return fmt.Sprint(q.Value)
+	case *PString:
+		return fmt.Sprintf("%q", q.Value)
+	case *PBool:
+		return fmt.Sprint(q.Value)
+	case *PUnit:
+		return "()"
+	case *PNil:
+		return "[]"
+	case *PCons:
+		return "[" + p.pattern(q.Head) + "|" + p.pattern(q.Tail) + "]"
+	case *PTuple:
+		return "(" + strings.Join(all(q.Items), ", ") + ")"
+	case *PCtor:
+		if len(q.Args) == 0 {
+			return q.Sym.Name
+		}
+		return "(" + q.Sym.Name + " " + strings.Join(all(q.Args), " ") + ")"
+	case *PRecord:
+		parts := make([]string, len(q.Fields))
+		for i, f := range q.Fields {
+			parts[i] = f.Name + " = " + p.pattern(f.Pat)
+		}
+		return fmt.Sprintf("{ %s }", strings.Join(parts, ", "))
+	}
+	return fmt.Sprintf("<%T>", pat)
+}
+
+// String returns definitions as text, see Binding.String.
+func (g *Group) String() string {
+	out := ""
+	for i, b := range g.Bindings {
+		keyword := "let "
+		if g.Recursive {
+			keyword = "let rec "
+		}
+		if i > 0 {
+			keyword = "\nand "
+		}
+		out += newPrinter().binding(b, keyword)
+	}
+	return out
+}

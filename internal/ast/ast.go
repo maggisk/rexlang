@@ -261,7 +261,6 @@ type FieldAccess struct {
 	Record Expr
 	Field  string
 	Line   int
-	Type   *Found // of the record
 	At     diag.Span
 }
 
@@ -274,13 +273,8 @@ type RecordUpdate struct {
 
 type RecordFieldUpdate struct {
 	Path  []string // ["name"] for flat, ["user", "name"] for nested
-	Types []*Found // of the record that each part of the path is a field of
 	Value Expr
 }
-
-// Found is a symbol that does not follow from a name. Package resolve makes
-// room for it and the type checker fills it in.
-type Found struct{ Sym *symbol.Symbol }
 
 type CtorDef struct {
 	Name     string
@@ -363,7 +357,6 @@ type TypeMember struct {
 	TypeName string
 	Sym      *symbol.Symbol // the type
 	Member   string
-	Method   *Found // of the trait that has the member
 	Line     int
 	At       diag.Span
 }

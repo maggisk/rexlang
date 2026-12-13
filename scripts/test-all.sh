@@ -27,6 +27,10 @@ with_limit() {
     ' "$native_limit" "$@"
 }
 
+# Every program that is compiled here also has its typed tree and IR checked for
+# mistakes of the compiler. Go tests ask for that themselves.
+export REX_VERIFY=1
+
 failed=()
 
 run() {

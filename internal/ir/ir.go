@@ -18,14 +18,21 @@
 //	        | [atom, ...]                  -- list literal
 //	        | (atom, ...)                  -- tuple literal
 //	        | \param -> expr               -- lambda (closure)
+//	        | { expr }                     -- block (see CBlock)
 //
 //	atom ::= var | int | float | string | bool | unit
 //
 // What has a name is a *symbol.Symbol: every variable of the program has its own,
 // so a backend never has to think about scopes. It decides what to call them.
+//
+// The program is made from the typed tree (package core). Types, type parameters and
+// evidence are the same as there: every atom and every complex expression has its
+// final type, and an AVar has the types and the evidence of that mention. Verify
+// checks that they still fit together.
 package ir
 
 import (
+	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
@@ -36,10 +43,13 @@ import (
 
 type Atom interface{ atomNode() }
 
-// AVar is a variable, definition, constructor, trait method or builtin.
+// AVar is a variable, definition, constructor, trait method or builtin. Types and
+// Evidence are for the type parameters and constraints of its scheme, see core.Var.
 type AVar struct {
-	Sym *symbol.Symbol
-	Ty  types.Type
+	Sym      *symbol.Symbol
+	Ty       types.Type
+	Types    []types.Type
+	Evidence []core.Evidence
 }
 
 type AInt struct{ Value int }
@@ -48,12 +58,20 @@ type AString struct{ Value string }
 type ABool struct{ Value bool }
 type AUnit struct{}
 
-// AImplRef is a statically-resolved reference to a trait impl method
-// (from the `Type:member` form). Codegen emits a direct reference to the
-// impl function — no runtime dispatch.
+// AImplRef is a method of a certain impl. Codegen emits a direct reference to the
+// impl function — no runtime dispatch. The rest is as for an AVar that mentions the
+// method: the first piece of evidence is the impl, which is for Target.
+//
+// It stands for Type:member, and for methods that run-time dispatch cannot find an
+// impl for, because their first argument is not a value of the type. Once impls are
+// passed along (plan step 3), every mention of a method with a known impl can be
+// like this.
 type AImplRef struct {
-	Method *symbol.Symbol // of a trait
-	Target types.Target
+	Method   *symbol.Symbol // of a trait
+	Target   types.Target
+	Ty       types.Type
+	Types    []types.Type
+	Evidence []core.Evidence
 }
 
 func (AVar) atomNode()     {}
@@ -63,6 +81,25 @@ func (AString) atomNode()  {}
 func (ABool) atomNode()    {}
 func (AUnit) atomNode()    {}
 func (AImplRef) atomNode() {}
+
+// TypeOf returns the type of an atom.
+func TypeOf(a Atom) types.Type {
+	switch a := a.(type) {
+	case AVar:
+		return a.Ty
+	case AImplRef:
+		return a.Ty
+	case AInt:
+		return types.TInt
+	case AFloat:
+		return types.TFloat
+	case AString:
+		return types.TString
+	case ABool:
+		return types.TBool
+	}
+	return types.TUnit
+}
 
 // ---------------------------------------------------------------------------
 // Complex expressions — operations that produce values
@@ -80,18 +117,22 @@ type CApp struct {
 	Ty   types.Type // result type
 }
 
-// CBinop is a binary operator: left op right.
+// CBinop is a binary operator: left op right. The type of the operands is that of
+// the atoms, and the same for both, except for Cons. Number proves Num for it if
+// this is arithmetic, see core.Binary.
 type CBinop struct {
-	Op    string
-	Left  Atom
-	Right Atom
-	Ty    types.Type
+	Op     string
+	Left   Atom
+	Right  Atom
+	Ty     types.Type // result type
+	Number core.Evidence
 }
 
 // CUnaryMinus negates a numeric atom.
 type CUnaryMinus struct {
-	Expr Atom
-	Ty   types.Type
+	Expr   Atom
+	Ty     types.Type
+	Number core.Evidence
 }
 
 // CIf is a conditional: if cond then thenBranch else elseBranch.
@@ -169,8 +210,14 @@ type CTuple struct {
 
 // CStringInterp creates an interpolated string.
 type CStringInterp struct {
-	Parts []Atom // alternating string literals and expression results
+	Parts []Atom // string literals and expression results, which can have any type
 }
+
+// CBlock is an expression that takes several steps. It is the value of a general
+// local definition: its steps can have the type parameters and the evidence of the
+// definition, which mean nothing outside of it. Everything else that takes several
+// steps is a chain of lets.
+type CBlock struct{ Body Expr }
 
 func (CApp) cexprNode()          {}
 func (CBinop) cexprNode()        {}
@@ -185,6 +232,7 @@ func (CRecordUpdate) cexprNode() {}
 func (CList) cexprNode()         {}
 func (CTuple) cexprNode()        {}
 func (CStringInterp) cexprNode() {}
+func (CBlock) cexprNode()        {}
 
 // CAssert checks that an expression is true, panicking with where it is if not.
 type CAssert struct {
@@ -206,12 +254,14 @@ type EAtom struct{ A Atom }
 // EComplex evaluates a complex expression in tail position.
 type EComplex struct{ C CExpr }
 
-// ELet binds the result of a complex expression to a name, then continues.
+// ELet binds the result of a complex expression to a name, then continues. PerUse
+// says that a value depends on the evidence of each use, see core.Binding.
 type ELet struct {
-	Sym  *symbol.Symbol // its name is _ if the value is not used
-	Ty   types.Type
-	Bind CExpr
-	Body Expr
+	Sym    *symbol.Symbol // its name is _ if the value is not used
+	Scheme types.Scheme
+	PerUse bool
+	Bind   CExpr
+	Body   Expr
 }
 
 // ELetRec binds mutually recursive definitions (closures).
@@ -221,9 +271,9 @@ type ELetRec struct {
 }
 
 type RecBinding struct {
-	Sym  *symbol.Symbol
-	Ty   types.Type
-	Bind CExpr // typically CLambda
+	Sym    *symbol.Symbol
+	Scheme types.Scheme
+	Bind   CExpr // a CLambda
 }
 
 func (EAtom) exprNode()    {}
@@ -238,7 +288,10 @@ func (ELetRec) exprNode()  {}
 type Pattern interface{ patternNode() }
 
 type PWild struct{}
-type PVar struct{ Sym *symbol.Symbol }
+type PVar struct {
+	Sym *symbol.Symbol
+	Ty  types.Type
+}
 type PInt struct{ Value int }
 type PFloat struct{ Value float64 }
 type PString struct{ Value string }
@@ -287,11 +340,12 @@ func (PRecord) patternNode() {}
 
 type Decl interface{ declNode() }
 
-// DLet is a top-level value binding.
+// DLet is a top-level value binding. PerUse is as in an ELet.
 type DLet struct {
-	Sym  *symbol.Symbol // its name is _ if nothing refers to it
-	Ty   types.Type
-	Body Expr
+	Sym    *symbol.Symbol // its name is _ if nothing refers to it
+	Scheme types.Scheme
+	PerUse bool
+	Body   Expr
 }
 
 // DLetRec is a group of mutually recursive top-level bindings.
@@ -308,6 +362,8 @@ type DType struct {
 	// Public says that companion files refer to the type, so that its name in
 	// the generated code is documented.
 	Public bool
+	// Decl has the types of everything in it
+	Decl *core.Type
 }
 
 type CtorDef struct {
@@ -315,16 +371,21 @@ type CtorDef struct {
 	Args int // how many arguments it has
 }
 
-// DImpl is a trait implementation.
+// DImpl is a trait implementation. Impl is the same in the typed tree: evidence
+// refers to it, and it has the type parameters and constraints that the bodies of
+// the methods use.
 type DImpl struct {
 	Trait   *symbol.Symbol
 	Target  types.Target
-	Methods []ImplMethodDef
+	Impl    *core.Impl
+	Methods []ImplMethodDef // one for each method of the trait, in that order
 }
 
 type ImplMethodDef struct {
-	Sym  *symbol.Symbol // the method of the trait
-	Body Expr
+	Sym    *symbol.Symbol // the method of the trait
+	Scheme types.Scheme   // see core.Impl
+	PerUse bool
+	Body   Expr
 }
 
 // DTest is a test declaration.
@@ -335,8 +396,8 @@ type DTest struct {
 
 // DExternal is something that a companion file or a backend implements.
 type DExternal struct {
-	Sym *symbol.Symbol
-	Ty  types.Type
+	Sym    *symbol.Symbol
+	Scheme types.Scheme
 }
 
 func (DLet) declNode()      {}
@@ -350,4 +411,12 @@ func (DExternal) declNode() {}
 type Program struct {
 	Decls []Decl
 	Main  *symbol.Symbol // what a program starts with, or nil for tests
+	// Start mentions it with the type that it starts with, and the evidence for
+	// that.
+	Start AVar
+	// Tree is what the program was made from.
+	Tree *core.Program
+	// Missing has what the backends cannot do yet, by the definition it is in. What
+	// is in an impl or test stands under nil.
+	Missing map[*symbol.Symbol]error
 }

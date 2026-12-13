@@ -120,6 +120,8 @@ func cexprToString(c CExpr, level int) string {
 		return fmt.Sprintf("interp(%s)", strings.Join(parts, " ++ "))
 	case CAssert:
 		return fmt.Sprintf("assert(%s)", atomToString(e.Expr))
+	case CBlock:
+		return fmt.Sprintf("{ %s }", exprToString(e.Body, level))
 	default:
 		return fmt.Sprintf("<?%T>", c)
 	}

@@ -1,0 +1,645 @@
+package core
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/maggisk/rexlang/internal/diag"
+	"github.com/maggisk/rexlang/internal/symbol"
+	"github.com/maggisk/rexlang/internal/types"
+)
+
+// Verify checks that a program makes sense: that types fit together wherever
+// values go, that everything is defined where it is used, and that evidence
+// proves what it claims to. The result is nil for every tree that the type checker
+// makes. It is slow compared to building the tree, so only tests ask for it.
+//
+// It knows the rules of the tree and nothing about how the type checker works. In
+// particular it does not ask whether a program is one that Rex accepts. It takes
+// what definitions say about their types as given while it looks at bodies, and
+// compares every body with that.
+func Verify(p *Program) (err error) {
+	v := &verifier{
+		Scope: NewScope(p),
+		bound: map[*symbol.Symbol]bool{},
+	}
+	defer func() { // something is missing in the tree, such as an expression
+		if r := recover(); r != nil {
+			err = fmt.Errorf("%s: %s: %v", v.current.ID, v.where, r)
+		}
+	}()
+	for i, m := range p.Modules {
+		v.Module, v.current = i, m
+		v.declarations(m)
+	}
+	if len(v.problems) > 0 { // what follows relies on the declarations
+		return v.result()
+	}
+	for i, m := range p.Modules {
+		v.Module, v.current = i, m
+		for _, step := range m.Steps {
+			v.step(step)
+		}
+	}
+	for _, m := range p.Modules {
+		v.Module, v.current = len(p.Modules), m // a test can import later modules
+		for _, t := range m.Tests {
+			v.where = fmt.Sprintf("test %q", t.Name)
+			v.expr(t.Body)
+		}
+	}
+	if p.Start != nil {
+		v.where, v.current = "start", p.Entries[0]
+		if p.Start.Sym.Kind != symbol.Value || p.Start.Sym.Module != v.current.ID {
+			v.fail(p.Start, "the program starts in another module")
+		}
+		v.expr(p.Start)
+		v.equal(p.Start, "main", types.TFun(types.TList(types.TString), types.TInt), p.Start.Ty)
+	}
+	return v.result()
+}
+
+func (v *verifier) result() error {
+	if len(v.problems) == 0 {
+		return nil
+	}
+	const most = 10
+	if n := len(v.problems); n > most {
+		v.problems = append(v.problems[:most], fmt.Sprintf("and %d more", n-most))
+	}
+	return errors.New(strings.Join(v.problems, "\n"))
+}
+
+type verifier struct {
+	*Scope
+	current *Module
+	where   string                  // the definition that is being looked at
+	bound   map[*symbol.Symbol]bool // what was defined or bound already
+
+	problems []string
+}
+
+// fail reports a problem. at is an expression or a pattern, or nil.
+func (v *verifier) fail(at interface{ Place() diag.Span }, format string, args ...any) {
+	place := v.current.ID.String()
+	if at != nil && v.current.Source != nil {
+		file, line := v.current.Source.Locate(at.Place().Line)
+		place = fmt.Sprintf("%s:%d:%d", file.Name, line, at.Place().Col)
+	}
+	v.problems = append(v.problems, fmt.Sprintf("%s: %s: %s", place, v.where, fmt.Sprintf(format, args...)))
+}
+
+func (v *verifier) check(at interface{ Place() diag.Span }, err error) {
+	if err != nil {
+		v.fail(at, "%v", err)
+	}
+}
+
+// equal requires that two types are the same.
+func (v *verifier) equal(at interface{ Place() diag.Span }, what string, want, got types.Type) {
+	if !Equal(want, got) {
+		s := show(want, got)
+		v.fail(at, "%s should be %s, but is %s", what, s[0], s[1])
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Declarations
+// ---------------------------------------------------------------------------
+
+func (v *verifier) declarations(m *Module) {
+	for _, t := range m.Types {
+		v.where = "type " + t.Sym.Name
+		v.defines(t.Sym, symbol.Type)
+		v.check(nil, v.Own(t.Params))
+		leave := v.Enter(t.Params, nil)
+		if t.Record && len(t.Ctors) != 1 || t.External && len(t.Ctors) > 0 {
+			v.fail(nil, "wrong number of constructors: %d", len(t.Ctors))
+		}
+		for _, c := range t.Ctors {
+			if c.Sym.Owner != t.Sym || c.Sym.Kind != symbol.Constructor {
+				v.fail(nil, "%s is no constructor of it", c.Sym.Name)
+			}
+			if t.Record && len(c.Fields) != len(c.Args) || !t.Record && len(c.Fields) > 0 {
+				v.fail(nil, "the fields of %s do not fit its arguments", c.Sym.Name)
+			}
+			for _, arg := range c.Args {
+				v.check(nil, v.Valid(arg))
+			}
+		}
+		leave()
+	}
+	for _, t := range m.Traits {
+		v.where = "trait " + t.Sym.Name
+		v.defines(t.Sym, symbol.Trait)
+		for _, method := range t.Methods {
+			v.where = "trait " + t.Sym.Name + ", " + method.Sym.Name
+			s := method.Scheme
+			if method.Sym.Owner != t.Sym || method.Sym.Kind != symbol.Method {
+				v.fail(nil, "this is no method of it")
+			}
+			if len(s.Params) == 0 || len(s.Constraints) == 0 || s.Constraints[0] != (types.Constraint{Trait: t.Sym, Param: s.Params[0]}) {
+				v.fail(nil, "the first constraint is not that the first parameter has the trait")
+				continue
+			}
+			if slices.ContainsFunc(s.Constraints[1:], func(c types.Constraint) bool { return c.Param == s.Params[0] }) {
+				v.fail(nil, "another constraint is about the parameter of the trait")
+			}
+			v.scheme(s)()
+		}
+	}
+	for _, e := range m.Externals {
+		v.where = "external " + e.Sym.Name
+		v.defines(e.Sym, symbol.External)
+		v.scheme(e.Scheme)()
+	}
+	for _, step := range m.Steps {
+		if (step.Group == nil) == (step.Impl == nil) {
+			v.fail(nil, "a step is neither a group nor an impl")
+		}
+		if step.Group != nil {
+			for _, b := range step.Group.Bindings {
+				v.where = b.Sym.Name
+				v.defines(b.Sym, symbol.Value)
+			}
+		}
+	}
+}
+
+// defines notes that the module declares something at top level.
+func (v *verifier) defines(s *symbol.Symbol, kind symbol.Kind) {
+	if s.Module != v.current.ID || s.Kind != kind {
+		v.fail(nil, "the symbol belongs to something else")
+	}
+	if v.bound[s] {
+		v.fail(nil, "defined twice")
+	}
+	v.bound[s] = true
+}
+
+// scheme checks the type of something general, and brings its parameters and
+// constraints into scope until the result is called.
+func (v *verifier) scheme(s types.Scheme) (leave func()) {
+	v.check(nil, v.Own(s.Params))
+	for i, c := range s.Constraints {
+		if !slices.Contains(s.Params, c.Param) {
+			v.fail(nil, "a constraint is about a parameter that it does not have")
+		}
+		if slices.Contains(s.Constraints[:i], c) {
+			v.fail(nil, "a constraint is there twice")
+		}
+		if _, err := v.Trait(c.Trait); err != nil {
+			v.fail(nil, "%v", err)
+		}
+	}
+	for _, p := range s.Params {
+		if !occurs(p, s.Ty) {
+			v.fail(nil, "the type parameter %s is not in the type, so no use could decide it", show(p)[0])
+		}
+	}
+	leave = v.Enter(s.Params, s.Constraints)
+	v.check(nil, v.Valid(s.Ty))
+	return leave
+}
+
+func occurs(p *types.Param, in types.Type) bool {
+	if con, ok := in.(types.TCon); ok {
+		return slices.ContainsFunc(con.Args, func(arg types.Type) bool { return occurs(p, arg) })
+	}
+	return in == types.Type(p)
+}
+
+func (v *verifier) step(step Step) {
+	if step.Group != nil {
+		v.where = step.Group.Bindings[0].Sym.Name
+		v.group(step.Group, true)
+		return
+	}
+	impl := step.Impl
+	name := "impl " + impl.Trait.Name + " " + impl.Target.String()
+	v.where = name
+	trait, err := v.Trait(impl.Trait)
+	if err != nil || trait == nil {
+		v.fail(nil, "there is no such trait")
+		return
+	}
+	if v.Impl(impl.Trait, impl.Target) != impl {
+		v.fail(nil, "there is another one")
+	}
+	if con, ok := impl.Scheme.Ty.(types.TCon); !ok || con.Target() != impl.Target || !slices.EqualFunc(con.Args, impl.Scheme.Params, func(t types.Type, p *types.Param) bool { return t == types.Type(p) }) {
+		v.fail(nil, "its type is %s", show(impl.Scheme.Ty)[0])
+	}
+	leave := v.scheme(impl.Scheme)
+	defer leave()
+	if len(impl.Methods) != len(trait.Methods) {
+		v.fail(nil, "it has %d methods and the trait %d", len(impl.Methods), len(trait.Methods))
+		return
+	}
+	for i, b := range impl.Methods {
+		v.where = name + ", " + b.Sym.Name
+		method := trait.Methods[i]
+		if b.Sym != method.Sym {
+			v.fail(nil, "this should be %s", method.Sym.Name)
+		}
+		// The type that the trait asks for, in terms of the parameters that the
+		// method has here
+		args := []types.Type{impl.Scheme.Ty}
+		for _, p := range b.Scheme.Params {
+			args = append(args, p)
+		}
+		if len(args) != len(method.Scheme.Params) {
+			v.fail(nil, "it has %d type parameters, and in the trait %d with that of the trait", len(b.Scheme.Params), len(method.Scheme.Params))
+			continue
+		}
+		v.equal(b.Body, "its type", types.Substitute(method.Scheme.Ty, method.Scheme.Params, args), b.Scheme.Ty)
+		var want []types.Constraint
+		for _, c := range method.Scheme.Constraints[1:] {
+			want = append(want, types.Constraint{Trait: c.Trait, Param: b.Scheme.Params[slices.Index(method.Scheme.Params, c.Param)-1]})
+		}
+		if !slices.Equal(want, b.Scheme.Constraints) {
+			v.fail(nil, "its constraints are not those of the trait")
+		}
+		v.binding(b)
+		if _, isFunction := b.Body.(*Lambda); b.PerUse == isFunction {
+			v.fail(nil, "PerUse is %v", b.PerUse)
+		}
+	}
+}
+
+// group checks definitions. Local ones are in scope until the result is called.
+func (v *verifier) group(g *Group, top bool) (leave func()) {
+	if len(g.Bindings) == 0 || len(g.Bindings) > 1 && !g.Recursive {
+		v.fail(nil, "a group of %d that is not recursive", len(g.Bindings))
+	}
+	enter := func() func() {
+		locals := make([]*symbol.Symbol, 0, len(g.Bindings))
+		for _, b := range g.Bindings {
+			v.Locals[b.Sym] = b.Scheme
+			locals = append(locals, b.Sym)
+		}
+		return func() {
+			for _, s := range locals {
+				delete(v.Locals, s)
+			}
+		}
+	}
+	if !top {
+		for _, b := range g.Bindings {
+			v.bind(b.Body, b.Sym)
+		}
+		if g.Recursive {
+			leave = enter()
+		}
+	}
+	for _, b := range g.Bindings {
+		outer := v.where
+		if !top {
+			v.where += ", " + b.Sym.Name
+		}
+		v.binding(b)
+		_, isFunction := b.Body.(*Lambda)
+		if g.Recursive && !isFunction {
+			v.fail(b.Body, "a constant in a recursive group")
+		}
+		if b.PerUse != (len(b.Scheme.Constraints) > 0 && !isFunction) {
+			v.fail(b.Body, "PerUse is %v", b.PerUse)
+		}
+		if len(g.Bindings) == 1 {
+			itself := false
+			Walk(b.Body, func(e Expr) bool {
+				mentioned, ok := e.(*Var)
+				itself = itself || ok && mentioned.Sym == b.Sym
+				return true
+			})
+			if itself != g.Recursive {
+				v.fail(b.Body, "it mentions itself: %v, but Recursive is %v", itself, g.Recursive)
+			}
+		}
+		v.where = outer
+	}
+	if !top && !g.Recursive {
+		leave = enter()
+	}
+	return leave
+}
+
+// bind notes that a local name gets its value. Each does so at one place.
+func (v *verifier) bind(at interface{ Place() diag.Span }, s *symbol.Symbol) {
+	if s.Kind != symbol.Local {
+		v.fail(at, "%s is bound like a local variable", s.Name)
+	}
+	if v.bound[s] {
+		v.fail(at, "%s is bound twice", s.Name)
+	}
+	v.bound[s] = true
+}
+
+func (v *verifier) binding(b *Binding) {
+	leave := v.scheme(b.Scheme)
+	defer leave()
+	v.equal(b.Body, "the definition", b.Scheme.Ty, b.Body.Type())
+	v.expr(b.Body)
+}
+
+// ---------------------------------------------------------------------------
+// Expressions
+// ---------------------------------------------------------------------------
+
+func (v *verifier) expr(expr Expr) {
+	if at := expr.Place(); at.Line < 1 || at.Col < 1 || at.EndLine < at.Line || at.EndLine == at.Line && at.EndCol <= at.Col {
+		v.fail(expr, "%T has no place in the source: %v", expr, at)
+	}
+	if expr.Type() == nil {
+		v.fail(expr, "%T has no type", expr)
+		return
+	}
+	v.check(expr, v.Valid(expr.Type()))
+	is := func(ty types.Type) {
+		v.equal(expr, strings.TrimPrefix(fmt.Sprintf("%T", expr), "*core."), ty, expr.Type())
+	}
+	// part checks an expression that is in this one
+	part := func(e Expr, ty types.Type, what string) {
+		if e == nil {
+			v.fail(expr, "%s is missing", what)
+			return
+		}
+		v.equal(e, what, ty, e.Type())
+		v.expr(e)
+	}
+	same := func(e Expr) types.Type { return e.Type() } // any type is fine
+
+	switch e := expr.(type) {
+	case *Int:
+		is(types.TInt)
+	case *Float:
+		is(types.TFloat)
+	case *String:
+		is(types.TString)
+	case *Bool:
+		is(types.TBool)
+	case *Unit:
+		is(types.TUnit)
+
+	case *Var:
+		scheme, err := v.Lookup(e.Sym)
+		if err != nil {
+			v.fail(e, "%v", err)
+			return
+		}
+		ty, err := v.Use(scheme, e.Types, e.Evidence)
+		if err != nil {
+			v.fail(e, "%s: %v", e.Sym.Name, err)
+			return
+		}
+		v.equal(e, e.Sym.Name, ty, e.Ty)
+
+	case *Lambda:
+		param, result, ok := types.SplitFun(e.Ty)
+		if !ok {
+			v.fail(e, "the type of a lambda is %s", show(e.Ty)[0])
+			return
+		}
+		v.bind(e, e.Param)
+		v.Locals[e.Param] = types.Scheme{Ty: param}
+		part(e.Body, result, "the body of the lambda")
+		delete(v.Locals, e.Param)
+
+	case *App:
+		part(e.Arg, same(e.Arg), "argument")
+		part(e.Func, types.TFun(e.Arg.Type(), e.Ty), "function")
+
+	case *Let:
+		leave := v.group(e.Group, false)
+		part(e.Body, e.Ty, "the result of let")
+		leave()
+
+	case *If:
+		part(e.Cond, types.TBool, "condition")
+		part(e.Then, e.Ty, "then")
+		part(e.Else, e.Ty, "else")
+
+	case *Match:
+		part(e.Scrutinee, same(e.Scrutinee), "scrutinee")
+		if len(e.Arms) == 0 {
+			v.fail(e, "a match without arms")
+		}
+		for _, arm := range e.Arms {
+			var names []*symbol.Symbol
+			v.pattern(arm.Pat, e.Scrutinee.Type(), &names)
+			part(arm.Body, e.Ty, "arm")
+			for _, s := range names {
+				delete(v.Locals, s)
+			}
+		}
+
+	case *Binary:
+		operand := same(e.Left)
+		switch e.Op {
+		case "Add", "Sub", "Mul", "Div":
+			is(operand)
+			v.check(e, v.Proves(e.Number, symbol.Num, operand))
+		case "Mod":
+			operand = types.TInt
+			is(operand)
+		case "Concat":
+			operand = types.TString
+			is(operand)
+		case "Eq", "Neq", "Lt", "Gt", "Leq", "Geq":
+			is(types.TBool)
+		case "Cons":
+			is(types.TList(operand))
+		default:
+			v.fail(e, "unknown operator %s", e.Op)
+		}
+		if arithmetic := slices.Contains([]string{"Add", "Sub", "Mul", "Div"}, e.Op); !arithmetic && e.Number != nil {
+			v.fail(e, "evidence for a number that is not needed")
+		}
+		part(e.Left, operand, "left side")
+		if e.Op == "Cons" {
+			operand = e.Ty
+		}
+		part(e.Right, operand, "right side")
+
+	case *Negate:
+		v.check(e, v.Proves(e.Number, symbol.Num, e.Ty))
+		part(e.Expr, e.Ty, "operand")
+
+	case *List:
+		var elem types.Type
+		if con, ok := e.Ty.(types.TCon); ok && con.Sym == symbol.List {
+			elem = con.Args[0]
+		} else {
+			v.fail(e, "the type of a list is %s", show(e.Ty)[0])
+			return
+		}
+		for _, item := range e.Items {
+			part(item, elem, "element")
+		}
+	case *Tuple:
+		items := make([]types.Type, len(e.Items))
+		for i, item := range e.Items {
+			items[i] = item.Type()
+			part(item, items[i], "item")
+		}
+		is(types.TTuple(items))
+
+	case *Record:
+		info, args := v.record(e, e.Ty)
+		if info == nil {
+			return
+		}
+		seen := map[string]bool{}
+		for _, f := range e.Fields {
+			if ty := info.Field(f.Name, args); ty == nil || seen[f.Name] {
+				v.fail(e, "field %s does not exist or is there twice", f.Name)
+			} else {
+				part(f.Value, ty, "field "+f.Name)
+			}
+			seen[f.Name] = true
+		}
+		if len(seen) != len(info.Ctors[0].Fields) {
+			v.fail(e, "a field is missing")
+		}
+	case *Access:
+		part(e.Record, same(e.Record), "record")
+		if info, args := v.record(e, e.Record.Type()); info != nil {
+			v.field(e, info, args, e.Field, e.Ty)
+		}
+	case *Update:
+		part(e.Record, e.Ty, "record")
+		if len(e.Changes) == 0 {
+			v.fail(e, "an update without changes")
+		}
+		for _, c := range e.Changes {
+			at := e.Ty
+			for i, p := range c.Path {
+				v.equal(e, "the record of "+p.Field, at, p.Record)
+				info, args := v.record(e, p.Record)
+				if info == nil {
+					return
+				}
+				next := c.Value.Type()
+				if i < len(c.Path)-1 {
+					next = c.Path[i+1].Record
+				}
+				v.field(e, info, args, p.Field, next)
+				at = next
+			}
+			part(c.Value, at, "new value")
+		}
+
+	case *Interp:
+		is(types.TString)
+		for _, p := range e.Parts {
+			part(p, same(p), "part")
+		}
+	case *Assert:
+		is(types.TUnit)
+		part(e.Expr, types.TBool, "assertion")
+	default:
+		v.fail(e, "unknown expression %T", expr)
+	}
+}
+
+// record returns the record type that a type is.
+func (v *verifier) record(at Expr, ty types.Type) (*Type, []types.Type) {
+	if con, ok := ty.(types.TCon); ok {
+		if info := v.Program.TypeOf(con.Sym); info != nil && info.Record {
+			return info, con.Args
+		}
+	}
+	v.fail(at, "%s is no record", show(ty)[0])
+	return nil, nil
+}
+
+func (v *verifier) field(at Expr, info *Type, args []types.Type, name string, want types.Type) {
+	ty := info.Field(name, args)
+	if ty == nil {
+		v.fail(at, "%s has no field %s", info.Sym.Name, name)
+		return
+	}
+	v.equal(at, "field "+name, ty, want)
+}
+
+// pattern checks that a pattern is for values of a type, and brings its variables
+// into scope.
+func (v *verifier) pattern(pat Pattern, ty types.Type, names *[]*symbol.Symbol) {
+	if pat == nil || pat.Type() == nil {
+		v.fail(pat, "a pattern without a type")
+		return
+	}
+	if at := pat.Place(); at.Line < 1 || at.Col < 1 {
+		v.fail(pat, "%T has no place in the source", pat)
+	}
+	v.equal(pat, "pattern", ty, pat.Type())
+	is := func(ty types.Type) {
+		v.equal(pat, strings.TrimPrefix(fmt.Sprintf("%T", pat), "*core."), ty, pat.Type())
+	}
+	con, _ := ty.(types.TCon)
+	switch p := pat.(type) {
+	case *PWild:
+	case *PVar:
+		v.bind(p, p.Sym)
+		v.Locals[p.Sym] = types.Scheme{Ty: ty}
+		*names = append(*names, p.Sym)
+	case *PInt:
+		is(types.TInt)
+	case *PFloat:
+		is(types.TFloat)
+	case *PString:
+		is(types.TString)
+	case *PBool:
+		is(types.TBool)
+	case *PUnit:
+		is(types.TUnit)
+	case *PNil, *PCons:
+		if con.Sym != symbol.List {
+			v.fail(pat, "a pattern for lists and a value of type %s", show(ty)[0])
+			return
+		}
+		if cons, ok := p.(*PCons); ok {
+			v.pattern(cons.Head, con.Args[0], names)
+			v.pattern(cons.Tail, ty, names)
+		}
+	case *PTuple:
+		if con.Sym != symbol.Tuple || len(con.Args) != len(p.Items) {
+			v.fail(pat, "a pattern for %d-tuples and a value of type %s", len(p.Items), show(ty)[0])
+			return
+		}
+		for i, item := range p.Items {
+			v.pattern(item, con.Args[i], names)
+		}
+	case *PCtor:
+		info := v.Program.TypeOf(con.Sym)
+		if info == nil || info.Record || len(info.Params) != len(con.Args) {
+			v.fail(pat, "a pattern for a constructor and a value of type %s", show(ty)[0])
+			return
+		}
+		i := slices.IndexFunc(info.Ctors, func(c *Ctor) bool { return c.Sym == p.Sym })
+		if i < 0 || len(p.Args) != len(info.Ctors[i].Args) {
+			v.fail(pat, "%s with %d arguments is no constructor of %s", p.Sym.Name, len(p.Args), show(ty)[0])
+			return
+		}
+		for j, arg := range p.Args {
+			v.pattern(arg, types.Substitute(info.Ctors[i].Args[j], info.Params, con.Args), names)
+		}
+	case *PRecord:
+		info := v.Program.TypeOf(con.Sym)
+		if info == nil || !info.Record {
+			v.fail(pat, "a pattern for a record and a value of type %s", show(ty)[0])
+			return
+		}
+		for _, f := range p.Fields {
+			field := info.Field(f.Name, con.Args)
+			if field == nil {
+				v.fail(pat, "%s has no field %s", info.Sym.Name, f.Name)
+				continue
+			}
+			v.pattern(f.Pat, field, names)
+		}
+	default:
+		v.fail(pat, "unknown pattern %T", pat)
+	}
+}

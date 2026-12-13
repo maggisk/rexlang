@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/resolve"
 	"github.com/maggisk/rexlang/internal/symbol"
@@ -21,6 +22,7 @@ type definition struct {
 	line     int
 	exported bool
 	sig      *signature
+	tree     *core.Binding // at top level
 }
 
 // label returns what to call a definition in an error message.
@@ -141,13 +143,13 @@ func (tc *checker) checkGroup(group []*definition) error {
 	if group[0].sig != nil {
 		return tc.checkSigned(group[0])
 	}
-	bindings, err := tc.inferDefinitions(group, true)
+	bindings, trees, err := tc.inferDefinitions(group, true)
 	if err != nil {
 		return err
 	}
 	for i, d := range group {
 		b := bindings[i]
-		tc.inferred = append(tc.inferred, b)
+		d.tree = trees[i]
 		tc.bindings[d.sym] = b
 		if len(unknowns(b.scheme.Ty)) > 0 {
 			tc.unfinished = append(tc.unfinished, unfinishedType{d, b})
@@ -162,22 +164,33 @@ func (tc *checker) checkGroup(group []*definition) error {
 func (tc *checker) checkSigned(d *definition) error {
 	tc.level++
 	scheme := d.sig.scheme
-	vars := tc.rigidVariables(scheme.Params)
-	ty := tc.applied(scheme, vars)
+	vars, args := make([]*types.Var, len(scheme.Params)), make([]types.Type, len(scheme.Params))
+	for i, p := range scheme.Params {
+		vars[i] = tc.rigid(p.Name)
+		args[i] = vars[i]
+	}
+	ty := tc.applied(scheme, args)
 	why := because{kind: becauseSignature, name: d.label(), whole: ty}
-	if err := tc.check(d.body, expected{ty, why}); err != nil {
+	body, err := tc.check(d.body, expected{ty, why})
+	if err != nil {
 		return diag.AtLine(err, d.line)
 	}
+	d.tree = &core.Binding{Sym: d.sym, Body: body}
 	if err := tc.finishFrame(); err != nil {
 		return diag.AtLine(err, d.line)
 	}
+	through := ""
+	if tc.cells != nil && tc.cells.impl != "" {
+		through = " (through the impl " + tc.cells.impl + ")"
+	}
 	if v := tc.sharedVariable(d.body, ty, nil); v != nil {
-		through := ""
-		if tc.cells.impl != "" {
-			through = " (through the impl " + tc.cells.impl + ")"
-		}
 		return errorAt(d.sig.line, "the signature of '%s' says that %s can be any type, but '%s' is one actor, or something that uses one%s, and an actor works with one type. Write that type instead of %s. If '%s' is a function that starts actors, write out its parameters",
 			d.label(), v.Rigid, d.label(), through, v.Rigid, d.label())
+	}
+	if len(scheme.Constraints) > 0 && tc.cells != nil && !tc.isValue(d.body) {
+		c := scheme.Constraints[0]
+		return errorAt(d.sig.line, "the signature of '%s' says that %s can be any type with %s. Then '%s' is worked out again for each use, and each starts an actor of its own, because '%s' is one, or something that uses one%s. Write a type instead of %s. If each use should have its own, say so with a parameter: %s _ = ..., and write %s () where you use it",
+			d.label(), c.Param.Name, tc.print.Symbols(c.Trait)[0], d.label(), d.label(), through, c.Param.Name, d.label(), d.label())
 	}
 	tc.signed = append(tc.signed, signedDefinition{d, vars})
 	return nil
@@ -189,22 +202,26 @@ func (tc *checker) checkSigned(d *definition) error {
 
 // inferDefinitions infers the types of definitions that can use each other, or
 // if recursive is false, of a single one that cannot use itself.
-func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*binding, error) {
+func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*binding, []*core.Binding, error) {
 	outerCells := tc.cells
 	tc.cells = nil
 	tc.level++
 	tys := make([]types.Type, len(defs))
+	mentions := make([][]*core.Var, len(defs))
 	for i, d := range defs {
 		tys[i] = tc.fresh()
 		if recursive {
-			tc.bind(d.sym, &binding{scheme: types.Scheme{Ty: tys[i]}})
+			tc.bind(d.sym, &binding{scheme: types.Scheme{Ty: tys[i]}, mentions: &mentions[i]})
 		}
 	}
+	trees := make([]*core.Binding, len(defs))
 	for i, d := range defs {
 		why := because{kind: becauseRecursive, name: d.label()}
-		if err := tc.check(d.body, expected{tys[i], why}); err != nil {
-			return nil, diag.AtLine(err, d.line)
+		body, err := tc.check(d.body, expected{tys[i], why})
+		if err != nil {
+			return nil, nil, diag.AtLine(err, d.line)
 		}
+		trees[i] = &core.Binding{Sym: d.sym, Body: body}
 	}
 	tc.level--
 	if recursive {
@@ -215,32 +232,71 @@ func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*bind
 
 	if tc.level == 0 {
 		if err := tc.finishBody(); err != nil {
-			return nil, diag.AtLine(err, defs[0].line)
+			return nil, nil, diag.AtLine(err, defs[0].line)
 		}
 	} else if err := tc.settleFields(false); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	// See cells.go
-	if tc.cells != nil && slices.ContainsFunc(defs, func(d *definition) bool { return !isValue(d.body) }) {
-		for _, ty := range tys {
-			for v := range tc.accepted(ty) {
-				tc.lower(v, tc.level)
-			}
+	for i, d := range defs {
+		if !tc.isValue(d.body) {
+			tc.keepOneType(tys[i])
 		}
 	}
 	bindings := tc.generalize(tys)
 	if tc.level == 0 {
 		if err := tc.finishNumbers(); err != nil {
-			return nil, diag.AtLine(err, defs[0].line)
+			return nil, nil, diag.AtLine(err, defs[0].line)
 		}
 	}
-	for _, b := range bindings {
+	for i, b := range bindings {
+		// In the group, the parameters stand for what they are there
+		for _, v := range mentions[i] {
+			v.Types = slices.Clone(b.inside)
+		}
 		b.makesCells = tc.cells
+		if len(b.scheme.Params) > 0 {
+			tc.inferred = append(tc.inferred, inferredDefinition{defs[i], b})
+		}
 	}
 	inner := tc.cells
 	tc.cells = outerCells
 	tc.noteCells(inner)
-	return bindings, nil
+	return bindings, trees, nil
+}
+
+// keepOneType finds the variables in the type of a constant that must not become
+// general, although they belong to it alone: all its uses share one value. It is
+// for constants that are worked out, and not just written down.
+func (tc *checker) keepOneType(ty types.Type) {
+	if tc.cells != nil { // see cells.go
+		for v := range tc.accepted(ty) {
+			tc.lower(v, tc.level)
+		}
+	}
+	if !tc.mayKeepConstraints(ty, tc.cells) {
+		for _, v := range unknowns(ty) {
+			if len(v.Traits) > 0 {
+				tc.lower(v, tc.level)
+			}
+		}
+	}
+}
+
+// mayKeepConstraints reports whether a constant without a signature can have a
+// type with constraints, such as Show a => a -> String for describe = pretty 1.
+//
+// Such a constant has no value before it is known which impls a use has. So it is
+// worked out for each use, and everything that it does happens again. For something
+// that looks like a function, that is what one expects. But in
+//
+//	let line = parse (readLine ())
+//	in line + line
+//
+// a line has to be read once, so line has one type. A signature can still ask for
+// the other meaning, as in empty : Ord a => Set a. Nothing that creates actors
+// can have it: each use would get an actor of its own.
+func (tc *checker) mayKeepConstraints(ty types.Type, cells *cellSource) bool {
+	return cells == nil && isCon(ty, symbol.Fun)
 }
 
 // generalize turns the types of definitions into types that hold for every
@@ -293,6 +349,19 @@ func (tc *checker) generalize(tys []types.Type) []*binding {
 			}
 		}
 	}
+	if len(tys) > 1 && len(traits) > 0 {
+		var group []*types.Param
+		for _, b := range bindings {
+			for _, p := range b.inside {
+				if p := p.(*types.Param); !slices.Contains(group, p) {
+					group = append(group, p)
+				}
+			}
+		}
+		for _, b := range bindings {
+			b.group = group
+		}
+	}
 	return bindings
 }
 
@@ -329,36 +398,46 @@ func (tc *checker) finishNumbers() error {
 // ---------------------------------------------------------------------------
 
 // define checks one or more local definitions and adds them to the scope.
-func (tc *checker) define(defs []*definition, recursive bool) error {
-	order := [][]int{{0}}
+func (tc *checker) define(defs []*definition, recursive bool) (inside, error) {
+	order, uses := [][]int{{0}}, [][]int{nil}
 	if recursive {
-		uses := usesOf(defs)
+		uses = usesOf(defs)
 		if err := checkCycles(defs, uses); err != nil {
-			return err
+			return nil, err
 		}
 		order = resolve.Components(resolve.InOrder(len(defs)), uses)
 	}
-	for _, component := range order {
+	groups := make([]*core.Group, len(order))
+	for g, component := range order {
 		members := make([]*definition, len(component))
 		for i, j := range component {
 			members[i] = defs[j]
 		}
-		bindings, err := tc.inferDefinitions(members, recursive)
+		bindings, trees, err := tc.inferDefinitions(members, recursive)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for i, d := range members {
 			tc.bind(d.sym, bindings[i])
+			if len(bindings[i].scheme.Params) > 0 || bindings[i].group != nil {
+				tc.general[d.sym] = bindings[i]
+			}
 		}
+		groups[g] = &core.Group{Bindings: trees, Recursive: len(component) > 1 || slices.Contains(uses[component[0]], component[0])}
 	}
-	return nil
+	return func(body core.Expr, at diag.Span) core.Expr {
+		for _, g := range slices.Backward(groups) {
+			body = &core.Let{Node: node(body.Type(), at), Group: g, Body: body}
+		}
+		return body
+	}, nil
 }
 
-func (tc *checker) defineLet(e ast.Let) error {
+func (tc *checker) defineLet(e ast.Let) (inside, error) {
 	return tc.define([]*definition{{sym: e.Sym, body: e.Body, line: e.Line}}, e.Recursive)
 }
 
-func (tc *checker) defineLetRec(e ast.LetRec) error {
+func (tc *checker) defineLetRec(e ast.LetRec) (inside, error) {
 	defs := make([]*definition, len(e.Bindings))
 	for i, b := range e.Bindings {
 		defs[i] = &definition{sym: b.Sym, body: b.Body, line: b.Line}
@@ -368,23 +447,26 @@ func (tc *checker) defineLetRec(e ast.LetRec) error {
 
 // definePattern checks let (a, b) = e and adds a and b to the scope. They have
 // one type each, like function parameters.
-func (tc *checker) definePattern(e ast.LetPat) error {
-	ty, err := tc.infer(e.Body)
+func (tc *checker) definePattern(e ast.LetPat) (inside, error) {
+	value, ty, err := tc.infer(e.Body)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	pat, err := tc.pattern(e.Pat, ty)
+	pat, matched, err := tc.pattern(e.Pat, ty)
 	if err != nil {
-		return diag.AtLine(err, e.Line)
+		return nil, diag.AtLine(err, e.Line)
 	}
-	if missing := missingPatterns([]shape{pat}, tc.print.Code()); len(missing) > 0 {
-		return errorAt(e.Line, "the pattern in this let does not match every value, for example not %s. Use 'match' to say what happens then", missing[0])
+	if missing := missingPatterns([]shape{matched}, tc.print.Code()); len(missing) > 0 {
+		return nil, errorAt(e.Line, "the pattern in this let does not match every value, for example not %s. Use 'match' to say what happens then", missing[0])
 	}
-	return nil
+	return func(body core.Expr, at diag.Span) core.Expr {
+		return &core.Match{Node: node(body.Type(), at), Scrutinee: value, Arms: []core.Arm{{Pat: pat, Body: body}}}
+	}, nil
 }
 
-// checkTest checks a test block. Its definitions and imports are its own.
-func (tc *checker) checkTest(test *resolve.Test) error {
+// checkTest checks a test block. Its definitions and imports are its own. The
+// result is one expression, in which each step is inside of those before it.
+func (tc *checker) checkTest(test *resolve.Test) (core.Expr, error) {
 	if len(test.Imports) > 0 {
 		imported := newKnowledge()
 		for _, m := range test.Imports {
@@ -400,33 +482,73 @@ func (tc *checker) checkTest(test *resolve.Test) error {
 	}
 	tc.frame = newFrame()
 	tc.level = 1
+	var steps []testStep
 	for _, expr := range test.Body {
-		if err := tc.checkTestStep(expr); err != nil {
-			return diag.AtLine(err, ast.LineOf(expr))
+		if _, ok := expr.(ast.Import); ok {
+			continue // the names are resolved
 		}
+		step, err := tc.checkTestStep(expr)
+		if err != nil {
+			return nil, diag.AtLine(err, ast.LineOf(expr))
+		}
+		steps = append(steps, step)
 	}
-	return tc.finishFrame()
+	if err := tc.finishFrame(); err != nil {
+		return nil, err
+	}
+	var tree core.Expr
+	for _, step := range slices.Backward(steps) {
+		if step.define == nil && tree == nil {
+			tree = step.value
+			continue
+		}
+		if tree == nil {
+			tree = &core.Unit{Node: node(types.TUnit, step.at)}
+		}
+		at := step.at.To(tree.Place())
+		if step.define != nil {
+			tree = step.define(tree, at)
+			continue
+		}
+		ignored := &core.Binding{Sym: symbol.NewLocal("_", diag.Span{}), Body: step.value}
+		tree = &core.Let{Node: node(tree.Type(), at), Group: &core.Group{Bindings: []*core.Binding{ignored}}, Body: tree}
+	}
+	if tree == nil { // only imports
+		at := diag.Span{Line: test.Line, Col: 1, EndLine: test.Line, EndCol: 2}
+		tree = &core.Unit{Node: node(types.TUnit, at)}
+	}
+	return tree, nil
 }
 
-func (tc *checker) checkTestStep(expr ast.Expr) error {
+// testStep is a step of a test: a definition for those that follow, or a value.
+type testStep struct {
+	at     diag.Span
+	define inside
+	value  core.Expr
+}
+
+func (tc *checker) checkTestStep(expr ast.Expr) (step testStep, err error) {
 	switch e := expr.(type) {
-	case ast.Import:
-		return nil // the names are resolved
 	case ast.Let:
-		if e.InExpr == nil {
-			return tc.defineLet(e)
+		if step.at = e.At; e.InExpr == nil {
+			step.define, err = tc.defineLet(e)
+			return step, err
 		}
 	case ast.LetRec:
-		if e.InExpr == nil {
-			return tc.defineLetRec(e)
+		if step.at = e.At; e.InExpr == nil {
+			step.define, err = tc.defineLetRec(e)
+			return step, err
 		}
 	case ast.LetPat:
-		if e.InExpr == nil {
-			return tc.definePattern(e)
+		if step.at = e.At; e.InExpr == nil {
+			step.define, err = tc.definePattern(e)
+			return step, err
 		}
 	}
-	_, err := tc.infer(expr)
-	return err
+	if step.value, _, err = tc.infer(expr); err == nil {
+		step.at = step.value.Place()
+	}
+	return step, err
 }
 
 // ---------------------------------------------------------------------------

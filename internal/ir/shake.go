@@ -52,7 +52,7 @@ func keep(prog *Program, uses map[*symbol.Symbol][]*symbol.Symbol, queue []*symb
 			queue = append(queue, uses[s]...)
 		}
 	}
-	kept := &Program{Main: prog.Main}
+	kept := &Program{Main: prog.Main, Start: prog.Start, Tree: prog.Tree, Missing: prog.Missing}
 	for _, d := range prog.Decls {
 		used := true
 		switch d := d.(type) {
@@ -154,7 +154,24 @@ func cexprRefs(c CExpr, refs *[]*symbol.Symbol) {
 		atomRefs(refs, e.Parts...)
 	case CAssert:
 		atomRefs(refs, e.Expr)
+	case CBlock:
+		exprRefs(e.Body, refs)
 	}
+}
+
+// Unsupported returns an error if the program needs something that the backends
+// cannot do yet.
+func (p *Program) Unsupported() error {
+	if err := p.Missing[nil]; err != nil {
+		return err
+	}
+	var found error
+	Definitions(p, func(s *symbol.Symbol, _ Expr) {
+		if err := p.Missing[s]; err != nil && found == nil {
+			found = err
+		}
+	})
+	return found
 }
 
 func atomRefs(refs *[]*symbol.Symbol, atoms ...Atom) {
