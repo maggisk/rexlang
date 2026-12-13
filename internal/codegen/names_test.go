@@ -8,7 +8,9 @@ import (
 )
 
 func TestNames(t *testing.T) {
-	module := func(pkg, path string, own bool) *symbol.Module { return &symbol.Module{Package: pkg, Path: path, Own: own} }
+	module := func(pkg, path string, own bool) *symbol.Module {
+		return &symbol.Module{Package: pkg, Path: path, Own: own}
+	}
 	std := module("Std", "Http.Server", false)
 	app := module("my-app", "Pages.Home", true)
 	script := module("", "two words", true)

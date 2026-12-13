@@ -1300,7 +1300,7 @@ func (g *goGen) emitMatch(c ir.CMatch, isReturn bool) error {
 			}
 			g.indent++
 			for _, b := range bindings {
-				g.w("%s := %s", g.local(b.sym), b.expr)
+				g.w("var %s any = %s", g.local(b.sym), b.expr)
 				g.w("_ = %s", g.local(b.sym))
 			}
 			if err := g.emitExprStmt(arm.Body, isReturn); err != nil {
@@ -1320,7 +1320,7 @@ func (g *goGen) emitMatch(c ir.CMatch, isReturn bool) error {
 		}
 		g.indent++
 		for _, b := range bindings {
-			g.w("%s := %s", g.local(b.sym), b.expr)
+			g.w("var %s any = %s", g.local(b.sym), b.expr)
 			g.w("_ = %s", g.local(b.sym))
 		}
 		if err := g.emitExprStmt(arm.Body, isReturn); err != nil {
