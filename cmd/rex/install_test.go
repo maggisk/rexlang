@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,42 +9,98 @@ import (
 	"testing"
 )
 
-// A package can have dependencies of its own. Installing the project gets those
-// too.
-func TestInstallDependenciesOfDependencies(t *testing.T) {
+// folders are throwaway projects and Git repositories in one temporary
+// directory. Nothing in these tests may point to anywhere else: installing
+// replaces directories.
+type folders struct {
+	t   *testing.T
+	dir string
+}
+
+// newFolders writes files. In those called rex.toml, $DIR is the directory of all
+// the folders.
+func newFolders(t *testing.T, files map[string]string) folders {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
-	dir := writeFiles(t, map[string]string{
-		"util/rex.toml":     "[package]\nname = \"util\"\n",
-		"util/src/Text.rex": "export\nexclaim s = s ++ \"!\"\n",
-		"lib/src/Page.rex":  "import util:Text (exclaim)\n\nexport\npage = exclaim \"hi\"\n",
-		"app/src/Main.rex":  "import Std:IO (println)\nimport lib:Page (page)\n\nexport\nmain _ =\n    let _ = println page\n    in 0\n",
-	})
-	repo := func(name string) string { return filepath.Join(dir, name) }
-	for name, text := range map[string]string{
-		"lib/rex.toml": "[package]\nname = \"lib\"\n\n[dependencies]\nutil = { git = \"" + repo("util") + "\", ref = \"v1\" }\n",
-		"app/rex.toml": "[package]\nname = \"app\"\n\n[dependencies]\nlib = { git = \"" + repo("lib") + "\", ref = \"v1\" }\n",
-	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0644); err != nil {
-			t.Fatal(err)
-		}
+	f := folders{t, t.TempDir()}
+	for name, text := range files {
+		f.write(name, text)
 	}
-	git := func(name string, args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", repo(name), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"}, args...)...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	for _, name := range []string{"util", "lib"} {
-		git(name, "init", "-q")
-		git(name, "add", "-A")
-		git(name, "commit", "-qm", "first")
-		git(name, "tag", "v1")
-	}
+	return f
+}
 
-	app := filepath.Join(dir, "app")
+func (f folders) path(name string) string { return filepath.Join(f.dir, name) }
+
+func (f folders) write(name, text string) {
+	f.t.Helper()
+	if strings.HasSuffix(name, ".toml") {
+		text = strings.ReplaceAll(text, "$DIR", f.dir)
+	}
+	if err := os.MkdirAll(filepath.Dir(f.path(name)), 0755); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(f.path(name), []byte(text), 0644); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f folders) read(name string) string {
+	data, err := os.ReadFile(f.path(name))
+	if err != nil {
+		return err.Error()
+	}
+	return string(data)
+}
+
+// commit makes a folder a repository, if it is none yet, and commits everything
+// in it with a tag.
+func (f folders) commit(name, tag string) {
+	f.t.Helper()
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"commit", "-qm", tag}, {"tag", tag}} {
+		settings := []string{"-C", f.path(name), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"}
+		if out, err := exec.Command("git", append(settings, args...)...).CombinedOutput(); err != nil {
+			f.t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+}
+
+// modules returns what is in rex_modules of the app.
+func (f folders) modules() string {
+	entries, _ := os.ReadDir(f.path("app/rex_modules"))
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return strings.Join(names, " ")
+}
+
+func rexToml(name string, deps ...string) string {
+	return fmt.Sprintf("[package]\nname = %q\n\n[dependencies]\n%s\n", name, strings.Join(deps, "\n"))
+}
+
+func gitDep(name, repo, ref string) string {
+	return fmt.Sprintf("%q = { git = \"$DIR/%s\", ref = %q }", name, repo, ref)
+}
+
+const mainPrintingPage = "import Std:IO (println)\nimport lib:Page (page)\n\nexport\nmain _ =\n    let _ = println page\n    in 0\n"
+
+// A package can have dependencies of its own. Installing the project gets those
+// too.
+func TestInstallDependenciesOfDependencies(t *testing.T) {
+	f := newFolders(t, map[string]string{
+		"util/rex.toml":     rexToml("util"),
+		"util/src/Text.rex": "export\nexclaim s = s ++ \"!\"\n",
+		"lib/rex.toml":      rexToml("lib", gitDep("util", "util", "v1")),
+		"lib/src/Page.rex":  "import util:Text (exclaim)\n\nexport\npage = exclaim \"hi\"\n",
+		"app/rex.toml":      rexToml("app", gitDep("lib", "lib", "v1")),
+		"app/src/Main.rex":  mainPrintingPage,
+	})
+	f.commit("util", "v1")
+	f.commit("lib", "v1")
+
+	app := f.path("app")
 	if r := rex(t, app, "src/Main.rex"); r.exit != 1 || !strings.Contains(r.stderr, "'lib' is not installed yet. Run: rex install") {
 		t.Errorf("before: %+v", r)
 	}
@@ -52,5 +109,232 @@ func TestInstallDependenciesOfDependencies(t *testing.T) {
 	}
 	if r := rex(t, app, "src/Main.rex"); r.exit != 0 || r.stdout != "hi!\n" {
 		t.Errorf("after: %+v", r)
+	}
+	if r := rex(t, app, "install"); r.exit != 0 || !strings.Contains(r.stdout, "lib@v1 (up to date)") || !strings.Contains(r.stdout, "util@v1 (up to date)") {
+		t.Errorf("again: %+v", r)
+	}
+}
+
+// The names in the rex.toml of a package become names of directories that
+// installing replaces. A package is somebody else's, so it must not be able to
+// choose any but its own.
+func TestInstallStaysInItsDirectory(t *testing.T) {
+	for _, name := range []string{"../src", "../../precious", "..", ".", "", "a/../../src", "a/b", "a\\b", ".git", "-x", "1a", "a b", "ä"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFolders(t, map[string]string{
+				"evil/rex.toml":        rexToml("evil"),
+				"evil/src/E.rex":       "x = 1\n",
+				"lib/rex.toml":         rexToml("lib", gitDep(name, "evil", "v1")),
+				"lib/src/Page.rex":     "export\npage = \"hi\"\n",
+				"app/rex.toml":         rexToml("app", gitDep("lib", "lib", "v1")),
+				"app/src/Main.rex":     mainPrintingPage,
+				"app/.git/config":      "mine",
+				"precious/novel.txt":   "mine",
+				"app/rex_modules/keep": "mine",
+			})
+			f.commit("evil", "v1")
+			f.commit("lib", "v1")
+			r := rex(t, f.path("app"), "install")
+			if r.exit != 1 || !strings.Contains(r.stderr, "cannot be the name of a package") || !strings.Contains(r.stderr, filepath.Join("lib", "rex.toml")) {
+				t.Errorf("%+v", r)
+			}
+			for _, file := range []string{"app/.git/config", "precious/novel.txt", "app/rex_modules/keep"} {
+				if f.read(file) != "mine" {
+					t.Errorf("%s is gone", file)
+				}
+			}
+			if f.read("app/src/Main.rex") != mainPrintingPage || f.modules() != "keep lib" {
+				t.Errorf("changed the project. rex_modules has: %s", f.modules())
+			}
+			// Other commands say so too
+			if r := rex(t, f.path("app"), "src/Main.rex"); r.exit != 1 || !strings.Contains(r.stderr, "cannot be the name of a package") {
+				t.Errorf("running: %+v", r)
+			}
+		})
+	}
+}
+
+// The check of names is not the only one.
+func TestInstallGitDepChecksItsTarget(t *testing.T) {
+	f := newFolders(t, map[string]string{"evil/src/E.rex": "x = 1\n", "app/src/Main.rex": "mine", "novel.txt": "mine"})
+	f.commit("evil", "v1")
+	for _, name := range []string{"../src", "..", "../..", ".", "", "a/b", "a/../../src"} {
+		if err := installGitDep(f.path("app"), name, f.path("evil"), "v1"); err == nil {
+			t.Errorf("%q was installed", name)
+		}
+	}
+	if f.read("app/src/Main.rex") != "mine" || f.read("novel.txt") != "mine" || f.modules() != "" {
+		t.Error("something changed")
+	}
+}
+
+// Git reads what starts with - as an option, and some of those run programs.
+func TestInstallHasNoOptionsForGit(t *testing.T) {
+	for _, dep := range []string{
+		`lib = { git = "--upload-pack=touch $DIR/owned;", ref = "v1" }`,
+		`lib = { git = "$DIR/lib", ref = "--upload-pack=touch $DIR/owned;" }`,
+		`lib = { git = "$DIR/lib", ref = "-v" }`,
+	} {
+		f := newFolders(t, map[string]string{
+			"lib/src/Page.rex": "export\npage = \"hi\"\n",
+			"app/rex.toml":     rexToml("app", dep),
+		})
+		f.commit("lib", "v1")
+		if r := rex(t, f.path("app"), "install"); r.exit != 1 || !strings.Contains(r.stderr, "cannot start with -") || !strings.Contains(r.stderr, "rex.toml") {
+			t.Errorf("%s: %+v", dep, r)
+		}
+		if r := rex(t, f.path("app"), "install", f.path("lib"), "--quiet"); r.exit != 1 || !strings.Contains(r.stderr, "cannot start with -") {
+			t.Errorf("as an argument: %+v", r)
+		}
+		if r := rex(t, f.path("app"), "install", "--quiet", "v1"); r.exit != 1 || !strings.Contains(r.stderr, "cannot start with -") {
+			t.Errorf("as an argument: %+v", r)
+		}
+		if _, err := os.Stat(f.path("owned")); err == nil {
+			t.Errorf("%s ran a program", dep)
+		}
+	}
+}
+
+// What is installed stays until the new version is complete.
+func TestInstallKeepsOldVersionWhenDownloadFails(t *testing.T) {
+	f := newFolders(t, map[string]string{
+		"lib/rex.toml":     rexToml("lib"),
+		"lib/src/Page.rex": "export\npage = \"one\"\n",
+		"app/rex.toml":     rexToml("app", gitDep("lib", "lib", "v1")),
+		"app/src/Main.rex": mainPrintingPage,
+	})
+	f.commit("lib", "v1")
+	if r := rex(t, f.path("app"), "install"); r.exit != 0 {
+		t.Fatalf("%+v", r)
+	}
+	for what, dep := range map[string]string{"no such version": gitDep("lib", "lib", "v2"), "no such repository": gitDep("lib", "nothing", "v2")} {
+		f.write("app/rex.toml", rexToml("app", dep))
+		if r := rex(t, f.path("app"), "install"); r.exit != 1 || !strings.Contains(r.stderr, "v2") {
+			t.Errorf("%s: %+v", what, r)
+		}
+		if r := rex(t, f.path("app"), "src/Main.rex"); r.stdout != "one\n" || f.modules() != "lib" {
+			t.Errorf("%s: the old version is gone: %+v, rex_modules has: %s", what, r, f.modules())
+		}
+	}
+	// And then the new version replaces it
+	f.write("lib/src/Page.rex", "export\npage = \"two\"\n")
+	f.commit("lib", "v2")
+	f.write("app/rex.toml", rexToml("app", gitDep("lib", "lib", "v2")))
+	if r := rex(t, f.path("app"), "install"); r.exit != 0 || !strings.Contains(r.stdout, "lib@v2 ... ok") {
+		t.Errorf("%+v", r)
+	}
+	if r := rex(t, f.path("app"), "src/Main.rex"); r.stdout != "two\n" || f.modules() != "lib" {
+		t.Errorf("%+v, rex_modules has: %s", r, f.modules())
+	}
+}
+
+// A package from Git can be several packages in one repository, but has no
+// business elsewhere on the disk.
+func TestPathInGitPackageStaysInside(t *testing.T) {
+	files := map[string]string{
+		"secret/src/S.rex":       "export\nsecret = \"secret\"\n",
+		"lib/parts/a/src/A.rex":  "import b:B (b)\n\nexport\na = \"a\" ++ b\n",
+		"lib/parts/a/rex.toml":   rexToml("a", `b = { path = "../b" }`),
+		"lib/parts/b/src/B.rex":  "export\nb = \"b\"\n",
+		"lib/src/Page.rex":       "import a:A (a)\n\nexport\npage = a\n",
+		"app/rex.toml":           rexToml("app", gitDep("lib", "lib", "v1")),
+		"app/src/Main.rex":       mainPrintingPage,
+		"lib/escape/rex.toml":    rexToml("escape", `secret = { path = "../../../../secret" }`),
+		"lib/escape/src/Esc.rex": "import secret:S (secret)\n\nexport\na = secret\n",
+	}
+	for _, tt := range []struct{ name, dep, importing, want string }{
+		{"inside", `a = { path = "parts/a" }`, "a:A", ""},
+		{"relative", `a = { path = "../../../secret" }`, "a:S", "outside"},
+		{"absolute", `a = { path = "$DIR/secret" }`, "a:S", "outside"},
+		{"a link", `a = { path = "link" }`, "a:S", "outside"},
+		{"in two steps", `a = { path = "escape" }`, "a:Esc", "outside"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFolders(t, files)
+			f.write("lib/rex.toml", rexToml("lib", tt.dep))
+			f.write("lib/src/Page.rex", strings.Replace(files["lib/src/Page.rex"], "a:A", tt.importing, 1))
+			if err := os.Symlink(f.path("secret"), f.path("lib/link")); err != nil {
+				t.Skip(err)
+			}
+			f.commit("lib", "v1")
+			r := rex(t, f.path("app"), "install")
+			run := rex(t, f.path("app"), "src/Main.rex")
+			if tt.want == "" {
+				if r.exit != 0 || run.stdout != "ab\n" {
+					t.Errorf("install: %+v\nrun: %+v", r, run)
+				}
+				return
+			}
+			if r.exit != 1 || !strings.Contains(r.stderr, tt.want) || run.exit != 1 || !strings.Contains(run.stderr, tt.want) {
+				t.Errorf("install: %+v\nrun: %+v", r, run)
+			}
+		})
+	}
+	// The project itself can say where packages are, also for others
+	f := newFolders(t, files)
+	f.write("lib/rex.toml", rexToml("lib", `a = { path = "../../../nowhere" }`))
+	f.commit("lib", "v1")
+	f.write("app/rex.local.toml", "[overrides]\na = { path = \"$DIR/lib/parts/a\" }\n")
+	if r := rex(t, f.path("app"), "install"); r.exit != 0 {
+		t.Errorf("%+v", r)
+	}
+	if r := rex(t, f.path("app"), "src/Main.rex"); r.stdout != "ab\n" {
+		t.Errorf("%+v", r)
+	}
+}
+
+func TestInstallByURLAndPath(t *testing.T) {
+	f := newFolders(t, map[string]string{
+		"rex-text/rex.toml":     rexToml("text"),
+		"rex-text/src/Page.rex": "export\npage = \"hi\"\n",
+		"My Lib/src/Page.rex":   "export\npage = \"mine\"\n",
+		"app/rex.toml":          "[package]\nname = \"app\"\n\n[go.requires]\n\"example.com/x\" = \"v1.0.0\"\n",
+		"broken/rex.toml":       "[package\n",
+	})
+	f.commit("rex-text", "v1")
+	if r := rex(t, f.path("app"), "install", "file://"+f.path("rex-text"), "v1"); r.exit != 0 || !strings.Contains(r.stdout, "Added text") || !strings.Contains(r.stdout, "text@v1 ... ok") {
+		t.Errorf("by URL: %+v", r)
+	}
+	if r := rex(t, f.path("app"), "install", "https://example.com/lib.git"); r.exit != 1 || !strings.Contains(r.stderr, "rex install https://example.com/lib.git <ref>") {
+		t.Errorf("a URL without a version: %+v", r)
+	}
+	if r := rex(t, f.path("app"), "install", "../My Lib"); r.exit != 0 || !strings.Contains(r.stdout, "Added My_Lib") {
+		t.Errorf("by path: %+v", r)
+	}
+	if got := f.read("app/rex.toml"); !strings.Contains(got, "example.com/x") || !strings.Contains(got, "[dependencies.text]") || !strings.Contains(got, "[dependencies.My_Lib]") {
+		t.Errorf("rex.toml:\n%s", got)
+	}
+	if r := rex(t, f.path("broken"), "install", "../My Lib"); r.exit != 1 || f.read("broken/rex.toml") != "[package\n" {
+		t.Errorf("a broken rex.toml was replaced: %+v", r)
+	}
+}
+
+func TestInitMakesUpAName(t *testing.T) {
+	for folder, want := range map[string]string{"shop": "shop", "my-shop": "my-shop", "My Shop": "My_Shop", "2024 shop": "shop", "日本": "app", "Std": "app"} {
+		f := newFolders(t, map[string]string{folder + "/src/Main.rex": "main _ = 0\n"})
+		if r := rex(t, f.path(folder), "init"); r.exit != 0 || !strings.Contains(f.read(folder+"/rex.toml"), fmt.Sprintf("name = %q\n", want)) {
+			t.Errorf("%s: %+v\n%s", folder, r, f.read(folder+"/rex.toml"))
+		}
+		if r := rex(t, f.path(folder), "src/Main.rex"); r.exit != 0 {
+			t.Errorf("%s: %+v", folder, r)
+		}
+	}
+}
+
+// Every command reads rex.toml, so each finds these.
+func TestProblemsInManifests(t *testing.T) {
+	tests := []struct{ name, text, want string }{
+		{"name of the package", "[package]\nname = \"a/b\"\n", "'a/b' cannot be the name of a package"},
+		{"called like the standard library", "[package]\nname = \"Std\"\n", "the standard library"},
+		{"dependency called like the standard library", rexToml("app", `Std = { path = "x" }`), "the standard library"},
+		{"dependency called like the package", rexToml("app", `app = { path = "x" }`), "has the name of the package itself"},
+	}
+	for _, tt := range tests {
+		f := newFolders(t, map[string]string{"app/rex.toml": tt.text, "app/src/Main.rex": "export\nmain _ = 0\n", "app/src/M.rex": "external f : Int -> Int\n"})
+		for _, args := range [][]string{{"src/Main.rex"}, {"build", "src/Main.rex"}, {"--types", "src/Main.rex"}, {"check"}, {"install"}} {
+			if r := rex(t, f.path("app"), args...); r.exit != 1 || !strings.Contains(r.stderr, tt.want) || !strings.Contains(r.stderr, "rex.toml") {
+				t.Errorf("%s: rex %v: %+v", tt.name, args, r)
+			}
+		}
 	}
 }

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,281 +14,293 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// rex install
+// rex init and rex install
 // ---------------------------------------------------------------------------
 
-func runInit() {
-	cwd, err := os.Getwd()
+// exitOnError ends the command if something went wrong.
+func exitOnError(err error) {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func runInit() {
+	cwd, err := os.Getwd()
+	exitOnError(err)
 	manifestPath := filepath.Join(cwd, "rex.toml")
 	if _, err := os.Stat(manifestPath); err == nil {
 		fmt.Fprintln(os.Stderr, "rex.toml already exists")
 		os.Exit(1)
 	}
-	name := filepath.Base(cwd)
-	content := fmt.Sprintf("[package]\nname = %q\nversion = \"0.1.0\"\n", name)
-	if err := os.WriteFile(manifestPath, []byte(content), 0644); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+	name := manifest.NameFor(filepath.Base(cwd))
+	if name == "" {
+		name = "app"
 	}
+	content := fmt.Sprintf("[package]\nname = %q\nversion = \"0.1.0\"\n", name)
+	exitOnError(os.WriteFile(manifestPath, []byte(content), 0644))
 	fmt.Printf("Created rex.toml (package: %s)\n", name)
 }
 
 func runInstall(args []string) {
 	cwd, err := os.Getwd()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+	exitOnError(err)
+	switch {
+	case len(args) == 0: // everything in rex.toml
+		exitOnError(installAllDeps(cwd))
+	case len(args) == 2: // <url> <ref>
+		exitOnError(addGitDep(cwd, args[0], args[1]))
+	case len(args) == 1 && isURL(args[0]):
+		exitOnError(fmt.Errorf("a package from Git needs a version, which is a tag or commit. Write: rex install %s <ref>", args[0]))
+	case len(args) == 1:
+		exitOnError(addPathDep(cwd, args[0]))
+	default:
+		fmt.Fprintln(os.Stderr, "Usage: rex install <path>")
+		fmt.Fprintln(os.Stderr, "       rex install <git-url> <ref>")
+		fmt.Fprintln(os.Stderr, "       rex install")
 		os.Exit(1)
 	}
+}
 
-	if len(args) >= 1 {
-		target := args[0]
-		if isLocalPath(target) {
-			// rex install <path> — add a local path dependency
-			addPathDep(cwd, target)
-		} else if len(args) >= 2 {
-			// rex install <url> <ref> — add a git dependency
-			addAndInstallDep(cwd, target, args[1])
-		} else {
-			fmt.Fprintln(os.Stderr, "Usage: rex install <path>")
-			fmt.Fprintln(os.Stderr, "       rex install <git-url> <ref>")
-			fmt.Fprintln(os.Stderr, "       rex install")
-			os.Exit(1)
-		}
-		return
+// isURL reports whether an argument is the address of a repository and not a
+// directory: https://host/path or git@host:path.
+func isURL(s string) bool {
+	if _, err := os.Stat(s); err == nil {
+		return false
 	}
-
-	// rex install — fetch all deps from rex.toml
-	installAllDeps(cwd)
+	host, _, ok := strings.Cut(s, ":")
+	return ok && !strings.ContainsAny(host, "/\\.") || ok && strings.Contains(host, "@")
 }
 
-func isLocalPath(s string) bool {
-	return strings.HasPrefix(s, ".") || strings.HasPrefix(s, "/") || strings.Contains(s, string(filepath.Separator))
-}
-
-func addPathDep(projectRoot, path string) {
+// addPathDep adds a package in a local directory to rex.toml.
+func addPathDep(projectRoot, path string) error {
 	absPath, err := filepath.Abs(path)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		return err
 	}
-	// Check it exists and has src/
-	srcDir := filepath.Join(absPath, "src")
-	if _, err := os.Stat(srcDir); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %s has no src/ directory\n", absPath)
-		os.Exit(1)
+	if _, err := os.Stat(filepath.Join(absPath, "src")); err != nil {
+		return fmt.Errorf("%s has no src/ directory", absPath)
 	}
-
-	// Read package name from its rex.toml
-	pkgName := ""
-	if data, err := os.ReadFile(filepath.Join(absPath, "rex.toml")); err == nil {
-		var pm manifest.Manifest
-		if err := toml.Unmarshal(data, &pm); err == nil && pm.Package.Name != "" {
-			pkgName = pm.Package.Name
-		}
+	name, err := nameOf(absPath, filepath.Base(absPath))
+	if err != nil {
+		return err
 	}
-	if pkgName == "" {
-		pkgName = filepath.Base(absPath)
-	}
-
-	// Make path relative to project root if possible
 	relPath, err := filepath.Rel(projectRoot, absPath)
 	if err != nil {
 		relPath = absPath
 	}
+	if err := addDep(projectRoot, name, manifest.Dependency{Path: relPath}); err != nil {
+		return err
+	}
+	fmt.Printf("Added %s = { path = \"%s\" }\n", name, relPath)
+	return nil
+}
 
-	// Read or create rex.toml
-	manifestPath := filepath.Join(projectRoot, "rex.toml")
-	var m manifest.Manifest
-	if data, err := os.ReadFile(manifestPath); err == nil {
-		toml.Unmarshal(data, &m)
+// addGitDep adds a package in a Git repository to rex.toml, and installs it.
+func addGitDep(projectRoot, url, ref string) error {
+	// Its rex.toml says what it is called
+	tmp, err := os.MkdirTemp("", "rex-install-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	dir := filepath.Join(tmp, "package")
+	if err := clone(url, ref, dir); err != nil {
+		return err
+	}
+	base := strings.TrimSuffix(strings.TrimRight(url, "/"), ".git")
+	name, err := nameOf(dir, strings.TrimPrefix(base[strings.LastIndexAny(base, "/:")+1:], "rex-"))
+	if err != nil {
+		return err
+	}
+	if err := addDep(projectRoot, name, manifest.Dependency{Git: url, Ref: ref}); err != nil {
+		return err
+	}
+	fmt.Printf("Added %s = { git = \"%s\", ref = \"%s\" }\n", name, url, ref)
+	return installAllDeps(projectRoot)
+}
+
+// nameOf returns what the package in a directory is called: what its rex.toml
+// says, or else something like the name of the place it is from.
+func nameOf(dir, place string) (string, error) {
+	if _, err := os.Stat(filepath.Join(dir, "rex.toml")); err == nil {
+		m, err := manifest.Read(dir)
+		if err != nil {
+			return "", err
+		}
+		if m.Package.Name != "" {
+			return m.Package.Name, nil
+		}
+	}
+	name := manifest.NameFor(place)
+	if name == "" {
+		return "", fmt.Errorf("the package has no name, and '%s' is not one either. Give it one in its rex.toml, as in:\n\n[package]\nname = \"text\"", place)
+	}
+	return name, nil
+}
+
+// addDep writes a dependency to the rex.toml of the project.
+func addDep(projectRoot, name string, dep manifest.Dependency) error {
+	path := filepath.Join(projectRoot, "rex.toml")
+	m := &manifest.Manifest{}
+	if _, err := os.Stat(path); err == nil {
+		if m, err = manifest.Read(projectRoot); err != nil {
+			return err
+		}
+	}
+	if name == m.Package.Name {
+		return fmt.Errorf("the package is called %s, like this project. One of them needs another name", name)
 	}
 	if m.Deps == nil {
-		m.Deps = make(map[string]manifest.Dependency)
+		m.Deps = map[string]manifest.Dependency{}
 	}
-	m.Deps[pkgName] = manifest.Dependency{Path: relPath}
-
-	f, err := os.Create(manifestPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error writing rex.toml: %v\n", err)
-		os.Exit(1)
+	m.Deps[name] = dep
+	var text bytes.Buffer
+	if err := toml.NewEncoder(&text).Encode(m); err != nil {
+		return fmt.Errorf("cannot write %s: %w", path, err)
 	}
-	defer f.Close()
-	if err := toml.NewEncoder(f).Encode(m); err != nil {
-		fmt.Fprintf(os.Stderr, "Error encoding rex.toml: %v\n", err)
-		os.Exit(1)
-	}
-
-	fmt.Printf("Added %s = { path = \"%s\" }\n", pkgName, relPath)
+	return os.WriteFile(path, text.Bytes(), 0644)
 }
 
 // installAllDeps installs the dependencies of the project, and those of its
 // dependencies. All of them end up in rex_modules of the project.
-func installAllDeps(projectRoot string) {
+func installAllDeps(projectRoot string) error {
 	_, deps, err := manifest.Load(projectRoot)
-	if err == nil && len(deps) == 0 {
+	if err != nil {
+		return err
+	}
+	if len(deps) == 0 {
 		fmt.Println("No dependencies to install.")
-		return
+		return nil
 	}
-	var overrides map[string]string
-	if err == nil {
-		overrides, err = manifest.Overrides(projectRoot)
+	overrides, err := manifest.Overrides(projectRoot)
+	if err != nil {
+		return err
 	}
-	seen := map[string]string{} // where each package comes from
-	for len(deps) > 0 && err == nil {
+	// Some file systems take Text and text for one directory
+	installed := map[string]manifest.ResolvedDep{}
+	seen := map[string]bool{}
+	for len(deps) > 0 {
 		dep := deps[0]
 		deps = deps[1:]
-		if source, ok := seen[dep.Name]; ok {
-			if source != dep.Source() {
-				err = fmt.Errorf("%s is needed from %s and from %s. A program can only have one of them, so the rex.toml files have to agree", dep.Name, source, dep.Source())
+		dir := dep.Dir(projectRoot)
+		if dep.Path == "" {
+			other, ok := installed[strings.ToLower(dep.Name)]
+			if ok && (other.Name != dep.Name || other.Source() != dep.Source()) {
+				return fmt.Errorf("%s is needed from %s, and %s from %s. Both belong in %s, so the rex.toml files have to agree", other.Name, other.Source(), dep.Name, dep.Source(), dir)
 			}
+			installed[strings.ToLower(dep.Name)] = dep
+		}
+		if seen[dir] {
 			continue
 		}
-		seen[dep.Name] = dep.Source()
+		seen[dir] = true
 		if dep.Path != "" {
 			fmt.Printf("  %s → %s (local)\n", dep.Name, dep.Path)
-		} else {
-			installGitDep(projectRoot, dep.Name, dep.Git, dep.Ref)
+		} else if err := installGitDep(projectRoot, dep.Name, dep.Git, dep.Ref); err != nil {
+			return err
 		}
-		dir := dep.Dir(projectRoot)
-		if _, missing := os.Stat(filepath.Join(dir, "rex.toml")); missing != nil {
+		if _, err := os.Stat(filepath.Join(dir, "rex.toml")); err != nil {
 			continue
 		}
-		var m *manifest.Manifest
-		if m, err = manifest.Read(dir); err == nil {
-			var more []manifest.ResolvedDep
-			more, err = m.Resolve(dir, overrides)
-			deps = append(deps, more...)
+		m, err := manifest.Read(dir)
+		if err != nil {
+			return err
 		}
+		more, err := m.Resolve(dir, overrides, dep.Boundary(projectRoot))
+		if err != nil {
+			return err
+		}
+		deps = append(deps, more...)
 	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
-	}
+	return nil
 }
 
-func installGitDep(projectRoot, name, gitURL, ref string) {
-	destDir := filepath.Join(projectRoot, "rex_modules", name)
-
-	// Check if already installed at correct ref
-	if info, err := os.Stat(destDir); err == nil && info.IsDir() {
-		// Check the current ref
-		cmd := exec.Command("git", "-C", destDir, "describe", "--tags", "--exact-match", "HEAD")
-		if out, err := cmd.Output(); err == nil && strings.TrimSpace(string(out)) == ref {
-			fmt.Printf("  %s@%s (up to date)\n", name, ref)
-			return
-		}
-		// Check if it's a commit SHA
-		cmd = exec.Command("git", "-C", destDir, "rev-parse", "HEAD")
-		if out, err := cmd.Output(); err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), ref) {
-			fmt.Printf("  %s@%s (up to date)\n", name, ref)
-			return
-		}
-		// Different version — remove and re-clone
-		os.RemoveAll(destDir)
+// installGitDep puts a package from Git into rex_modules. What is there stays
+// until the new copy is complete.
+func installGitDep(projectRoot, name, url, ref string) error {
+	// This replaces a directory, so it checks again that it is the right one
+	modules := filepath.Join(projectRoot, "rex_modules")
+	dest := filepath.Join(modules, name)
+	if err := manifest.CheckName(name); err != nil {
+		return err
+	}
+	if filepath.Dir(dest) != modules || filepath.Base(dest) != name {
+		return fmt.Errorf("the package '%s' would not be in %s", name, modules)
 	}
 
+	if hasVersion(dest, ref) {
+		fmt.Printf("  %s@%s (up to date)\n", name, ref)
+		return nil
+	}
 	fmt.Printf("  %s@%s ... ", name, ref)
-
-	// Clone at specific ref
-	if err := os.MkdirAll(filepath.Dir(destDir), 0755); err != nil {
-		fmt.Printf("error: %v\n", err)
-		os.Exit(1)
-	}
-	cmd := exec.Command("git", "clone", "--depth=1", "--branch", ref, gitURL, destDir)
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	if out, err := cmd.CombinedOutput(); err != nil {
-		// Try as a commit SHA — need full clone then checkout
-		cmd = exec.Command("git", "clone", gitURL, destDir)
-		cmd.Stdout = nil
-		cmd.Stderr = nil
-		if out2, err := cmd.CombinedOutput(); err != nil {
-			fmt.Printf("error: git clone failed\n%s\n%s\n", out, out2)
-			os.Exit(1)
-		}
-		cmd = exec.Command("git", "-C", destDir, "checkout", ref)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			os.RemoveAll(destDir)
-			fmt.Printf("error: git checkout %s failed\n%s\n", ref, out)
-			os.Exit(1)
-		}
+	if err := replaceWithClone(modules, dest, url, ref); err != nil {
+		fmt.Println("failed")
+		return fmt.Errorf("cannot install %s: %w", name, err)
 	}
 	fmt.Println("ok")
+	return nil
 }
 
-func addAndInstallDep(projectRoot, gitURL, ref string) {
-	manifestPath := filepath.Join(projectRoot, "rex.toml")
+// hasVersion reports whether a directory is a repository at a tag or commit.
+func hasVersion(dir, ref string) bool {
+	// Without this, git would look at the repository of the project
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		return false
+	}
+	out, err := exec.Command("git", "-C", dir, "tag", "--points-at", "HEAD").Output()
+	for _, tag := range strings.Fields(string(out)) {
+		if err == nil && tag == ref {
+			return true
+		}
+	}
+	out, err = exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	return err == nil && len(ref) >= 7 && strings.HasPrefix(string(out), ref)
+}
 
-	// Clone to a temp dir to read the package's rex.toml for its name
-	tmpDir, err := os.MkdirTemp("", "rex-install-*")
+// replaceWithClone puts a version of a repository in dest, which is in modules.
+// If that does not work, dest stays as it is.
+func replaceWithClone(modules, dest, url, ref string) error {
+	if err := os.MkdirAll(modules, 0755); err != nil {
+		return err
+	}
+	// Next to dest, because a directory cannot always be moved to another disk
+	tmp, err := os.MkdirTemp(modules, ".installing-*")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		return err
 	}
-	defer os.RemoveAll(tmpDir)
+	defer os.RemoveAll(tmp)
+	fresh, old := filepath.Join(tmp, "new"), filepath.Join(tmp, "old")
+	if err := clone(url, ref, fresh); err != nil {
+		return err
+	}
+	if err := os.Rename(dest, old); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.Rename(fresh, dest); err != nil {
+		return errors.Join(err, os.Rename(old, dest))
+	}
+	return nil
+}
 
-	cmd := exec.Command("git", "clone", "--depth=1", "--branch", ref, gitURL, tmpDir)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		// Try as commit SHA
-		cmd = exec.Command("git", "clone", gitURL, tmpDir)
-		os.RemoveAll(tmpDir)
-		os.MkdirAll(tmpDir, 0755)
-		if out2, err := cmd.CombinedOutput(); err != nil {
-			fmt.Fprintf(os.Stderr, "Error cloning: %s\n%s\n", out, out2)
-			os.Exit(1)
-		}
-		cmd = exec.Command("git", "-C", tmpDir, "checkout", ref)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			fmt.Fprintf(os.Stderr, "Error checking out %s: %s\n", ref, out)
-			os.Exit(1)
-		}
+// clone copies a version of a Git repository, which is a tag or a commit, to a
+// directory that does not exist yet.
+func clone(url, ref, dir string) error {
+	if err := manifest.CheckGit(url, ref); err != nil {
+		return err
 	}
-
-	// Read the package's name from its rex.toml
-	pkgName := ""
-	pkgManifestPath := filepath.Join(tmpDir, "rex.toml")
-	if data, err := os.ReadFile(pkgManifestPath); err == nil {
-		var pm manifest.Manifest
-		if err := toml.Unmarshal(data, &pm); err == nil && pm.Package.Name != "" {
-			pkgName = pm.Package.Name
-		}
+	if exec.Command("git", "clone", "--quiet", "--depth=1", "--branch", ref, "--", url, dir).Run() == nil {
+		return nil
 	}
-	if pkgName == "" {
-		// Fall back to deriving from URL
-		base := filepath.Base(gitURL)
-		pkgName = strings.TrimSuffix(base, ".git")
-		pkgName = strings.TrimPrefix(pkgName, "rex-")
+	// It is no tag, so it can only be a commit, and those need everything
+	if err := os.RemoveAll(dir); err != nil {
+		return err
 	}
-
-	// Read or create rex.toml
-	var m manifest.Manifest
-	if data, err := os.ReadFile(manifestPath); err == nil {
-		toml.Unmarshal(data, &m)
+	if out, err := exec.Command("git", "clone", "--quiet", "--no-checkout", "--", url, dir).CombinedOutput(); err != nil {
+		return fmt.Errorf("git cannot get %s at %s:\n%s", url, ref, strings.TrimSpace(string(out)))
 	}
-	if m.Deps == nil {
-		m.Deps = make(map[string]manifest.Dependency)
+	if out, err := exec.Command("git", "-C", dir, "checkout", "--quiet", "--detach", ref, "--").CombinedOutput(); err != nil {
+		return fmt.Errorf("%s has no version %s:\n%s", url, ref, strings.TrimSpace(string(out)))
 	}
-	m.Deps[pkgName] = manifest.Dependency{Git: gitURL, Ref: ref}
-
-	// Write rex.toml
-	f, err := os.Create(manifestPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error writing rex.toml: %v\n", err)
-		os.Exit(1)
-	}
-	defer f.Close()
-	enc := toml.NewEncoder(f)
-	if err := enc.Encode(m); err != nil {
-		fmt.Fprintf(os.Stderr, "Error encoding rex.toml: %v\n", err)
-		os.Exit(1)
-	}
-
-	fmt.Printf("Added %s = { git = \"%s\", ref = \"%s\" }\n", pkgName, gitURL, ref)
-
-	// Now install it, with what it needs itself
-	installAllDeps(projectRoot)
+	return nil
 }

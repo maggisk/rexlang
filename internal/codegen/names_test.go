@@ -106,3 +106,13 @@ func TestJSTypesOfRecordWithReservedNames(t *testing.T) {
 		t.Errorf("got %s", got)
 	}
 }
+
+// A package can have a - in its name, but not a package of Go.
+func TestGoPackageOfCompanionFiles(t *testing.T) {
+	types := []ir.DType{{Sym: &symbol.Symbol{Name: "T", Module: &symbol.Module{Path: "A"}}, Public: true}}
+	for _, text := range []string{GenerateLibRuntime("lib-a"), GenerateLibTypes("lib-a", types)} {
+		if !strings.HasPrefix(text, "package lib_a\n") {
+			t.Errorf("starts with %.20q", text)
+		}
+	}
+}

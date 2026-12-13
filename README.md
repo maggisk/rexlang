@@ -436,9 +436,11 @@ import mylib:Parser (parse, fromString)
 import utils:Helpers as H
 ```
 
-Git dependencies are cloned to `rex_modules/`. Path dependencies resolve directly. Use `rex.local.toml` (gitignored) to override git deps with local paths during development.
+The name of a package has letters (a-z), digits, `-` and `_`, and starts with a letter. To import from it, the name cannot contain `-`.
 
-A package can have dependencies of its own. `rex install` fetches those too. A program can contain only one version of a package, so if two packages ask for different ones, that is an error. An override in your `rex.local.toml` counts for all of them.
+Git dependencies are cloned to `rex_modules/`. If that fails, the version you had stays. Path dependencies resolve directly. Use `rex.local.toml` (gitignored) to override git deps with local paths during development.
+
+A package can have dependencies of its own. `rex install` fetches those too. A program can contain only one version of a package, so if two packages ask for different ones, that is an error. An override in your `rex.local.toml` counts for all of them. A package from Git can only have path dependencies inside its own repository.
 
 Inside a package, `import Html` is always its own module, also if your project has one of that name.
 

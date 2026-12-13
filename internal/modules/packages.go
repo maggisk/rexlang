@@ -174,18 +174,19 @@ func (l *loader) ownPackage(root string) (*Package, error) {
 	}
 	l.root = root
 	p := &Package{Name: m.Package.Name, Own: true, source: root, askedBy: m.Package.Name}
-	return p, l.add(p, root, m)
+	return p, l.add(p, root, m, "")
 }
 
-// add registers a package with what its rex.toml says.
-func (l *loader) add(p *Package, dir string, m *manifest.Manifest) error {
+// add registers a package with what its rex.toml says. boundary is as in
+// manifest.Resolve.
+func (l *loader) add(p *Package, dir string, m *manifest.Manifest, boundary string) error {
 	p.Dir = dir
 	if src := filepath.Join(dir, "src"); isDir(src) {
 		p.Src = src
 	}
 	p.deps = map[string]manifest.ResolvedDep{}
 	if m != nil {
-		deps, err := m.Resolve(dir, l.overrides)
+		deps, err := m.Resolve(dir, l.overrides, boundary)
 		if err != nil {
 			return err
 		}
@@ -260,7 +261,7 @@ func (l *loader) dependency(from *Package, name string) (*Package, error) {
 	if m != nil && m.Package.Name != "" {
 		p.Name = m.Package.Name
 	}
-	return p, l.add(p, dir, m)
+	return p, l.add(p, dir, m, dep.Boundary(l.root))
 }
 
 // asking returns what to call a package that has dependencies.

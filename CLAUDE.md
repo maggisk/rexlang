@@ -263,7 +263,7 @@ export opaque type Rng = | Rng Int
 - [x] Stdlib modules — `import Std:List`, `import Std:Map as M`, etc.
 - [x] User modules — `import Utils`, `import Lib.Helpers as H`; resolved from the `src/` directory of the project; dots map to directories; circular imports detected
 - [x] Opaque types — `export opaque type Email = Email String`; type name available for annotations, constructors hidden from importers
-- [x] Package system — `rex.toml` with git and path dependencies; `rex init`, `rex install`; package namespace in imports (`import pkg:Module`)
+- [x] Package system — `rex.toml` with git and path dependencies; `rex init`, `rex install`; package namespace in imports (`import pkg:Module`). The `rex.toml` of a package is written by somebody else: `manifest.Read` checks the names in it, because `rex install` replaces the directory `rex_modules/<name>`
 
 ### Stdlib
 

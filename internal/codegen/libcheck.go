@@ -26,7 +26,7 @@ type RexList struct {
 type Tuple2 struct{ F0, F1 any }
 type Tuple3 struct{ F0, F1, F2 any }
 type Tuple4 struct{ F0, F1, F2, F3 any }
-`, pkgName)
+`, identifier(pkgName))
 }
 
 // GenerateLibTypes returns the content of a <Module>.types.go file containing
@@ -35,7 +35,7 @@ func GenerateLibTypes(pkgName string, types []ir.DType) string {
 	if len(types) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("package %s\n\n", pkgName) + emitGoTypes(types, goTypeName)
+	return fmt.Sprintf("package %s\n\n", identifier(pkgName)) + emitGoTypes(types, goTypeName)
 }
 
 // GenerateJSPrelude returns the contents of rex_prelude.mjs — runtime helpers

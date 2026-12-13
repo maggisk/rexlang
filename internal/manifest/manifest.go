@@ -6,7 +6,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
@@ -53,19 +55,87 @@ type ResolvedDep struct {
 	Git  string // git URL (empty if local override)
 	Ref  string // git tag or commit (empty if local override)
 	Path string // absolute path to the package, or empty for a Git dependency
+
+	boundary string // see Boundary
 }
 
-// Read reads the rex.toml in a directory.
+// Read reads the rex.toml in a directory. It can be from somebody else, so what
+// it says is checked here, before anything uses it.
 func Read(dir string) (*Manifest, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "rex.toml"))
-	if err != nil {
+	path := filepath.Join(dir, "rex.toml")
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
 		return nil, fmt.Errorf("no rex.toml found in %s", dir)
+	} else if err != nil {
+		return nil, err
 	}
 	var m Manifest
 	if err := toml.Unmarshal(data, &m); err != nil {
-		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "rex.toml"), err)
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := m.check(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return &m, nil
+}
+
+func (m *Manifest) check() error {
+	if m.Package.Name != "" {
+		if err := CheckName(m.Package.Name); err != nil {
+			return err
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(m.Deps)) {
+		if err := CheckName(name); err != nil {
+			return err
+		}
+		if name == m.Package.Name {
+			return fmt.Errorf("the dependency '%s' has the name of the package itself, which import %s:Module already means. Give one of them another name", name, name)
+		}
+		if err := CheckGit(m.Deps[name].Git, m.Deps[name].Ref); err != nil {
+			return fmt.Errorf("the dependency '%s': %w", name, err)
+		}
+	}
+	return nil
+}
+
+var packageName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
+
+// stdName is how programs import the standard library.
+const stdName = "Std"
+
+// CheckName reports whether a package can have a name. Names become those of
+// directories that rex install replaces, so they must not be paths.
+func CheckName(name string) error {
+	if name == stdName {
+		return fmt.Errorf("'%s' cannot be the name of a package: it is the standard library", name)
+	}
+	if !packageName.MatchString(name) {
+		return fmt.Errorf("'%s' cannot be the name of a package. A name has letters (a-z), digits, - and _, and starts with a letter", name)
+	}
+	return nil
+}
+
+// NameFor makes up a name for a package from that of its directory. It returns ""
+// if there is nothing to make one from.
+func NameFor(directory string) string {
+	name := regexp.MustCompile(`[^A-Za-z0-9_-]+`).ReplaceAllString(directory, "_")
+	name = strings.TrimRight(strings.TrimLeft(name, "0123456789_-"), "_-")
+	if CheckName(name) != nil {
+		return ""
+	}
+	return name
+}
+
+// CheckGit makes sure that git does not take an address or a version for one of
+// its options. Some of those run programs.
+func CheckGit(url, ref string) error {
+	for _, s := range []string{url, ref} {
+		if strings.HasPrefix(s, "-") {
+			return fmt.Errorf("'%s' is no Git address or version: those cannot start with -", s)
+		}
+	}
+	return nil
 }
 
 // Overrides reads the rex.local.toml in a directory, if there is one. It returns
@@ -80,7 +150,11 @@ func Overrides(dir string) (map[string]string, error) {
 		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "rex.local.toml"), err)
 	}
 	paths := map[string]string{}
-	for name, dep := range local.Overrides {
+	for _, name := range slices.Sorted(maps.Keys(local.Overrides)) {
+		dep := local.Overrides[name]
+		if err := CheckName(name); err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "rex.local.toml"), err)
+		}
 		if dep.Path == "" {
 			continue
 		}
@@ -94,9 +168,13 @@ func Overrides(dir string) (map[string]string, error) {
 }
 
 // Resolve returns the dependencies of a package in dir, sorted by name, with
-// overrides applied.
-func (m *Manifest) Resolve(dir string, overrides map[string]string) ([]ResolvedDep, error) {
+// overrides applied. If there is a boundary, the package is from Git, and paths
+// cannot lead out of that directory.
+func (m *Manifest) Resolve(dir string, overrides map[string]string, boundary string) ([]ResolvedDep, error) {
 	var deps []ResolvedDep
+	fail := func(format string, args ...any) ([]ResolvedDep, error) {
+		return nil, fmt.Errorf("%s: %s", filepath.Join(dir, "rex.toml"), fmt.Sprintf(format, args...))
+	}
 	for _, name := range slices.Sorted(maps.Keys(m.Deps)) {
 		dep := m.Deps[name]
 		rd := ResolvedDep{Name: name, Git: dep.Git, Ref: dep.Ref}
@@ -106,17 +184,41 @@ func (m *Manifest) Resolve(dir string, overrides map[string]string) ([]ResolvedD
 		case dep.Path != "":
 			path, err := absolute(dir, dep.Path)
 			if err != nil {
-				return nil, fmt.Errorf("rex.toml: bad path for '%s': %w", name, err)
+				return fail("bad path for '%s': %v", name, err)
 			}
-			rd.Path = path
+			if boundary != "" && !inside(boundary, path) {
+				return fail("the path of '%s' is outside of %s. A package from Git can only have paths to what is in the same repository", name, boundary)
+			}
+			rd.Path, rd.boundary = path, boundary
 		case dep.Git == "":
-			return nil, fmt.Errorf("rex.toml: dependency '%s' must have either 'path' or 'git' + 'ref'", name)
+			return fail("dependency '%s' must have either 'path' or 'git' + 'ref'", name)
 		case dep.Ref == "":
-			return nil, fmt.Errorf("rex.toml: dependency '%s' must have a 'ref' field (tag or commit)", name)
+			return fail("dependency '%s' must have a 'ref' field (tag or commit)", name)
 		}
 		deps = append(deps, rd)
 	}
 	return deps, nil
+}
+
+// inside reports whether a path stays in a directory, also if there are links on
+// the way.
+func inside(dir, path string) bool {
+	contains := func(dir, path string) bool {
+		rel, err := filepath.Rel(dir, path)
+		return err == nil && filepath.IsLocal(rel)
+	}
+	if !contains(dir, path) {
+		return false
+	}
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	realPath, err := filepath.EvalSymlinks(path)
+	if os.IsNotExist(err) {
+		return true // nothing to read there
+	}
+	return err == nil && contains(realDir, realPath)
 }
 
 func absolute(dir, path string) (string, error) {
@@ -137,7 +239,7 @@ func Load(dir string) (*Manifest, []ResolvedDep, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	deps, err := m.Resolve(dir, overrides)
+	deps, err := m.Resolve(dir, overrides, "")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -151,6 +253,16 @@ func (d ResolvedDep) Dir(projectRoot string) string {
 		return d.Path
 	}
 	return filepath.Join(projectRoot, "rex_modules", d.Name)
+}
+
+// Boundary returns the directory that paths in the rex.toml of a dependency
+// cannot leave, or "" if there is none. It is the copy of the Git repository that
+// the package is in.
+func (d ResolvedDep) Boundary(projectRoot string) string {
+	if d.Path != "" {
+		return d.boundary
+	}
+	return d.Dir(projectRoot)
 }
 
 // Source describes what a dependency asks for. Two dependencies on one package
