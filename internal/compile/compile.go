@@ -145,6 +145,11 @@ func (r *Result) IR() (*ir.Program, error) {
 			return nil, err
 		}
 	}
+	if verifies() {
+		if err := ir.Verify(prog); err != nil {
+			return nil, internalError(err)
+		}
+	}
 	r.ir = prog
 	return prog, nil
 }
