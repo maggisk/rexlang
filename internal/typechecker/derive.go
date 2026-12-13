@@ -336,8 +336,8 @@ func (tc *checker) cannotDerive(s *requirementSolver, inst *instance, ty types.T
 	}
 
 	advice := ""
-	if tc.derivation(o.lacks) == nil && o.what.Sym != symbol.Fun {
-		// The trait that is missing is of a kind that somebody has to write impls of
+	if tc.derivation(o.lacks) == nil && o.lacks != symbol.Num && o.what.Sym != symbol.Fun {
+		// The trait that is missing is of a kind that somebody has to write impls of. Num has none
 		advice = tc.writeImpl(o.lacks, o.what.Sym, obstacleInGeneral, o.what.Sym.Module, o.lacks.Module)
 	}
 	// Otherwise whoever can write an impl for the type with the obstacle, or the one that is used

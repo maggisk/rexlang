@@ -195,8 +195,9 @@ Impls of other traits can also be in the module of the trait.
 
 In an impl of `Eq` for a type, `==` on two values of that type is the impl itself, so it has
 to compare what is in them. `eq a b` that gets to `a == b` would never end, so that is an error,
-wherever in the method it stands. The same goes for `<` and the like in an impl of `Ord`, and in one
-of `Show` for `"${x}"`, `toString x`, `print x` and `println x`.
+also in a branch or an arm. What stands in a function inside of the method does not count, because
+that may never run. The same goes for `<` and the like in an impl of `Ord`, and in one of `Show` for
+`"${x}"`, `toString x`, `print x` and `println x`.
 
 ### 4.7 Opaque types
 

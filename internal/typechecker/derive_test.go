@@ -256,6 +256,12 @@ func TestNoImpl(t *testing.T) {
 		// Inside of H, the function would be shown. But the impl for Box asks for more
 		{"what a written impl needs", "type Odd a = Odd a\n\nimpl Show (Odd a) where\n    show b = match b when Odd x -> if compare x x == EQ then \"\" else \"\"\n\ntype H = H (Odd (Int -> Int))\n\nx = show (H (Odd next))",
 			"H has no Show, because the argument of its constructor H contains a function, which has no Ord. Write an impl of Show for H, or show something else", 8},
+		// The type is only known once the variables of the call are
+		{"a function through a call", "text x = show (Box x)\n\nx = text [next]", "no Show instance for type Int -> Int, because functions cannot be shown", 3},
+		{"an external type through a call", "import Std:Process (Pid)\n\nsame x = Box x == Box x\n\nisPid : Pid a -> Bool\nisPid _ = true\n\nx p = same [p] && isPid p",
+			"no Eq instance for type Pid a, because its values come from the host language and cannot be compared", 8},
+		{"a type that is no number", "type Color = Red\n\ntype W a = W a\n\nimpl Show (W a) where\n    show w = match w when W x -> let _ = x + x in \"w\"\n\ntype T = T (W Color)\n\nx = show (T (W Red))",
+			"T has no Show, because the argument of its constructor T contains a value of type Color, which has no Num. Write an impl of Show for T, or show something else", 10},
 		{"a signature", "same : Box a -> Box a -> Bool\nsame x y = eq x y", "the body of 'same' needs Eq a, but its signature does not say so. Change the signature to:\n\n    same : Eq a => Box a -> Box a -> Bool", 1},
 		{"a method whose trait does not promise it", "trait Same a where\n    same : a -> b -> b -> Bool\n\nimpl Same Int where\n    same _ x y = x == y",
 			"in impl Same Int, method 'same' needs Eq b, but the trait Same does not promise that. Change its type there to:\n\n    same : Eq b => a -> b -> b -> Bool", 5},
