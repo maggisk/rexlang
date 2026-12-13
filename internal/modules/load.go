@@ -1,0 +1,315 @@
+package modules
+
+import (
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/diag"
+	"github.com/maggisk/rexlang/internal/manifest"
+	"github.com/maggisk/rexlang/internal/stdlib"
+	"github.com/maggisk/rexlang/internal/symbol"
+)
+
+// Config says what to load.
+type Config struct {
+	Target string // native or browser
+	// Entries are the files that were asked for. Their tests count.
+	Entries []string
+	// Contents replaces what is on disk, by absolute path. An editor has files
+	// that are not saved yet.
+	Contents map[string]string
+}
+
+type loader struct {
+	Config
+	cwd       string
+	root      string // of the project that is being compiled
+	std       *Package
+	packages  map[string]*Package // by name
+	byDir     map[string]*Package
+	overrides map[string]string // of the project, see manifest.Overrides
+	listings  map[string]map[string]bool
+
+	modules map[moduleKey]*Module
+	loading []*Module // from the entry to the module that is being loaded
+	order   []*Module
+}
+
+type moduleKey struct {
+	pkg  *Package
+	path string
+}
+
+const importError = "Import error"
+
+// Load loads a program. An error is a *diag.Diagnostic.
+func Load(config Config) (*Program, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, diag.Of(err)
+	}
+	std := &Package{Name: symbol.StdPackage}
+	l := &loader{
+		Config:   config,
+		cwd:      cwd,
+		std:      std,
+		packages: map[string]*Package{"": {Own: true}, symbol.StdPackage: std},
+		byDir:    map[string]*Package{},
+		listings: map[string]map[string]bool{},
+		modules:  map[moduleKey]*Module{},
+	}
+	var entries []*Module
+	for _, name := range config.Entries {
+		m, err := l.entry(name)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, m)
+	}
+	// A test can import a module that imports the one it tests. So this comes
+	// when all entries are complete.
+	for _, m := range entries {
+		if err := l.imports(m, true); err != nil {
+			return nil, err
+		}
+	}
+	p := &Program{Target: config.Target, Modules: l.order, Entries: entries, Root: l.root}
+	p.Prelude = l.modules[moduleKey{std, symbol.PreludePath}]
+	for _, m := range l.order {
+		if pkg := m.Package; !pkg.isStd() && !slices.Contains(p.Packages, pkg) {
+			p.Packages = append(p.Packages, pkg)
+		}
+	}
+	return p, nil
+}
+
+// entry loads the module in a file that was asked for.
+func (l *loader) entry(name string) (*Module, error) {
+	fail := func(err error) error {
+		return &diag.Diagnostic{Kind: "Error", Msg: err.Error(), File: name}
+	}
+	if filepath.Ext(name) != ".rex" {
+		return nil, fail(fmt.Errorf("this is not a Rex file: its name does not end with .rex"))
+	}
+	path, err := filepath.Abs(name)
+	if err != nil {
+		return nil, fail(err)
+	}
+	if _, ok := l.Contents[path]; !ok {
+		if _, err := os.Stat(path); err != nil {
+			return nil, fail(fmt.Errorf("cannot read the file: %w", unwrapPathError(err)))
+		}
+	}
+	pkg, module, err := l.projectOf(path)
+	if err != nil {
+		return nil, fail(err)
+	}
+	if !pkg.isStd() || module != symbol.PreludePath {
+		if _, err := l.load(l.std, symbol.PreludePath); err != nil {
+			return nil, err
+		}
+	}
+	var m *Module
+	if pkg.Src == "" {
+		m, err = l.loadFiles(pkg, module, l.filesNextTo(path, name))
+	} else {
+		m, err = l.load(pkg, module)
+	}
+	if err != nil {
+		return nil, err
+	}
+	m.Entry = true
+	for _, f := range m.Files {
+		if f.Path == path {
+			f.Name = name
+		}
+	}
+	return m, nil
+}
+
+func unwrapPathError(err error) error {
+	if pathErr, ok := err.(*fs.PathError); ok {
+		return pathErr.Err
+	}
+	return err
+}
+
+// filesNextTo returns the files of the module that a file outside of any src
+// directory is part of. name is what the user calls the file.
+func (l *loader) filesNextTo(path, name string) []*File {
+	base, _ := SplitTarget(path)
+	baseName, _ := SplitTarget(name)
+	var files []*File
+	for _, ending := range []string{".rex", "." + l.Target + ".rex"} {
+		p := strings.TrimSuffix(base, ".rex") + ending
+		if text, ok := l.read(p); ok {
+			files = append(files, &File{Name: strings.TrimSuffix(baseName, ".rex") + ending, Path: p, Text: text})
+		}
+	}
+	return files
+}
+
+// load returns a module of a package, with everything it imports.
+func (l *loader) load(pkg *Package, path string) (*Module, error) {
+	if m := l.modules[moduleKey{pkg, path}]; m != nil {
+		if i := slices.Index(l.loading, m); i >= 0 {
+			return nil, l.circular(append(slices.Clone(l.loading[i:]), m))
+		}
+		return m, nil
+	}
+	rel := strings.ReplaceAll(path, ".", "/")
+	var files []*File
+	for _, ending := range []string{".rex", "." + l.Target + ".rex"} {
+		if f := l.readFile(pkg, rel+ending); f != nil {
+			files = append(files, f)
+		}
+	}
+	if len(files) == 0 {
+		return nil, l.notFound(pkg, path)
+	}
+	return l.loadFiles(pkg, path, files)
+}
+
+func (l *loader) loadFiles(pkg *Package, path string, files []*File) (*Module, error) {
+	m := &Module{
+		ID:      &symbol.Module{Package: pkg.Name, Path: path, Own: pkg.Own},
+		Package: pkg,
+		Files:   files,
+		Imports: map[string]*Module{},
+	}
+	l.modules[moduleKey{pkg, path}] = m
+	if err := m.parse(); err != nil {
+		return nil, err
+	}
+	if hasExternals(m.Decls) {
+		m.Companion = l.companion(pkg, path)
+	}
+	l.loading = append(l.loading, m)
+	if err := l.imports(m, false); err != nil {
+		return nil, err
+	}
+	l.loading = l.loading[:len(l.loading)-1]
+	l.order = append(l.order, m)
+	return m, nil
+}
+
+// imports loads what a module imports, or what its tests do.
+func (l *loader) imports(m *Module, inTests bool) error {
+	for _, imp := range importsOf(m.Decls, inTests) {
+		if m.Imports[imp.Module] != nil {
+			continue
+		}
+		imported, err := l.imported(m, imp)
+		if err != nil {
+			if d, ok := err.(*diag.Diagnostic); ok && d.File != "" {
+				return err // in another file
+			}
+			return m.Report(&diag.Diagnostic{Kind: importError, Msg: err.Error(), Line: imp.Line})
+		}
+		m.Imports[imp.Module] = imported
+	}
+	return nil
+}
+
+// imported returns the module that an import statement names.
+func (l *loader) imported(m *Module, imp ast.Import) (*Module, error) {
+	pkg, path := m.Package, imp.Module
+	if name, rest, ok := strings.Cut(imp.Module, ":"); ok {
+		var err error
+		if pkg, err = l.dependency(m.Package, name); err != nil {
+			return nil, err
+		}
+		path = rest
+	} else if pkg.Src == "" && !pkg.isStd() {
+		return nil, fmt.Errorf("cannot import %s: the modules of a project are files in its src directory, and this file is not in one", imp.Module)
+	}
+	return l.load(pkg, path)
+}
+
+// circular describes modules that import each other. The last one is the first
+// one again.
+func (l *loader) circular(cycle []*Module) error {
+	names := make([]string, len(cycle))
+	for i, m := range cycle {
+		names[i] = m.ID.String()
+	}
+	return fmt.Errorf("circular import: %s. Modules cannot import each other, so move what they both need to another module", strings.Join(names, " -> "))
+}
+
+// notFound explains why a module cannot be loaded.
+func (l *loader) notFound(pkg *Package, path string) error {
+	id := symbol.Module{Package: pkg.Name, Path: path, Own: pkg.Own}
+	rel := strings.ReplaceAll(path, ".", "/")
+	for _, t := range targets {
+		if t != l.Target && l.readFile(pkg, rel+"."+t+".rex") != nil {
+			return fmt.Errorf("the module %s is only for the %s target, and this is the %s target", &id, t, l.Target)
+		}
+	}
+	if pkg.isStd() {
+		return fmt.Errorf("unknown module: there is no %s in the standard library%s", &id, diag.DidYouMean(path, stdlib.Modules()))
+	}
+	looked := l.display(filepath.Join(pkg.Src, filepath.FromSlash(rel)+".rex"))
+	return fmt.Errorf("module not found: %s should be in %s%s", &id, looked, diag.DidYouMean(path, modulesIn(pkg.Src)))
+}
+
+// modulesIn returns the modules in a src directory.
+func modulesIn(src string) []string {
+	found := map[string]bool{}
+	filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && strings.HasSuffix(path, ".rex") {
+			base, _ := SplitTarget(path)
+			found[modulePath(src, base)] = true
+		}
+		return nil
+	})
+	return slices.Collect(maps.Keys(found))
+}
+
+// companion returns the file that implements the externals of a module, or nil.
+func (l *loader) companion(pkg *Package, path string) *File {
+	rel := strings.ReplaceAll(path, ".", "/")
+	if l.Target == "browser" {
+		return l.readFile(pkg, rel+".mjs")
+	}
+	if pkg.isStd() {
+		return l.readFile(pkg, strings.ToLower(path)+".go")
+	}
+	return l.readFile(pkg, rel+".go")
+}
+
+// ModulesOf returns the files of all modules in the project in a directory, for
+// Config.Entries.
+func ModulesOf(dir, target string) ([]string, error) {
+	if _, err := manifest.Read(dir); err != nil {
+		return nil, err
+	}
+	src := filepath.Join(dir, "src")
+	if !isDir(src) {
+		return nil, fmt.Errorf("no src/ directory found")
+	}
+	files := map[string]string{} // by module
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".rex") {
+			return err
+		}
+		base, only := SplitTarget(path)
+		if only == "" || only == target && files[modulePath(src, base)] == "" {
+			files[modulePath(src, base)] = path
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("no .rex files found in src/")
+	}
+	entries := slices.Sorted(maps.Values(files))
+	return entries, nil
+}

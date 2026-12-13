@@ -1431,7 +1431,7 @@ func (p *parser) parseExport() (ast.Expr, error) {
 	default:
 		// Bare 'export' on its own line: marks the next declaration as exported
 		if p.peek().Line > exportTok.Line {
-			return ast.Export{Names: nil}, nil
+			return ast.Export{Line: exportTok.Line}, nil
 		}
 		// Standalone export: comma-separated ident list (for re-exporting builtins)
 		name, err := p.expectIdent()
@@ -1447,7 +1447,7 @@ func (p *parser) parseExport() (ast.Expr, error) {
 			}
 			names = append(names, n)
 		}
-		return ast.Export{Names: names}, nil
+		return ast.Export{Names: names, Line: exportTok.Line}, nil
 	}
 }
 
@@ -1993,6 +1993,12 @@ func (p *parser) parseToplevelBinding() (ast.Expr, error) {
 
 // ParseTokens parses a token list into a list of top-level expressions.
 func ParseTokens(tokens []lexer.Token) ([]ast.Expr, error) {
+	return parseTokens(tokens, ast.PatternPrefix)
+}
+
+// parseTokens does the same. patternPrefix starts the names of the values of
+// top-level patterns.
+func parseTokens(tokens []lexer.Token, patternPrefix string) ([]ast.Expr, error) {
 	p := &parser{tokens: tokens, pos: 0, caseArmCol: -1}
 	var exprs []ast.Expr
 	patterns := 0 // how many stand at top level
@@ -2066,7 +2072,7 @@ func ParseTokens(tokens []lexer.Token) ([]ast.Expr, error) {
 		}
 		if lp, ok := e.(ast.LetPat); ok && lp.InExpr == nil {
 			patterns++
-			exprs = append(exprs, splitTopLevelPattern(lp, patterns)...)
+			exprs = append(exprs, splitTopLevelPattern(lp, fmt.Sprintf("%s%d", patternPrefix, patterns))...)
 			continue
 		}
 		exprs = append(exprs, e)
@@ -2081,9 +2087,9 @@ func ParseTokens(tokens []lexer.Token) ([]ast.Expr, error) {
 //	a = let (_value, _) = 0pattern1 in _value
 //	b = let (_, _value) = 0pattern1 in _value
 //
-// No name in the source starts with a digit. number tells the patterns of a
-// module apart.
-func splitTopLevelPattern(lp ast.LetPat, number int) []ast.Expr {
+// No name in the source starts with a digit. wholeName is what to call the value
+// itself, 0pattern1 in this example. It is different for each pattern of a module.
+func splitTopLevelPattern(lp ast.LetPat, wholeName string) []ast.Expr {
 	const value = "_value"
 	binding := func(name string, body ast.Expr) ast.Let {
 		return ast.Let{Name: name, Recursive: true, Body: body, Line: lp.Line}
@@ -2099,7 +2105,7 @@ func splitTopLevelPattern(lp ast.LetPat, number int) []ast.Expr {
 			Line: lp.Line,
 		})}
 	}
-	whole := binding(fmt.Sprintf("%s%d", ast.PatternPrefix, number), lp.Body)
+	whole := binding(wholeName, lp.Body)
 	whole.Pattern = "(" + strings.Join(names, ", ") + ")"
 	exprs := []ast.Expr{whole}
 	for _, name := range names {
@@ -2122,4 +2128,17 @@ func Parse(source string) ([]ast.Expr, error) {
 		return nil, err
 	}
 	return ParseTokens(tokens)
+}
+
+// ParseFrom parses one of several files that make up a module. Line numbers
+// start at line, so that they tell the files of the module apart.
+func ParseFrom(source string, line int) ([]ast.Expr, error) {
+	if line == 1 {
+		return Parse(source)
+	}
+	tokens, err := lexer.TokenizeFrom(source, line)
+	if err != nil {
+		return nil, err
+	}
+	return parseTokens(tokens, fmt.Sprintf("%s%d_", ast.PatternPrefix, line))
 }

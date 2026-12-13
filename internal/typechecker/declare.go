@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
@@ -222,7 +223,7 @@ func (tc *checker) resolveSignature(syntax ast.TySyntax) (types.Scheme, error) {
 	scheme := types.Scheme{Vars: namedVariables(ty), Ty: ty}
 	for _, c := range constraints {
 		if tc.traits[c.Trait] == nil {
-			return types.Scheme{}, errorAt(0, "unknown trait '%s'%s", c.Trait, didYouMean(c.Trait, slices.Collect(maps.Keys(tc.traits))))
+			return types.Scheme{}, errorAt(0, "unknown trait '%s'%s", c.Trait, diag.DidYouMean(c.Trait, slices.Collect(maps.Keys(tc.traits))))
 		}
 		if !slices.Contains(scheme.Vars, c.Var) {
 			return types.Scheme{}, errorAt(0, "the signature asks for %s %s, but there is no %s in the type %s", c.Trait, c.Var, c.Var, types.TypeToString(ty))
@@ -260,7 +261,7 @@ func (tc *checker) declareSignatures(top *topLevel) error {
 	for _, s := range top.signatures {
 		d := byName[s.Name]
 		if d == nil {
-			return errorAt(s.Line, "there is a signature for '%s', but no definition%s", s.Name, didYouMean(s.Name, names))
+			return errorAt(s.Line, "there is a signature for '%s', but no definition%s", s.Name, diag.DidYouMean(s.Name, names))
 		}
 		if d.sig != nil {
 			return errorAt(s.Line, "'%s' has two signatures (the first one is at line %d)", s.Name, d.sig.line)

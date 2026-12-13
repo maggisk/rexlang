@@ -24,12 +24,12 @@ func (tc *checker) infer(e ast.Expr) (types.Type, error) {
 // about the type yet is learned from the expression.
 func (tc *checker) check(e ast.Expr, want expected) error {
 	tc.at(e)
-	return atLine(tc.checkExpr(e, want), exprLine(e))
+	return atLine(tc.checkExpr(e, want), ast.LineOf(e))
 }
 
 // at notes which expression is being looked at, for what is checked later.
 func (tc *checker) at(e ast.Expr) {
-	if line := exprLine(e); line > 0 {
+	if line := ast.LineOf(e); line > 0 {
 		tc.line = line
 	}
 }
@@ -310,7 +310,7 @@ func (tc *checker) checkApp(e ast.App, want expected) error {
 		if !ok {
 			v, unknown := tc.prune(ty).(*types.Var)
 			if !unknown || v.Rigid != "" {
-				return tooManyArguments(name, fn, i, len(args), exprLine(arg))
+				return tooManyArguments(name, fn, i, len(args), ast.LineOf(arg))
 			}
 			param, rest = tc.fresh(), tc.fresh()
 			if c := tc.unify(ty, types.TFun(param, rest)); c != nil {
@@ -399,75 +399,4 @@ func (tc *checker) checkMatch(e ast.Match, want expected) error {
 		tc.warn(Warning{Line: e.Arms[i].Line, Msg: "unreachable pattern: the arms above it already match every value that it matches"})
 	}
 	return nil
-}
-
-// exprLine returns the source line of an expression, or 0.
-func exprLine(expr ast.Expr) int {
-	switch e := expr.(type) {
-	case ast.IntLit:
-		return e.Line
-	case ast.FloatLit:
-		return e.Line
-	case ast.StringLit:
-		return e.Line
-	case ast.BoolLit:
-		return e.Line
-	case ast.UnitLit:
-		return e.Line
-	case ast.Var:
-		return e.Line
-	case ast.DotAccess:
-		return e.Line
-	case ast.TypeMember:
-		return e.Line
-	case ast.If:
-		return e.Line
-	case ast.Let:
-		return e.Line
-	case ast.LetPat:
-		return e.Line
-	case ast.LetRec:
-		return e.Line
-	case ast.Match:
-		return e.Line
-	case ast.App:
-		return e.Line
-	case ast.Binop:
-		return e.Line
-	case ast.Fun:
-		return e.Line
-	case ast.UnaryMinus:
-		return e.Line
-	case ast.ListLit:
-		return e.Line
-	case ast.TupleLit:
-		return e.Line
-	case ast.RecordCreate:
-		return e.Line
-	case ast.FieldAccess:
-		return e.Line
-	case ast.RecordUpdate:
-		return e.Line
-	case ast.StringInterp:
-		return e.Line
-	case ast.TaggedTemplate:
-		return e.Line
-	case ast.Assert:
-		return e.Line
-	case ast.Import:
-		return e.Line
-	case ast.TypeDecl:
-		return e.Line
-	case ast.TraitDecl:
-		return e.Line
-	case ast.ImplDecl:
-		return e.Line
-	case ast.TestDecl:
-		return e.Line
-	case ast.TypeAnnotation:
-		return e.Line
-	case ast.ExternalDecl:
-		return e.Line
-	}
-	return 0
 }

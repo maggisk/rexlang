@@ -377,7 +377,7 @@ func (tc *checker) checkTest(test ast.TestDecl) error {
 	tc.frame = frame{level: 1}
 	for _, expr := range test.Body {
 		if err := tc.checkTestStep(expr); err != nil {
-			return atLine(err, exprLine(expr))
+			return atLine(err, ast.LineOf(expr))
 		}
 	}
 	return tc.finishFrame()

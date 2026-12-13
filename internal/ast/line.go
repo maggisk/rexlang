@@ -1,0 +1,74 @@
+package ast
+
+// LineOf returns the source line of an expression or declaration, or 0.
+func LineOf(expr Expr) int {
+	switch e := expr.(type) {
+	case IntLit:
+		return e.Line
+	case FloatLit:
+		return e.Line
+	case StringLit:
+		return e.Line
+	case BoolLit:
+		return e.Line
+	case UnitLit:
+		return e.Line
+	case Var:
+		return e.Line
+	case DotAccess:
+		return e.Line
+	case TypeMember:
+		return e.Line
+	case If:
+		return e.Line
+	case Let:
+		return e.Line
+	case LetPat:
+		return e.Line
+	case LetRec:
+		return e.Line
+	case Match:
+		return e.Line
+	case App:
+		return e.Line
+	case Binop:
+		return e.Line
+	case Fun:
+		return e.Line
+	case UnaryMinus:
+		return e.Line
+	case ListLit:
+		return e.Line
+	case TupleLit:
+		return e.Line
+	case RecordCreate:
+		return e.Line
+	case FieldAccess:
+		return e.Line
+	case RecordUpdate:
+		return e.Line
+	case StringInterp:
+		return e.Line
+	case TaggedTemplate:
+		return e.Line
+	case Assert:
+		return e.Line
+	case Import:
+		return e.Line
+	case Export:
+		return e.Line
+	case TypeDecl:
+		return e.Line
+	case TraitDecl:
+		return e.Line
+	case ImplDecl:
+		return e.Line
+	case TestDecl:
+		return e.Line
+	case TypeAnnotation:
+		return e.Line
+	case ExternalDecl:
+		return e.Line
+	}
+	return 0
+}

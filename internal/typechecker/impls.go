@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
@@ -64,7 +65,7 @@ func (tc *checker) declareImpl(d ast.ImplDecl) error {
 	}
 	trait := tc.traits[d.TraitName]
 	if trait == nil {
-		return errorAt(0, "unknown trait '%s'%s", d.TraitName, didYouMean(d.TraitName, slices.Collect(maps.Keys(tc.traits))))
+		return errorAt(0, "unknown trait '%s'%s", d.TraitName, diag.DidYouMean(d.TraitName, slices.Collect(maps.Keys(tc.traits))))
 	}
 	target, info, err := tc.implTarget(d)
 	if err != nil {
@@ -245,7 +246,7 @@ func (tc *checker) inferTypeMember(e ast.TypeMember) (types.Type, error) {
 	form := e.TypeName + ":" + e.Member
 	info := tc.types[e.TypeName]
 	if info == nil {
-		return nil, errorAt(e.Line, "unknown type '%s' in '%s'%s", e.TypeName, form, didYouMean(e.TypeName, slices.Collect(maps.Keys(tc.types))))
+		return nil, errorAt(e.Line, "unknown type '%s' in '%s'%s", e.TypeName, form, diag.DidYouMean(e.TypeName, slices.Collect(maps.Keys(tc.types))))
 	}
 	if info.Kind == aliasType {
 		return nil, errorAt(e.Line, "'%s' is a type alias — use the concrete type name in '%s'", e.TypeName, form)

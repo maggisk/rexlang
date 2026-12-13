@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
@@ -129,7 +130,7 @@ func (tc *checker) findType(name string) (*TypeInfo, error) {
 	if info, ok := tc.types[bare]; ok {
 		return info, nil
 	}
-	return nil, errorAt(0, "unknown type '%s'%s", name, didYouMean(bare, slices.Collect(maps.Keys(tc.types))))
+	return nil, errorAt(0, "unknown type '%s'%s", name, diag.DidYouMean(bare, slices.Collect(maps.Keys(tc.types))))
 }
 
 func wrongArgumentCount(name string, info *TypeInfo, given int) string {

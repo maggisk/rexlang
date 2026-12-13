@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
@@ -57,7 +58,7 @@ func (tc *checker) settleField(use *fieldUse) (done bool, err error) {
 		}
 		index, ok := info.field(name)
 		if !ok {
-			return false, errorAt(0, "record '%s' has no field '%s'%s", info.Name, name, didYouMean(name, info.Ctors[0].Fields))
+			return false, errorAt(0, "record '%s' has no field '%s'%s", info.Name, name, diag.DidYouMean(name, info.Ctors[0].Fields))
 		}
 		if i == 0 && use.found != nil {
 			*use.found = info.Name
@@ -264,7 +265,7 @@ func (tc *checker) namedRecord(name string) (*TypeInfo, error) {
 				known = append(known, other.Name)
 			}
 		}
-		return nil, errorAt(0, "unknown record type: %s%s", name, didYouMean(name, known))
+		return nil, errorAt(0, "unknown record type: %s%s", name, diag.DidYouMean(name, known))
 	case !info.isRecord():
 		return nil, errorAt(0, "%s is not a record type, so it cannot be written with braces", name)
 	case info.Private:
@@ -285,7 +286,7 @@ func (tc *checker) checkRecordCreate(e ast.RecordCreate, want expected) error {
 	given := make([]string, 0, len(e.Fields))
 	for _, f := range e.Fields {
 		if _, ok := info.field(f.Name); !ok {
-			return errorAt(0, "unknown field '%s' in %s%s", f.Name, e.TypeName, didYouMean(f.Name, info.Ctors[0].Fields))
+			return errorAt(0, "unknown field '%s' in %s%s", f.Name, e.TypeName, diag.DidYouMean(f.Name, info.Ctors[0].Fields))
 		}
 		if slices.Contains(given, f.Name) {
 			return errorAt(0, "field '%s' is given twice in %s", f.Name, e.TypeName)

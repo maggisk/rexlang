@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
@@ -119,7 +120,7 @@ func (tc *checker) pattern(pat ast.Pattern, ty types.Type, vars *[]patternVariab
 		for _, f := range p.Fields {
 			index, ok := info.field(f.Name)
 			if !ok {
-				return shape{}, errorAt(0, "record '%s' has no field '%s'%s", p.TypeName, f.Name, didYouMean(f.Name, ctor.Fields))
+				return shape{}, errorAt(0, "record '%s' has no field '%s'%s", p.TypeName, f.Name, diag.DidYouMean(f.Name, ctor.Fields))
 			}
 			if slices.Contains(seen, f.Name) {
 				return shape{}, errorAt(0, "the pattern has the field '%s' twice", f.Name)

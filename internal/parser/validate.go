@@ -17,7 +17,10 @@ func ValidateToplevel(exprs []ast.Expr) error {
 			ast.TestDecl, ast.TypeAnnotation, ast.ExternalDecl:
 			// OK
 		default:
-			return fmt.Errorf("bare expression at top level — only declarations (name = ..., type, trait, impl, import, export, test) are allowed")
+			return &ParseError{
+				Msg:  "bare expression at top level — only declarations (name = ..., type, trait, impl, import, export, test) are allowed",
+				Line: ast.LineOf(expr),
+			}
 		}
 	}
 	return nil

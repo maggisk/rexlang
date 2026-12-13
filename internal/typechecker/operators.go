@@ -104,7 +104,7 @@ func (tc *checker) isNumber(ty types.Type, symbol string, e ast.Expr) error {
 		if symbol == "+" && isCon(ty, "String") {
 			hint = ". Use ++ to join strings"
 		}
-		return errorAt(exprLine(e), "(%s) works on Int and Float, but this is %s%s", symbol, types.TypeToString(ty), hint)
+		return errorAt(ast.LineOf(e), "(%s) works on Int and Float, but this is %s%s", symbol, types.TypeToString(ty), hint)
 	}
 	return nil
 }

@@ -28,11 +28,11 @@ var keywords = map[string]bool{
 
 // Tokenize converts source code into a slice of tokens.
 func Tokenize(source string) ([]Token, error) {
-	return tokenizeFrom(source, 1)
+	return TokenizeFrom(source, 1)
 }
 
-// tokenizeFrom tokenizes a piece of source code that starts at the given line.
-func tokenizeFrom(source string, line int) ([]Token, error) {
+// TokenizeFrom tokenizes a piece of source code that starts at the given line.
+func TokenizeFrom(source string, line int) ([]Token, error) {
 	runes := []rune(source)
 	n := len(runes)
 	pos := 0
@@ -241,7 +241,7 @@ func tokenizeFrom(source string, line int) ([]Token, error) {
 						return nil, lexErr(err.Error())
 					}
 					exprSrc := string(runes[exprStart : pos-1]) // exclude closing '}'
-					exprTokens, err := tokenizeFrom(exprSrc, line)
+					exprTokens, err := TokenizeFrom(exprSrc, line)
 					if err != nil {
 						return nil, err
 					}
@@ -564,7 +564,7 @@ func scanBacktickTemplate(runes []rune, pos *int, n int, line *int, lineStart *i
 				return nil, err
 			}
 			exprSrc := string(runes[exprStart : *pos-1]) // exclude closing '}'
-			exprTokens, err := tokenizeFrom(exprSrc, *line)
+			exprTokens, err := TokenizeFrom(exprSrc, *line)
 			if err != nil {
 				return nil, err
 			}

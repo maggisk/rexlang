@@ -4,6 +4,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 )
 
@@ -23,6 +24,28 @@ func GoCompanion(module string) string {
 		src = src[len("//go:build ignore\n"):]
 	}
 	return src
+}
+
+// ReadFile returns a file of the standard library, such as Http/Server.rex.
+func ReadFile(path string) (string, bool) {
+	data, err := fs.ReadFile(stdlibFS, "rexfiles/"+path)
+	return string(data), err == nil
+}
+
+// Modules returns the modules of the standard library, such as Http.Server.
+func Modules() []string {
+	var names []string
+	fs.WalkDir(stdlibFS, "rexfiles", func(path string, d fs.DirEntry, err error) error {
+		if name, ok := strings.CutSuffix(path, ".rex"); ok && err == nil {
+			name = strings.TrimSuffix(strings.TrimSuffix(name, ".browser"), ".native")
+			name = strings.ReplaceAll(strings.TrimPrefix(name, "rexfiles/"), "/", ".")
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+		return nil
+	})
+	return names
 }
 
 // JsCompanion returns the JS companion source for a stdlib module (e.g. "String", "Math").

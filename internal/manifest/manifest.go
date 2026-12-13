@@ -3,17 +3,19 @@ package manifest
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/BurntSushi/toml"
 )
 
 // Manifest represents a rex.toml file.
 type Manifest struct {
-	Package  PackageInfo            `toml:"package"`
-	Deps     map[string]Dependency  `toml:"dependencies"`
-	Go       GoSection              `toml:"go"`
+	Package PackageInfo           `toml:"package"`
+	Deps    map[string]Dependency `toml:"dependencies"`
+	Go      GoSection             `toml:"go"`
 }
 
 // GoSection is the [go] section for Go-level dependencies.
@@ -50,77 +52,114 @@ type ResolvedDep struct {
 	Name string // import namespace
 	Git  string // git URL (empty if local override)
 	Ref  string // git tag or commit (empty if local override)
-	Path string // absolute path to package root (set after resolution)
+	Path string // absolute path to the package, or empty for a Git dependency
+}
+
+// Read reads the rex.toml in a directory.
+func Read(dir string) (*Manifest, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "rex.toml"))
+	if err != nil {
+		return nil, fmt.Errorf("no rex.toml found in %s", dir)
+	}
+	var m Manifest
+	if err := toml.Unmarshal(data, &m); err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "rex.toml"), err)
+	}
+	return &m, nil
+}
+
+// Overrides reads the rex.local.toml in a directory, if there is one. It returns
+// the absolute paths of the packages to use instead of what rex.toml files say.
+func Overrides(dir string) (map[string]string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "rex.local.toml"))
+	if err != nil {
+		return nil, nil
+	}
+	var local LocalOverrides
+	if err := toml.Unmarshal(data, &local); err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "rex.local.toml"), err)
+	}
+	paths := map[string]string{}
+	for name, dep := range local.Overrides {
+		if dep.Path == "" {
+			continue
+		}
+		path, err := absolute(dir, dep.Path)
+		if err != nil {
+			return nil, fmt.Errorf("rex.local.toml: bad path for '%s': %w", name, err)
+		}
+		paths[name] = path
+	}
+	return paths, nil
+}
+
+// Resolve returns the dependencies of a package in dir, sorted by name, with
+// overrides applied.
+func (m *Manifest) Resolve(dir string, overrides map[string]string) ([]ResolvedDep, error) {
+	var deps []ResolvedDep
+	for _, name := range slices.Sorted(maps.Keys(m.Deps)) {
+		dep := m.Deps[name]
+		rd := ResolvedDep{Name: name, Git: dep.Git, Ref: dep.Ref}
+		switch {
+		case overrides[name] != "":
+			rd = ResolvedDep{Name: name, Path: overrides[name]}
+		case dep.Path != "":
+			path, err := absolute(dir, dep.Path)
+			if err != nil {
+				return nil, fmt.Errorf("rex.toml: bad path for '%s': %w", name, err)
+			}
+			rd.Path = path
+		case dep.Git == "":
+			return nil, fmt.Errorf("rex.toml: dependency '%s' must have either 'path' or 'git' + 'ref'", name)
+		case dep.Ref == "":
+			return nil, fmt.Errorf("rex.toml: dependency '%s' must have a 'ref' field (tag or commit)", name)
+		}
+		deps = append(deps, rd)
+	}
+	return deps, nil
+}
+
+func absolute(dir, path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(dir, path)
+	}
+	return filepath.Abs(path)
 }
 
 // Load reads rex.toml from the given directory, applies rex.local.toml
 // overrides if present, and returns the resolved dependencies.
 func Load(dir string) (*Manifest, []ResolvedDep, error) {
-	manifestPath := filepath.Join(dir, "rex.toml")
-	data, err := os.ReadFile(manifestPath)
+	m, err := Read(dir)
 	if err != nil {
-		return nil, nil, fmt.Errorf("no rex.toml found in %s", dir)
+		return nil, nil, err
 	}
-
-	var m Manifest
-	if err := toml.Unmarshal(data, &m); err != nil {
-		return nil, nil, fmt.Errorf("rex.toml: %w", err)
+	overrides, err := Overrides(dir)
+	if err != nil {
+		return nil, nil, err
 	}
-
-	// Load local overrides if present
-	var local LocalOverrides
-	localPath := filepath.Join(dir, "rex.local.toml")
-	if localData, err := os.ReadFile(localPath); err == nil {
-		if err := toml.Unmarshal(localData, &local); err != nil {
-			return nil, nil, fmt.Errorf("rex.local.toml: %w", err)
-		}
+	deps, err := m.Resolve(dir, overrides)
+	if err != nil {
+		return nil, nil, err
 	}
+	return m, deps, nil
+}
 
-	// Resolve dependencies
-	var deps []ResolvedDep
-	for name, dep := range m.Deps {
-		rd := ResolvedDep{
-			Name: name,
-			Git:  dep.Git,
-			Ref:  dep.Ref,
-		}
-
-		if dep.Path != "" {
-			// Path dependency (local/monorepo)
-			p := dep.Path
-			if !filepath.IsAbs(p) {
-				p = filepath.Join(dir, p)
-			}
-			absPath, err := filepath.Abs(p)
-			if err != nil {
-				return nil, nil, fmt.Errorf("rex.toml: bad path for '%s': %w", name, err)
-			}
-			rd.Path = absPath
-		} else if dep.Git != "" {
-			// Git dependency — ref required
-			if dep.Ref == "" {
-				return nil, nil, fmt.Errorf("rex.toml: dependency '%s' must have a 'ref' field (tag or commit)", name)
-			}
-		} else {
-			return nil, nil, fmt.Errorf("rex.toml: dependency '%s' must have either 'path' or 'git' + 'ref'", name)
-		}
-
-		// rex.local.toml override takes precedence
-		if lo, ok := local.Overrides[name]; ok && lo.Path != "" {
-			p := lo.Path
-			if !filepath.IsAbs(p) {
-				p = filepath.Join(dir, p)
-			}
-			absPath, err := filepath.Abs(p)
-			if err != nil {
-				return nil, nil, fmt.Errorf("rex.local.toml: bad path for '%s': %w", name, err)
-			}
-			rd.Path = absPath
-		}
-		deps = append(deps, rd)
+// Dir returns where the package of a dependency is. The packages of Git
+// dependencies are in rex_modules of the project that is being compiled.
+func (d ResolvedDep) Dir(projectRoot string) string {
+	if d.Path != "" {
+		return d.Path
 	}
+	return filepath.Join(projectRoot, "rex_modules", d.Name)
+}
 
-	return &m, deps, nil
+// Source describes what a dependency asks for. Two dependencies on one package
+// agree if it is the same.
+func (d ResolvedDep) Source() string {
+	if d.Path != "" {
+		return d.Path
+	}
+	return d.Git + " at " + d.Ref
 }
 
 // FindProjectRoot walks up from dir looking for a rex.toml file.

@@ -280,7 +280,10 @@ type TypeMember struct {
 	Line     int
 }
 
-type Export struct{ Names []string }
+type Export struct {
+	Names []string
+	Line  int
+}
 
 // Trait/impl declarations
 

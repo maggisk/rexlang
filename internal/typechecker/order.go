@@ -95,7 +95,7 @@ func collect(exprs []ast.Expr) (*topLevel, error) {
 				}
 			}
 		default:
-			err = errorAt(exprLine(expr), "only declarations can stand at the top level of a module")
+			err = errorAt(ast.LineOf(expr), "only declarations can stand at the top level of a module")
 		}
 		if err != nil {
 			return nil, err
