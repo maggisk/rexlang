@@ -336,6 +336,19 @@ test t
 	}
 }
 
+// A trait can be one that only a test knows.
+func TestTraitsOfTests(t *testing.T) {
+	library := map[string]string{"Sized": "export trait Size a where\n    size : a -> Int\n\nimpl Size [a] where\n    size xs = match xs when [x|_] -> size x when _ -> 0\n"}
+	library["Sized"] = strings.Replace(library["Sized"], "match xs when [x|_] -> size x when _ -> 0", "\n        match xs\n            when [x|_] ->\n                size x\n            when _ ->\n                0", 1)
+	p, err := checkWith(library, "test \"t\" =\n    import Sized (size)\n    assert size [] == 0\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := treeText(p.Program.Entries[0]); !strings.Contains(got, "size[[_]]{Size List[_]{Size _}} []") {
+		t.Errorf("got %s", got)
+	}
+}
+
 // The program starts with main at the type of its arguments.
 func TestEvidenceForMain(t *testing.T) {
 	p, err := checkWith(nil, "main args = if show args == \"\" then 0 else 1\n")

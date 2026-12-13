@@ -127,7 +127,7 @@ type checker struct {
 	unfinished  []unfinishedType               // see finishTypes
 	ownTree     *core.Module                   // see finish.go, also for the next two
 	general     map[*symbol.Symbol]*binding    // local definitions with type parameters
-	loose       []core.Expr                    // of the tree, but in no definition
+	loose       []looseTree                    // what is in no definition
 	cellTraits  map[*symbol.Symbol]*cellSource // traits of which an impl can create cells, see cells.go
 	warnings    []*diag.Diagnostic
 
@@ -269,7 +269,6 @@ func (tc *checker) checkTests() error {
 		if err != nil {
 			return diag.AtLine(err, test.Line)
 		}
-		tc.loose = append(tc.loose, tree)
 		tc.ownTree.Tests = append(tc.ownTree.Tests, &core.Test{Name: test.Name, Line: test.Line, Body: tree})
 	}
 	return tc.finishRequirements()
@@ -295,7 +294,7 @@ func (tc *checker) checkMain() error {
 		return errorAt(main.line, "main must have type List %s -> %s, got %s", s[0], s[1], tc.print.Scheme(b.scheme))
 	}
 	tc.tree.Start = &core.Var{Node: node(want, main.sym.At), Sym: main.sym, Types: args}
-	tc.loose = append(tc.loose, tc.tree.Start)
+	tc.loose = append(tc.loose, looseTree{tc.tree.Start, tc.traits, tc.print})
 	return nil
 }
 

@@ -97,7 +97,7 @@ func paste(t *testing.T, files map[string]string, err error) map[string]string {
 		done()
 	}
 	if m := find(`write Type:(\w+), such as ([\w.]+:\w+)`); m != nil {
-		lines[d.Line-1] = regexp.MustCompile(`\b`+m[1]+`\b`).ReplaceAllLiteralString(lines[d.Line-1], m[2])
+		lines[d.Line-1] = regexp.MustCompile(`(\w+\.)?\b`+m[1]+`\b`).ReplaceAllLiteralString(lines[d.Line-1], m[2])
 		files["Main"] = strings.Join(lines, "\n")
 		done()
 	}
@@ -141,6 +141,7 @@ func TestSuggestionsWork(t *testing.T) {
 		"Deep/A": "export type Deep = Deep | Deeper\n\nexport\ndeep = Deep\n\nexport\nsize = 2\n",
 		"Part":   "export Part, One, Three\n\ntype Part = One | Two Int | Three\n",
 		"Pr":     "export trait Pretty a where\n    pretty : a -> b -> String\n",
+		"De":     "export type Own = Own\n\nimpl Show Own where\n    show _ = \"\"\n\nexport trait Default a where\n    def : a\n\nimpl Default Own where\n    def = Own\n",
 		"Both":   "export type Model = Model Int | None\n\nexport\nmodel = None\n",
 	}
 	const ownShow = "trait Show a where\n    show : a -> Int\n\n"
@@ -196,6 +197,8 @@ func TestSuggestionsWork(t *testing.T) {
 		{"and it is a hidden type", "type Int = Foo\n\ntrait Default a where\n    def : a\n\nimpl Default int where\n    def = 0\n\nx = show def\n", ""},
 		{"and it has a name through its module", "import Std:Prelude as P\n\ntype Int = Foo\n\ntrait Default a where\n    def : a\n\nimpl Default int where\n    def = 0\n\nx = show def\n", ""},
 		{"and the method takes other arguments", "trait Parse a where\n    parse : String -> a\n\nimpl Parse Int where\n    parse _ = 0\n\nx =\n    parse \"1\" |> show\n", ""},
+		{"a method that only returns the type, in a test", "test \"t\" =\n    import De (def)\n    assert show def == \"\"\n", ""},
+		{"in a test that imports the type", "type Int2 = Int2\n\ntest \"t\" =\n    import De as D\n    assert show D.def == \"\"\n", ""},
 		// Names
 		{"a name that is not imported", "import A (model)\n\nf : Model -> Int\nf _ = 1\n", ""},
 		{"a name of a module with a name", "import A as X\n\nf : Model -> Int\nf _ = 1\n", ""},

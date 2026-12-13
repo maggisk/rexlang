@@ -523,6 +523,7 @@ func (tc *checker) checkTest(test *resolve.Test) (core.Expr, error) {
 		at := diag.Span{Line: int32(test.Line), Col: 1, EndLine: int32(test.Line), EndCol: 2}
 		tree = &core.Unit{Node: node(types.TUnit, at)}
 	}
+	tc.loose = append(tc.loose, looseTree{tree, tc.traits, tc.print})
 	return tree, nil
 }
 

@@ -356,6 +356,29 @@ showMin x y =
         show y
 ```
 
+The impl can also follow from what a method returns. If nothing says which type that is, it is an error, and you can write it in a signature or name the type:
+
+```
+trait Parse a where
+    parse : String -> a
+
+impl Parse Int where
+    parse s = ...
+
+parse "12" + 1          -- uses impl Parse Int
+Int:parse "12"          -- the same, with the type in front
+show (parse "12")       -- Error: cannot tell which impl of Parse 'parse' needs here
+```
+
+Passing such a choice on to callers, as in `two s = [parse s, parse s]` without a type, is accepted by the type checker but cannot be compiled yet.
+
+A definition without parameters has one value and one type, which its uses decide. With a signature it can work for every type that has an impl. Then it is worked out for each use:
+
+```
+shower : Show a => a -> String
+shower = show
+```
+
 Calling a constrained function with a type that lacks the required instance is a compile-time error:
 
 ```
@@ -584,6 +607,7 @@ What the type system catches today:
 - Values that a `match` or a `let` pattern does not handle, also inside records
 - Comparing functions, or values that contain them, with `==` or `<`
 - One actor used with two types of messages
+- A trait method for which nothing says which impl to use
 
 What can still fail at runtime:
 

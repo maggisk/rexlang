@@ -177,3 +177,38 @@ test "maximum and minimum carry Ord" =
 test "sortBy with derived key" =
     let result = sortBy (\x -> 0 - x) [3, 1, 2]
     assert (result == [3, 2, 1])
+
+
+-- ## Impls that follow from the result
+--
+-- A method does not need an argument of the type: what is expected of the result
+-- also says which impl to use. Where nothing does, write the type in front, as in
+-- Int:parse, or a signature.
+
+trait Parse a where
+    parse : String -> a
+
+impl Parse Int where
+    parse s = if s == "one" then 1 else 0
+
+impl Parse Bool where
+    parse s = s == "yes"
+
+agrees : String -> Bool
+agrees answer = parse answer
+
+test "the result decides which impl runs" =
+    assert (parse "one" + 1 == 2)
+    assert (if parse "yes" then true else false)
+    assert (agrees "no" == false)
+    assert (Int:parse "one" == 1)
+
+-- A constant has one value and one type, which its uses decide. With a signature
+-- it works for every type that has an impl.
+shower : Show a => a -> String
+shower = show
+
+test "a constant for every type with an impl" =
+    let number = parse "one"
+    assert (number + number == 2)
+    assert (shower 1 ++ shower true == "1true")

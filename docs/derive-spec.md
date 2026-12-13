@@ -87,15 +87,12 @@ four traits for every eligible type (§4.8). Existing hand-written stdlib impls
 runtime dispatch — derived impls register in `__instances__` exactly like
 hand-written ones.
 
-Bare `decoder` is a compile error. General rule: **a trait method whose type
-mentions the trait variable only in return position cannot be called
-unqualified** (there is no argument to dispatch on). The error message must
-point at the fix:
-
-```
-cannot infer which impl of `decoder` to use — the type appears only in
-the return position. Use the qualified form: Card:decoder
-```
+> Superseded (plan section 6, decision 1; done in step 2b): bare `decoder` is
+> fine wherever something decides the type, such as a signature or how the result
+> is used. The impl follows from the types, and not from a value at run time. If
+> nothing decides it, the error asks for a signature or `Card:decoder`. A function
+> that leaves the choice to its callers (`Decode a => ...`) compiles once impls are
+> passed along (plan step 3).
 
 ### 4.3 `Type:member` — static member access
 
@@ -305,8 +302,7 @@ Rules:
 - **`Type:member` elaboration**: resolved during typecheck to a direct
   reference to the impl's method function (the same target static trait
   dispatch already uses in codegen). No runtime registry lookup.
-- **Return-position rule** (§4.2): reject unqualified calls of trait methods
-  whose scheme mentions the trait variable only in the return type.
+- **Return-position rule** (§4.2): superseded, see there.
 - **Defaulting guard**: the free-TVar-defaults-to-`Int` rule must never apply
   to a type variable carrying a trait constraint. (Should be unreachable for
   `Decode` given the static form, but assert it — a derived parametric impl

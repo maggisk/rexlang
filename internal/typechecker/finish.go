@@ -47,6 +47,14 @@ type finisher struct {
 	unclear, problems []error
 }
 
+// looseTree is a test, or the mention of main that a program starts with. A test can
+// know more traits than its module, and have other names for things.
+type looseTree struct {
+	expr   core.Expr
+	traits map[*symbol.Symbol]*Trait
+	print  types.Printer
+}
+
 // finishTrees completes everything that was checked since the last time. s says
 // what each variable needs.
 func (tc *checker) finishTrees(s *requirementSolver) error {
@@ -67,9 +75,12 @@ func (tc *checker) finishTrees(s *requirementSolver) error {
 			f.binding(d.tree, tc.bindings[d.sym])
 		}
 	}
-	for _, e := range tc.loose {
-		f.expr(e)
+	traits, print := tc.traits, tc.print
+	for _, l := range tc.loose {
+		tc.traits, tc.print = l.traits, l.print
+		f.expr(l.expr)
 	}
+	tc.traits, tc.print = traits, print
 	tc.signed, tc.methods, tc.loose = nil, nil, nil
 	clear(tc.general)
 	if problems := append(f.unclear, f.problems...); len(problems) > 0 {
@@ -139,10 +150,13 @@ func (f *finisher) typ(ty types.Type) types.Type {
 	case types.TCon:
 		if len(f.stands) == 0 {
 			// Replacing a variable by what it is changes no type, so this can be
-			// done in place
+			// done in place. A type without any is not touched: others can use it
 			for i, arg := range t.Args {
-				if _, done := arg.(*types.Param); !done {
+				switch arg := arg.(type) {
+				case *types.Var:
 					t.Args[i] = f.typ(arg)
+				case types.TCon:
+					f.typ(t.Args[i])
 				}
 			}
 			return ty
