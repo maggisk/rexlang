@@ -170,7 +170,7 @@ func TestGoPackageOfCompanionFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, text := range []string{GenerateLibRuntime("lib-a"), files[0]} {
+	for _, text := range []string{GenerateLibRuntime("lib-a", nil), files[0]} {
 		if !strings.HasPrefix(text, "package lib_a\n") {
 			t.Errorf("starts with %.20q", text)
 		}

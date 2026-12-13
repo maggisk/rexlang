@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/ir"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
@@ -181,7 +182,7 @@ type goGen struct {
 	constants []ir.DConst
 	loops     []*loop      // those of the function that is being emitted which are around this place
 	labels    int          // how many there are
-	tuples    map[int]bool // the sizes of tuples that occur
+	tuples    map[int]bool // the sizes of tuples that the program makes or takes apart
 
 	// test mode support
 	testMode  bool
@@ -257,9 +258,12 @@ func (g *goGen) emit(prog *ir.Program) (string, error) {
 		}
 	}
 	g.emitConstants()
+	maps.Copy(g.tuples, tupleSizes(prog.Tree.Modules)) // the rest of the program may not mention some
 	for _, size := range slices.Sorted(maps.Keys(g.tuples)) {
 		if size > 4 { // the runtime has the others
-			out.WriteString(goTuple(size))
+			fields := tupleFields(size)
+			fmt.Fprintf(out, "\ntype Tuple%d struct{ %s any }\n\nfunc (t Tuple%d) rexItems() []any { return []any{t.%s} }\n",
+				size, strings.Join(fields, ", "), size, strings.Join(fields, ", t."))
 		}
 	}
 
@@ -455,14 +459,42 @@ func emitGoTypes(types []ir.DType, names map[*symbol.Symbol]goTypeNames) string 
 	return b.String()
 }
 
-// goTuple returns the type of tuples of a certain size.
-func goTuple(size int) string {
+// tupleFields returns the names of the fields of a tuple.
+func tupleFields(size int) []string {
 	fields := make([]string, size)
 	for i := range fields {
 		fields[i] = fmt.Sprintf("F%d", i)
 	}
-	return fmt.Sprintf("\ntype Tuple%d struct{ %s any }\n\nfunc (t Tuple%d) rexItems() []any { return []any{t.%s} }\n",
-		size, strings.Join(fields, ", "), size, strings.Join(fields, ", t."))
+	return fields
+}
+
+// tupleSizes returns the sizes of the tuples that companion files can get to see: those in
+// the externals and types of some modules.
+func tupleSizes(modules []*core.Module) map[int]bool {
+	sizes := map[int]bool{}
+	var look func(types.Type)
+	look = func(ty types.Type) {
+		con, _ := ty.(types.TCon)
+		if con.Sym == symbol.Tuple {
+			sizes[len(con.Args)] = true
+		}
+		for _, arg := range con.Args {
+			look(arg)
+		}
+	}
+	for _, m := range modules {
+		for _, e := range m.Externals {
+			look(e.Scheme.Ty)
+		}
+		for _, t := range m.Types {
+			for _, c := range t.Ctors {
+				for _, arg := range c.Args {
+					look(arg)
+				}
+			}
+		}
+	}
+	return sizes
 }
 
 // emitTypeNames gives values a method that returns what their constructor is

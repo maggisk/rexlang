@@ -74,7 +74,7 @@ func (p *Project) CheckGo() (bool, error) {
 	}
 	name := p.manifest.Package.Name
 	for _, dir := range slices.Sorted(maps.Keys(dirs)) {
-		if err := writeGenerated(filepath.Join(dir, "rex_runtime.go"), codegen.GenerateLibRuntime(name)); err != nil {
+		if err := writeGenerated(filepath.Join(dir, "rex_runtime.go"), codegen.GenerateLibRuntime(name, p.Types.Program.Entries)); err != nil {
 			return true, err
 		}
 	}

@@ -7,27 +7,32 @@ package codegen
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
+	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/ir"
 )
 
 // GenerateLibRuntime returns the content of rex_runtime.go — the minimal set
 // of runtime types that companion code may reference. Package name comes from
-// rex.toml [package] name.
-func GenerateLibRuntime(pkgName string) string {
-	return fmt.Sprintf(`package %s
+// rex.toml [package] name, and modules are those of the library.
+func GenerateLibRuntime(pkgName string, modules []*core.Module) string {
+	text := fmt.Sprintf(`package %s
 
 type RexList struct {
 	Head any
 	Tail *RexList
 }
 
-type Tuple2 struct{ F0, F1 any }
-type Tuple3 struct{ F0, F1, F2 any }
-type Tuple4 struct{ F0, F1, F2, F3 any }
 `, identifier(pkgName))
+	sizes := tupleSizes(modules)
+	sizes[2], sizes[3], sizes[4] = true, true, true // the runtime always has these
+	for _, size := range slices.Sorted(maps.Keys(sizes)) {
+		text += fmt.Sprintf("type Tuple%d struct{ %s any }\n", size, strings.Join(tupleFields(size), ", "))
+	}
+	return text
 }
 
 // GenerateLibTypes returns the contents of a <Module>.types.go file for each

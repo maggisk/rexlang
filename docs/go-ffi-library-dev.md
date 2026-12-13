@@ -233,6 +233,7 @@ The minimal set of types that companion code references:
 | `Tuple2` | Tuple params/returns |
 | `Tuple3` | Tuple params/returns |
 | `Tuple4` | Tuple params/returns |
+| `Tuple5`, … | Larger ones, for the sizes that the types and externals of the library have |
 
 If we later find companions need more runtime types, we add them to
 `rex_runtime.go` AND ensure `runtime.go` still defines the same types (which

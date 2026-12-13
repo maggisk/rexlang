@@ -494,6 +494,68 @@ main _ =
     in 0
 `,
 		}, out: "[1, 2, 3] Cons 1 Nil\n[0, 1, 2]\nlist list own\n"},
+		// In JavaScript the function can return anything: Rex sees ()
+		{id: "nothing-from-a-companion-file", files: map[string]string{
+			"app/src/Log.rex": "export external log : Int -> ()\n\nexport external logBoth : Int -> Int -> ()\n",
+			"app/src/Log.go":  "package app\n\nfunc app_Log_log(n int64) any { return nil }\n\nfunc app_Log_logBoth(a, b int64) any { return nil }\n",
+			"app/src/Log.mjs": "export function log(n) { return null; }\n\nexport function logBoth(a, b) { return a + b; }\n",
+			"app/src/Main.rex": `import Std:IO (println)
+import Std:List (map)
+import Log (log, logBoth)
+
+ignored f =
+    let _ = f 1
+    in "ignored"
+
+export
+main _ =
+    let
+        _ = println "${log 1} ${logBoth 1 2} ${[log 1, logBoth 1 2]}"
+        _ = println (show (map log [1, 2]) ++ show (map (logBoth 3) [1]))
+        _ = println "${log 1 == ()} ${logBoth 1 2 == log 3} ${(log 1, 1)} ${ignored log}"
+    in 0
+`,
+		}, out: "() () [(), ()]\n[(), ()][()]\ntrue true ((), 1) ignored\n"},
+		// The program itself only passes these on, or does not mention them at all
+		{id: "large-tuples-from-a-companion-file", files: map[string]string{
+			"app/src/Many.rex": `import Std:Maybe (Maybe)
+
+export type Row = Row (Int, Int, Int, Int, Int, Int)
+
+export external five : Int -> (Int, Int, Int, Int, Int)
+
+export external row : Int -> Row
+
+export external unused : Int -> Maybe [(Int, Int, Int, Int, Int, Int, Int)]
+`,
+			"app/src/Many.go": `package app
+
+func app_Many_five(n int64) any { return Tuple5{n, n, n, n, n + 1} }
+
+func app_Many_row(n int64) any { return Rex_Row_Row{F0: Tuple6{n, n, n, n, n, n}} }
+
+func app_Many_unused(n int64) **RexList {
+	list := &RexList{Head: Tuple7{n, n, n, n, n, n, n}}
+	return &list
+}
+`,
+			"app/src/Many.mjs": `import { Row } from "./Many.types.mjs";
+
+export function five(n) { return [n, n, n, n, n + 1]; }
+export function row(n) { return Row([n, n, n, n, n, n]); }
+export function unused(n) { return null; }
+`,
+			"app/src/Main.rex": `import Std:IO (println)
+import Many (five, row)
+
+export
+main _ =
+    let
+        _ = println "${five 1 == five 1} ${five 1 == five 2} ${show (five 3)}"
+        _ = println "${row 4 == row 4}"
+    in 0
+`,
+		}, out: "true false (3, 3, 3, 3, 4)\ntrue\n"},
 		{id: "companion-files-with-one-file-name", files: map[string]string{
 			"app/src/Foo/Util.rex": "export type Shape = Circle Int | Dot\n\nimpl Show Shape where\n    show s =\n        match s\n            when Circle n ->\n                \"circle ${n}\"\n            when Dot ->\n                \"dot\"\n\nexport external make : Int -> Shape\n",
 			"app/src/Foo/Util.go":  "package app\n\nfunc app_Foo_Util_make(n int64) any { return Rex_Shape_Circle{F0: n} }\n",
@@ -626,6 +688,27 @@ func TestCheckPackageThatImportsItself(t *testing.T) {
 			check(t, "commands/check-package-that-imports-itself", target, problem)
 		})
 	}
+}
+
+// TestCheckKnowsAllTuples checks a library whose companion file makes tuples of any size. They
+// can be in the types that the library declares and in those of its externals.
+func TestCheckKnowsAllTuples(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		"rex.toml":     "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n",
+		"src/Many.rex": "export type Row = { cells : (Int, Int, Int, Int, Int, Int) }\n\nexport external five : Int -> [(Int, Int, Int, Int, Int)]\n\nexport external row : Int -> Row\n",
+		"src/Many.go": `package lib
+
+func lib_Many_five(n int64) *RexList { return &RexList{Head: Tuple5{n, n, n, n, n}} }
+
+func lib_Many_row(n int64) any { return Rex_Row{Cells: Tuple6{n, n, n, n, n, n}} }
+`,
+	}
+	problem := ""
+	if _, r := command(t, files, "check", "--target=native"); r.exit != 0 {
+		problem = r.String()
+	}
+	check(t, "commands/check-knows-all-tuples", "native", problem)
 }
 
 // TestLibraryWithMain covers a library in which main is a function like any
