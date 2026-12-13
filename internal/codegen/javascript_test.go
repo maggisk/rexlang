@@ -8,12 +8,18 @@ import (
 	"testing"
 
 	"github.com/maggisk/rexlang/internal/codegen"
+	"github.com/maggisk/rexlang/internal/compile"
 )
 
 // compileJSCode compiles a program of one file to a single JavaScript file.
 func compileJSCode(t *testing.T, code string) string {
 	t.Helper()
-	files, err := compileCode(t, "browser", code).JavaScript("global:Rex")
+	return jsCodeOf(t, compileCode(t, "browser", code))
+}
+
+func jsCodeOf(t *testing.T, r *compile.Result) string {
+	t.Helper()
+	files, err := r.JavaScript("global:Rex")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +31,12 @@ func compileJSCode(t *testing.T, code string) string {
 // testability with node.
 func runJS(t *testing.T, code string) (int, string) {
 	t.Helper()
-	jsSrc := compileJSCode(t, code)
+	return runNode(t, compileCode(t, "browser", code))
+}
+
+func runNode(t *testing.T, r *compile.Result) (int, string) {
+	t.Helper()
+	jsSrc := jsCodeOf(t, r)
 
 	// Replace the module entry point with a node-testable one.
 	// The global module wraps as: ...Rex.main(); — replace with process.exit

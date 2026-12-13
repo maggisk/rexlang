@@ -16,26 +16,26 @@ import (
 // compileCode checks a program of one file.
 func compileCode(t *testing.T, target, code string) *compile.Result {
 	t.Helper()
-	r, err := checkCode(target, code)
+	r, err := compile.Check(compile.Options{
+		Path:     programtest.Path("Main"),
+		Target:   target,
+		For:      compile.Program,
+		Contents: programtest.Contents(map[string]string{"Main": code}),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return r
 }
 
-func checkCode(target, code string) (*compile.Result, error) {
-	return compile.Check(compile.Options{
-		Path:     programtest.Path("Main"),
-		Target:   target,
-		For:      compile.Program,
-		Contents: programtest.Contents(map[string]string{"Main": code}),
-	})
-}
-
 // runGo compiles Rex source to Go, builds, and runs it, returning the exit code and stdout.
 func runGo(t *testing.T, code string) (int, string) {
 	t.Helper()
-	r := compileCode(t, "native", code)
+	return runNative(t, compileCode(t, "native", code))
+}
+
+func runNative(t *testing.T, r *compile.Result) (int, string) {
+	t.Helper()
 	dir := t.TempDir()
 	binary := filepath.Join(dir, "program")
 	if err := r.BuildGoIn(dir, binary); err != nil {

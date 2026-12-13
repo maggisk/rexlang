@@ -5,10 +5,13 @@ import (
 	"maps"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/maggisk/rexlang/internal/compile"
 )
 
 // TestRandomPrograms makes random programs that use values of many types in many ways, and requires
@@ -19,7 +22,8 @@ import (
 // when that code runs. JavaScript has no such types, so what it prints is right in this respect.
 // The programs have everything that such a conversion depends on: types with and without
 // parameters, with constructors of all kinds, records, functions in records, lists and other types,
-// partial application, functions that take and return functions, general functions and local ones
+// partial application, functions that take and return functions, companion functions and their types
+// (host_test.go), general functions and local ones
 // that are used with one type or with several, loops, traits whose methods take and return different
 // types, patterns in patterns, and general values.
 //
@@ -33,6 +37,19 @@ func TestRandomPrograms(t *testing.T) {
 	}
 	// A program that does not compile would hide the others, so there are only some in each
 	const together = 20
+	dir := t.TempDir()
+	for name, text := range hostFiles {
+		if err := os.MkdirAll(filepath.Join(dir, "src"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkProgram := func(target, code string) (*compile.Result, error) {
+		main := filepath.Join(dir, "src", "Main.rex")
+		return compile.Check(compile.Options{Path: main, Target: target, For: compile.Program, Contents: map[string]string{main: code}})
+	}
 	for from := first; from < last; from += together {
 		t.Run(fmt.Sprintf("from %d", from), func(t *testing.T) {
 			var code, calls strings.Builder
@@ -47,7 +64,7 @@ func TestRandomPrograms(t *testing.T) {
 					show += fmt.Sprintf("        _ = println \"%d.%d: ${%s}\"\n", seed, i, result)
 				}
 				// A program can leave a type open that a trait needs to know. All others are right
-				if _, err := checkCode("native", complete(own, show)); err != nil {
+				if _, err := checkProgram("native", complete(own, show)); err != nil {
 					if !strings.Contains(err.Error(), "cannot tell which impl") {
 						t.Fatalf("%v\nin\n%s", err, own)
 					}
@@ -64,8 +81,15 @@ func TestRandomPrograms(t *testing.T) {
 			if keep := os.Getenv("REX_KEEP"); keep != "" { // for a look at it
 				os.WriteFile(fmt.Sprintf("%s/from%d.rex", keep, from), []byte(program), 0644)
 			}
-			_, native := runGo(t, program)
-			_, browser := runJS(t, program)
+			run := func(target string, run func(*testing.T, *compile.Result) (int, string)) string {
+				r, err := checkProgram(target, program)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, out := run(t, r)
+				return out
+			}
+			native, browser := run("native", runNative), run("browser", runNode)
 			got, want := strings.Split(native, "\n"), strings.Split(browser, "\n")
 			for i := range max(len(got), len(want)) {
 				a, b := "nothing", "nothing"
@@ -95,7 +119,8 @@ func ownDeclarations(code, seed string) string {
 	return strings.Join(found, "\n\n")
 }
 
-const programPrelude = `import Std:IO (println)
+const programPrelude = `import Host (Named, Wide, Look, Near, Far, Many, Side, L, R, M, Only, same, pair, applied, firstOf, checked, halves, upTo, named, widen, look, sideOf, nothing, limit, ratio)
+import Std:IO (println)
 import Std:List (map, filter, foldl, append, reverse, zip, length, indexedMap)
 import Std:Math (toFloat)
 import Std:Maybe (Maybe, Just, Nothing)
@@ -421,6 +446,7 @@ type programGen struct {
 	prefix  string
 	names   int
 	decls   []*rdecl
+	library []rfunc
 	funcs   []rfunc // at top level
 	results []string
 	// What the functions that are being written need of their type parameters
@@ -428,7 +454,11 @@ type programGen struct {
 }
 
 func newProgramGen(seed int64) *programGen {
-	return &programGen{Rand: rand.New(rand.NewSource(seed)), prefix: fmt.Sprint(seed), needs: map[string]map[string]bool{}}
+	g := &programGen{Rand: rand.New(rand.NewSource(seed)), prefix: fmt.Sprint(seed), needs: map[string]map[string]bool{}}
+	if g.library = libraryFuncs; g.Intn(2) == 0 {
+		g.decls, g.library = slices.Clone(hostTypes), slices.Concat(libraryFuncs, hostFuncs)
+	}
+	return g
 }
 
 var (
@@ -743,7 +773,7 @@ func (g *programGen) call(f rfunc, is map[string]*rty, sc rscope, depth int) str
 // callable returns a function whose result can have a certain type, and what its type parameters stand
 // for then.
 func (g *programGen) callable(t *rty, sc rscope) (rfunc, map[string]*rty) {
-	all := [][]rfunc{libraryFuncs, g.funcs, sc.funcs, sc.funcs}
+	all := [][]rfunc{g.library, g.funcs, sc.funcs, sc.funcs}
 	for range 12 {
 		funcs := pickOne(g, all)
 		if len(funcs) == 0 {
@@ -1018,7 +1048,7 @@ func (g *programGen) functionValue(t *rty, sc rscope, depth int) string {
 
 // lacking returns a known function with only so many arguments that a certain function type is left.
 func (g *programGen) lacking(t *rty, sc rscope, depth int) string {
-	funcs := slices.Concat(libraryFuncs, g.funcs, sc.funcs, sc.funcs)
+	funcs := slices.Concat(g.library, g.funcs, sc.funcs, sc.funcs)
 	for _, i := range g.Perm(len(funcs)) {
 		f := funcs[i]
 		if slices.ContainsFunc(f.vars, func(v string) bool { return slices.Contains(f.needs[v], "Mix") }) {
