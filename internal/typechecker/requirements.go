@@ -29,7 +29,9 @@ import (
 // impl of the module shows that it does, it is too late for that. Then the module is
 // checked once more, and what its impls need is known from the start, as it is for the
 // impls of other modules. Definitions come after those that they use, so this time
-// every constraint is known when it matters.
+// every constraint is known when it matters. The same goes for derived impls, also those of
+// types of other modules that nothing needed yet. Should the second time show that yet
+// another one matters, it starts again. A test needs none of that, see settle.
 
 // errCheckAgain asks for that. Nobody sees it.
 var errCheckAgain = errors.New("check the module again")
@@ -270,8 +272,20 @@ func (tc *checker) finishRequirements() error {
 		}
 	}
 	// Of those in the source there are none if this is about the tests
-	tc.solved = slices.DeleteFunc(slices.Concat(tc.impls, s.derived), func(inst *instance) bool { return !inst.open() })
-	for _, inst := range tc.solved {
+	solved := slices.DeleteFunc(slices.Concat(tc.impls, s.derived), func(inst *instance) bool { return !inst.open() })
+	s.findNeeds(solved)
+	late := func(d inferredDefinition) bool { return d.def.hasOneType && len(d.binding.scheme.Constraints) > 0 }
+	if slices.ContainsFunc(tc.inferred, late) && tc.learnNeeds(solved) {
+		return errCheckAgain
+	}
+	tc.complete(solved)
+	tc.required, tc.inferred = nil, nil
+	return tc.finishTrees(s)
+}
+
+// findNeeds works out what impls need, with what each of their type arguments needs.
+func (s *requirementSolver) findNeeds(impls []*instance) {
+	for _, inst := range impls {
 		inst.needs = nil // from the first time, if the module is checked again
 		for i := range inst.tree.Scheme.Params {
 			for _, trait := range s.unmet(inst.argument(i), nil) {
@@ -279,11 +293,25 @@ func (tc *checker) finishRequirements() error {
 			}
 		}
 	}
-	late := func(d inferredDefinition) bool { return d.def.hasOneType && len(d.binding.scheme.Constraints) > 0 }
-	if !tc.needsKnown && slices.ContainsFunc(tc.inferred, late) {
-		return errCheckAgain
+}
+
+// learnNeeds notes what impls need for the case that the module is checked again. It reports
+// whether that was not known of one of them.
+func (tc *checker) learnNeeds(impls []*instance) bool {
+	found := false
+	for _, inst := range impls {
+		key := instanceKey{inst.trait.Sym, inst.target}
+		if _, known := tc.needs[key]; !known {
+			found = true
+		}
+		tc.needs[key] = inst.needs
 	}
-	for _, inst := range tc.solved {
+	return found
+}
+
+// complete makes the needs of impls part of them. From now on, derived ones are there for all modules.
+func (tc *checker) complete(impls []*instance) {
+	for _, inst := range impls {
 		scheme := &inst.tree.Scheme
 		for _, n := range inst.needs {
 			scheme.Constraints = append(scheme.Constraints, types.Constraint{Trait: n.trait, Param: scheme.Params[n.argument]})
@@ -293,8 +321,17 @@ func (tc *checker) finishRequirements() error {
 			tc.program.derived[instanceKey{inst.trait.Sym, inst.target}] = inst
 		}
 	}
-	tc.required, tc.inferred = nil, nil
-	return tc.finishTrees(s)
+}
+
+// settle works out at once what a derived impl needs. That is possible in a test, when all
+// impls in the source are known. So a constant in a test that needs a trait because of it has one
+// type, as it should, and it makes no difference whether something else used the impl before.
+// If the type cannot have one, the end of the tests says so.
+func (tc *checker) settle(inst *instance) {
+	s := tc.solveRequirements([]requirement{{trait: inst.trait.Sym, ty: inst.tree.Scheme.Ty, line: tc.line}})
+	possible := slices.DeleteFunc(s.derived, func(inst *instance) bool { return s.impossible[inst] })
+	s.findNeeds(possible)
+	tc.complete(possible)
 }
 
 // first returns the error that comes first in the source.

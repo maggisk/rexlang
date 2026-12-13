@@ -639,3 +639,32 @@ func TestNoImplForFunctionsAfterOneWasShown(t *testing.T) {
 		}
 	}
 }
+
+// What a test means does not depend on what the module around it uses: whether it is known
+// already what an impl needs, or whether the module was checked twice.
+func TestDerivedImplsThatOnlyATestUses(t *testing.T) {
+	modules := map[string]string{
+		"nothing else":                 "",
+		"the module uses the impl":     "also = show (Wrap 1) ++ show (Just 1)\n\n",
+		"the module was checked twice": "type Other a = Other a\n\ntext = id (\\x -> show (Other x))\n\nused = text 1\n\n",
+		"both":                         "type Other a = Other a\n\ntext = id (\\x -> show (Other x))\n\nused = text 1\n\nalso = show (Wrap 1) ++ show (Just 1)\n\n",
+	}
+	for name, module := range modules {
+		for _, tt := range []struct{ test, err string }{
+			{"    let f = id (\\x -> show (Wrap x))\n    assert (f 1 == \"\")", ""},
+			{"    let f = id (\\x -> show (Just x))\n    assert (f 1 == \"\")", ""},
+			{"    let f = id (\\x -> show [Deep (Wrap x) None])\n    assert (f 1 == \"\")", ""},
+			{"    let f = id (\\x -> show (Wrap x))\n    assert (f 1 == f \"\")", "'f' has one type for all uses, because the type needs Show"},
+			{"    let f = id (\\x y -> Deep (Wrap x) None == Deep (Wrap y) None)\n    assert (f 1 1)\n    assert (f \"\" \"\")", "'f' has one type for all uses, because the type needs Eq"},
+			{"    let f = id (\\x -> Left x 1)\n    assert (f 1 == f 2)\n    assert (f \"\" != f \"a\")", ""},
+			{"    let same x = Left x 1 == Right 1 x\n    assert (same 1)\n    assert (same \"\")", ""},
+			{"    assert (Left 1 next == Left 1 next)", "no Eq instance for type Int -> Int"},
+		} {
+			_, err := checkWith(nil, "import Std:Maybe (Just)\n\ntype Wrap a = Wrap a\n\ntype Deep a = Deep (Wrap a) (Maybe2 a)\n\ntype Maybe2 a = None | Some (Deep a)\n\ntype Two a b = Left a b | Right b a\n\nid x = x\n\nnext : Int -> Int\nnext n = n + 1\n\n" +module+
+				"test \"t\" =\n"+tt.test+"\n")
+			if tt.err == "" && err != nil || tt.err != "" && (err == nil || !strings.Contains(err.Error(), tt.err)) {
+				t.Errorf("%s: want %q, got %v\n%s", name, tt.err, err, tt.test)
+			}
+		}
+	}
+}

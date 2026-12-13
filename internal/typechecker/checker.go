@@ -145,10 +145,8 @@ type checker struct {
 	signed       []signedDefinition             // those with one
 	methods      []checkedMethod                // of impls
 	unfinished   []unfinishedType               // see finishTypes
-	needsKnown   bool                           // the module is checked again, see requirements.go
-	needs        map[instanceKey][]need         // what its impls need, as far as it is known before
+	needs        map[instanceKey][]need         // what impls need, if the module was checked before, see requirements.go
 	heads        map[instanceKey]*instance      // derived impls of which this is not known, see derive.go
-	solved       []*instance                    // impls of which it has just become known
 	derivedHere  []*instance                    // derived impls that belong to this module
 	held         []heldBack                     // see keepOneType
 	open         map[*symbol.Symbol]bool        // constants that keep their constraints nevertheless, see advice.go

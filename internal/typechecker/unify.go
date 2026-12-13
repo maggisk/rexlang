@@ -202,6 +202,9 @@ func (tc *checker) require(trait *symbol.Symbol, ty types.Type) *clash {
 		if inst == nil {
 			return &clash{kind: missingInstance, trait: trait, a: t}
 		}
+		if inst.pending && tc.ownTree != nil {
+			tc.settle(inst)
+		}
 		if inst.open() { // it can need more than is known yet
 			tc.required = append(tc.required, requirement{trait: trait, ty: t, line: tc.line})
 		}

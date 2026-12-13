@@ -289,7 +289,7 @@ func (p *program) check(m *resolve.Module, starts bool, open map[*symbol.Symbol]
 		tc := p.checker(m)
 		tc.open, tc.ignoreMain = open, ignoreMain
 		err := tc.checkModule(starts)
-		if err == errCheckAgain {
+		for err == errCheckAgain { // each time, more is known about some impl
 			tc = p.again(tc)
 			err = tc.checkModule(starts)
 		}
@@ -308,9 +308,6 @@ func (p *program) check(m *resolve.Module, starts bool, open map[*symbol.Symbol]
 // the impls of the module need.
 func (p *program) again(first *checker) *checker {
 	tc := p.checker(first.module)
-	tc.open, tc.ignoreMain, tc.needsKnown = first.open, first.ignoreMain, true
-	for _, inst := range first.solved {
-		tc.needs[instanceKey{inst.trait.Sym, inst.target}] = inst.needs
-	}
+	tc.open, tc.ignoreMain, tc.needs = first.open, first.ignoreMain, first.needs
 	return tc
 }
