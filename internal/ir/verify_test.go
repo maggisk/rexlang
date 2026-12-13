@@ -469,7 +469,7 @@ func TestVerifyCatchesMistakes(t *testing.T) {
 				}
 				return e
 			})
-		}, "depends on nothing that the function gets which makes it"},
+		}, "is made in a function that gets nothing of what it depends on"},
 		"a dictionary that changes is made once": {func(p *ir.Program) {
 			f := function(p, "nest")
 			f.Body = steps(f.Body, func(e ir.Expr) ir.Expr {

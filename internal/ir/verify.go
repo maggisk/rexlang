@@ -207,6 +207,7 @@ func (v *verifier) must(err error) {
 
 // check looks at one declaration.
 func (v *verifier) check(name string, what func()) {
+	v.in, v.loop = nil, nil // a mistake in another one left them as they were
 	defer func() {
 		if r := recover(); r != nil {
 			problem, ok := r.(mistake)
@@ -646,7 +647,7 @@ func (v *verifier) made(d DictDef) *dictInfo {
 		info.fixed = info.fixed && (n.fixed || n.of != v.in)
 	}
 	if info.open && !belongs {
-		fail("%s depends on nothing that the function gets which makes it, but on something outside", d.Sym.Name)
+		fail("%s is made in a function that gets nothing of what it depends on", d.Sym.Name)
 	}
 	for s, other := range v.dicts {
 		if def := other.def; def != nil && def.Impl == d.Impl && def.Trait == d.Trait && def.Type == d.Type && slices.Equal(def.Needs, d.Needs) {
