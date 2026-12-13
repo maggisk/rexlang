@@ -29,14 +29,14 @@ const fewCtors = 3
 //	            when _ ->
 //	                false
 //
-// With more constructors, it first asks if both values have the same one. Then only those with
-// arguments have an arm, and the rest is true.
+// With more constructors, or if none has arguments, it first asks if both values have the same one.
+// Then only those with arguments have an arm, and the rest is true.
 func (m *maker) eq(s Shape) core.Expr {
 	if len(s.Ctors) == 0 { // there are no values
 		return m.ignore(s, m.ignore(s, m.bool(true)))
 	}
 	x, y := m.variable("x", s.Ty), m.variable("y", s.Ty)
-	if len(s.Ctors) <= fewCtors {
+	if len(s.Ctors) == 1 || len(s.Ctors) <= fewCtors && s.hasArguments() {
 		arms := make([]core.Arm, len(s.Ctors))
 		for i, c := range s.Ctors {
 			arms[i] = m.bothArguments(s, c, y, m.allEqual, m.no)
@@ -143,7 +143,7 @@ func (m *maker) compare(s Shape) core.Expr {
 	}
 	i, j := m.variable("i", types.TInt), m.variable("j", types.TInt)
 	result := m.let(i, m.position(x), m.let(j, m.position(y), m.compared(i, j), false), false)
-	if slices.ContainsFunc(s.Ctors, func(c Ctor) bool { return len(c.Args) > 0 }) {
+	if s.hasArguments() {
 		result = m.ifElse(m.sameCtor(x, y), m.sameArguments(s, x, y, m.inOrder, m.same), result)
 	}
 	return m.lambda(x, m.lambda(y, result))

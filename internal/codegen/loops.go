@@ -62,9 +62,10 @@ func paramsOf(f *ir.Func) []funcParam {
 }
 
 // jumpTo returns how to go to a function: which variables to set, and the statement that
-// follows, or "". args has the dictionaries first. loops are those around the jump, from the
-// outside to the inside. If none of them has the function, ok is false.
-func jumpTo(loops []*loop, to *symbol.Symbol, args []string) (variables, values []string, then string, ok bool) {
+// follows, or "". arg returns what the function gets, dictionaries first, and is only asked for what
+// the function has a use for. loops are those around the jump, from the outside to the inside. If
+// none of them has the function, ok is false.
+func jumpTo(loops []*loop, to *symbol.Symbol, arg func(i int) string) (variables, values []string, then string, ok bool) {
 	for i, l := range slices.Backward(loops) {
 		n := slices.IndexFunc(l.funcs, func(f *ir.Func) bool { return f.Sym == to })
 		if n < 0 {
@@ -72,7 +73,7 @@ func jumpTo(loops []*loop, to *symbol.Symbol, args []string) (variables, values 
 		}
 		for j, next := range l.next[n] {
 			if next != "" {
-				variables, values = append(variables, next), append(values, args[j])
+				variables, values = append(variables, next), append(values, arg(j))
 			}
 		}
 		if l.which != "" {

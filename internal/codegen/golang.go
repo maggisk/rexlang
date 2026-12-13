@@ -60,9 +60,9 @@ func isType(ty types.Type, s *symbol.Symbol) bool {
 // Node.js runs out of stack. A longer one is made of an array when the program runs.
 const mostNested = 32
 
-// unboxedType returns the Go type of the values of a Rex type, if there is one for all, and
-// otherwise "any". Go's operators need it, and companion functions get and return it.
-func unboxedType(ty types.Type) string {
+// companionType returns the Go type that a companion function has for a Rex type. It only knows some:
+// everything else is an any there.
+func companionType(ty types.Type) string {
 	if tc, ok := ty.(types.TCon); ok {
 		switch tc.Sym {
 		case symbol.Int:
@@ -84,8 +84,8 @@ func unboxedType(ty types.Type) string {
 // it is no function.
 func GoSignature(d ir.DExternal) string {
 	fi := analyzeGoExternal(d)
-	result := unboxedType(fi.retType)
-	inside := func(i int) string { return unboxedType(fi.retType.(types.TCon).Args[i]) }
+	result := companionType(fi.retType)
+	inside := func(i int) string { return companionType(fi.retType.(types.TCon).Args[i]) }
 	switch returnKind(fi.retType) {
 	case "maybe":
 		result = "*" + inside(0)
@@ -95,11 +95,11 @@ func GoSignature(d ir.DExternal) string {
 		result = "(" + inside(0) + ", error)"
 	}
 	if len(fi.params) == 0 {
-		return fmt.Sprintf("var %s %s", CompanionName(d.Sym), unboxedType(fi.retType))
+		return fmt.Sprintf("var %s %s", CompanionName(d.Sym), companionType(fi.retType))
 	}
 	params := make([]string, len(fi.params))
 	for i, p := range fi.params {
-		params[i] = fmt.Sprintf("a%d %s", i+1, unboxedType(p))
+		params[i] = fmt.Sprintf("a%d %s", i+1, companionType(p))
 	}
 	return fmt.Sprintf("func %s(%s) %s {\n\tpanic(\"%s is not written yet\")\n}", CompanionName(d.Sym), strings.Join(params, ", "), result, d.Sym.Name)
 }
@@ -127,14 +127,18 @@ func newGoGen(testMode bool) *goGen {
 	return &goGen{
 		buf:       &strings.Builder{},
 		namer:     newNamer(),
-		funcs:     map[*symbol.Symbol]*ir.Func{},
 		externals: map[*symbol.Symbol]*goExternal{},
-		ctors:     map[*symbol.Symbol]*goCtorInfo{},
-		records:   map[*symbol.Symbol]*goRecordInfo{},
 		traits:    map[*symbol.Symbol]*goTrait{},
 		impls:     map[*ir.Impl]string{},
 		tuples:    map[int]bool{},
 		testMode:  testMode,
+
+		signatures: map[*symbol.Symbol]goSignature{},
+		variables:  map[*symbol.Symbol]string{},
+		mentions:   map[*symbol.Symbol]int{},
+		inlined:    map[*symbol.Symbol]goValue{},
+		constDicts: map[*symbol.Symbol]string{},
+		isRead:     map[string]bool{},
 	}
 }
 
@@ -146,16 +150,6 @@ func newGoGen(testMode bool) *goGen {
 type goExternal struct {
 	params  []types.Type
 	retType types.Type
-}
-
-// goCtorInfo describes a constructor of a type that is not a record.
-type goCtorInfo struct {
-	goName string // of the struct
-}
-
-type goRecordInfo struct {
-	goName string
-	fields []string // as in Rex
 }
 
 // goTrait describes the dictionaries of a trait: an interface with the methods. never is
@@ -172,17 +166,21 @@ type goGen struct {
 	tempCounter int
 
 	*namer
-	funcs     map[*symbol.Symbol]*ir.Func // at top level
+	*goTypes
 	externals map[*symbol.Symbol]*goExternal
-	typeNames map[*symbol.Symbol]goTypeNames   // of types with constructors and records
-	ctors     map[*symbol.Symbol]*goCtorInfo   // but not those of records
-	records   map[*symbol.Symbol]*goRecordInfo // by the type
 	traits    map[*symbol.Symbol]*goTrait
 	impls     map[*ir.Impl]string // the struct that is the dictionary of an impl
 	constants []ir.DConst
 	loops     []*loop      // those of the function that is being emitted which are around this place
 	labels    int          // how many there are
 	tuples    map[int]bool // the sizes of tuples that the program makes or takes apart
+
+	signatures map[*symbol.Symbol]goSignature // of functions, externals and methods of dictionaries
+	variables  map[*symbol.Symbol]string      // the types of variables and constants
+	constDicts map[*symbol.Symbol]string      // dictionaries that need nothing: how to make them
+	mentions   map[*symbol.Symbol]int         // how often expressions of the program mention something
+	inlined    map[*symbol.Symbol]goValue     // local variables that do not exist, see isInlined
+	isRead     map[string]bool                // local variables of the definition that is being emitted, see declared
 
 	// test mode support
 	testMode  bool
@@ -194,9 +192,11 @@ type testFuncInfo struct {
 	funcName string // Go function name
 }
 
+// fresh returns a name for a part of a value that the program has no name for. Local variables of the
+// program end with a number after a _.
 func (g *goGen) fresh() string {
 	g.tempCounter++
-	return fmt.Sprintf("_t%d", g.tempCounter)
+	return fmt.Sprintf("part%d", g.tempCounter)
 }
 
 // ---------------------------------------------------------------------------
@@ -235,7 +235,7 @@ func (g *goGen) emit(prog *ir.Program) (string, error) {
 	}
 
 	// Emit type definitions (ADTs, records, tuples)
-	out.WriteString(emitGoTypes(Types(prog), g.typeNames))
+	out.WriteString(g.goTypes.emit(Types(prog)))
 
 	g.buf = out
 	for _, d := range prog.Decls {
@@ -247,7 +247,9 @@ func (g *goGen) emit(prog *ir.Program) (string, error) {
 		case ir.DFuncs:
 			g.emitFuncs(&d.FuncGroup)
 		case ir.DDict:
-			g.w("var %s %s = %s", g.names[d.Sym], g.dictType(d.Trait), g.newDict(d.DictDef))
+			if g.constDicts[d.Sym] == "" {
+				g.w("var %s %s = %s", g.names[d.Sym], g.dictType(d.Trait), g.newDict(d.DictDef))
+			}
 		case ir.DExternal:
 			g.emitDExternal(d.Sym)
 		case ir.DTest:
@@ -260,7 +262,7 @@ func (g *goGen) emit(prog *ir.Program) (string, error) {
 	maps.Copy(g.tuples, tupleSizes(prog.Tree.Modules)) // the rest of the program may not mention some
 	for _, size := range slices.Sorted(maps.Keys(g.tuples)) {
 		if size > 4 { // the runtime has the others
-			fmt.Fprintf(out, "\ntype Tuple%d struct{ %s any }\n", size, strings.Join(tupleFields(size), ", "))
+			fmt.Fprintf(out, "\ntype %s struct{ %s any }\n", goTupleName(size), strings.Join(tupleFields(size), ", "))
 		}
 	}
 
@@ -276,7 +278,8 @@ func (g *goGen) emit(prog *ir.Program) (string, error) {
 		out.WriteString("\t\t}\n")
 		out.WriteString("\t}()\n")
 		out.WriteString("\trexInit()\n")
-		fmt.Fprintf(out, "\tos.Exit(int(%s.(int64)))\n", g.callStr(*prog.Start, []string{"rexArgs()"}))
+		main := g.signature(*prog.Start)
+		fmt.Fprintf(out, "\tos.Exit(int(%s))\n", goValue{g.call(*prog.Start, []string{"rexArgs()"}), main.result}.as("int64"))
 		out.WriteString("}\n")
 	}
 
@@ -330,6 +333,7 @@ func (g *goGen) emitTestMain(out *strings.Builder) {
 // ---------------------------------------------------------------------------
 
 func (g *goGen) analyze(prog *ir.Program) {
+	ir.Mentions(prog, func(s *symbol.Symbol) { g.mentions[s]++ })
 	// Companion files decide what their functions and types are called, so those
 	// names come first
 	for _, d := range prog.Decls {
@@ -337,12 +341,18 @@ func (g *goGen) analyze(prog *ir.Program) {
 			g.taken[CompanionName(ext.Sym)] = true
 		}
 	}
-	g.typeNames = g.goTypeNames(Types(prog))
+	g.goTypes = newGoTypes(Types(prog), g.goTypeNames(Types(prog)))
+	for _, d := range prog.Decls { // the types of functions mention those of dictionaries
+		if d, ok := d.(ir.DTrait); ok {
+			g.traits[d.Sym] = &goTrait{goName: g.unique("trait_" + identifier(d.Sym.Name)), decl: d}
+		}
+	}
 	for _, d := range prog.Decls {
 		switch d := d.(type) {
 		case ir.DConst:
 			if d.Sym.Name != "_" {
 				g.global(d.Sym, goDefinitionName(d.Sym))
+				g.variables[d.Sym] = g.goType(d.Scheme.Ty)
 			}
 			g.constants = append(g.constants, d)
 
@@ -353,33 +363,33 @@ func (g *goGen) analyze(prog *ir.Program) {
 				} else {
 					g.global(f.Sym, goDefinitionName(f.Sym))
 				}
-				g.funcs[f.Sym] = f
-			}
-
-		case ir.DType:
-			names := g.typeNames[d.Sym]
-			if d.Record != nil {
-				g.records[d.Sym] = &goRecordInfo{goName: names.name, fields: d.Fields}
-			}
-			for i, c := range d.Ctors {
-				g.ctors[c.Sym] = &goCtorInfo{goName: names.ctors[i]}
+				g.declare(f)
 			}
 
 		case ir.DTrait:
-			g.traits[d.Sym] = &goTrait{goName: g.unique("trait_" + identifier(d.Sym.Name)), decl: d}
+			for _, m := range d.Methods {
+				g.signatures[m.Sym] = g.methodSignature(m)
+			}
 
 		case ir.DImpl:
 			g.impls[d.Impl] = g.unique(fmt.Sprintf("dict_%s_%s", identifier(d.Decl.Trait.Name), identifier(d.Decl.Target.String())))
 
 		case ir.DDict:
-			g.global(d.Sym, "dict_"+identifier(d.Sym.Name)+"_of")
 			if d.Type == symbol.Never {
 				g.traits[d.Trait].never = g.unique("dict_" + identifier(d.Trait.Name) + "_of_nothing")
+			}
+			if len(d.Needs) == 0 {
+				g.constDicts[d.Sym] = g.newDict(d.DictDef)
+			} else {
+				g.global(d.Sym, "dict_"+identifier(d.Sym.Name)+"_of")
 			}
 
 		case ir.DExternal:
 			g.global(d.Sym, goDefinitionName(d.Sym))
-			g.externals[d.Sym] = analyzeGoExternal(d)
+			e := analyzeGoExternal(d)
+			g.externals[d.Sym] = e
+			g.variables[d.Sym] = g.goType(d.Scheme.Ty)
+			g.signatures[d.Sym] = g.signatureOf(nil, d.Scheme.Ty, len(e.params))
 
 		case ir.DTest:
 			if g.testMode {
@@ -417,43 +427,6 @@ func Types(prog *ir.Program) []ir.DType {
 		}
 	}
 	return types
-}
-
-// emitGoTypes returns the Go types for types of Rex. nameOf says what to call
-// them.
-func emitGoTypes(types []ir.DType, names map[*symbol.Symbol]goTypeNames) string {
-	var b strings.Builder
-	for _, t := range types {
-		if t.Record != nil {
-			continue
-		}
-		iface := names[t.Sym].name
-		fmt.Fprintf(&b, "type %s interface{ tag%s() int }\n\n", iface, iface)
-		for tag, ctor := range t.Ctors {
-			structName := names[t.Sym].ctors[tag]
-			if ctor.Args == 0 {
-				fmt.Fprintf(&b, "type %s struct{}\n", structName)
-			} else {
-				fmt.Fprintf(&b, "type %s struct {\n", structName)
-				for i := range ctor.Args {
-					fmt.Fprintf(&b, "\tF%d any\n", i)
-				}
-				b.WriteString("}\n")
-			}
-			fmt.Fprintf(&b, "func (%s) tag%s() int { return %d }\n\n", structName, iface, tag)
-		}
-	}
-	for _, t := range types {
-		if t.Record == nil {
-			continue
-		}
-		fmt.Fprintf(&b, "type %s struct {\n", names[t.Sym].name)
-		for _, field := range t.Fields {
-			fmt.Fprintf(&b, "\t%s any\n", goFieldName(field))
-		}
-		b.WriteString("}\n\n")
-	}
-	return b.String()
 }
 
 // tupleFields returns the names of the fields of a tuple.
@@ -518,18 +491,23 @@ func (g *goGen) dictType(trait *symbol.Symbol) string {
 // goMethodName returns what a method of a trait is called in the interface.
 func goMethodName(method *symbol.Symbol) string { return "m_" + identifier(method.Name) }
 
-// methodParams returns the parameters of a method of a dictionary, and their names.
-func (g *goGen) methodParams(m ir.MethodSlot) (params string, dicts, args []string) {
+// methodSignature returns the type of a method of a dictionary.
+func (g *goGen) methodSignature(m ir.MethodSlot) goSignature {
+	return g.signatureOf(m.Scheme.Constraints[1:], m.Scheme.Ty, m.Params)
+}
+
+// named returns the parameters and the result of a function, and names for what it gets.
+func (s goSignature) named() (head string, dicts, args []string) {
 	var list []string
-	for i, c := range m.Scheme.Constraints[1:] {
+	for i, ty := range s.dicts {
 		dicts = append(dicts, fmt.Sprintf("d%d", i))
-		list = append(list, dicts[i]+" "+g.dictType(c.Trait))
+		list = append(list, dicts[i]+" "+ty)
 	}
-	for i := range m.Params {
+	for i, ty := range s.params {
 		args = append(args, fmt.Sprintf("a%d", i))
-		list = append(list, args[i]+" any")
+		list = append(list, args[i]+" "+ty)
 	}
-	return strings.Join(list, ", "), dicts, args
+	return fmt.Sprintf("(%s) %s", strings.Join(list, ", "), s.result), dicts, args
 }
 
 // emitTrait emits the interface of a trait's dictionaries, and the dictionary of a type
@@ -537,8 +515,8 @@ func (g *goGen) methodParams(m ir.MethodSlot) (params string, dicts, args []stri
 func (g *goGen) emitTrait(t *goTrait) {
 	g.w("type %s interface {", t.goName)
 	for _, m := range t.decl.Methods {
-		params, _, _ := g.methodParams(m)
-		g.w("\t%s(%s) any", goMethodName(m.Sym), params)
+		head, _, _ := g.signatures[m.Sym].named()
+		g.w("\t%s%s", goMethodName(m.Sym), head)
 	}
 	g.w("}\n")
 	if t.never == "" {
@@ -546,12 +524,12 @@ func (g *goGen) emitTrait(t *goTrait) {
 	}
 	g.w("type %s struct{}\n", t.never)
 	for _, m := range t.decl.Methods {
-		params, _, _ := g.methodParams(m)
+		head, _, _ := g.signatures[m.Sym].named()
 		stop := fmt.Sprintf("panic(%q)", noValueMessage(m.Sym))
 		if m.Params == 0 { // mentioning it is no call yet
 			stop = fmt.Sprintf("return func(any) any { %s }", stop)
 		}
-		g.w("func (%s) %s(%s) any { %s }", t.never, goMethodName(m.Sym), params, stop)
+		g.w("func (%s) %s%s { %s }", t.never, goMethodName(m.Sym), head, stop)
 	}
 	g.w("")
 }
@@ -562,7 +540,8 @@ func noValueMessage(method *symbol.Symbol) string {
 	return fmt.Sprintf("%s was called for a value of a type that has none", method.Name)
 }
 
-// emitImpl emits the struct that is the dictionary of an impl. It holds what the impl needs.
+// emitImpl emits the struct that is the dictionary of an impl. It holds what the impl needs. Its
+// methods have the types that the trait says, and call the functions of the impl, which know more.
 func (g *goGen) emitImpl(impl *ir.Impl) {
 	g.w("type %s struct {", g.impls[impl])
 	needs := make([]string, len(impl.Decl.Scheme.Constraints))
@@ -572,10 +551,18 @@ func (g *goGen) emitImpl(impl *ir.Impl) {
 	}
 	g.w("}\n")
 	for i, m := range g.traits[impl.Decl.Trait].decl.Methods {
-		params, dicts, args := g.methodParams(m)
-		f := g.funcs[impl.Methods[i]]
-		g.w("func (d %s) %s(%s) any { return %s }", g.impls[impl], goMethodName(m.Sym), params,
-			goPartial(g.names[f.Sym], slices.Concat(needs, dicts, args), len(f.Params)-m.Params))
+		method, f := g.signatures[m.Sym], g.signatures[impl.Methods[i]]
+		head, dicts, args := method.named()
+		for j := range args {
+			args[j] = goValue{args[j], method.params[j]}.as(f.params[j])
+		}
+		var more []string // what the function gets one by one after that
+		for j, ty := range f.params[m.Params:] {
+			more = append(more, fmt.Sprintf("more%d", j))
+			args = append(args, goValue{more[j], goAny}.as(ty))
+		}
+		call := goValue{fmt.Sprintf("%s(%s)", g.names[impl.Methods[i]], strings.Join(slices.Concat(needs, dicts, args), ", ")), f.result}
+		g.w("func (d %s) %s%s { return %s }", g.impls[impl], goMethodName(m.Sym), head, goLambda(more, call).as(method.result))
 	}
 	g.w("")
 }
@@ -598,12 +585,17 @@ func (g *goGen) newDict(d ir.DictDef) string {
 	return fmt.Sprintf("%s{%s}", g.impls[d.Impl], strings.Join(needs, ", "))
 }
 
-// dict returns the name of a dictionary.
+// dict returns a dictionary. One that needs nothing is an empty struct, so making it costs nothing. If
+// a function is inlined that gets it, Go knows which methods it has.
 func (g *goGen) dict(d *symbol.Symbol) string {
+	if made := g.constDicts[d]; made != "" {
+		return made
+	}
 	if name := g.names[d]; name != "" {
+		g.isRead[name] = true
 		return name
 	}
-	return g.local(d)
+	return g.read(d)
 }
 
 // ---------------------------------------------------------------------------
@@ -616,7 +608,7 @@ func (g *goGen) dict(d *symbol.Symbol) string {
 func (g *goGen) emitConstants() {
 	for _, c := range g.constants {
 		if c.Sym.Name != "_" {
-			g.w("var %s any", g.names[c.Sym])
+			g.w("var %s %s", g.names[c.Sym], g.variables[c.Sym])
 		}
 	}
 	// Go takes long to compile a very large function
@@ -639,20 +631,21 @@ func (g *goGen) emitConstants() {
 // emitAssignments works out some constants.
 func (g *goGen) emitAssignments(constants []ir.DConst) {
 	for _, c := range constants {
-		g.startFunction()
 		to := goDest{}
 		if c.Sym.Name != "_" {
-			to = assignTo(g.names[c.Sym])
+			to = assignTo(g.names[c.Sym], g.variables[c.Sym])
 		}
-		if isSimple(c.Body) {
+		g.definition(func() {
+			if isSimple(c.Body) {
+				g.emitExpr(c.Body, to)
+				return
+			}
+			g.w("{")
+			g.indent++
 			g.emitExpr(c.Body, to)
-			continue
-		}
-		g.w("{")
-		g.indent++
-		g.emitExpr(c.Body, to)
-		g.indent--
-		g.w("}")
+			g.indent--
+			g.w("}")
+		})
 	}
 }
 
@@ -667,72 +660,57 @@ func (g *goGen) emitDTest(d ir.DTest) {
 	i := slices.IndexFunc(g.testFuncs, func(t testFuncInfo) bool { return t.name == d.Name })
 	g.w("func %s() {", g.testFuncs[i].funcName)
 	g.indent++
-	g.startFunction()
-	g.emitExpr(d.Body, goDest{})
+	g.definition(func() { g.emitExpr(d.Body, goDest{}) })
 	g.indent--
 	g.w("}\n")
 }
 
-// emitDExternal emits a function that takes and returns values of Rex, and calls the one in
-// the companion file.
+// emitDExternal emits a function that takes and returns values as the program has them, and calls the
+// one in the companion file.
 func (g *goGen) emitDExternal(sym *symbol.Symbol) {
-	fi := g.externals[sym]
-	goName := g.names[sym]
-	compName := CompanionName(sym)
-
-	if len(fi.params) == 0 {
-		// Zero-arity: variable
-		fmt.Fprintf(g.buf, "var %s any = %s\n\n", goName, compName)
+	e, s, name := g.externals[sym], g.signatures[sym], CompanionName(sym)
+	if len(e.params) == 0 {
+		g.w("var %s %s = %s\n", g.names[sym], g.variables[sym], fromCompanion(name, g.variables[sym]))
 		return
 	}
-
-	// Determine wrapper pattern from return type
-	rk := returnKind(fi.retType)
-
-	// Emit function signature: func rex_Name(p0 any, p1 any, ...) any {
-	fmt.Fprintf(g.buf, "func %s(", goName)
-	for i := range fi.params {
-		if i > 0 {
-			g.buf.WriteString(", ")
-		}
-		fmt.Fprintf(g.buf, "p%d any", i)
-	}
-	g.buf.WriteString(") any {\n")
-
-	// Build companion call arguments with type assertions
-	var callArgs strings.Builder
-	for i, p := range fi.params {
-		if i > 0 {
-			callArgs.WriteString(", ")
-		}
-		goTy := unboxedType(p)
-		if goTy == "any" {
-			fmt.Fprintf(&callArgs, "p%d", i)
-		} else {
-			fmt.Fprintf(&callArgs, "p%d.(%s)", i, goTy)
+	head, _, args := s.named()
+	for i, p := range e.params {
+		if ty := companionType(p); ty != s.params[i] { // it sees an any, whatever the type is here
+			args[i] = fmt.Sprintf("%s(%s)", ty, args[i])
 		}
 	}
-	call := fmt.Sprintf("%s(%s)", compName, callArgs.String())
-
-	switch rk {
+	call := fmt.Sprintf("%s(%s)", name, strings.Join(args, ", "))
+	g.w("func %s%s {", g.names[sym], head)
+	switch returnKind(e.retType) {
 	case "maybe":
-		fmt.Fprintf(g.buf, "\tval := %s\n", call)
-		g.buf.WriteString("\tif val == nil { return Rex_Maybe_Nothing{} }\n")
-		g.buf.WriteString("\treturn Rex_Maybe_Just{F0: *val}\n")
-
+		g.w("\tval := %s", call)
+		g.w("\tif val == nil { return Rex_Maybe_Nothing{} }")
+		g.w("\treturn Rex_Maybe_Just{F0: *val}")
 	case "unit":
-		fmt.Fprintf(g.buf, "\terr := %s\n", call)
-		g.buf.WriteString("\tif err != nil { return Rex_Result_Err{F0: err.Error()} }\n")
-		g.buf.WriteString("\treturn Rex_Result_Ok{F0: nil}\n")
-
+		g.w("\terr := %s", call)
+		g.w("\tif err != nil { return Rex_Result_Err{F0: err.Error()} }")
+		g.w("\treturn Rex_Result_Ok{F0: nil}")
 	case "result":
-		fmt.Fprintf(g.buf, "\tval, err := %s\n", call)
-		g.buf.WriteString("\tif err != nil { return Rex_Result_Err{F0: err.Error()} }\n")
-		g.buf.WriteString("\treturn Rex_Result_Ok{F0: val}\n")
-
+		g.w("\tval, err := %s", call)
+		g.w("\tif err != nil { return Rex_Result_Err{F0: err.Error()} }")
+		g.w("\treturn Rex_Result_Ok{F0: val}")
 	default:
-		fmt.Fprintf(g.buf, "\treturn %s\n", call)
+		if isType(e.retType, symbol.Unit) { // whatever it returns, the program gets ()
+			g.w("\t%s", call)
+			g.w("\treturn nil")
+		} else {
+			g.w("\treturn %s", fromCompanion(call, s.result))
+		}
 	}
+	g.w("}\n")
+}
 
-	g.buf.WriteString("}\n\n")
+// fromCompanion returns what a companion function gives as a value of a Go type. It can have that
+// type already, or be an any or a struct.
+func fromCompanion(value, ty string) string {
+	switch ty {
+	case goAny, "int64", "float64", "string", "bool", goList: // it has to have this type
+		return value
+	}
+	return fmt.Sprintf("any(%s).(%s)", value, ty)
 }

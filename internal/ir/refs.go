@@ -7,15 +7,33 @@ import "github.com/maggisk/rexlang/internal/symbol"
 // dictionary mentions all functions of the impl.
 func Refs(expr Expr, visit func(*symbol.Symbol)) { refsTo(visit).expr(expr) }
 
+// Mentions calls visit for everything with a name that some expression of a program mentions.
+func Mentions(prog *Program, visit func(*symbol.Symbol)) {
+	r := refsTo(visit)
+	for _, d := range prog.Decls {
+		switch d := d.(type) {
+		case DFuncs:
+			r.group(&d.FuncGroup)
+		case DDict:
+			r.dict(d.DictDef)
+		case DConst:
+			r.expr(d.Body)
+		case DTest:
+			r.expr(d.Body)
+		}
+	}
+}
+
 // refs is what to do with the things that a program mentions.
 type refs struct {
 	name func(*symbol.Symbol) // functions, values and dictionaries
 	made func(DictDef)        // a dictionary is made
 	call func(*symbol.Symbol) // a method is called that a dictionary has
+	jump func(*symbol.Symbol) // a function that the program goes on with
 }
 
 func refsTo(visit func(*symbol.Symbol)) refs {
-	r := refs{name: visit, call: func(*symbol.Symbol) {}}
+	r := refs{name: visit, call: func(*symbol.Symbol) {}, jump: visit}
 	r.made = func(d DictDef) {
 		if d.Impl != nil {
 			for _, m := range d.Impl.Methods {
@@ -45,8 +63,19 @@ func (r refs) expr(expr Expr) {
 		r.expr(e.Body)
 	case EJump:
 		r.atoms(e.Args...)
-		r.callee(e.Callee)
+		r.jump(e.Sym)
+		for _, d := range e.Dicts {
+			r.name(d)
+		}
 	}
+}
+
+// Uses calls visit for everything that the functions mention, as Refs does, but not for where they
+// only jump to.
+func (g *FuncGroup) Uses(visit func(*symbol.Symbol)) {
+	r := refsTo(visit)
+	r.jump = func(*symbol.Symbol) {}
+	r.group(g)
 }
 
 func (r refs) group(g *FuncGroup) {

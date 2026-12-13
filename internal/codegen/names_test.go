@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/ir"
 	"github.com/maggisk/rexlang/internal/symbol"
@@ -74,11 +75,10 @@ func TestNamesOfConstructors(t *testing.T) {
 		typ(a, false, "S", "_C", "C"), typ(a, false, "S__", "C"), typ(a, false, "S__C", "D"), typ(a, false, "S_", "C"),
 		typ(b, true, "A__S", "C"), typ(b, true, "Msg", "Clicked"),
 	)
-	g := newGoGen(false)
-	g.analyze(prog)
+	namesOf := newNamer().goTypeNames(Types(prog))
 	seen := map[string]bool{}
 	for _, t2 := range Types(prog) {
-		names := g.typeNames[t2.Sym]
+		names := namesOf[t2.Sym]
 		for _, name := range append([]string{names.name}, names.ctors...) {
 			if seen[name] {
 				t.Errorf("two things are called %s", name)
@@ -165,7 +165,7 @@ func TestJSTypesOfRecordWithReservedNames(t *testing.T) {
 
 // A package can have a - in its name, but not a package of Go.
 func TestGoPackageOfCompanionFiles(t *testing.T) {
-	types := []ir.DType{{Sym: &symbol.Symbol{Name: "T", Module: &symbol.Module{Path: "A"}}, Public: true}}
+	types := []ir.DType{{Sym: &symbol.Symbol{Name: "T", Module: &symbol.Module{Path: "A"}}, Public: true, Decl: &core.Type{}}}
 	files, err := GenerateLibTypes("lib-a", [][]ir.DType{types})
 	if err != nil {
 		t.Fatal(err)

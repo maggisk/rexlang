@@ -507,6 +507,9 @@ func (l *lowerer) expr(expr core.Expr) Expr {
 	case *core.Let:
 		return l.let(e)
 	case *core.If:
+		if c, ok := e.Cond.(*core.Binary); ok && slices.Contains(comparisons[2:], c.Op) && !core.ComparesDirectly(c.Op, c.Left.Type()) {
+			return l.expr(l.ordering(c, e.Node, e.Then, e.Else))
+		}
 		return l.atom(e.Cond, func(cond Atom) Expr {
 			return EComplex{C: CIf{Cond: cond, Then: l.expr(e.Then), Else: l.expr(e.Else), Ty: e.Ty}}
 		})
@@ -619,24 +622,36 @@ var comparisons = []string{"Eq", "Neq", "Lt", "Gt", "Leq", "Geq"}
 // comparison returns what an operator means that uses an impl: x == y is eq x y, and x < y is
 // true if compare x y is LT.
 func (l *lowerer) comparison(e *core.Binary) core.Expr {
-	result := applied(l.methodFor(e.Evidence, e.Left.Type(), e.Left.Place()), e.Left, e.Right)
 	boolean := core.Node{Ty: types.TBool, At: e.At}
-	switch e.Op {
-	case "Eq":
-		return result
-	case "Neq":
-		return applied(&core.Var{Node: core.Node{Ty: types.TFun(types.TBool, types.TBool), At: e.At}, Sym: symbol.Not}, result)
+	if e.Op == "Eq" || e.Op == "Neq" {
+		equal := applied(l.methodFor(e.Evidence, e.Left.Type(), e.Left.Place()), e.Left, e.Right)
+		if e.Op == "Eq" {
+			return equal
+		}
+		return applied(&core.Var{Node: core.Node{Ty: types.TFun(types.TBool, types.TBool), At: e.At}, Sym: symbol.Not}, equal)
 	}
+	return l.ordering(e, boolean, &core.Bool{Node: boolean, Value: true}, &core.Bool{Node: boolean, Value: false})
+}
+
+// ordering returns a match that goes on with one of two expressions, depending on what an operator
+// such as < says.
+func (l *lowerer) ordering(e *core.Binary, result core.Node, yes, no core.Expr) core.Expr {
+	compared := applied(l.methodFor(e.Evidence, e.Left.Type(), e.Left.Place()), e.Left, e.Right)
 	// One ordering gives one answer, and the other two the other
-	ctors := l.tree.TypeOf(recordOf(result.Type())).Ctors // LT, EQ, GT
-	ctor, is := ctors[0], e.Op == "Lt"
-	if e.Op == "Gt" || e.Op == "Leq" {
-		ctor, is = ctors[2], e.Op == "Gt"
+	ctors := l.tree.TypeOf(recordOf(compared.Type())).Ctors // LT, EQ, GT
+	ctor, is, isNot := ctors[0], yes, no
+	switch e.Op {
+	case "Gt":
+		ctor = ctors[2]
+	case "Leq":
+		ctor, is, isNot = ctors[2], no, yes
+	case "Geq":
+		is, isNot = no, yes
 	}
-	ordering := core.Node{Ty: result.Type(), At: e.At}
-	return &core.Match{Node: boolean, Scrutinee: result, Arms: []core.Arm{
-		{Pat: &core.PCtor{Node: ordering, Sym: ctor.Sym}, Body: &core.Bool{Node: boolean, Value: is}},
-		{Pat: &core.PWild{Node: ordering}, Body: &core.Bool{Node: boolean, Value: !is}},
+	ordering := core.Node{Ty: compared.Type(), At: e.At}
+	return &core.Match{Node: result, Scrutinee: compared, Arms: []core.Arm{
+		{Pat: &core.PCtor{Node: ordering, Sym: ctor.Sym}, Body: is},
+		{Pat: &core.PWild{Node: ordering}, Body: isNot},
 	}}
 }
 

@@ -377,7 +377,8 @@ func (g *jsGen) emitLoop(l *loop, repeats bool) {
 
 // emitJump starts the next turn of a loop.
 func (g *jsGen) emitJump(e ir.EJump) {
-	variables, values, then, ok := jumpTo(g.loops, e.Sym, slices.Concat(g.dictNames(e.Dicts), g.atoms(e.Args)))
+	args := slices.Concat(g.dictNames(e.Dicts), g.atoms(e.Args))
+	variables, values, then, ok := jumpTo(g.loops, e.Sym, func(i int) string { return args[i] })
 	if !ok {
 		g.w("return %s;", g.callStr(e.Callee, g.atoms(e.Args)))
 		return
@@ -775,6 +776,12 @@ func (g *jsGen) emitMatch(c ir.CMatch, to jsDest) {
 			return
 		}
 	}
+}
+
+// patBinding is a variable of a pattern and the part of the value that it stands for.
+type patBinding struct {
+	sym  *symbol.Symbol
+	expr string
 }
 
 // pattern adds what has to be true for a value to match a pattern, and its variables.

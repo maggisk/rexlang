@@ -43,11 +43,11 @@ func GenerateLibTypes(pkgName string, modules [][]ir.DType) ([]string, error) {
 	if err := checkPublicTypes(all); err != nil {
 		return nil, err
 	}
-	names := newNamer().goTypeNames(all)
+	form := newGoTypes(all, newNamer().goTypeNames(all))
 	files := make([]string, len(modules))
 	for i, types := range modules {
 		if len(types) > 0 {
-			files[i] = fmt.Sprintf("package %s\n\n", identifier(pkgName)) + emitGoTypes(types, names)
+			files[i] = fmt.Sprintf("package %s\n\n", identifier(pkgName)) + form.emit(types)
 		}
 	}
 	return files, nil

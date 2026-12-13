@@ -500,7 +500,7 @@ func (v *verifier) mentions(tree core.Expr, inIR func(refs)) {
 			fail("it mentions %s, which it does not in the typed tree", s.Name)
 		}
 	}
-	inIR(refs{name: mentioned, call: mentioned, made: func(DictDef) {}})
+	inIR(refs{name: mentioned, call: mentioned, jump: mentioned, made: func(DictDef) {}})
 }
 
 // group checks functions that can jump to each other. outer is the loop of the function that
@@ -1408,7 +1408,7 @@ func (v *verifier) order() {
 				reach(impl.Methods[i])
 			}
 		}
-		r := refs{name: reach, made: func(d DictDef) {
+		r := refs{name: reach, jump: reach, made: func(d DictDef) {
 			if d.Impl != nil && !impls[d.Impl] {
 				impls[d.Impl] = true
 				for called := range calls {

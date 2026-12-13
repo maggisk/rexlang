@@ -23,10 +23,13 @@ type RexList struct {
 	Tail *RexList
 }
 
-// rexList returns a value as a list. Nothing at all counts as an empty one.
+// rexList returns a value as a list. A companion file can have left out an empty one, as in a
+// struct of which it does not set a field.
 func rexList(v any) *RexList {
-	list, _ := v.(*RexList)
-	return list
+	if v == nil {
+		return nil
+	}
+	return v.(*RexList)
 }
 
 // rexListOf returns a list of some values, see mostNested.
@@ -73,7 +76,7 @@ type rexNum interface {
 	mul(a, b any) any
 	div(a, b any) any
 	neg(a any) any
-	fromInt(n any) any
+	fromInt(n int64) any
 }
 
 type rexIntNum struct{}
@@ -83,7 +86,7 @@ func (rexIntNum) sub(a, b any) any  { return a.(int64) - b.(int64) }
 func (rexIntNum) mul(a, b any) any  { return a.(int64) * b.(int64) }
 func (rexIntNum) div(a, b any) any  { return a.(int64) / b.(int64) }
 func (rexIntNum) neg(a any) any     { return -a.(int64) }
-func (rexIntNum) fromInt(n any) any { return n }
+func (rexIntNum) fromInt(n int64) any { return n }
 
 type rexFloatNum struct{}
 
@@ -92,24 +95,20 @@ func (rexFloatNum) sub(a, b any) any  { return a.(float64) - b.(float64) }
 func (rexFloatNum) mul(a, b any) any  { return a.(float64) * b.(float64) }
 func (rexFloatNum) div(a, b any) any  { return a.(float64) / b.(float64) }
 func (rexFloatNum) neg(a any) any     { return -a.(float64) }
-func (rexFloatNum) fromInt(n any) any { return float64(n.(int64)) }
+func (rexFloatNum) fromInt(n int64) any { return float64(n) }
 
 // ---------------------------------------------------------------------------
 // Core builtins
 // ---------------------------------------------------------------------------
 
-func rex_showInt(v any) any {
-	return strconv.FormatInt(v.(int64), 10)
+func rex_showInt(n int64) string {
+	return strconv.FormatInt(n, 10)
 }
 
-func rex_showFloat(v any) any {
-	return rexFloatText(v.(float64))
-}
-
-// rexFloatText returns a Float as text: the shortest one that stands for the same number,
+// rex_showFloat returns a Float as text: the shortest one that stands for the same number,
 // with a decimal point or an exponent so that it looks like no Int. Very large and very
 // small numbers have an exponent, from the same size on as in JavaScript.
-func rexFloatText(f float64) string {
+func rex_showFloat(f float64) string {
 	size := math.Abs(f)
 	switch {
 	case math.IsNaN(f):
@@ -129,16 +128,12 @@ func rexFloatText(f float64) string {
 	return s
 }
 
-func rex_not(v any) any {
-	return !v.(bool)
+func rex_error(msg string) any {
+	panic("error: " + msg)
 }
 
-func rex_error(msg any) any {
-	panic(fmt.Sprintf("error: %s", msg.(string)))
-}
-
-func rex_todo(msg any) any {
-	panic(fmt.Sprintf("TODO: %s", msg.(string)))
+func rex_todo(msg string) any {
+	panic("TODO: " + msg)
 }
 
 // ---------------------------------------------------------------------------

@@ -78,3 +78,8 @@ func (s Shape) isSelf(part types.Type) bool { return core.Equal(part, s.Ty) }
 func (s Shape) containsItself() bool {
 	return slices.ContainsFunc(s.Ctors, func(c Ctor) bool { return slices.ContainsFunc(c.Args, s.isSelf) })
 }
+
+// hasArguments reports whether some constructor has arguments.
+func (s Shape) hasArguments() bool {
+	return slices.ContainsFunc(s.Ctors, func(c Ctor) bool { return len(c.Args) > 0 })
+}
