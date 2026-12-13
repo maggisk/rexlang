@@ -223,6 +223,9 @@ impl Show (Box a) where
 -- This one needs nothing
 impl Eq (Box a) where
     eq _ _ = true
+
+-- All impls of this one are derived
+export type Wrap a = Wrap a
 `
 	const start = `
 map f xs =
@@ -252,6 +255,8 @@ id x = x
 		{"a constraint that does not exist, next to one that does", "a = id (if eq (Box []) (Box []) then [] else [])\n\nb = (1 :: a, \"\" :: a)\n\nc = sorted []\n\nd = 1 :: c", map[string]string{"a": "[a]", "c": "[Int]"}, ""},
 		{"a partial application", "text prefix x = prefix ++ show (Box x)\n\na = text \"a\"\n\nb = (a 1, a \"\")", map[string]string{"a": "Show a => a -> String"}, ""},
 		{"one that does something", "text prefix x = prefix ++ show (Box x)\n\na = text (id \"a\")\n\nb = a 1", map[string]string{"a": "Int -> String"}, ""},
+		{"a derived impl", "text prefix x = prefix ++ show (Wrap x)\n\na = text (id \"a\")\n\nb = a 1", map[string]string{"text": "Show a => String -> a -> String", "a": "Int -> String"}, ""},
+		{"a derived impl that uses one in the source", "text prefix x = prefix ++ show (Wrap (Box x))\n\na = text (id \"a\")\n\nb = a 1", map[string]string{"a": "Int -> String"}, ""},
 		{"one through another", "a = id sorted\n\nb = id a\n\nc = b [1]", map[string]string{"a": "[Int] -> [Int]", "b": "[Int] -> [Int]"}, ""},
 		{"a signature", "a : Ord a => [a]\na = sorted []\n\nb = (1 :: a, \"\" :: a)", map[string]string{"a": "Ord a => [a]"}, ""},
 		{"a signature that lacks it", "a : [a]\na = sorted []", nil, "a : Ord a => [a]"},
@@ -263,7 +268,11 @@ id x = x
 			for from, check := range map[string]func() (*checkedProgram, error){
 				"the same module": func() (*checkedProgram, error) { return checkWith(nil, own) },
 				"another": func() (*checkedProgram, error) {
-					return checkWith(library, "import Library (Box, unbox)\n"+start+tt.code+"\n")
+					return checkWith(library, "import Library (Box, unbox, Wrap)\n"+start+tt.code+"\n")
+				},
+				"another that uses the impls itself": func() (*checkedProgram, error) {
+					library := map[string]string{"Library": box + "\nused = show (Wrap (Box 1))\n"}
+					return checkWith(library, "import Library (Box, unbox, Wrap)\n"+start+tt.code+"\n")
 				},
 			} {
 				p, err := check()

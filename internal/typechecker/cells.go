@@ -127,6 +127,10 @@ import (
 // an impl could create a cell once it has the t, and return a function that keeps
 // it. The type does not tell, so checkImplMethod rejects such an impl.
 //
+// Derived impls (derive.go) need no attention. They do nothing before they have all arguments,
+// and then only use the same trait for what is in a value. So if they can create a cell, it is
+// through another impl, and because of that one the trait counts already.
+//
 // The trait's own variable is left out of this. As long as nobody has chosen it,
 // it belongs to an enclosing function, or x has a constraint on it. And it says
 // nothing about the other variables: if it is chosen to contain one of them, it is

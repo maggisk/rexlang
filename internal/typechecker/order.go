@@ -24,7 +24,8 @@ import (
 // the typed tree.
 //
 // A constant needs the constants that it mentions, those that the functions it mentions
-// do, and so on. If the code that this reaches mentions a method for which the impl is
+// do, and so on. An operator such as == mentions the method that it stands for, and "${x}"
+// mentions show. If the code that this reaches mentions a method for which the impl is
 // known, the method of that impl counts too. If it passes the evidence of an impl to
 // something, then it depends on which methods that something calls. A method of the impl
 // counts if any code that was reached calls the method without knowing the impl. That can be too much,

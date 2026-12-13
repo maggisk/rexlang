@@ -10,6 +10,7 @@ import (
 
 	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/diag"
+	"github.com/maggisk/rexlang/internal/resolve"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
@@ -221,6 +222,9 @@ func TestNoImpl(t *testing.T) {
 			"Stream Int has no Eq, because argument 2 of its constructor Cons is a function. Compare something else", 3},
 		{"a type of another module", "import Pages.Home (model)\n\nx = eq model model",
 			"Model has no Eq, because its field click is a function. Write an impl of Eq for Model in Pages.Home, or compare something else", 3},
+		// What is used first is checked first, but the first place in the source counts
+		{"two places", "external type Handle\n\ntype A = A (Own Handle)\n\ntype B = B (Own Handle)\n\ntype Own a = Own a\n\nimpl Eq (Own a) where\n    eq x y = match (x, y) when (Own a, Own b) -> a == b\n\nx h = eq (B h) (B h) && y h\n\ny h = eq (A h) (A h) && z h\n\nz h = eq h (Own (handle h))\n\nhandle : Own Handle -> Handle\nhandle h = match h when Own x -> x",
+			"B has no Eq, because the argument of its constructor B contains a value of the external type Handle. Write an impl of Eq for B, or compare something else", 12},
 		{"a function", "x = eq next next", "no Eq instance for type Int -> Int, because functions cannot be compared", 1},
 		{"a function as the argument of a type", "x = show (Box next)", "no Show instance for type Int -> Int, because functions cannot be shown", 1},
 		// Inside of H, the function would be shown. But the impl for Box asks for more
@@ -275,6 +279,81 @@ func TestImplsThatUseOperators(t *testing.T) {
 		if _, err := checkWith(nil, "type T = T Int T | End\n\n"+code+"\n"); err != nil {
 			t.Errorf("%v\n%s", err, code)
 		}
+	}
+}
+
+// Nothing decides what is in this list, so it has no impls. A test can nevertheless show and
+// compare it, because that makes no difference.
+func TestImplsForNothing(t *testing.T) {
+	if _, err := checkWith(nil, `
+type Box a = Box a
+
+shown : Show a => [a] -> [a]
+shown xs = xs
+
+xs = shown []
+
+test "nothing" =
+    assert (xs == [])
+    assert (show xs == "[]")
+    assert (Box xs <= Box [])
+    assert ("${(Box xs, 1)}" == "(Box [], 1)")
+`); err != nil {
+		t.Error(err)
+	}
+}
+
+// If the main of a module could start a program, but nothing starts with it, and the module is
+// only right without that, it is checked once more. The impls of the first time are gone then.
+func TestDerivedImplsWhenMainDoesNotCount(t *testing.T) {
+	p, err := resolved(nil, `
+type T = T (Int, Bool)
+
+text = show (T (1, true))
+
+trait Label a where
+    label : a -> Int
+
+impl Label Int where
+    label n = n + limit
+
+-- With main, these are Ints, and then limit needs itself
+xs = labelled []
+
+labelled : Label a => [a] -> [a]
+labelled ys = ys
+
+limit = total xs
+
+total ys =
+    match ys
+        when [y|_] ->
+            label y
+        when [] ->
+            0
+
+main args =
+    match xs
+        when [x|_] ->
+            x
+        when [] ->
+            error "nothing"
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Check(p, func(*resolve.Module) bool { return true }); err == nil || !strings.Contains(err.Error(), "the constant limit is defined through itself") {
+		t.Errorf("as a program: %v", err)
+	}
+	result, err := Check(p, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.checks < 3 {
+		t.Errorf("the module was not checked again: %d checks", result.checks)
+	}
+	if err := core.Verify(result.Program); err != nil {
+		t.Error(err)
 	}
 }
 
