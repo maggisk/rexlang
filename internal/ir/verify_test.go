@@ -618,6 +618,18 @@ func TestVerifyCatchesMistakes(t *testing.T) {
 				return e
 			})
 		}, "is there twice"},
+		"an operator where an impl has to compare": {func(p *ir.Program) {
+			f := function(p, "label")
+			f.Body = steps(f.Body, func(e ir.Expr) ir.Expr {
+				if x, ok := e.(ir.ELet); ok {
+					if call, ok := x.Bind.(ir.CCall); ok && call.Sym.Name == "Ordering:eq" {
+						x.Bind = ir.CBinop{Op: "Eq", Left: call.Args[0], Right: call.Args[1], Ty: types.TBool}
+						return x
+					}
+				}
+				return e
+			})
+		}, "Eq compares values of type Ordering without their impl"},
 		"it starts with something else": {func(p *ir.Program) { p.Start.Sym = function(p, "kind").Sym }, "starts with something else than the main"},
 		"it starts with nothing":        {func(p *ir.Program) { p.Start = nil }, "starts with something else than the main"},
 		"a definition that the typed tree does not have": {func(p *ir.Program) {
