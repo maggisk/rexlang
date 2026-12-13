@@ -136,6 +136,14 @@ func TestRemoveOldBuilds(t *testing.T) {
 	if len(left) != maxBuilds+5+1+len(others) {
 		t.Errorf("%d folders are left", len(left))
 	}
+
+	// A command that found out about the age of a build before another one used it
+	for name, want := range map[string]bool{named("recent-tests", 0): true, named("a", 0): false} {
+		removeBuild(filepath.Join(cache, name))
+		if _, err := os.Stat(filepath.Join(cache, name)); (err == nil) != want {
+			t.Errorf("%s: still there: %v, want %v", name, err == nil, want)
+		}
+	}
 }
 
 // A build that fails leaves its source, and nothing that looks like a build. The error says what has

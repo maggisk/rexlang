@@ -397,14 +397,10 @@ func removeOldBuilds(cache string) {
 			continue
 		}
 		path := filepath.Join(cache, e.Name())
-		info, err := os.Stat(filepath.Join(path, "program"))
-		if err != nil {
-			info, err = e.Info()
-		}
+		age, err := sinceUsed(path)
 		if err != nil {
 			continue
 		}
-		age := time.Since(info.ModTime())
 		if strings.HasPrefix(e.Name(), newBuild) || strings.HasPrefix(e.Name(), oldBuild) {
 			if age > leftover {
 				os.RemoveAll(path)
@@ -416,11 +412,33 @@ func removeOldBuilds(cache string) {
 	slices.SortFunc(builds, func(a, b build) int { return cmp.Compare(a.age, b.age) })
 	for i, b := range builds {
 		if i >= maxBuilds {
-			// Other commands never see half of it
-			old := filepath.Join(cache, oldBuild+filepath.Base(b.path))
-			if os.Rename(b.path, old) == nil {
-				os.RemoveAll(old)
-			}
+			removeBuild(b.path)
 		}
+	}
+}
+
+// sinceUsed returns how long ago a build was used. If it is not complete, its folder says so.
+func sinceUsed(path string) (time.Duration, error) {
+	info, err := os.Stat(filepath.Join(path, "program"))
+	if err != nil {
+		info, err = os.Stat(path)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return time.Since(info.ModTime()), nil
+}
+
+// removeBuild removes a build, unless something has used it a moment ago. That can have happened since
+// its age was looked at, because removing others takes a while. macOS kills a program without a word
+// if its file goes away while it starts.
+func removeBuild(path string) {
+	if age, err := sinceUsed(path); err != nil || age <= recentTime {
+		return
+	}
+	// Other commands never see half of it
+	old := filepath.Join(filepath.Dir(path), oldBuild+filepath.Base(path))
+	if os.Rename(path, old) == nil {
+		os.RemoveAll(old)
 	}
 }
