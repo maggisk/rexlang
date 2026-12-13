@@ -34,7 +34,20 @@ import (
 // changes the tree. The result makes as much sense as before (see Verify), and does the same.
 func Specialize(p *Program) {
 	for _, m := range p.Modules {
-		m.Each(specialize)
+		for _, step := range m.Steps {
+			if step.Group != nil {
+				for _, b := range step.Group.Bindings {
+					specialize(b.Body, b.Scheme.Params)
+				}
+				continue
+			}
+			for _, method := range step.Impl.Methods { // it can have type parameters of its own
+				specialize(method.Body, slices.Concat(step.Impl.Scheme.Params, method.Scheme.Params))
+			}
+		}
+		for _, t := range m.Tests {
+			specialize(t.Body, nil)
+		}
 	}
 }
 
@@ -47,9 +60,13 @@ type local struct {
 }
 
 type specializer struct {
+	around []*types.Param // of what all of this is in. They mean something everywhere
 	locals []*local
 	of     map[*symbol.Symbol]*local
 	owner  map[*types.Param]*local
+	// Parameters that do not go away. At first these are the ones of what is worked out for each use,
+	// because that could do something
+	stays map[*types.Param]bool
 	// What type parameters stand for that go away, and the evidence of the mention that said so
 	// first. This only has types in which none of them is left
 	types map[*types.Param]types.Type
@@ -58,10 +75,16 @@ type specializer struct {
 	evidence map[*ByImpl]*ByImpl
 }
 
-func specialize(body Expr) {
-	s := &specializer{of: map[*symbol.Symbol]*local{}, owner: map[*types.Param]*local{}, evidence: map[*ByImpl]*ByImpl{}}
+// specialize does this in the body of a definition, of a method or of a test. around has the type
+// parameters that there are in all of it.
+func specialize(body Expr, around []*types.Param) {
+	s := &specializer{
+		around: around,
+		of:     map[*symbol.Symbol]*local{}, owner: map[*types.Param]*local{}, stays: map[*types.Param]bool{},
+		evidence: map[*ByImpl]*ByImpl{},
+	}
 	s.collect(body, nil)
-	if len(s.owner) == 0 {
+	if len(s.locals) == 0 {
 		return
 	}
 	s.solve()
@@ -82,13 +105,12 @@ func (s *specializer) collect(expr Expr, in *local) {
 			group := make([]*local, len(e.Group.Bindings))
 			for i, b := range e.Group.Bindings { // all of them, because they can mention each other
 				group[i] = &local{binding: b, scheme: b.Scheme, in: in}
-				// What is evaluated for each use stays like that, because it could do something
+				for _, p := range b.Scheme.Params {
+					s.owner[p], s.stays[p] = group[i], b.PerUse
+				}
 				if len(b.Scheme.Params) > 0 && !b.PerUse {
 					s.locals = append(s.locals, group[i])
 					s.of[b.Sym] = group[i]
-					for _, p := range b.Scheme.Params {
-						s.owner[p] = group[i]
-					}
 				}
 			}
 			for _, l := range group {
@@ -105,7 +127,6 @@ func (s *specializer) collect(expr Expr, in *local) {
 // something different about one, or something that means nothing where the definition is, this one
 // stays, and everything is worked out again: others can depend on it. So at the end all mentions agree.
 func (s *specializer) solve() {
-	stays := map[*types.Param]bool{}
 	for again := true; again; {
 		again = false
 		s.types, s.from = map[*types.Param]types.Type{}, map[*types.Param][]Evidence{}
@@ -117,14 +138,14 @@ func (s *specializer) solve() {
 			for _, l := range s.locals {
 				for i, p := range l.scheme.Params {
 					for _, mention := range l.mentions {
-						if stays[p] || differs[p] {
+						if s.stays[p] || differs[p] {
 							break
 						}
-						ty, known := s.standsFor(mention.Types[i], stays)
+						ty, known := s.standsFor(mention.Types[i])
 						switch {
 						case !known: // that can also be the parameter itself
-						case !s.means(ty, l):
-							differs[p] = true
+						case s.types[p] == nil && !s.means(ty, l):
+							s.stays[p], changed = true, true // nothing can depend on it yet
 						case s.types[p] == nil:
 							s.types[p], s.from[p] = ty, mention.Evidence
 							changed = true
@@ -135,10 +156,12 @@ func (s *specializer) solve() {
 				}
 			}
 		}
+		// If none differs, then nothing mentions the ones that still have no type. Before that, they can
+		// depend on one that differs
 		for _, l := range s.locals {
 			for _, p := range l.scheme.Params {
-				if !stays[p] && (differs[p] || s.types[p] == nil) { // nothing mentions the other ones
-					stays[p], again = true, true
+				if !s.stays[p] && (differs[p] || len(differs) == 0 && s.types[p] == nil) {
+					s.stays[p], again = true, true
 				}
 			}
 		}
@@ -147,10 +170,10 @@ func (s *specializer) solve() {
 
 // standsFor returns a type without the parameters that go away. If it is not known what one of them
 // stands for, the result is false.
-func (s *specializer) standsFor(ty types.Type, stays map[*types.Param]bool) (types.Type, bool) {
+func (s *specializer) standsFor(ty types.Type) (types.Type, bool) {
 	known := true
 	ty = types.Map(ty, func(leaf types.Type) types.Type {
-		if p, ok := leaf.(*types.Param); ok && s.owner[p] != nil && !stays[p] {
+		if p, ok := leaf.(*types.Param); ok && s.owner[p] != nil && !s.stays[p] {
 			if is := s.types[p]; is != nil {
 				return is
 			}
@@ -161,16 +184,16 @@ func (s *specializer) standsFor(ty types.Type, stays map[*types.Param]bool) (typ
 	return ty, known
 }
 
-// means reports whether a type means something where a local definition is: if it has type parameters
-// of other local definitions, then only of those around this one.
+// means reports whether a type means something where a local definition is: whether it has only type
+// parameters of what is around that.
 func (s *specializer) means(ty types.Type, at *local) bool {
-	if p, ok := ty.(*types.Param); ok && s.owner[p] != nil {
+	if p, ok := ty.(*types.Param); ok {
 		for l := at.in; l != nil; l = l.in {
-			if l.binding == s.owner[p].binding {
+			if l == s.owner[p] {
 				return true
 			}
 		}
-		return false
+		return slices.Contains(s.around, p)
 	}
 	con, _ := ty.(types.TCon)
 	return !slices.ContainsFunc(con.Args, func(arg types.Type) bool { return !s.means(arg, at) })

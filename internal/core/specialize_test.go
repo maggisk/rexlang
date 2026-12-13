@@ -153,6 +153,62 @@ let x : Int -> Ordering =
         least[b]{Ord b}
     in all[Int]{Ord Int} [n +{Num Int} 1]
 `},
+		{"a second name", `
+x n =
+    let
+        less a b = a < b
+        isLess = less
+    in isLess n 1
+`, `
+let x : Int -> Bool =
+    \n -> let less [a] (Ord a) : a -> a -> Bool =
+        \a -> \b -> a <{Ord a} b
+    in let isLess [b] (Ord b) : b -> b -> Bool = per use
+        less[b]{Ord b}
+    in isLess[Int]{Ord Int} n 1
+`},
+		{"a second name, a partial application and a tuple, with two types", `
+x n =
+    let
+        cell sep a = "${a}${sep}"
+        wide = cell
+        left = cell "|"
+        both = (wide, left)
+    in
+    match both
+        when (f, g) ->
+            f "" n ++ g 1 ++ left "a" ++ wide 1 1.5
+`, `
+let x [a] (Show a) : a -> String =
+    \n -> let cell [b, c] (Show b, Show c) : b -> c -> String =
+        \sep -> \a -> interp(a {Show c}, sep {Show b})
+    in let wide [d, e] (Show d, Show e) : d -> e -> String = per use
+        cell[d, e]{Show d, Show e}
+    in let left [f] (Show f) : f -> String = per use
+        cell[String, f]{Show String, Show f} "|"
+    in let both [g, h, i] (Show g, Show h, Show i) : (g -> h -> String, i -> String) = per use
+        (wide[g, h]{Show g, Show h}, left[i]{Show i})
+    in match both[String, a, Int]{Show String, Show a, Show Int}
+        when (f, g) -> (((f "" n) ++ (g 1)) ++ (left[String]{Show String} "a")) ++ (wide[Int, Float]{Show Int, Show Float} 1 1.5:Float)
+`},
+		{"inside of something with two types that a third one uses", `
+x n =
+    let
+        outer a =
+            let rec go i b = if i == 0 then show b else go (i - 1) b
+            in go 3 a
+        twice a = outer a ++ outer a
+    in twice 1 ++ twice "a"
+`, `
+let x [a] : a -> String =
+    \n -> let outer [b] (Show b) : b -> String =
+        \a -> let rec go : Int -> b -> String =
+            \i -> \b -> if i =={Eq Int} 0 then (show[b]{Show b} b) else (go (i -{Num Int} 1) b)
+        in go 3 a
+    in let twice [c] (Show c) : c -> String =
+        \a -> (outer[c]{Show c} a) ++ (outer[c]{Show c} a)
+    in (twice[Int]{Show Int} 1) ++ (twice[String]{Show String} "a")
+`},
 		{"two types, also where it calls itself", `
 x n =
     let rec nest i a = if i == 0 then show a else nest (i - 1) a

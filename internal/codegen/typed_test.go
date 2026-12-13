@@ -23,8 +23,8 @@ import (
 // The programs have everything that such a conversion depends on: types with and without
 // parameters, with constructors of all kinds, records, functions in records, lists and other types,
 // partial application, functions that take and return functions, companion functions and their types
-// (host_test.go), general functions and local ones
-// that are used with one type or with several, loops, traits whose methods take and return different
+// (host_test.go), general functions and local ones that are used with one type or with several, second
+// names for such functions and for partial applications of them, loops, traits whose methods take and return different
 // types, patterns in patterns, and general values.
 //
 // REX_SEEDS=1000-1500 tries other programs.
@@ -1189,6 +1189,88 @@ func (g *programGen) lacking(t *rty, sc rscope, depth int) string {
 	return ""
 }
 
+// secondName returns a definition that says that a name is a function that there is already, mostly a local
+// one, with no argument or with some. What these do not decide is still general. The definition is empty if
+// that is not possible.
+func (g *programGen) secondName(sc rscope) (string, rfunc) {
+	funcs := sc.funcs
+	if len(funcs) == 0 || g.Intn(5) == 0 {
+		funcs = slices.Concat(g.library, g.funcs)
+	}
+	f := pickOne(g, funcs)
+	if len(f.params) == 0 {
+		return "", rfunc{}
+	}
+	given := g.Intn(len(f.params))
+	is := map[string]*rty{}
+	text := f.name
+	for _, p := range f.params[:given] {
+		for _, v := range f.vars {
+			if is[v] != nil || !p.mentions(v) {
+				continue
+			}
+			for is[v] == nil || slices.ContainsFunc(f.needs[v], func(trait string) bool { return !is[v].has(trait) }) {
+				is[v] = g.someType(sc.params, 1)
+			}
+			for _, trait := range f.needs[v] {
+				g.require(is[v], trait)
+			}
+		}
+		arg := g.ready(p.with(is), sc)
+		if arg == "" {
+			return "", rfunc{}
+		}
+		text += " " + arg
+	}
+	name := rfunc{name: g.name("h"), result: f.result.with(is), needs: map[string][]string{}}
+	own := map[string]*rty{}
+	for _, v := range f.vars {
+		if is[v] == nil {
+			own[v] = plain(g.name("t"))
+			name.vars = append(name.vars, own[v].of)
+			name.needs[own[v].of] = f.needs[v]
+		}
+	}
+	for _, p := range f.params[given:] {
+		name.params = append(name.params, p.with(is).with(own))
+	}
+	name.result = name.result.with(own)
+	return name.name + " = " + text, name
+}
+
+// mentions reports whether a type parameter is in the type.
+func (t *rty) mentions(param string) bool {
+	return t.of == param || slices.ContainsFunc(t.args, func(a *rty) bool { return a.mentions(param) })
+}
+
+// ready returns an argument that decides all of its type, and that is there without anything that has to
+// be worked out: otherwise a name with a constraint has only one type. It is empty if there is none.
+func (g *programGen) ready(t *rty, sc rscope) string {
+	if t.of == "Rounds" {
+		return fmt.Sprint(g.Intn(4))
+	}
+	if i := slices.IndexFunc(sc.vars, func(v rvar) bool { return len(v.vars) == 0 && v.ty.is(t) }); i >= 0 {
+		return sc.vars[i].name
+	}
+	parts := make([]string, len(t.args))
+	for i, a := range t.args {
+		if parts[i] = g.ready(a, sc); parts[i] == "" {
+			return ""
+		}
+	}
+	switch t.of {
+	case "Int", "Float", "String", "Bool", "()":
+		return g.made(t, sc, 0)
+	case "List":
+		return "[" + parts[0] + "]"
+	case "Maybe":
+		return "(Just " + parts[0] + ")"
+	case "Tuple":
+		return "(" + strings.Join(parts, ", ") + ")"
+	}
+	return ""
+}
+
 // ---------------------------------------------------------------------------
 // Code in several lines
 // ---------------------------------------------------------------------------
@@ -1202,7 +1284,13 @@ func (g *programGen) block(t *rty, sc rscope, depth, indent int) string {
 	let := func(binding string, rest rscope) string {
 		return fmt.Sprintf("%slet\n%s%sin\n%s", pad, binding, pad, g.block(t, rest, depth-1, indent))
 	}
-	switch g.Intn(12) {
+	switch g.Intn(14) {
+	case 11, 12: // a second name
+		if binding, f := g.secondName(sc); binding != "" {
+			rest := sc
+			rest.funcs = append(slices.Clone(sc.funcs), f)
+			return let(pad+"    "+binding+"\n", rest)
+		}
 	case 0: // a value
 		v := rvar{name: g.name("v"), ty: g.someType(sc.params, 2)}
 		return let(fmt.Sprintf("%s    %s = %s\n", pad, v.name, g.expr(v.ty, sc, 2)), sc.with(v))
