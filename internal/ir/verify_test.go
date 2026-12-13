@@ -420,10 +420,33 @@ func TestVerifyCatchesMistakes(t *testing.T) {
 			return x
 		}
 	}
+	// ctors changes the only expression of a derived impl for Day that asks for constructors
+	ctors := func(p *ir.Program, impl string, change func(ir.CExpr) ir.CExpr) {
+		f := function(p, impl)
+		f.Body = steps(f.Body, func(e ir.Expr) ir.Expr {
+			if x, ok := e.(ir.ELet); ok {
+				switch x.Bind.(type) {
+				case ir.CPosition, ir.CSameCtor:
+					x.Bind = change(x.Bind)
+				}
+				return x
+			}
+			return e
+		})
+	}
 	for name, tt := range map[string]struct {
 		breaks func(p *ir.Program)
 		want   string
 	}{
+		"the position of a number": {func(p *ir.Program) {
+			ctors(p, "Day:compare", func(ir.CExpr) ir.CExpr { return ir.CPosition{Value: ir.AInt{}} })
+		}, "the values of type Int have no constructors"},
+		"the constructors of two numbers": {func(p *ir.Program) {
+			ctors(p, "Day:eq", func(ir.CExpr) ir.CExpr { return ir.CSameCtor{Left: ir.AInt{}, Right: ir.AInt{}} })
+		}, "the values of type Int have no constructors"},
+		"the constructors of values of two types": {func(p *ir.Program) {
+			ctors(p, "Day:eq", func(c ir.CExpr) ir.CExpr { return ir.CSameCtor{Left: c.(ir.CSameCtor).Left, Right: ir.AInt{}} })
+		}, "the right side"},
 		"a constant comes before one that it mentions": {func(p *ir.Program) {
 			i, a := constant(p, "a1")
 			j, b := constant(p, "a2")
