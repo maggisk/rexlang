@@ -61,7 +61,7 @@ func (r *resolver) hint(kind symbol.Kind, name string) string {
 // asModule says how to use something of a module if its name means something else
 // here already.
 func (r *resolver) asModule(module, name string) string {
-	alias := r.top.freeAlias(module)
+	alias := r.top.freeAlias(module, nil)
 	return fmt.Sprintf("import %s as %s. Then write %s.%s", module, alias, alias, name)
 }
 

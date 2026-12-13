@@ -208,6 +208,13 @@ func notExhaustive(missing []string, code *types.Code) error {
 	if imports := code.Imports("Add one and import what it needs"); imports != "" {
 		advice = imports + "\n\nOr add a catch-all arm: when _ ->"
 	}
+	if nameless := code.Nameless(); len(nameless) > 0 {
+		names := make([]string, len(nameless))
+		for i, s := range nameless {
+			names[i] = s.Name
+		}
+		advice = fmt.Sprintf("\n\nThere is no way to import %s here, so it needs a catch-all arm: when _ ->", joinAnd(names))
+	}
 	return errorAt(0, "non-exhaustive patterns: this match has no arm for\n\n    %s%s%s", strings.Join(missing, "\n    "), more, advice)
 }
 

@@ -228,22 +228,26 @@ func (tc *checker) rigid(name string) *types.Var {
 }
 
 // exampleOfMember returns an example of Type:member for a method, for a type that
-// has an impl and a name here, or "".
+// has an impl, with the import that it may need. It prefers one without. If there is
+// no example, it returns "".
 func (tc *checker) exampleOfMember(method *symbol.Symbol) string {
-	var examples []string
+	best, needsImport := "", true
 	for key := range tc.instances {
 		if key.trait != method.Owner || key.target.Type == symbol.Tuple {
 			continue
 		}
 		code := tc.print.Code()
-		if name := code.Name(key.target.Type); code.Imports("") == "" && len(code.Nameless()) == 0 {
-			examples = append(examples, fmt.Sprintf(", such as %s:%s", name, method.Name))
+		example := fmt.Sprintf(", such as %s:%s", code.FullName(key.target.Type), method.Name)
+		imports := code.Imports("and import what it needs")
+		if len(code.Nameless()) > 0 || imports != "" && !needsImport {
+			continue
+		}
+		example += imports
+		if better := imports == "" && needsImport; best == "" || better || example < best {
+			best, needsImport = example, imports != ""
 		}
 	}
-	if len(examples) == 0 {
-		return ""
-	}
-	return slices.Min(examples)
+	return best
 }
 
 // ---------------------------------------------------------------------------

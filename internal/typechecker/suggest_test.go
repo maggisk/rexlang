@@ -63,6 +63,9 @@ func paste(t *testing.T, files map[string]string, err error) map[string]string {
 		done()
 	}
 	if m := find(`(?s)no arm for\n\n(.*?)\n\n`); m != nil {
+		if !strings.Contains(d.Msg, "Add one") {
+			m[1] = "_"
+		}
 		for _, pattern := range strings.Split(m[1], "\n") {
 			if pattern = strings.TrimSpace(pattern); pattern != "..." {
 				files["Main"] = strings.TrimRight(files["Main"], "\n") + "\n        when " + pattern + " ->\n            todo \"\"\n"
@@ -88,7 +91,7 @@ func paste(t *testing.T, files map[string]string, err error) map[string]string {
 		replace("Main", `(?m)^f : .*$`, "f : "+m[1]+" -> Int")
 		done()
 	}
-	if m := find(`such as (\w+:\w+)`); m != nil {
+	if m := find(`such as ([\w.]+:\w+)`); m != nil {
 		lines[d.Line-1] = "x = " + m[1]
 		files["Main"] = strings.Join(lines, "\n")
 		done()
@@ -131,6 +134,7 @@ func TestSuggestionsWork(t *testing.T) {
 		"B":      "export type Model = Model Int | None\n\nexport\nmodel = None\n\nexport\nsize = 1\n",
 		"Tr":     "export trait Sh a where\n    sh : a -> String\n\nexport\nshow2 x = show x\n\nexport\nsh2 x = sh x\n",
 		"Deep/A": "export type Deep = Deep | Deeper\n\nexport\ndeep = Deep\n\nexport\nsize = 2\n",
+		"Part":   "export Part, One, Three\n\ntype Part = One | Two Int | Three\n",
 		"Pr":     "export trait Pretty a where\n    pretty : a -> b -> String\n",
 		"Both":   "export type Model = Model Int | None\n\nexport\nmodel = None\n",
 	}
@@ -156,6 +160,7 @@ func TestSuggestionsWork(t *testing.T) {
 		{"a method of a trait", "trait Pretty a where\n    pretty : a -> b -> String\n\ntype T = T\n\nimpl Pretty T where\n    pretty _ x = show x\n", ""},
 		{"a method that needs a hidden trait", "import Tr (show2)\n\n" + ownShow + "trait Pretty a where\n    pretty : a -> b -> String\n\ntype T = T\n\nimpl Pretty T where\n    pretty _ x = show2 x\n", ""},
 		{"a method that needs a trait which is not imported", "import Tr (sh2)\n\ntrait Pretty a where\n    pretty : b -> a -> String\n\nimpl Pretty (Maybe2 b) where\n    pretty x _ = sh2 x\n\ntype Maybe2 a = No | Yes a\n", ""},
+		{"a method that already needs something", "trait Pretty a where\n    pretty : Pretty b => a -> b -> String\n\ntype T = T\n\nimpl Pretty Int where\n    pretty _ _ = \"i\"\n\nimpl Pretty T where\n    pretty _ x = pretty x 1 ++ show x\n", ""},
 		{"a method of a trait in another module", "import Pr (Pretty)\nimport Tr (sh2)\n\ntype T = T\n\nimpl Pretty T where\n    pretty _ x = sh2 x\n", ""},
 		// Patterns
 		{"a constructor of the standard library", "import Std:Maybe (Maybe, Just)\n\nf : Maybe Int -> Int\nf m =\n    match m\n        when Just n ->\n            n\n", ""},
@@ -167,6 +172,10 @@ func TestSuggestionsWork(t *testing.T) {
 		{"the same name from two modules", "import Both (Model)\nimport B as B\n\nf : Model -> B.Model -> Int\nf a b =\n    match (a, b)\n        when (_, B.Model _) ->\n            1\n        when (Model _, _) ->\n            2\n", ""},
 		{"records, lists and literals", "import Std:Maybe (Maybe, Just)\n\ntype R = { a : Maybe Int, b : [String] }\n\nf r =\n    match r\n        when R { a = Just 1, b = [\"x\"] } ->\n            1\n", "R { a = Just 2 }"},
 		{"a constructor in a test", "test \"t\" =\n    import A (msg, Click)\n    match msg\n        when Click _ ->\n            1\n", ""},
+		{"a constructor that cannot be imported", "import Part (Part, One)\n\nf p =\n    match p\n        when One ->\n            1\n", ""},
+		{"one that can and one that cannot be imported", "import Part (Part, One, Three)\nimport A (Click)\n\nf p =\n    match p\n        when (One, Click _) ->\n            1\n", ""},
+		{"two new names for modules, and one is taken", "import A (Click)\nimport Deep.A (Deep)\nimport Tr as A2\n\ntype T = Deeper | Other\n\nf x =\n    match x\n        when (Deep, Click _) ->\n            1\n", ""},
+		{"three of them in a test", "import Tr as A\nimport Tr as A3\n\ntype T = Deeper | Other\n\ntest \"t\" =\n    import A (Click, msg)\n    import Deep.A (Deep, deep)\n    match (deep, msg)\n        when (Deep, Click _) ->\n            1\n", ""},
 		// Impls
 		{"an impl for certain arguments", "import A as A\n\ntrait Size a where\n    size : a -> Int\n\nimpl Size (A.P Int) where\n    size _ = 1\n", ""},
 		{"an impl for lists of something", "trait Size a where\n    size : a -> Int\n\nimpl Size [Int] where\n    size _ = 1\n", ""},
@@ -176,6 +185,8 @@ func TestSuggestionsWork(t *testing.T) {
 		// Other code
 		{"too few arguments", "import Std:Map as M\n\nf : M.Map -> Int\nf _ = 1\n", ""},
 		{"a method that only returns the type", "trait Default a where\n    def : a\n\nimpl Default Int where\n    def = 0\n\nx = def\n", ""},
+		{"and it is a hidden type", "type Int = Foo\n\ntrait Default a where\n    def : a\n\nimpl Default int where\n    def = 0\n\nx = def\n", ""},
+		{"and it has a name through its module", "import Std:Prelude as P\n\ntype Int = Foo\n\ntrait Default a where\n    def : a\n\nimpl Default int where\n    def = 0\n\nx = def\n", ""},
 		// Names
 		{"a name that is not imported", "import A (model)\n\nf : Model -> Int\nf _ = 1\n", ""},
 		{"a name of a module with a name", "import A as X\n\nf : Model -> Int\nf _ = 1\n", ""},

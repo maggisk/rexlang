@@ -21,8 +21,9 @@ type Names interface {
 	// Alias returns what the module can call something through the name that it
 	// gives another module, such as A.Msg, or "".
 	Alias(s *symbol.Symbol) string
-	// Import returns how the module can get a name for something, or false.
-	Import(s *symbol.Symbol) (Import, bool)
+	// Import returns how the module can get a name for something, or false. The
+	// name of a module in it is none of those that are taken.
+	Import(s *symbol.Symbol, taken map[string]bool) (Import, bool)
 }
 
 // Printer prints types for somebody who reads or writes a certain module. What

@@ -117,7 +117,7 @@ func (s moduleScope) Alias(sym *symbol.Symbol) string {
 
 // Import returns how to get a name for something that another module exports. See
 // types.Names.
-func (s moduleScope) Import(sym *symbol.Symbol) (types.Import, bool) {
+func (s moduleScope) Import(sym *symbol.Symbol, taken map[string]bool) (types.Import, bool) {
 	var from *Module
 	spelling := ""
 	for _, m := range s.program.Modules {
@@ -134,7 +134,7 @@ func (s moduleScope) Import(sym *symbol.Symbol) (types.Import, bool) {
 	if from == nil {
 		return types.Import{}, false
 	}
-	return types.Import{Module: spelling, Alias: s.freeAlias(spelling), ByName: s.isFree(sym.Name, from), InTest: s.inTest}, true
+	return types.Import{Module: spelling, Alias: s.freeAlias(spelling, taken), ByName: s.isFree(sym.Name, from), InTest: s.inTest}, true
 }
 
 // uses reports whether a module imports another one, directly or through others.
@@ -162,10 +162,13 @@ func (s moduleScope) isFree(name string, from *Module) bool {
 	return true
 }
 
-// freeAlias returns a name for a module that no import gives to another one: List
-// for Std:List. module is what an import statement says.
-func (s moduleScope) freeAlias(module string) string {
-	taken := map[string]bool{}
+// freeAlias returns a name for a module that no import gives to another one, and
+// that is not taken: List for Std:List. module is what an import statement says.
+func (s moduleScope) freeAlias(module string, taken map[string]bool) string {
+	taken = maps.Clone(taken)
+	if taken == nil {
+		taken = map[string]bool{}
+	}
 	var collect func(decls []ast.Expr)
 	collect = func(decls []ast.Expr) {
 		for _, d := range decls {

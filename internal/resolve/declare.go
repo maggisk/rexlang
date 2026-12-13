@@ -149,13 +149,13 @@ func (r *resolver) clash(name string, first *symbol.Symbol, a origin, second *sy
 	at := r.Source.LineFrom(b.line, a.line)
 	if a.from != nil && b.from != nil {
 		module := r.spelling(b.from)
-		alias := r.top.freeAlias(module)
+		alias := r.top.freeAlias(module, nil)
 		return errorAt(b.line, "'%s' is imported from %s (%s) and from %s, and they are not the same. Give one of the modules a name, as in: import %s as %s. Then write %s.%s",
 			name, a.from.ID, at, b.from.ID, module, alias, alias, name)
 	}
 	if a.from != nil {
 		module := r.spelling(a.from)
-		alias := r.top.freeAlias(module)
+		alias := r.top.freeAlias(module, nil)
 		return errorAt(b.line, "'%s' is imported from %s (%s), so %s needs another name. Or give the module a name, as in: import %s as %s. Then %s.%s is the imported one",
 			name, a.from.ID, at, whatIs(second), module, alias, alias, name)
 	}

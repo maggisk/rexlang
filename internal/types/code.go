@@ -36,19 +36,30 @@ func (o Printer) Code() *Code {
 	return &Code{in: o.In, names: map[string][]string{}, aliases: map[string]string{}, given: map[string]string{}}
 }
 
-// Name returns what to write for a type, trait or constructor.
+// Name returns what to write for a type in a type, or for a trait or constructor.
 func (c *Code) Name(s *symbol.Symbol) string {
+	// int always means the built-in type
+	lowercase := slices.Contains([]*symbol.Symbol{symbol.Int, symbol.Float, symbol.String, symbol.Bool}, s)
+	if lowercase && c.in != nil && c.in.Meaning(s.Kind, s.Name) != s {
+		return strings.ToLower(s.Name)
+	}
+	return c.FullName(s)
+}
+
+// FullName returns what to write for a type in Type:member, where int does not
+// work.
+func (c *Code) FullName(s *symbol.Symbol) string {
 	if c.in == nil || c.in.Meaning(s.Kind, s.Name) == s {
 		return s.Name
-	}
-	// int always means the built-in type
-	if slices.Contains([]*symbol.Symbol{symbol.Int, symbol.Float, symbol.String, symbol.Bool}, s) {
-		return strings.ToLower(s.Name)
 	}
 	if name := c.in.Alias(s); name != "" {
 		return name
 	}
-	imp, ok := c.in.Import(s)
+	taken := map[string]bool{}
+	for _, alias := range c.aliases {
+		taken[alias] = true
+	}
+	imp, ok := c.in.Import(s, taken)
 	if !ok {
 		if !slices.Contains(c.nameless, s) {
 			c.nameless = append(c.nameless, s)
@@ -67,22 +78,9 @@ func (c *Code) Name(s *symbol.Symbol) string {
 		return s.Name
 	}
 	if c.aliases[imp.Module] == "" {
-		alias := imp.Alias
-		for i := 2; c.hasAlias(alias); i++ {
-			alias = fmt.Sprintf("%s%d", imp.Alias, i)
-		}
-		c.aliases[imp.Module] = alias
+		c.aliases[imp.Module] = imp.Alias
 	}
 	return c.aliases[imp.Module] + "." + s.Name
-}
-
-func (c *Code) hasAlias(alias string) bool {
-	for _, other := range c.aliases {
-		if other == alias {
-			return true
-		}
-	}
-	return false
 }
 
 // Scheme returns a type as it stands in a signature.

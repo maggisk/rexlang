@@ -242,7 +242,9 @@ func (tc *checker) signatureLacks(d *definition, lacks []types.Constraint) error
 // methodLacks does the same for a method of an impl, whose type is in the trait.
 func (tc *checker) methodLacks(m checkedMethod, v *types.Var, traits []*symbol.Symbol) error {
 	scheme := m.method.scheme
-	scheme.Constraints = slices.DeleteFunc(slices.Clone(scheme.Constraints), func(c types.Constraint) bool { return c.Trait == m.trait.Sym })
+	// It goes without saying that a has an impl of the trait
+	own := types.Constraint{Trait: m.trait.Sym, Var: m.trait.Param}
+	scheme.Constraints = slices.DeleteFunc(slices.Clone(scheme.Constraints), func(c types.Constraint) bool { return c == own })
 	variable := m.names[slices.Index(m.vars, v)]
 	lacks := make([]types.Constraint, len(traits))
 	for i, t := range traits {
