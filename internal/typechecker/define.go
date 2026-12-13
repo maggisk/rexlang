@@ -581,9 +581,9 @@ func unknowns(ty types.Type) []*types.Var {
 	return found
 }
 
-// finishTypes decides the last variables in the types of top-level names. If other
-// modules can see one that is not worked out, they could disagree about it.
-// Otherwise no value of that type can ever come up.
+// finishTypes makes sure that no variable is left in the type of a top-level name
+// that other modules can see: they could disagree about it. What is left in others is
+// decided by finishTrees, because it can still turn out that it has to be a number.
 func (tc *checker) finishTypes() error {
 	tc.startFrame()
 	for _, u := range tc.unfinished {
@@ -596,7 +596,6 @@ func (tc *checker) finishTypes() error {
 			}
 		}
 	}
-	// All errors come before the first decision, because definitions share variables
 	for _, u := range tc.unfinished {
 		ty := u.binding.scheme.Ty
 		if left := unknowns(ty); len(left) > 0 && u.def.exported {
@@ -605,15 +604,5 @@ func (tc *checker) finishTypes() error {
 				u.def.label(), s[0], s[1])
 		}
 	}
-	for _, u := range tc.unfinished {
-		if ty := u.binding.scheme.Ty; len(unknowns(ty)) > 0 || mentionsNever(ty) {
-			u.binding.undecided = u.def
-		}
-		for _, v := range unknowns(u.binding.scheme.Ty) {
-			v.Is = types.TNever
-		}
-		u.binding.scheme.Ty = types.Resolve(u.binding.scheme.Ty)
-	}
-	tc.unfinished = nil
 	return nil
 }

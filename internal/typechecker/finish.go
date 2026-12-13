@@ -68,6 +68,14 @@ type looseTree struct {
 // what each variable needs.
 func (tc *checker) finishTrees(s *requirementSolver) error {
 	f := &finisher{tc: tc, s: s, stands: map[*types.Param]types.Type{}, found: map[evidenceKey]*core.ByImpl{}}
+	for _, u := range tc.unfinished {
+		ty := f.typ(u.binding.scheme.Ty)
+		u.binding.scheme.Ty = ty
+		if mentionsNever(ty) {
+			u.binding.undecided = u.def
+		}
+	}
+	tc.unfinished = nil
 	for _, inst := range tc.impls {
 		link(inst.vars, inst.tree.Scheme.Params)
 		inst.vars = nil

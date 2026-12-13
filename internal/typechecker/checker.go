@@ -37,7 +37,6 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/resolve"
@@ -242,10 +241,8 @@ func (tc *checker) checkModule(starts bool) error {
 			}
 		}
 	}
-	if starts {
-		if err := tc.checkMain(); err != nil {
-			return err
-		}
+	if err := tc.checkMain(starts); err != nil {
+		return err
 	}
 	if err := tc.finishTypes(); err != nil {
 		return err
@@ -274,20 +271,34 @@ func (tc *checker) checkTests() error {
 	return tc.finishRequirements()
 }
 
-// checkMain checks the function that a program starts with.
-func (tc *checker) checkMain() error {
+// checkMain makes the main of a module a function from List String to Int, if it can
+// be one. That can decide the type of something that main uses. If the program starts
+// with it, it has to be one. Otherwise it is a function like any other, but the module
+// means the same.
+func (tc *checker) checkMain(starts bool) error {
 	i := slices.IndexFunc(tc.definitions, func(d *definition) bool { return d.sym == tc.module.Main() })
 	if i < 0 {
 		return nil
 	}
 	main := tc.definitions[i]
-	if _, ok := main.body.(ast.Fun); !ok {
+	if main.isConstant() {
+		if !starts {
+			return nil
+		}
 		return errorAt(main.line, "main has to be a function, because the program starts by calling it: main args = ...")
 	}
 	tc.startFrame()
 	tc.line = main.line
 	b := tc.bindings[main.sym]
 	want := types.TFun(types.TList(types.TString), types.TInt)
+	if !starts {
+		args := make([]types.Type, len(b.scheme.Params)) // without constraints, since nothing calls it
+		for i := range args {
+			args[i] = tc.fresh()
+		}
+		tc.attempt(want, types.Substitute(b.scheme.Ty, b.scheme.Params, args))
+		return nil
+	}
 	ty, args := tc.instantiate(b)
 	if c := tc.unify(want, ty); c != nil {
 		s := tc.print.Symbols(symbol.String, symbol.Int)

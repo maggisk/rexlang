@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/maggisk/rexlang/internal/diag"
+	"github.com/maggisk/rexlang/internal/resolve"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
@@ -755,6 +756,28 @@ import Std:Process (spawn, send, receive)
 
 counter = spawn \me -> show (receive me + receive me)
 
+type Box a = Box a
+
+trait Size a where
+    size : a -> Int
+
+-- That this needs a number is only known after the definitions
+impl Size (Box a) where
+    size b =
+        match b
+            when Box x ->
+                if x + x == x then 0 else 1
+
+impl Show (Box a) where
+    show b =
+        match b
+            when Box x ->
+                show x
+
+sizes = spawn \me -> size (Box (receive me))
+
+texts = spawn \me -> show (Box (receive me))
+
 total x = shown (x + 1)
 
 shown x = show x
@@ -775,7 +798,7 @@ test "two" =
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{"sink": "Pid _", "counter": "Pid Int"} {
+	for name, want := range map[string]string{"sink": "Pid _", "counter": "Pid Int", "sizes": "Pid Int", "texts": "Pid _"} {
 		if got := types.SchemeToString(p.typeOf(t, name)); got != want {
 			t.Errorf("%s : %s, want %s", name, got, want)
 		}
@@ -785,8 +808,83 @@ test "two" =
 	}
 	for _, use := range []string{`send sink "text"`, "send counter 1.5"} {
 		_, err := checkWith(library, fmt.Sprintf(code, "")+double+"\ntest \"three\" =\n    let _ = "+use+"\n    assert true\n")
-		if err == nil || diag.Of(err).Line != 26 {
+		if err == nil || diag.Of(err).Line != 48 {
 			t.Errorf("%s: got %v", use, err)
 		}
+	}
+}
+
+// A module with a main has the same types whether the program starts with it, is
+// tested or only looked at, and also if another module imports it.
+func TestMainDecidesTheSameForAll(t *testing.T) {
+	const start = `
+import Std:Process (spawn, send, receive)
+
+sink = spawn \me -> show (Box (receive me))
+
+type Box a = Box a
+
+impl Show (Box a) where
+    show b =
+        match b
+            when Box x ->
+                show x
+
+type Secret = Secret
+
+`
+	for _, tt := range []struct {
+		name, main, test string
+		sink             string // its type, or "" if main cannot start a program
+		starts           string // the error if a program starts there, or ""
+	}{
+		{"it passes its arguments on", "main args = let _ = send sink args in 0", "assert (main [\"a\"] == 0)", "Pid [String]", ""},
+		{"it is exported", "export\nmain args = let _ = send sink args in 0", "assert true", "Pid [String]", ""},
+		{"it needs a trait of its argument", "main args = let _ = (show args, send sink 1) in 0", "assert (main Nothing2 == 0)\n\ntype Nothing2 = Nothing2\n\nimpl Show Nothing2 where\n    show _ = \"\"", "Pid Int", ""},
+		{"it is another function", "main n = let _ = send sink n in n + 1", "assert (main 1 == 2)", "Pid Int", "main must have type List String -> Int, got Int -> Int"},
+		{"it does not fit, and nothing else decides", "main x = let _ = send sink x in \"\"", "assert true", "Pid _", "main must have type List String -> Int, got"},
+		{"it is no function", "main = 1", "assert (main == 1)", "Pid _", "main has to be a function"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			code := start + tt.main + "\n\ntest \"t\" =\n    " + tt.test + "\n"
+			for _, starts := range []bool{false, true} {
+				p, err := resolved(nil, code)
+				if err != nil {
+					t.Fatal(err)
+				}
+				result, err := Check(p, func(*resolve.Module) bool { return starts })
+				if starts && tt.starts != "" {
+					if err == nil || !strings.Contains(err.Error(), tt.starts) {
+						t.Errorf("got %v", err)
+					}
+					continue
+				}
+				if err != nil {
+					t.Fatalf("starts: %v: %v", starts, err)
+				}
+				checked := &checkedProgram{result, p.Entries[0]}
+				if got := types.SchemeToString(checked.typeOf(t, "sink")); got != tt.sink {
+					t.Errorf("starts: %v: sink : %s, want %s", starts, got, tt.sink)
+				}
+			}
+		})
+	}
+	// The argument of this main has no impl of Show that it needs. Only a program
+	// that starts with it would be wrong
+	const needs = "trait Only a where\n    only : a -> Int\n\nimpl Only (Maybe2 a) where\n    only _ = 1\n\ntype Maybe2 a = No\n\nmain x = only x\n"
+	p, err := resolved(nil, needs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Check(p, nil); err != nil {
+		t.Error(err)
+	}
+	if _, err := Check(p, func(*resolve.Module) bool { return true }); err == nil || !strings.Contains(err.Error(), "main must have type List String -> Int, got Only a => a -> Int") {
+		t.Errorf("got %v", err)
+	}
+	// Imported
+	library := map[string]string{"Lib": "import Std:Process (spawn, send)\n\nexport\nsink = spawn \\_ -> ()\n\nmain args = let _ = send sink args in 0\n"}
+	if _, err := checkWith(library, "import Lib (sink)\n\nimport Std:Process (send)\n\na = send sink [\"x\"]\n"); err != nil {
+		t.Error(err)
 	}
 }
