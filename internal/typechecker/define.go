@@ -33,6 +33,12 @@ func (d *definition) label() string {
 	return d.sym.Name
 }
 
+// isConstant reports whether a definition has no parameters.
+func (d *definition) isConstant() bool {
+	_, isFunction := d.body.(ast.Fun)
+	return !isFunction
+}
+
 // usesOf returns which of the definitions each of them uses, by number.
 func usesOf(defs []*definition) [][]int {
 	index := make(map[*symbol.Symbol]int, len(defs))
@@ -75,7 +81,7 @@ func (tc *checker) groupDefinitions() ([][]*definition, error) {
 			d := defs[j]
 			group[i] = d
 			if d.sig != nil {
-				tc.bindings[d.sym] = &binding{scheme: d.sig.scheme}
+				tc.bindings[d.sym] = &binding{scheme: d.sig.scheme, constant: d.isConstant()}
 			}
 		}
 		groups = append(groups, group)
@@ -253,7 +259,7 @@ func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*bind
 		for _, v := range mentions[i] {
 			v.Types = slices.Clone(b.inside)
 		}
-		b.makesCells = tc.cells
+		b.makesCells, b.constant = tc.cells, defs[i].isConstant()
 		if len(b.scheme.Params) > 0 {
 			tc.inferred = append(tc.inferred, inferredDefinition{defs[i], b})
 		}

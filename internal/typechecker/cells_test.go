@@ -110,6 +110,20 @@ func (p *actorProgram) step(maker string) string {
 			return fmt.Sprintf("%s (%s %s)", name("open"), renew, name("None"))
 		}},
 	}
+	ways = append(ways, struct {
+		name string
+		run  func() string
+	}{"through a method that only says what it returns", func() string {
+		fmt.Fprintf(p.current, "%strait %s t where\n    %s : () -> t\n\n", exportType(name("New"), name("new")), name("New"), name("new"))
+		fmt.Fprintf(p.current, "%stype %s b = %s (Pid b)\n\n", exportType(name("Cell")), name("Cell"), name("Cell"))
+		fmt.Fprintf(p.current, "impl %s (%s b) where\n    %s _ = %s (%s ())\n\n", name("New"), name("Cell"), name("new"), name("Cell"), maker)
+		p.define(name("read"), fmt.Sprintf("%s b -> Pid b", name("Cell")), fmt.Sprintf(" c =\n    match c\n        when %s p ->\n            p", name("Cell")))
+		fresh := []string{"new%d", "fresh%d", "(\\u -> new%d u)", name("Cell") + ":new%d"}[p.r.Intn(4)]
+		if strings.HasPrefix(fresh, "fresh") {
+			p.define(name("fresh"), fmt.Sprintf("%s t => () -> t", name("New")), fmt.Sprintf(" u = %s u", name("new")))
+		}
+		return fmt.Sprintf("%s (%s ())", name("read"), fmt.Sprintf(fresh, n))
+	}})
 	way := ways[p.r.Intn(len(ways))]
 	p.route = append(p.route, way.name)
 	return way.run()
@@ -209,6 +223,87 @@ sendAll ps v =
 			t.Fatalf("seed %d: %v: accepted with two types\n-- Library\n%s\n-- Main\n%s", seed, p.route, p.library.String(), source)
 		} else if !strings.Contains(err.Error(), "String") || !strings.Contains(err.Error(), "Int") {
 			t.Fatalf("seed %d: rejected for another reason: %v\n%s", seed, err, source)
+		}
+	}
+}
+
+// TestMentionsThatStartActors covers constants that keep a constraint. They are
+// worked out again wherever they are mentioned, and the impl that they get there can
+// start an actor, which then belongs to whatever mentions them.
+func TestMentionsThatStartActors(t *testing.T) {
+	const library = `
+export trait New t where
+    new : () -> t
+
+-- The same function for each use that asks for one
+export
+once : New t => () -> t
+once =
+    let x = new ()
+    in \_ -> x
+
+export
+again : New t => () -> t
+again u = new u
+
+export
+plain : New t => () -> t
+plain = new
+`
+	const main = `
+import Std:Process (Pid, spawn, send)
+import Library (New, new, once, again, plain)
+
+type Cell b = Cell (Pid b)
+
+start : () -> Cell b
+start _ = Cell (spawn \_ -> ())
+
+put c v =
+    match c
+        when Cell p ->
+            send p v
+
+impl New (Cell b) where
+    new _ = start ()
+
+f = VALUE
+
+g : () -> Cell b
+g = VALUE
+
+two = (put (f ()) 1, put (f ()) TWO, put (g ()) 1, put (g ()) "")
+`
+	for _, tt := range []struct {
+		value  string
+		shared bool // the function always returns the same actor
+	}{
+		{"new", false},
+		{"Cell:new", true}, // the rule does not look closer at this form
+		{"again", false},
+		{`\u -> again u`, false},
+		{`\u -> once u`, false}, // worked out for each call
+		{"once", true},
+		{"(once, 1) |> first", true},
+		{"plain", true}, // it could do the same, as far as its type says
+	} {
+		source := strings.NewReplacer("VALUE", tt.value, "TWO", "2").Replace(main) + "\nfirst p =\n    let (a, _) = p\n    in a\n"
+		unsigned := source[:strings.Index(source, "g :")] + "two = (put (f ()) 1, put (f ()) 2)\n" + source[strings.Index(source, "\nfirst"):]
+		check := func(source string) error {
+			_, err := checkWith(map[string]string{"Library": library}, source)
+			return err
+		}
+		// Without a signature, the uses decide about the type of something shared
+		if err := check(unsigned); err != nil {
+			t.Errorf("%s: rejected with one type: %v", tt.value, err)
+		}
+		if err := check(strings.Replace(unsigned, "(f ()) 2", `(f ()) ""`, 1)); (err != nil) != tt.shared {
+			t.Errorf("%s with two types: got %v", tt.value, err)
+		}
+		// A signature cannot say that it works for every type
+		err := check(source)
+		if (err != nil) != tt.shared || err != nil && !strings.Contains(err.Error(), "the signature of 'g' says that b can be any type") {
+			t.Errorf("%s with a signature: got %v", tt.value, err)
 		}
 	}
 }

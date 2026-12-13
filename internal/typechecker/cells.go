@@ -21,7 +21,8 @@ import (
 // # The rule
 //
 // The type of a definition x = e is made general (see generalize) except for the
-// type variables that the value of e accepts something of, if
+// type variables that the value of e accepts something of or that have to have a
+// trait, if
 //
 //   - e is not just a value, such as a lambda, and
 //   - e mentions a name that can create cells.
@@ -30,10 +31,22 @@ import (
 // through others. What its type says does not matter. Looking for a Pid in the
 // result is not enough: in f (spawn ...) the caller of f decides what comes out.
 //
+// # Constants with constraints
+//
+// If the type of x keeps a constraint, such as Ord a => Set a, then x has no value
+// before it is known which impls a use has. So e is evaluated again for each use
+// (core.Binding.PerUse). That makes it safe for x to have any type, because no two
+// uses share anything. But with an e that creates cells, each use would silently get
+// one of its own, so the rule does not allow that.
+//
+// From here on, x has no constraints, and e is evaluated once for all uses.
+//
 // # Why that is enough
 //
 // Take a type variable a that the rule makes general. It belongs to e alone:
-// nothing outside of e has a type with a in it.
+// nothing outside of e has a type with a in it. And since x does not need a trait of
+// it, nothing that e does depends on a: if e uses an impl for a type with a in it,
+// such as Show (Box a), that impl needs nothing of a.
 //
 // Suppose the value of e only hands out something of type a. Then e also has its
 // type with the empty type in place of a. A value that claims to hand out
@@ -55,10 +68,9 @@ import (
 // expression keeps its type, and here it does so for every choice at once. The
 // value has all of these types, and every use can choose its own a.
 //
-// Both parts rely on impls being found from values while the program runs: there
-// is no value of the empty type, so no impl for it ever runs. If impls are passed
-// along instead (plan step 3), a constant that needs an impl for its own type
-// variable has to be evaluated for each use.
+// What e mentions can itself be a constant with constraints. Then e evaluates it,
+// with impls that nobody knew where it was defined. If one of those can create
+// cells, e counts as something that does, and is not just a value (see isValue).
 //
 // Here, what a name mentions is the symbol that it stands for. Two things with one
 // name are told apart, and a local variable is never taken for something else.
@@ -97,9 +109,14 @@ import (
 // it. The type does not tell, so checkImplMethod rejects such an impl.
 //
 // The trait's own variable is left out of this. As long as nobody has chosen it,
-// it belongs to an enclosing function and not to e, or there is no value of that
-// type to find an impl with. And it says nothing about the other variables: if it
-// is chosen to contain one of them, it is known, and so is the impl.
+// it belongs to an enclosing function, or x has a constraint on it. And it says
+// nothing about the other variables: if it is chosen to contain one of them, it is
+// known, and so is the impl.
+//
+// A method can also be a constant, as in cell : Pid t, or have an impl without
+// parameters. This relies on such a method being evaluated again wherever it is
+// mentioned, even for one and the same impl. If impl Cell (Box a) kept the value of
+// its cell, all uses would share it, with any type for a.
 
 // cellSource says what makes it possible that cells are created: an impl, such as
 // Show Dice, or if that is "" the code itself. It is nil if nothing does.
@@ -305,12 +322,18 @@ func (tc *checker) isValue(expr ast.Expr) bool {
 	case ast.Fun, ast.IntLit, ast.FloatLit, ast.StringLit, ast.BoolLit, ast.UnitLit:
 		return true
 	case ast.Var:
-		// A constant with constraints is worked out where it is used
 		b := tc.lookup(e.Sym)
 		if b == nil {
 			b = tc.general[e.Sym] // at the end of the module
 		}
-		return b == nil || len(b.scheme.Constraints) == 0 || isCon(b.scheme.Ty, symbol.Fun)
+		if b == nil || len(b.scheme.Constraints) == 0 {
+			return true
+		}
+		// A constant with constraints is worked out where it is mentioned. With an
+		// impl that nobody knew where it was defined, that can create cells. A method
+		// is like that too, but checkImplMethod takes care of cells
+		creates := func(c types.Constraint) bool { return tc.cellTraits[c.Trait] != nil }
+		return isCon(b.scheme.Ty, symbol.Fun) && !(b.constant && slices.ContainsFunc(b.scheme.Constraints, creates))
 	case ast.ListLit:
 		return !slices.ContainsFunc(e.Items, other)
 	case ast.TupleLit:

@@ -10,8 +10,9 @@ import (
 
 // binding is the type of something that a name can stand for.
 type binding struct {
-	scheme types.Scheme
-	ctor   *Ctor // when it is a constructor
+	scheme   types.Scheme
+	ctor     *Ctor // when it is a constructor
+	constant bool  // when it is a definition without parameters
 
 	// An expression that mentions the name can create something like an actor: a
 	// place that accepts and hands out values of one type. See cells.go.
