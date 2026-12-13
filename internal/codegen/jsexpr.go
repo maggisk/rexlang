@@ -200,7 +200,6 @@ func (g *jsGen) emitFuncs(group *ir.FuncGroup) {
 	}
 	names := make([]string, len(group.Funcs))
 	for i, f := range group.Funcs {
-		g.funcs[f.Sym] = f
 		if names[i] = g.names[f.Sym]; !top {
 			names[i] = g.local(f.Sym)
 		}
@@ -274,7 +273,6 @@ func (g *jsGen) emitJoined(body ir.Expr, group *ir.FuncGroup) {
 		variables = append(variables, l.which)
 	}
 	for _, f := range group.Funcs {
-		g.funcs[f.Sym] = f
 		var next []string
 		for _, p := range paramsOf(f) {
 			name := ""

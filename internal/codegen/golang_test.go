@@ -1,9 +1,11 @@
 package codegen_test
 
 import (
+	"context"
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/maggisk/rexlang/internal/compile"
 	"github.com/maggisk/rexlang/internal/programtest"
@@ -36,10 +38,19 @@ func runGo(t *testing.T, code string) (int, string) {
 	return runProgram(t, binary)
 }
 
-// runProgram returns the exit code of a program and what it prints.
+// runProgram returns the exit code of a program and what it prints. One that does not end,
+// such as a loop that the compiler got wrong, is stopped.
 func runProgram(t *testing.T, program string, args ...string) (int, string) {
 	t.Helper()
-	out, err := exec.Command(program, args...).CombinedOutput()
+	const limit = time.Minute
+	ctx, cancel := context.WithTimeout(t.Context(), limit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, program, args...)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		t.Fatalf("the program was still running after %v. It printed\n%.2000s", limit, out)
+	}
 	if exit, ok := err.(*exec.ExitError); ok {
 		return exit.ExitCode(), string(out)
 	} else if err != nil {

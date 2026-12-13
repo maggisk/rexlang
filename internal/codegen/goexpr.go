@@ -92,7 +92,6 @@ func (g *goGen) emitFuncs(group *ir.FuncGroup) {
 func (g *goGen) emitLocalFuncs(groups []*ir.FuncGroup) {
 	for _, group := range groups {
 		for _, f := range group.Funcs {
-			g.funcs[f.Sym] = f
 			types := make([]string, 0, len(f.Dicts)+len(f.Params))
 			for _, p := range paramsOf(f) {
 				types = append(types, g.goType(p))
@@ -423,7 +422,11 @@ func (g *goGen) cexpr(c ir.CExpr) string {
 		if c.Num != nil {
 			return fmt.Sprintf("%s.neg(%s)", g.dict(c.Num), g.atom(c.Expr))
 		}
-		return fmt.Sprintf("(-%s)", g.as(c.Expr, goTypeForExternalParam(c.Ty)))
+		operand := g.as(c.Expr, unboxedType(c.Ty))
+		if isLiteral(c.Expr) {
+			operand = notConstant(operand)
+		}
+		return fmt.Sprintf("(-%s)", operand)
 	case ir.CLambda:
 		return g.lambda(c)
 	case ir.CRecord:
@@ -565,14 +568,18 @@ func goLambda(params []string, result string) string {
 // ---------------------------------------------------------------------------
 
 func (g *goGen) binop(c ir.CBinop) string {
-	ty := goTypeForExternalParam(ir.TypeOf(c.Left))
+	ty := unboxedType(ir.TypeOf(c.Left))
 	typed := func(op string) string { return fmt.Sprintf("(%s %s %s)", g.as(c.Left, ty), op, g.as(c.Right, ty)) }
 	isDirect := ty == "int64" || ty == "float64" || ty == "string" // Go's operator does what Rex does
 	arithmetic := func(op, method string) string {
 		if c.Num != nil {
 			return fmt.Sprintf("%s.%s(%s, %s)", g.dict(c.Num), method, g.atom(c.Left), g.atom(c.Right))
 		}
-		return typed(op)
+		left, right := g.as(c.Left, ty), g.as(c.Right, ty)
+		if isLiteral(c.Right) && (isLiteral(c.Left) || op == "/") {
+			right = notConstant(right)
+		}
+		return fmt.Sprintf("(%s %s %s)", left, op, right)
 	}
 	equal := func(op, not string) string {
 		if isDirect || ty == "bool" {
@@ -586,7 +593,6 @@ func (g *goGen) binop(c ir.CBinop) string {
 		}
 		return fmt.Sprintf("(rex_compare(%s, %s) %s 0)", g.atom(c.Left), g.atom(c.Right), op)
 	}
-	zero, literal := c.Right.(ir.AInt)
 	switch c.Op {
 	case "Add":
 		return arithmetic("+", "add")
@@ -595,15 +601,12 @@ func (g *goGen) binop(c ir.CBinop) string {
 	case "Mul":
 		return arithmetic("*", "mul")
 	case "Div":
-		if literal && zero.Value == 0 { // Go would reject it
-			return fmt.Sprintf("func() int64 { d := int64(0); return %s / d }()", g.as(c.Left, ty))
-		}
 		return arithmetic("/", "div")
 	case "Mod":
-		if literal && zero.Value == 0 {
+		if c.Right == ir.Atom(ir.AInt{}) { // Go would reject it
 			return `func() int64 { panic("runtime error: modulo by zero") }()`
 		}
-		return typed("%")
+		return arithmetic("%", "")
 	case "Eq":
 		return equal("==", "")
 	case "Neq":
@@ -798,5 +801,18 @@ func (g *goGen) as(a ir.Atom, goType string) string {
 	}
 	return fmt.Sprintf("%s.(%s)", g.atom(a), goType)
 }
+
+func isLiteral(a ir.Atom) bool {
+	switch a.(type) {
+	case ir.AInt, ir.AFloat:
+		return true
+	}
+	return false
+}
+
+// notConstant returns a number that Go does not know when it compiles the program. What Go
+// works out then is something else: it has no -0.0, and rejects division by zero and results
+// that are too large.
+func notConstant(literal string) string { return "rexNumber(" + literal + ")" }
 
 func (g *goGen) asBool(a ir.Atom) string { return g.as(a, "bool") }

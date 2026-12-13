@@ -70,7 +70,7 @@ var jsStdlib = map[string]map[string]string{
 	"Js": {
 		"jsGlobal": "$jsGlobal", "jsGet": "$jsGet", "jsSet": "$jsSet", "jsCall": "$jsCall",
 		"jsNew": "$jsNew", "jsCallback": "$jsCallback", "jsNull": "null",
-		"jsFromString": "", "jsFromInt": "", "jsFromFloat": "", "jsFromBool": "",
+		"jsFromString": "", "jsFromInt": "$jsFromInt", "jsFromFloat": "", "jsFromBool": "",
 		"jsToString": "$jsToString", "jsToInt": "$jsToInt", "jsToFloat": "$jsToFloat", "jsToBool": "$jsToBool",
 	},
 }
@@ -100,7 +100,7 @@ type jsGen struct {
 	indent int
 
 	*namer
-	funcs  map[*symbol.Symbol]*ir.Func    // at top level, and those local ones that were seen
+	funcs  map[*symbol.Symbol]*ir.Func    // at top level
 	ctors  map[*symbol.Symbol]*jsCtorInfo // also those of records
 	traits map[*symbol.Symbol]ir.DTrait
 	never  map[*symbol.Symbol]string // by the trait: the dictionary for a type without values
@@ -419,7 +419,7 @@ function $todo(msg) { throw new Error("TODO: " + (typeof msg === "string" ? msg 
   add: (a, b) => a + b, sub: (a, b) => a - b, mul: (a, b) => a * b, div: (a, b) => Math.trunc(a / b),
   neg: (a) => -a, fromInt: (n) => n,
 };
-const $floatNum = { ...$intNum, div: (a, b) => a / b };
+const $floatNum = { ...$intNum, div: (a, b) => a / b, fromInt: (n) => n + 0 }; // an Int can be -0
 
 `)
 	}
@@ -537,6 +537,7 @@ function $jsToString(v) {
   if (typeof v === "string") return $jsOk(v);
   return $jsErr("expected string, got " + typeof v);
 }
+function $jsFromInt(n) { return n + 0; } // an Int can be -0
 function $jsToInt(v) {
   if (typeof v === "number" && Number.isInteger(v)) return $jsOk(v);
   return $jsErr("expected integer, got " + typeof v);

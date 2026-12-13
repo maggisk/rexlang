@@ -21,7 +21,6 @@ data/print-does-not-end-the-line | browser | 3 | print ends the line
 numbers/divide-by-zero | browser | 3 | gives Infinity
 numbers/divide-by-zero-without-a-use | browser | 3 | gives Infinity
 numbers/modulo-by-zero | browser | 3 | gives NaN
-numbers/overflow-in-a-constant | native | 3 | Go build error
 stdlib/bitwise | browser | 3 | no JavaScript version
 stdlib/datetime | browser | 3 | the same, and now has no JavaScript version
 stdlib/datetime-leap-day | browser | 3 | shows 2024-03-00: DateTime.rex:122 divides by 1461 instead of 1460

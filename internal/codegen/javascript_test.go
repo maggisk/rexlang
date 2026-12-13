@@ -36,6 +36,24 @@ func runJS(t *testing.T, code string) (int, string) {
 	return runProgram(t, "node", jsFile)
 }
 
+// An Int can be -0 in JavaScript, and no host function may see that in a Float that is made
+// of it. conformance/cases/numbers/zero-without-a-sign.rex has the other ways.
+func TestJSIntLosesItsSign(t *testing.T) {
+	_, out := runJS(t, `import Std:IO (println)
+import Std:Js (jsFromInt, jsToFloat)
+import Std:Result (withDefault)
+
+main _ =
+    let
+        zero = 0
+        _ = println (show (withDefault 1.0 (jsToFloat (jsFromInt (-zero)))))
+    in 0
+`)
+	if out != "0.0\n" {
+		t.Errorf("got %q", out)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Step 1: Scaffold + Hello World
 // ---------------------------------------------------------------------------

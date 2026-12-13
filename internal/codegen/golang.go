@@ -54,8 +54,14 @@ func isType(ty types.Type, s *symbol.Symbol) bool {
 	return ok && tc.Sym == s
 }
 
-// goTypeForExternalParam maps a Rex type to the Go type used in companion function parameters.
-func goTypeForExternalParam(ty types.Type) string {
+// mostNested is how long a list is at most that is written as cells in each other. That is the
+// fastest way to make one. But Go takes very long to compile it if there are thousands, and
+// Node.js runs out of stack. A longer one is made of an array when the program runs.
+const mostNested = 32
+
+// unboxedType returns the Go type of the values of a Rex type, if there is one for all, and
+// otherwise "any". Go's operators need it, and companion functions get and return it.
+func unboxedType(ty types.Type) string {
 	if tc, ok := ty.(types.TCon); ok {
 		switch tc.Sym {
 		case symbol.Int:
@@ -77,8 +83,8 @@ func goTypeForExternalParam(ty types.Type) string {
 // it is no function.
 func GoSignature(d ir.DExternal) string {
 	fi := analyzeGoExternal(d)
-	result := goTypeForExternalParam(fi.retType)
-	inside := func(i int) string { return goTypeForExternalParam(fi.retType.(types.TCon).Args[i]) }
+	result := unboxedType(fi.retType)
+	inside := func(i int) string { return unboxedType(fi.retType.(types.TCon).Args[i]) }
 	switch returnKind(fi.retType) {
 	case "maybe":
 		result = "*" + inside(0)
@@ -88,11 +94,11 @@ func GoSignature(d ir.DExternal) string {
 		result = "(" + inside(0) + ", error)"
 	}
 	if len(fi.params) == 0 {
-		return fmt.Sprintf("var %s %s", CompanionName(d.Sym), goTypeForExternalParam(fi.retType))
+		return fmt.Sprintf("var %s %s", CompanionName(d.Sym), unboxedType(fi.retType))
 	}
 	params := make([]string, len(fi.params))
 	for i, p := range fi.params {
-		params[i] = fmt.Sprintf("a%d %s", i+1, goTypeForExternalParam(p))
+		params[i] = fmt.Sprintf("a%d %s", i+1, unboxedType(p))
 	}
 	return fmt.Sprintf("func %s(%s) %s {\n\tpanic(\"%s is not written yet\")\n}", CompanionName(d.Sym), strings.Join(params, ", "), result, d.Sym.Name)
 }
@@ -144,7 +150,6 @@ type goExternal struct {
 // goCtorInfo describes a constructor of a type that is not a record.
 type goCtorInfo struct {
 	goName string // of the struct
-	arity  int
 }
 
 type goRecordInfo struct {
@@ -166,7 +171,7 @@ type goGen struct {
 	tempCounter int
 
 	*namer
-	funcs     map[*symbol.Symbol]*ir.Func // at top level, and those local ones that were seen
+	funcs     map[*symbol.Symbol]*ir.Func // at top level
 	externals map[*symbol.Symbol]*goExternal
 	typeNames map[*symbol.Symbol]goTypeNames   // of types with constructors and records
 	ctors     map[*symbol.Symbol]*goCtorInfo   // but not those of records
@@ -356,7 +361,7 @@ func (g *goGen) analyze(prog *ir.Program) {
 				g.records[d.Sym] = &goRecordInfo{goName: names.name, fields: d.Fields}
 			}
 			for i, c := range d.Ctors {
-				g.ctors[c.Sym] = &goCtorInfo{goName: names.ctors[i], arity: c.Args}
+				g.ctors[c.Sym] = &goCtorInfo{goName: names.ctors[i]}
 			}
 
 		case ir.DTrait:
@@ -690,7 +695,7 @@ func (g *goGen) emitDExternal(sym *symbol.Symbol) {
 		if i > 0 {
 			callArgs.WriteString(", ")
 		}
-		goTy := goTypeForExternalParam(p)
+		goTy := unboxedType(p)
 		if goTy == "any" {
 			fmt.Fprintf(&callArgs, "p%d", i)
 		} else {

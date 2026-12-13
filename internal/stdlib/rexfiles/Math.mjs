@@ -1,7 +1,7 @@
 // Math.mjs — JS companion for Std:Math
 
 export function toFloat(n) {
-    return n;
+    return n + 0; // an Int can be -0, which would show as -0.0
 }
 
 export function round(n) {

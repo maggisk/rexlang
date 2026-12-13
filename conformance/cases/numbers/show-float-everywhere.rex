@@ -7,6 +7,7 @@
 --   Infinity -Infinity NaN
 --   [1.0, 2.0] (3.0, [], ()) Just 4.0
 --   [1.0, 2.0] (3.0, [], ()) [(1, 2.0)]
+--   -0.0 -0.0 -Infinity Infinity -Infinity NaN
 
 import Std:IO (println)
 import Std:Maybe (Just)
@@ -23,4 +24,6 @@ main _ =
         _ = println "${1.0 / zero} ${-1.0 / zero} ${zero / zero}"
         _ = println (show [1.0, 2.0] ++ " " ++ show (3.0, [], ()) ++ " " ++ show (Just 4.0))
         _ = println "${[1.0, 2.0]} ${(3.0, [], ())} ${[(1, 2.0)]}"
+        -- the same with literals
+        _ = println "${-0.0} ${0.0 * -1.0} ${1.0 / -0.0} ${1.0 / 0.0} ${-1.0 / 0.0} ${0.0 / 0.0}"
     in 0

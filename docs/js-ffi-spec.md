@@ -535,8 +535,8 @@ transforms, not function calls.
 transformation of surrounding code. The `receive` call restructures the
 continuation. Must stay in codegen.
 
-**Core runtime** — `$eq`, `$compare`, `$display`, `$$apply` are internal
-runtime functions, not external builtins.
+**Core runtime** — `$eq`, `$compare`, `$display` are internal runtime
+functions, not external builtins.
 
 ### Migration path
 
@@ -632,6 +632,10 @@ Companions receive and return Rex values in their JS representation:
 | ADT | tagged object | `{$tag:"Circle", _0:5}` |
 | `a -> b` | function | `(a) => b` |
 | `JsRef` | raw JS value | anything |
+
+**An `Int` can be `-0`**, for instance as the result of `0 * -3`. Rex code cannot
+tell, but a `Float` can. So a companion that returns an `Int` as a `Float` has to
+return `n + 0`.
 
 **ADT field numbering**: constructor arguments are `_0`, `_1`, `_2`, etc.
 Zero-argument constructors have no `_N` fields.

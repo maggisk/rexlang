@@ -52,10 +52,10 @@ export external e : Float
 export
 abs : Num a => a -> a
 abs x =
-    if x < -x then
-        -x
-    else
+    if x > fromInt 0 then
         x
+    else
+        fromInt 0 - x
 
 test "abs" =
     assert (abs (-2) == 2)

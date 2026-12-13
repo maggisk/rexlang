@@ -118,6 +118,9 @@ func rex_compare(a, b any) int {
 // A function of a Rex program becomes rex_name, so names without that underscore
 // cannot clash with one.
 
+// rexNumber returns a number, which is no constant for Go then (see notConstant).
+func rexNumber[T int64 | float64](n T) T { return n }
+
 // rexNum is arithmetic on a type that the code does not know. It is the dictionary of the
 // trait Num.
 type rexNum interface {
