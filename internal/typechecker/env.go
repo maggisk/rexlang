@@ -17,9 +17,8 @@ type binding struct {
 	todo   bool   // when it is the builtin todo
 
 	// An expression that mentions the name can create something like an actor: a
-	// place that accepts and hands out values of one type. Ask canMakeCells. See
-	// cells.go.
-	makesCells bool
+	// place that accepts and hands out values of one type. See cells.go.
+	makesCells *cellSource
 
 	// The traits that its variables need are not all known yet, because the
 	// module is not finished. See requirements.go.

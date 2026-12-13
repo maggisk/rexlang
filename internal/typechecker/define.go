@@ -151,8 +151,12 @@ func (tc *checker) checkSigned(d *definition) error {
 		return atLine(err, d.line)
 	}
 	if v := tc.sharedVariable(d.body, ty, nil); v != nil {
-		return errorAt(d.sig.line, "the signature of '%s' says that %s can be any type, but '%s' is one actor, or something that uses one, and an actor works with one type. Write that type instead of %s. If '%s' is a function that starts actors, write out its parameters",
-			d.name, v.Rigid, d.name, v.Rigid, d.name)
+		through := ""
+		if tc.cells.impl != "" {
+			through = " (through the impl " + tc.cells.impl + ")"
+		}
+		return errorAt(d.sig.line, "the signature of '%s' says that %s can be any type, but '%s' is one actor, or something that uses one%s, and an actor works with one type. Write that type instead of %s. If '%s' is a function that starts actors, write out its parameters",
+			d.name, v.Rigid, d.name, through, v.Rigid, d.name)
 	}
 	tc.signed = append(tc.signed, signedDefinition{d, vars})
 	return nil
@@ -166,7 +170,7 @@ func (tc *checker) checkSigned(d *definition) error {
 // if recursive is false, of a single one that cannot use itself.
 func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*binding, error) {
 	outerCells := tc.cells
-	tc.cells = false
+	tc.cells = nil
 	mark := tc.scope.mark()
 	tc.level++
 	tys := make([]types.Type, len(defs))
@@ -193,7 +197,7 @@ func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*bind
 		return nil, err
 	}
 	// See cells.go
-	if tc.cells && slices.ContainsFunc(defs, func(d *definition) bool { return !isValue(d.body) }) {
+	if tc.cells != nil && slices.ContainsFunc(defs, func(d *definition) bool { return !isValue(d.body) }) {
 		for _, ty := range tys {
 			for v := range tc.accepted(ty) {
 				tc.lower(v, tc.level)
@@ -209,7 +213,9 @@ func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*bind
 	for _, b := range bindings {
 		b.makesCells = tc.cells
 	}
-	tc.cells = tc.cells || outerCells
+	inner := tc.cells
+	tc.cells = outerCells
+	tc.noteCells(inner)
 	return bindings, nil
 }
 

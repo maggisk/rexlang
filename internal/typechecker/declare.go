@@ -288,7 +288,7 @@ func (tc *checker) declareExternals(decls []ast.ExternalDecl) error {
 			return errorAt(d.Line, "'%s' is one value, but its type %s lets every use choose another type for what it accepts. Write a particular type, or make it a function that creates one",
 				d.Name, types.SchemeToString(scheme))
 		}
-		tc.globals[d.Name] = &binding{scheme: scheme, makesCells: tc.givesAccess(scheme.Ty)}
+		tc.globals[d.Name] = &binding{scheme: scheme, makesCells: tc.cellsByType(scheme.Ty)}
 	}
 	return nil
 }
@@ -339,7 +339,7 @@ func (tc *checker) declareTrait(d ast.TraitDecl) error {
 		trait.Methods = append(trait.Methods, traitMethod{name: m.Name, scheme: scheme})
 		// For impls that nobody has seen yet, see cells.go
 		others := substituteNames(scheme.Ty, map[string]types.Type{d.Param: types.TUnit})
-		tc.globals[m.Name] = &binding{scheme: scheme, trait: d.Name, makesCells: tc.givesAccess(others)}
+		tc.globals[m.Name] = &binding{scheme: scheme, trait: d.Name, makesCells: tc.cellsByType(others)}
 	}
 	return nil
 }

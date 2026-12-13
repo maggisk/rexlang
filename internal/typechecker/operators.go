@@ -55,7 +55,7 @@ func (tc *checker) checkBinop(e ast.Binop, want expected) error {
 			return tc.explain(c, expected{left, because{kind: becauseCompared, name: symbol, left: e.Left}}, right, e.Right)
 		}
 		tc.compared = append(tc.compared, comparison{e.Op, left, e.Line})
-		tc.runsImpl(traitOfOperator(e.Op))
+		tc.mentionsTrait(traitOfOperator(e.Op))
 		return tc.expect(e, want, types.TBool)
 
 	case "Cons":

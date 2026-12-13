@@ -69,7 +69,7 @@ import (
 // then whatever it created, no a can be put in after the call. All that comes out
 // are the ones that were given to this call, so it is like the first part above.
 // An external hands something out as its result, and also by passing it to a
-// function that it got. givesAccess looks at all of these places. Something that
+// function that it got. cellsByType looks at all of these places. Something that
 // can stand for a cell without showing it, such as a number in a type with a
 // parameter, counts as accepting values. See analyzeTypes.
 //
@@ -96,46 +96,51 @@ import (
 // type to find an impl with. And it says nothing about the other variables: if it
 // is chosen to contain one of them, it is known, and so is the impl.
 
-// givesAccess reports whether a function without visible code can hand out
-// something that accepts values of a type variable. It has all the arguments that
-// its type shows.
-func (tc *checker) givesAccess(ty types.Type) bool {
+// cellSource says what makes it possible that cells are created: an impl, such as
+// Show Dice, or if that is "" the code itself. It is nil if nothing does.
+type cellSource struct{ impl string }
+
+// cellsByType says whether a function without visible code can create cells: if
+// it can hand out something that accepts values of a type variable. It has all the
+// arguments that its type shows.
+func (tc *checker) cellsByType(ty types.Type) *cellSource {
 	for {
 		param, result, ok := types.SplitFun(ty)
 		if !ok {
-			return len(tc.accepted(ty)) > 0
+			if len(tc.accepted(ty)) > 0 {
+				return &cellSource{}
+			}
+			return nil
 		}
 		found := false
 		tc.visitUsage(param, gives, func(_ types.Type, u usage) {
 			found = found || u&takesTaker != 0
 		})
 		if found {
-			return true
+			return &cellSource{}
 		}
 		ty = result
 	}
 }
 
-// canMakeCells reports whether mentioning a name can create cells.
-func (tc *checker) canMakeCells(b *binding) bool {
-	if b.makesCells {
-		return true
+// noteCells remembers that the expression which is being checked can create cells,
+// if it can.
+func (tc *checker) noteCells(source *cellSource) {
+	if source != nil && (tc.cells == nil || source.impl == "") {
+		tc.cells = source
 	}
-	for _, c := range b.scheme.Constraints { // a method needs its own trait
-		if tc.cellTraits[c.Trait] {
-			return true
-		}
-	}
-	return false
 }
 
-// runsImpl notes that the expression which is being checked can run any impl of a
-// trait.
-func (tc *checker) runsImpl(trait string) {
-	if tc.cellTraits[trait] {
-		tc.cells = true
+// mentionsName notes what mentioning a name can do.
+func (tc *checker) mentionsName(b *binding) {
+	tc.noteCells(b.makesCells)
+	for _, c := range b.scheme.Constraints { // a method needs its own trait
+		tc.mentionsTrait(c.Trait)
 	}
 }
+
+// mentionsTrait notes what running any impl of a trait can do.
+func (tc *checker) mentionsTrait(trait string) { tc.noteCells(tc.cellTraits[trait]) }
 
 // findCellMakers works out which names and traits of the module can create cells
 // by following what each definition and impl mentions. more holds impls that a
@@ -145,13 +150,20 @@ func (tc *checker) findCellMakers(more ...*instance) {
 	for _, d := range tc.top.definitions {
 		own[d.name] = true
 	}
-	found := map[string]bool{}
+	// Impls are in the same graph as names and traits
+	const implPrefix = "impl "
+	nodeOf := func(inst *instance) string { return implPrefix + inst.trait.Name + " " + inst.name() }
+	found := map[string]*cellSource{}
 	var queue []string
-	mark := func(node string) {
-		if !found[node] {
-			found[node] = true
-			queue = append(queue, node)
+	mark := func(node string, source *cellSource) {
+		if source == nil || found[node] != nil {
+			return
 		}
+		if impl, ok := strings.CutPrefix(node, implPrefix); ok && source.impl == "" {
+			source = &cellSource{impl}
+		}
+		found[node] = source
+		queue = append(queue, node)
 	}
 	users := map[string][]string{}
 	use := func(user, node string) { users[node] = append(users[node], user) }
@@ -166,9 +178,7 @@ func (tc *checker) findCellMakers(more ...*instance) {
 			} else if own[name] || strings.HasPrefix(name, traitPrefix) {
 				use(user, name)
 			} else if b := tc.imported(name); b != nil {
-				if b.makesCells {
-					mark(user)
-				}
+				mark(user, b.makesCells)
 				for _, c := range b.scheme.Constraints {
 					use(user, traitPrefix+c.Trait)
 				}
@@ -178,37 +188,38 @@ func (tc *checker) findCellMakers(more ...*instance) {
 	for _, d := range tc.top.definitions {
 		mentions(d.name, d.mentions)
 	}
-	for _, impl := range tc.top.impls {
-		mentions(traitPrefix+impl.TraitName, namesUsedByImpl(impl))
+	for _, inst := range tc.impls {
+		mentions(nodeOf(inst), namesUsedByImpl(inst.decl))
 	}
-	for _, inst := range slices.AppendSeq(more, maps.Values(tc.instances)) {
-		if inst.makesCells {
-			mark(traitPrefix + inst.trait.Name)
-		}
+	known := slices.AppendSeq(more, maps.Values(tc.instances))
+	slices.SortFunc(known, func(a, b *instance) int { return strings.Compare(nodeOf(a), nodeOf(b)) })
+	for _, inst := range known {
+		use(traitPrefix+inst.trait.Name, nodeOf(inst))
+		mark(nodeOf(inst), inst.makesCells)
 		for _, n := range inst.needs {
-			use(traitPrefix+inst.trait.Name, traitPrefix+n.trait)
+			use(nodeOf(inst), traitPrefix+n.trait)
 		}
 	}
 	for len(queue) > 0 {
 		node := queue[0]
 		queue = queue[1:]
 		for _, user := range users[node] {
-			mark(user)
+			mark(user, found[node])
 		}
 	}
 
-	tc.cellTraits = map[string]bool{}
-	for node := range found {
+	tc.cellTraits = map[string]*cellSource{}
+	for node, source := range found {
 		if trait, ok := strings.CutPrefix(node, traitPrefix); ok {
-			tc.cellTraits[trait] = true
+			tc.cellTraits[trait] = source
 		} else if b := tc.globals[node]; b != nil {
 			// One without a signature has no binding yet, but gets to know this
 			// from its body. See inferDefinitions
-			b.makesCells = true
+			b.makesCells = source
 		}
 	}
 	for _, inst := range tc.impls {
-		inst.makesCells = tc.cellTraits[inst.trait.Name]
+		inst.makesCells = found[nodeOf(inst)]
 	}
 }
 
@@ -229,7 +240,7 @@ func (tc *checker) imported(name string) *binding {
 // for it. It returns nil if there is none. The definition that the expression is
 // from has just been checked. fixed holds variables that are no problem.
 func (tc *checker) sharedVariable(expr ast.Expr, ty types.Type, fixed []*types.Var) *types.Var {
-	if !tc.cells || isValue(expr) {
+	if tc.cells == nil || isValue(expr) {
 		return nil
 	}
 	var found *types.Var

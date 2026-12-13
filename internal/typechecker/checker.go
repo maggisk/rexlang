@@ -56,7 +56,7 @@ type checker struct {
 	signed      []signedDefinition // those with one
 	methods     []checkedMethod    // of impls
 	unfinished  []unfinishedType
-	cellTraits  map[string]bool // traits of which an impl can create cells, see cells.go
+	cellTraits  map[string]*cellSource // traits of which an impl can create cells, see cells.go
 	localTypes  map[string]bool
 	localTraits map[string]bool
 	srcRoot     string // src/ directory of the module, or ""
@@ -76,7 +76,7 @@ type frame struct {
 	fields   []*fieldUse  // fields of records of a type that is not known yet
 	numbers  []*types.Var // what has to be a number
 	compared []comparison // what is compared with == or <
-	cells    bool         // a name was mentioned that can create cells, see cells.go
+	cells    *cellSource  // a name was mentioned that can create cells, see cells.go
 }
 
 // fresh returns a type that is not known yet.

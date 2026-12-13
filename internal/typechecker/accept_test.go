@@ -565,6 +565,35 @@ a = (describe 1, describe "x", pairUp 1, pairUp "x")
 			want: map[string]string{"total": "Fold a => a -> Int", "describe": "Show a => a -> String", "pairUp": "a -> (Int, a)"},
 		},
 		{
+			name: "what a trait and its impls are for is not what an actor is shared for",
+			code: `
+import Std:Process (Pid, spawn, send)
+
+type Setter a = Setter (a -> ())
+type Box a = Box a
+
+trait Store t where
+    setter : t -> Setter t
+
+trait Next t where
+    next : t -> t -> ()
+
+start : () -> Pid a
+start _ = spawn \_ -> ()
+
+impl Next (Box a) where
+    next _ =
+        let p = start ()
+        in \b -> match b when Box v -> send p v
+
+apply f = \x -> f x
+
+wrap : Store t => t -> Setter t
+wrap = apply setter
+`,
+			want: map[string]string{"wrap": "Store t => t -> Setter t"},
+		},
+		{
 			name: "applying functions without actors stays general",
 			code: `
 import Std:List (foldr, append)

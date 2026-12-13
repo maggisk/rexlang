@@ -605,6 +605,43 @@ describe =
     let _ = log "x"
     in \x -> x
 a = (describe 1, describe "x")`, 9, []string{"Int", "String"}},
+		{"an actor in an impl that has little to do with the definition", `
+import Std:List (map)
+import Std:Random (randomInt)
+type Dice = Dice
+impl Show Dice where
+    show _ = "dice ${randomInt 1 6}"
+type Coin = Coin
+impl Show Coin where
+    show _ = "coin ${randomInt 0 1}"
+showAll : Show a => [a] -> [String]
+showAll = map show`, 9, []string{"'showAll'", "something that uses one (through the impl Show Dice), and", "write out its parameters"}},
+		{"an actor in an impl and one that the definition starts", `
+import Std:Process (spawn)
+import Std:Random (randomInt)
+type Dice = Dice
+impl Show Dice where
+    show _ = "dice ${randomInt 1 6}"
+label : Show a => a -> String
+label =
+    let
+        f = \x -> show x
+        _ = spawn (\_ -> ())
+    in f`, 6, []string{"'label'", "something that uses one, and"}},
+		{"the same, a function and another impl away", `
+import Std:Random (randomInt)
+type Dice = Dice
+type Cup a = Cup a
+impl Show (Cup a) where
+    show c =
+        match c
+            when Cup x -> "cup of ${label x}"
+impl Show Dice where
+    show _ = "dice ${randomInt 1 6}"
+label : Show a => a -> String
+label x = show x
+labels : Show a => a -> (a, String)
+labels = (\f -> \x -> (x, f x)) label`, 12, []string{"'labels'", "through the impl Show Dice"}},
 		{"an operator whose impl starts an actor", `
 import Std:Process (spawn)
 type Box = Box
@@ -850,6 +887,18 @@ put o v =
         when None ->
             ()
 `
+	const games = `
+import Std:Random (randomInt)
+
+export type Dice = Dice
+export type Coin = Coin
+
+impl Show Dice where
+    show _ = "dice ${randomInt 1 6}"
+
+impl Show Coin where
+    show _ = "coin ${randomInt 0 1}"
+`
 	tests := []struct {
 		name, code string
 		line       int
@@ -896,6 +945,12 @@ test "t" =
     let _ = put actor 1
     let _ = put actor "text"
     assert true`, 21, []string{"Int", "String"}},
+		{"an actor in one of two imported impls", `
+import Games (Coin, Dice)
+import Std:List (map)
+
+showAll : Show a => [a] -> [String]
+showAll = map show`, 4, []string{"through the impl Show Coin"}},
 		{"a name before its import", `
 test "t" =
     let _ = put None 1
@@ -922,6 +977,7 @@ test "t" =
 			srcRoot, cleanup := setupUserModule(t, map[string]string{
 				"Traits": traits,
 				"Maker":  maker,
+				"Games":  games,
 				"Boxes":  "export type Box a = Box a\n\nimpl Show (Box a) where\n    show _ = \"box\"\n",
 			})
 			defer cleanup()

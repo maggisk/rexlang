@@ -285,7 +285,7 @@ external f : ` + tt.ty)
 		if err := tc.checkModule(exprs, forFile); err != nil {
 			t.Fatalf("%s: %v", tt.ty, err)
 		}
-		if got := tc.globals["f"].makesCells; got != tt.want {
+		if got := tc.globals["f"].makesCells != nil; got != tt.want {
 			t.Errorf("%s: %v, want %v", tt.ty, got, tt.want)
 		}
 	}

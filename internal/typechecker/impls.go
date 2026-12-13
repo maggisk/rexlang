@@ -25,7 +25,7 @@ type instance struct {
 	needs []need
 	vars  []*types.Var
 
-	makesCells bool // some method can create cells. See binding
+	makesCells *cellSource // if some method can create cells. See binding
 }
 
 func (inst *instance) open() bool { return inst.vars != nil }
@@ -289,6 +289,6 @@ func (tc *checker) inferTypeMember(e ast.TypeMember) (types.Type, error) {
 	if c := tc.unify(self, target); c != nil {
 		return nil, tc.explain(c, expected{ty: self}, target, e)
 	}
-	tc.runsImpl(found[0])
+	tc.mentionsTrait(found[0])
 	return ty, nil
 }
