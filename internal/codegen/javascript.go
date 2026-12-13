@@ -101,6 +101,7 @@ type jsGen struct {
 	*namer
 	funcs  map[*symbol.Symbol]*ir.Func    // at top level
 	ctors  map[*symbol.Symbol]*jsCtorInfo // also those of records
+	shared []*symbol.Symbol               // constructors without arguments that the program uses, see sharedValue
 	traits map[*symbol.Symbol]ir.DTrait
 	never  map[*symbol.Symbol]string // by the trait: the dictionary for a type without values
 	impls  map[*ir.Impl]string       // the class of the dictionaries of an impl
@@ -155,7 +156,7 @@ func (g *jsGen) emit(prog *ir.Program) (string, error) {
 	if g.testMode {
 		body.WriteString(g.emitMissingExternals(prog))
 	}
-	g.buf = body
+	g.buf = &strings.Builder{}
 	for _, d := range prog.Decls {
 		switch d := d.(type) {
 		case ir.DTrait:
@@ -182,6 +183,11 @@ func (g *jsGen) emit(prog *ir.Program) (string, error) {
 	} else {
 		start = g.callStr(*prog.Start, []string{"null"}) // a browser has no arguments
 	}
+
+	for _, s := range g.shared { // before everything that can use them when the program starts
+		fmt.Fprintf(body, "const %s = %s;\n", g.names[s], g.ctors[s].value(nil))
+	}
+	fmt.Fprintf(body, "\n%s", g.buf.String())
 
 	// Phase 3: wrap in module format
 	return g.wrapModule(body.String(), start)

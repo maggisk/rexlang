@@ -362,7 +362,7 @@ Ordered by dependency — each step builds on the previous:
 1. [x] **Scaffold + hello world** — `internal/codegen/javascript.go` with `EmitJS(prog, companions, mode)`; `--compile --target=browser` in `cmd/rex/main.go`; `main _ = 0` emits `Main$main(null)`, with an empty list of arguments. Writes `Main.mjs` + `index.html` to `dist/`.
 2. [x] **Primitives + arithmetic** — numbers (JS `number` for both Int and Float), Bool, String, Unit (`undefined`, so that it differs from the empty list); arithmetic, comparison, logical operators; `println`/`print`; `if/then/else`; let bindings → `const` declarations
 3. [x] **Functions + closures** — top-level functions → JS functions; closures work naturally; currying via nested arrow functions; all values are JS dynamic types (no boxing needed)
-4. [x] **ADTs + pattern matching** — constructors → objects `{$tag: "Red"}` with field access `._0`, `._1`; pattern matching → if/else chains checking `.$tag`
+4. [x] **ADTs + pattern matching** — constructors → objects `{$tag: "Red"}` with field access `._0`, `._1`; a constructor without arguments is one object for the whole program (`sharedValue`), and nothing compares objects by identity; pattern matching → if/else chains checking `.$tag`
 5. [x] **Strings, lists, tuples** — strings → JS strings; lists → `{$tag: "Cons", head, tail}` / `null` for nil; tuples → arrays `[a, b]`; pattern matching on all three
 6. [x] **Records** — plain JS objects `{x: 10, y: 32}`; field access → `.field`; record update → spread `{...rec, field: val}`
 7. [x] **Tail call optimization** — loops in the IR, shared with Go

@@ -597,7 +597,7 @@ func (g *jsGen) recordUpdate(c ir.CRecordUpdate) string {
 // callStr returns the call of a known function with all its arguments.
 func (g *jsGen) callStr(c ir.Callee, args []string) string {
 	if ctor := g.ctors[c.Sym]; ctor != nil {
-		return ctor.value(args)
+		return ctor.value(args) // it has some
 	}
 	name := g.function(c)
 	if name == "" {
@@ -650,6 +650,17 @@ func jsLambda(params []string, result string) string {
 		result = fmt.Sprintf("((%s) => %s)", p, result)
 	}
 	return result
+}
+
+// sharedValue returns the value of a constructor without arguments. The program makes one object
+// for it, because some are needed very often, such as LT and Nothing. Nothing compares objects by
+// identity, so it makes no difference that companion files make their own.
+func (g *jsGen) sharedValue(s *symbol.Symbol) string {
+	if g.names[s] == "" {
+		g.global(s, jsDefinitionName(s))
+		g.shared = append(g.shared, s)
+	}
+	return g.names[s]
 }
 
 // value returns the value that a constructor makes.
@@ -819,7 +830,7 @@ func (g *jsGen) atom(a ir.Atom) string {
 		return g.partial(a.Callee, nil)
 	case ir.AVar:
 		if ctor := g.ctors[a.Sym]; ctor != nil {
-			return ctor.value(nil)
+			return g.sharedValue(a.Sym)
 		}
 		if name, ok := jsFunctionFor(a.Sym); ok {
 			return name

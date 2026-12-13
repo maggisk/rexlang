@@ -639,7 +639,9 @@ tell, but a `Float` can. So a companion that returns an `Int` as a `Float` has t
 return `n + 0`.
 
 **ADT field numbering**: constructor arguments are `_0`, `_1`, `_2`, etc.
-Zero-argument constructors have no `_N` fields.
+Zero-argument constructors have no `_N` fields. A compiled program has one object for
+all `Nothing`, and a companion can make its own. So compare `$tag`, never two objects
+with `===`, and do not change a value that came from Rex.
 
 **List cells have a `tail`.** That is how they differ from the values of a
 program's own type with a constructor called `Cons`. `cons` and `arrayToList` from

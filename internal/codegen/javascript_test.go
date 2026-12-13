@@ -1,6 +1,7 @@
 package codegen_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -686,5 +687,41 @@ export main _ =
 `)
 	if code != 0 {
 		t.Errorf("expected 0, got %d", code)
+	}
+}
+
+// Comparing values makes many LT, and lists many Nothing. One object for each constructor without
+// arguments is enough, since nothing tells two of them apart.
+func TestJSMakesConstructorsWithoutArgumentsOnce(t *testing.T) {
+	const code = `import Std:IO (println)
+import Std:Maybe (Maybe, Just, Nothing)
+
+type Color = Red | Green | Mixed Color Color
+
+type T = Nothing2 | Mixed2
+
+first = Red
+
+color n = if n < 0 then Red else if n == 0 then Green else Mixed Red Green
+
+smaller x y = compare x y == LT || compare x y == LT
+
+export
+main _ =
+    let
+        _ = println "${[first, color 0, color 1]} ${smaller Nothing (Just 1)} ${Red == first} ${Nothing2} ${[Nothing, Nothing]}"
+    in 0
+`
+	js := compileJSCode(t, code)
+	for _, name := range []string{"Red", "Green", "Nothing", "Nothing2", "LT"} {
+		if n := strings.Count(js, fmt.Sprintf(`{$tag: %q}`, name)); n != 1 {
+			t.Errorf("%s is made in %d places", name, n)
+		}
+	}
+	if strings.Contains(js, `{$tag: "Mixed2"}`) {
+		t.Error("a constructor that nothing uses is there")
+	}
+	if _, out := runJS(t, code); out != "[Red, Green, Mixed Red Green] true true Nothing2 [Nothing, Nothing]\n" {
+		t.Errorf("got %q", out)
 	}
 }

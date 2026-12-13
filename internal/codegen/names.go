@@ -19,7 +19,8 @@ import (
 //	runtime          rex_not, RexList, Tuple2      $not
 //	definitions      rex_Std__List__map            Std$List$map
 //	types            Rex_Pages__Home__Msg          nowhere
-//	constructors     Rex_Pages__Home__Msg__Clicked only in $tag: "Clicked"
+//	constructors     Rex_Pages__Home__Msg__Clicked only in $tag: "Clicked". One without
+//	                                               arguments is the value Std$Maybe$Nothing
 //	impls            impl_Show_Msg_show            $impl_Show_Msg_show
 //	dictionaries     trait_Show, dict_Show_Msg     $dict_Show_Msg
 //	local variables  count_3                       count_3
