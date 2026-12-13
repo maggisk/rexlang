@@ -34,8 +34,7 @@ type loader struct {
 	cwd       string
 	root      string // of the project that is being compiled
 	std       *Package
-	packages  map[string]*Package // by name
-	byDir     map[string]*Package
+	packages  []*Package        // but not the standard library
 	overrides map[string]string // of the project, see manifest.Overrides
 	listings  map[string]map[string]bool
 
@@ -67,8 +66,6 @@ func Load(config Config) (*Program, error) {
 		Config:   config,
 		cwd:      cwd,
 		std:      std,
-		packages: map[string]*Package{"": {Own: true}, symbol.StdPackage: std},
-		byDir:    map[string]*Package{},
 		listings: map[string]map[string]bool{},
 		modules:  map[moduleKey]*Module{},
 	}
@@ -129,11 +126,18 @@ func (l *loader) entry(name string) (*Module, error) {
 	}
 	var m *Module
 	if pkg.Src == "" {
-		m, err = l.loadFiles(pkg, module, l.filesNextTo(path, name))
+		var files []*File
+		if files, err = l.filesNextTo(path, name); err != nil {
+			return nil, fail(err)
+		}
+		m, err = l.loadFiles(pkg, module, files)
 	} else {
 		m, err = l.load(pkg, module)
 	}
 	if err != nil {
+		if d, ok := err.(*diag.Diagnostic); !ok || d.File == "" {
+			return nil, fail(err)
+		}
 		return nil, err
 	}
 	m.Entry = true
@@ -154,17 +158,20 @@ func unwrapPathError(err error) error {
 
 // filesNextTo returns the files of the module that a file outside of any src
 // directory is part of. name is what the user calls the file.
-func (l *loader) filesNextTo(path, name string) []*File {
+func (l *loader) filesNextTo(path, name string) ([]*File, error) {
 	base, _ := SplitTarget(path)
 	baseName, _ := SplitTarget(name)
 	var files []*File
 	for _, ending := range []string{".rex", "." + l.Target + ".rex"} {
-		p := strings.TrimSuffix(base, ".rex") + ending
-		if text, ok := l.read(p); ok {
-			files = append(files, &File{Name: strings.TrimSuffix(baseName, ".rex") + ending, Path: p, Text: text})
+		f, err := l.read(strings.TrimSuffix(base, ".rex")+ending, strings.TrimSuffix(baseName, ".rex")+ending)
+		if err != nil {
+			return nil, err
+		}
+		if f != nil {
+			files = append(files, f)
 		}
 	}
-	return files
+	return files, nil
 }
 
 // load returns a module of a package, with everything it imports. If there is an
@@ -179,7 +186,11 @@ func (l *loader) load(pkg *Package, path string) (*Module, error) {
 	rel := strings.ReplaceAll(path, ".", "/")
 	var files []*File
 	for _, ending := range []string{".rex", "." + l.Target + ".rex"} {
-		if f := l.readFile(pkg, rel+ending); f != nil {
+		f, err := l.readFile(pkg, rel+ending)
+		if err != nil {
+			return nil, err
+		}
+		if f != nil {
 			files = append(files, f)
 		}
 	}
@@ -202,7 +213,10 @@ func (l *loader) loadFiles(pkg *Package, path string, files []*File) (*Module, e
 		return m, err
 	}
 	if hasExternals(m.Decls) {
-		m.Companion, m.CompanionName = l.companion(pkg, path)
+		var err error
+		if m.Companion, m.CompanionName, err = l.companion(pkg, path); err != nil {
+			return m, err
+		}
 	}
 	l.loading = append(l.loading, m)
 	if err := l.imports(m, false); err != nil {
@@ -261,7 +275,7 @@ func (l *loader) notFound(pkg *Package, path string) error {
 	id := symbol.Module{Package: pkg.Name, Path: path, Own: pkg.Own}
 	rel := strings.ReplaceAll(path, ".", "/")
 	for _, t := range targets {
-		if t != l.Target && l.readFile(pkg, rel+"."+t+".rex") != nil {
+		if f, _ := l.readFile(pkg, rel+"."+t+".rex"); t != l.Target && f != nil {
 			return fmt.Errorf("the module %s is only for the %s target, and this is the %s target", &id, t, l.Target)
 		}
 	}
@@ -287,7 +301,7 @@ func modulesIn(src string) []string {
 
 // companion returns the file that implements the externals of a module, or nil,
 // and what it should be called.
-func (l *loader) companion(pkg *Package, path string) (*File, string) {
+func (l *loader) companion(pkg *Package, path string) (*File, string, error) {
 	rel := strings.ReplaceAll(path, ".", "/")
 	switch {
 	case l.Target == "browser":
@@ -301,7 +315,8 @@ func (l *loader) companion(pkg *Package, path string) (*File, string) {
 	if pkg.Src != "" {
 		name = l.display(filepath.Join(pkg.Src, filepath.FromSlash(rel)))
 	}
-	return l.readFile(pkg, rel), name
+	file, err := l.readFile(pkg, rel)
+	return file, name, err
 }
 
 // ModulesOf returns the files of all modules in the project in a directory, for

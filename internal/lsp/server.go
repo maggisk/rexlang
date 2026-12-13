@@ -303,7 +303,7 @@ func inFile(d *diag.Diagnostic, path string, program *modules.Program) diagnosti
 	if d.Severity == diag.Warning {
 		severity = 2
 	}
-	if d.Path == path || d.File == "" {
+	if d.Path == path || d.File == "" || d.File == path {
 		return diagnostic{Range: lineRange(d.Line), Severity: severity, Message: d.Msg}
 	}
 	line := 0

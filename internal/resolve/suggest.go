@@ -9,7 +9,6 @@ import (
 
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/diag"
-	"github.com/maggisk/rexlang/internal/modules"
 	"github.com/maggisk/rexlang/internal/parser"
 	"github.com/maggisk/rexlang/internal/stdlib"
 	"github.com/maggisk/rexlang/internal/symbol"
@@ -57,13 +56,17 @@ func has(m *Module, kind symbol.Kind, name string) bool {
 	return s != nil && (kind != symbol.Constructor || s.Kind == symbol.Constructor)
 }
 
-// elsewhere returns the modules that export something and that this module does
-// not import: others of the program, or else of the standard library.
+// elsewhere returns the modules that export something and that this module could
+// import, the way that it would write them: others of the program, or else of the
+// standard library.
 func (r *resolver) elsewhere(kind symbol.Kind, name string) []string {
 	var found []string
 	for _, m := range r.program.Modules {
-		if m != r.Module && m != r.prelude && has(m, kind, name) && (m.ID.Own || r.canImport(m)) {
-			found = append(found, m.ID.String())
+		if m == r.Module || m == r.prelude || !has(m, kind, name) {
+			continue
+		}
+		if spelling := r.Source.Spelling(m.Source); spelling != "" {
+			found = append(found, spelling)
 		}
 	}
 	if len(found) > 0 {
@@ -81,11 +84,6 @@ func (r *resolver) elsewhere(kind symbol.Kind, name string) []string {
 		}
 	}
 	return found
-}
-
-// canImport reports whether the module may import another one.
-func (r *resolver) canImport(m *Module) bool {
-	return m.ID.Package == symbol.StdPackage || m.ID.Package == r.ID.Package || modules.DependsOn(r.Source.Package, m.Source.Package)
 }
 
 // exportsName reports whether a module that is not part of the program exports a

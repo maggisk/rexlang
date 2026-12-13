@@ -148,9 +148,10 @@ func (t *TypeInfo) hasFields(fields []string) bool {
 func (tc *checker) noRecordWith(fields []string) error {
 	hint := ""
 	for _, m := range tc.source.Modules {
+		spelling := tc.module.Source.Spelling(m.Source)
 		for _, d := range m.Types {
-			if info := tc.types[d.Sym]; info != nil && d.Exported && !d.Opaque && info.isRecord() && info.hasFields(fields) && hint == "" {
-				hint = fmt.Sprintf(". If this is the %s of %s, say so in a signature, or import the type", d.Name, m.ID)
+			if info := tc.types[d.Sym]; info != nil && d.Exported && !d.Opaque && info.isRecord() && info.hasFields(fields) && hint == "" && spelling != "" {
+				hint = fmt.Sprintf(". If this is the %s of %s, say so in a signature, or import the type", d.Name, spelling)
 			}
 		}
 	}

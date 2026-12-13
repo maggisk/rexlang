@@ -1,7 +1,9 @@
 package modules
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -34,50 +36,72 @@ type Package struct {
 
 func (p *Package) isStd() bool { return p.Name == symbol.StdPackage }
 
-// readFile returns the name and text of a file of the package, given its path
-// in the directory of the modules.
-func (l *loader) readFile(p *Package, rel string) *File {
+// readFile returns a file of the package, given its path in the directory of the
+// modules, or nil if there is none.
+func (l *loader) readFile(p *Package, rel string) (*File, error) {
 	if p.isStd() && p.Src == "" {
 		text, ok := stdlib.ReadFile(rel)
 		if !ok {
-			return nil
+			return nil, nil
 		}
 		module := strings.ReplaceAll(strings.TrimSuffix(rel, ".rex"), "/", ".")
-		return &File{Name: symbol.StdPackage + ":" + module, Text: text}
+		return &File{Name: symbol.StdPackage + ":" + module, Text: text}, nil
 	}
 	if p.Src == "" {
-		return nil
+		return nil, nil
 	}
 	path := filepath.Join(p.Src, filepath.FromSlash(rel))
-	text, ok := l.read(path)
-	if !ok {
-		return nil
+	if _, unsaved := l.Contents[path]; !unsaved {
+		if ok, err := l.exists(p.Src, filepath.FromSlash(rel)); !ok {
+			return nil, err
+		}
 	}
-	return &File{Name: l.display(path), Path: path, Text: text}
+	return l.read(path, l.display(path))
 }
 
-// read returns the contents of a file. It takes care that a file called Html.rex
-// is not found as HTML.rex, which some file systems allow: that would be another
-// module with the same contents.
-func (l *loader) read(path string) (string, bool) {
-	if text, ok := l.Contents[path]; ok {
-		return text, true
-	}
-	dir, name := filepath.Split(path)
-	names, ok := l.listings[dir]
+// read returns a file with the name that it has in messages, or nil if there is
+// none.
+func (l *loader) read(path, name string) (*File, error) {
+	text, ok := l.Contents[path]
 	if !ok {
-		names = map[string]bool{}
-		entries, _ := os.ReadDir(dir)
-		for _, e := range entries {
-			names[e.Name()] = true
+		data, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		} else if err != nil {
+			return nil, cannotRead(name, err)
 		}
-		l.listings[dir] = names
+		text = string(data)
 	}
-	if !names[name] {
-		return "", false
+	return &File{Name: name, Path: path, Text: text}, nil
+}
+
+func cannotRead(name string, err error) error {
+	return fmt.Errorf("cannot read %s: %w", name, unwrapPathError(err))
+}
+
+// exists reports whether there is a file with exactly this path in a directory.
+// Some file systems also find pages/HOME.rex if it is called Pages/Home.rex, but
+// that would be another module with the same contents.
+func (l *loader) exists(dir, rel string) (bool, error) {
+	for _, name := range strings.Split(rel, string(filepath.Separator)) {
+		names, ok := l.listings[dir]
+		if !ok {
+			names = map[string]bool{}
+			entries, err := os.ReadDir(dir)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return false, cannotRead(l.display(dir), err)
+			}
+			for _, e := range entries {
+				names[e.Name()] = true
+			}
+			l.listings[dir] = names
+		}
+		if !names[name] {
+			return false, nil
+		}
+		dir = filepath.Join(dir, name)
 	}
-	text, err := os.ReadFile(path)
-	return string(text), err == nil
+	return true, nil
 }
 
 // display returns what to call a file in messages.
@@ -124,7 +148,7 @@ func (l *loader) projectOf(entry string) (*Package, string, error) {
 	if root == "" {
 		root = manifest.FindProjectRoot(l.cwd)
 	}
-	project := l.packages[""]
+	project := &Package{Own: true}
 	if root != "" {
 		var err error
 		if project, err = l.ownPackage(root); err != nil {
@@ -162,8 +186,8 @@ func modulePath(src, file string) string {
 
 // ownPackage returns the project that is being compiled.
 func (l *loader) ownPackage(root string) (*Package, error) {
-	if p := l.byDir[root]; p != nil {
-		return p, nil
+	if i := slices.IndexFunc(l.packages, func(p *Package) bool { return p.Own && p.Dir == root }); i >= 0 {
+		return l.packages[i], nil
 	}
 	m, err := manifest.Read(root)
 	if err != nil {
@@ -195,17 +219,21 @@ func (l *loader) add(p *Package, dir string, m *manifest.Manifest, boundary stri
 		}
 		p.Requires = m.Go.Requires
 	}
-	if other := l.packages[p.Name]; other != nil && p.Name != "" {
-		if other.isStd() {
-			return fmt.Errorf("the package in %s cannot be called Std: that is the standard library", dir)
-		}
+	if other := l.packageCalled(p.Name); other != nil {
 		return fmt.Errorf("there are two packages called %s: %s uses %s, and %s uses %s. A program can only have one of them, so the rex.toml files have to agree. A rex.local.toml in the project can decide for all of them",
 			p.Name, other.asker(), other.source, p.asker(), p.source)
 	}
-	if p.Name != "" {
-		l.packages[p.Name] = p
+	l.packages = append(l.packages, p)
+	return nil
+}
+
+// packageCalled returns the package with a name, or nil.
+func (l *loader) packageCalled(name string) *Package {
+	for _, p := range l.packages {
+		if p.Name == name && name != "" {
+			return p
+		}
 	}
-	l.byDir[dir] = p
 	return nil
 }
 
@@ -246,12 +274,14 @@ func (l *loader) dependency(from *Package, name string) (*Package, error) {
 		}
 		return nil, fmt.Errorf("the package '%s' should be in %s, but there is no src directory in it", name, l.display(dir))
 	}
-	if p := l.byDir[dir]; p != nil {
-		if p.source != dep.Source() && !p.Own {
+	for _, p := range l.packages {
+		if p.is(dep) {
+			return p, nil
+		}
+		if sameDir(p.Dir, dir) { // of rex_modules, where only one version fits
 			return nil, fmt.Errorf("%s uses the package %s from %s, but %s needs it from %s. A program can only have one of them, so the rex.toml files have to agree",
 				p.asker(), p.Name, p.source, from.asking(), dep.Source())
 		}
-		return p, nil
 	}
 	m, err := manifest.Read(dir)
 	if err != nil && l.hasManifest(dir) {
@@ -277,12 +307,39 @@ func (l *loader) hasManifest(dir string) bool {
 	return err == nil
 }
 
-// DependsOn reports whether the rex.toml of a package lists another one.
-func DependsOn(p, other *Package) bool {
-	for _, dep := range p.deps {
-		if dep.Source() == other.source {
-			return true
+// is reports whether a dependency is this package. Two dependencies on one
+// directory or on one version of a repository are the same package, whatever they
+// call it.
+func (p *Package) is(dep manifest.ResolvedDep) bool {
+	if dep.Path == "" {
+		return p.source == dep.Source()
+	}
+	return sameDir(p.Dir, dep.Path)
+}
+
+func sameDir(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	return a == b || errA == nil && errB == nil && os.SameFile(infoA, infoB)
+}
+
+// Spelling returns what a module writes to import another one, or "" if it
+// cannot: its package has to depend on the one of the other module.
+func (m *Module) Spelling(other *Module) string {
+	from, to := m.Package, other.Package
+	switch {
+	case to.isStd():
+		return symbol.StdPackage + ":" + other.ID.Path
+	case from == to:
+		return other.ID.Path
+	}
+	for _, name := range slices.Sorted(maps.Keys(from.deps)) {
+		if to.is(from.deps[name]) {
+			return name + ":" + other.ID.Path
 		}
 	}
-	return false
+	return ""
 }
