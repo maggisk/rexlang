@@ -1,4 +1,5 @@
-import Std:String (replace, toString)
+import Std:String (replace, endsWith, substring)
+import Std:String as String
 import Std:Maybe (Maybe, Just, Nothing)
 import Std:List (intersperse, map, foldl)
 import Std:Result (Result)
@@ -88,13 +89,23 @@ stringify j =
             else
                 "false"
         when JNum n ->
-            toString n
+            numberText n
         when JStr s ->
             "\"${escapeStr s}\""
         when JArr arr ->
             "[${strArr arr}]"
         when JObj obj ->
             "{${strObj obj}}"
+
+-- | A number as JSON has it: without a decimal point if it is whole.
+numberText : Float -> String
+numberText n =
+    let text = show n
+    in
+    if endsWith ".0" text then
+        substring 0 (String.length text - 2) text
+    else
+        text
 
 test "stringify primitives" =
     assert (stringify JNull == "null")
@@ -103,8 +114,9 @@ test "stringify primitives" =
     assert (stringify (JStr "hi") == "\"hi\"")
 
 test "stringify number" =
-    assert (stringify (JNum 0.0) == "0.0")
+    assert (stringify (JNum 0.0) == "0")
     assert (stringify (JNum 3.14) == "3.14")
+    assert (stringify (JNum (-20.0)) == "-20")
 
 test "stringify array" =
     assert (stringify (JArr []) == "[]")
@@ -113,7 +125,7 @@ test "stringify array" =
 
 test "stringify object" =
     assert (stringify (JObj []) == "{}")
-    assert (stringify (JObj [("x", JNum 1.0)]) == "{\"x\": 1.0}")
+    assert (stringify (JObj [("x", JNum 1.0)]) == "{\"x\": 1}")
 
 test "escape in strings" =
     assert (stringify (JStr "say \"hi\"") == "\"say \\\"hi\\\"\"")
@@ -154,7 +166,7 @@ encodeObj pairs = JObj pairs
 
 test "encodeArr and encodeObj" =
     assert ([JNull, JBool true] |> encodeArr |> stringify == "[null, true]")
-    assert ([("a", JNum 1.0), ("b", JNull)] |> encodeObj |> stringify == "{\"a\": 1.0, \"b\": null}")
+    assert ([("a", JNum 1.0), ("b", JNull)] |> encodeObj |> stringify == "{\"a\": 1, \"b\": null}")
 
 
 -- # Decode helpers

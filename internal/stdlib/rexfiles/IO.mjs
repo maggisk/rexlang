@@ -1,22 +1,5 @@
-// IO.mjs — JS companion for Std:IO (browser target)
-
-export function print(v) {
-    if (typeof v === "string") {
-        console.log(v);
-    } else {
-        console.log(v === null ? "()" : String(v));
-    }
-    return v;
-}
-
-export function println(v) {
-    if (typeof v === "string") {
-        console.log(v);
-    } else {
-        console.log(v === null ? "()" : String(v));
-    }
-    return v;
-}
+// IO.mjs — JS companion for Std:IO (browser target). write and writeLine are in the runtime of
+// the compiler (javascript.go), so that a program which only prints needs no second file.
 
 export function readLine(_prompt) {
     return "";

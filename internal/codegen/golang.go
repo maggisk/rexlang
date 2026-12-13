@@ -236,7 +236,6 @@ func (g *goGen) emit(prog *ir.Program) (string, error) {
 
 	// Emit type definitions (ADTs, records, tuples)
 	out.WriteString(emitGoTypes(Types(prog), g.typeNames))
-	out.WriteString(g.emitTypeNames(Types(prog)))
 
 	g.buf = out
 	for _, d := range prog.Decls {
@@ -261,9 +260,7 @@ func (g *goGen) emit(prog *ir.Program) (string, error) {
 	maps.Copy(g.tuples, tupleSizes(prog.Tree.Modules)) // the rest of the program may not mention some
 	for _, size := range slices.Sorted(maps.Keys(g.tuples)) {
 		if size > 4 { // the runtime has the others
-			fields := tupleFields(size)
-			fmt.Fprintf(out, "\ntype Tuple%d struct{ %s any }\n\nfunc (t Tuple%d) rexItems() []any { return []any{t.%s} }\n",
-				size, strings.Join(fields, ", "), size, strings.Join(fields, ", t."))
+			fmt.Fprintf(out, "\ntype Tuple%d struct{ %s any }\n", size, strings.Join(tupleFields(size), ", "))
 		}
 	}
 
@@ -495,25 +492,6 @@ func tupleSizes(modules []*core.Module) map[int]bool {
 		}
 	}
 	return sizes
-}
-
-// emitTypeNames gives values a method that returns what their constructor is
-// called in Rex, for showing them.
-func (g *goGen) emitTypeNames(types []ir.DType) string {
-	var b strings.Builder
-	name := func(goName string, s *symbol.Symbol) {
-		fmt.Fprintf(&b, "func (%s) rexName() string { return %q }\n", goName, s.Name)
-	}
-	for _, t := range types {
-		names := g.typeNames[t.Sym]
-		if t.Record != nil {
-			name(names.name, t.Sym)
-		}
-		for i, c := range t.Ctors {
-			name(names.ctors[i], c.Sym)
-		}
-	}
-	return b.String() + "\n"
 }
 
 // ---------------------------------------------------------------------------

@@ -35,14 +35,6 @@ export function join(sep, lst) {
     return items.join(sep);
 }
 
-export function toString(v) {
-    if (v === null) return "()";
-    if (typeof v === "number") return String(v);
-    if (typeof v === "string") return v;
-    if (typeof v === "boolean") return v ? "true" : "false";
-    return String(v);
-}
-
 export function contains(sub, s) {
     return s.includes(sub);
 }

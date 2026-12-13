@@ -62,8 +62,7 @@ var jsBuiltins = map[*symbol.Symbol]string{
 // jsStdlib holds those for externals of the standard library, by module and name. One that
 // is "" stands for returning the argument.
 var jsStdlib = map[string]map[string]string{
-	"IO":     {"println": "$println", "print": "$print"},
-	"String": {"toString": "$display"},
+	"IO": {"write": "$write", "writeLine": "$writeLine"},
 	"Process": {
 		"spawn": "$spawn", "send": "$send", "receive": "$receive", "call": "$call",
 	},
@@ -338,11 +337,6 @@ func (g *jsGen) emitRuntimeHelpers() string {
 
 	// () is undefined, and [] is null. Companion files can also give null for ().
 
-	// A constructor of a program can be called Cons too, but its values have no tail.
-	b.WriteString(`function $isCons(v) { return v.$tag === "Cons" && "tail" in v; }
-
-`)
-
 	b.WriteString(`function $listOf(items) {
   let list = null;
   for (let i = items.length - 1; i >= 0; i--) list = {$tag: "Cons", head: items[i], tail: list};
@@ -351,37 +345,9 @@ func (g *jsGen) emitRuntimeHelpers() string {
 
 `)
 
-	// $display: convert any value to string
-	b.WriteString(`function $display(v) {
-  if (v === undefined) return "()";
-  if (v === null) return "[]";
-  if (typeof v === "string") return v;
-  if (typeof v === "boolean") return v ? "true" : "false";
-  if (Array.isArray(v)) return "(" + v.map($display).join(", ") + ")";
-  if (typeof v === "object") {
-    if ($isCons(v)) {
-      const items = [];
-      let cur = v;
-      while (cur !== null) { items.push($display(cur.head)); cur = cur.tail; }
-      return "[" + items.join(", ") + "]";
-    }
-    if (v.$tag !== undefined) {
-      const fields = Object.keys(v).filter(k => k !== "$tag" && k !== "$type");
-      if (fields.length === 0) return v.$tag;
-      return v.$tag + " " + fields.map(k => $display(v[k])).join(" ");
-    }
-    const entries = Object.entries(v);
-    return "{ " + entries.map(([k, val]) => k + " = " + $display(val)).join(", ") + " }";
-  }
-  return String(v);
-}
-
-`)
-
 	// Builtins
-	b.WriteString(`function $println(v) { console.log($display(v)); return v; }
-function $print(v) { console.log($display(v)); return v; }`)
-	b.WriteString(`
+	b.WriteString(`function $write(text) { console.log(text); }
+function $writeLine(text) { console.log(text); }
 function $showInt(v) { return String(v); }
 function $showFloat(v) {
   if (Object.is(v, -0)) return "-0.0";
@@ -389,12 +355,12 @@ function $showFloat(v) {
 }
 function $not(v) { return !v; }
 `)
-	errorMsg := `typeof msg === "string" ? msg : $display(msg)`
+	errorMsg := "msg"
 	if g.testMode {
 		errorMsg = `"error: " + msg` // what a failing native test prints
 	}
 	fmt.Fprintf(&b, `function $error(msg) { throw new Error(%s); }
-function $todo(msg) { throw new Error("TODO: " + (typeof msg === "string" ? msg : $display(msg))); }
+function $todo(msg) { throw new Error("TODO: " + msg); }
 
 `, errorMsg)
 

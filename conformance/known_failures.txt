@@ -27,7 +27,7 @@ stdlib/datetime | browser | 3 | the same, and now has no JavaScript version
 stdlib/datetime-leap-day | browser | 3 | shows 2024-03-00: DateTime.rex:122 divides by 1461 instead of 1460
 stdlib/datetime-leap-day | native | 3 | as in the browser
 stdlib/env | browser | 3 | no JavaScript version
-stdlib/json | native | 3 | sorts the keys and prints 1 as 1.0. The tests in Json.rex:104-115 and 156 expect 1.0 and have to change with stringify
+stdlib/json | native | 3 | sorts the keys
 stdlib/list-sort | browser | 3 | no JavaScript version
 stdlib/parse-numbers | browser | 3 | parses the start of "4x"
 stdlib/random-from-a-seed | browser | 3 | no JavaScript version
@@ -48,9 +48,6 @@ internal/stdlib/rexfiles/Bitwise.rex: bitOr | browser | 3 | no JavaScript versio
 internal/stdlib/rexfiles/Bitwise.rex: bitXor | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/Bitwise.rex: shiftLeft | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/Bitwise.rex: shiftRight | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Json.rex: encodeArr and encodeObj | browser | 3 | expects 1.0, has to expect 1 once stringify prints whole numbers without a decimal point
-internal/stdlib/rexfiles/Json.rex: stringify number | browser | 3 | expects 1.0, has to expect 1 once stringify prints whole numbers without a decimal point
-internal/stdlib/rexfiles/Json.rex: stringify object | browser | 3 | expects 1.0, has to expect 1 once stringify prints whole numbers without a decimal point
 internal/stdlib/rexfiles/Json/Decode.rex: decodeString with invalid JSON | browser | 3 | expects the wording of Go's JSON parser
 internal/stdlib/rexfiles/List.rex: sort | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/List.rex: sortBy | browser | 3 | no JavaScript version

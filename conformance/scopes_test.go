@@ -16,7 +16,7 @@ type scopes struct{ r *rand.Rand }
 
 // names are the local names. Some are also imported, defined at top level, part
 // of the Prelude, or used by the generated code.
-var names = []string{"x", "y", "x_1", "top", "imported", "show", "not", "func", "rex_eq", "_t"}
+var names = []string{"x", "y", "x_1", "top", "imported", "show", "not", "func", "rex_not", "_t"}
 
 func (s scopes) name() string { return names[s.r.Intn(len(names))] }
 

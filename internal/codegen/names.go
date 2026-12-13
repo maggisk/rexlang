@@ -179,9 +179,9 @@ func jsDefinitionName(s *symbol.Symbol) string {
 	return modulePath(s.Module, "$", !s.Module.Own) + "$" + identifier(s.Name)
 }
 
-// goFieldName returns what a field of a record is called in Go, where a name has
-// to start with an uppercase letter to be visible for reflection. Companion
-// files use these names: path becomes Path.
+// goFieldName returns what a field of a record is called in Go. Companion files use
+// these names, and Go likes those of fields to start with an uppercase letter: path becomes
+// Path.
 func goFieldName(name string) string {
 	runes := []rune(name)
 	if first := unicode.ToUpper(runes[0]); first != runes[0] && !strings.HasPrefix(name, "x0") {

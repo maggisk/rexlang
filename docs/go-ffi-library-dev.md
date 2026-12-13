@@ -87,7 +87,7 @@ type Tuple3 struct{ F0, F1, F2 any }
 type Tuple4 struct{ F0, F1, F2, F3 any }
 ```
 
-That's it. ~10 lines. No `rex_eq`, `rex_display`, actor primitives, etc. —
+That's it. ~10 lines. No `rex_not`, `rex_showFloat`, actor primitives, etc. —
 those are called by generated code, never by companions.
 
 **3. `go.mod`** — at library root, from `[go.requires]`
@@ -212,9 +212,12 @@ either one.
 
 ### What `rex_runtime.go` must NOT contain
 
-- **Functions** (`rex_eq`, `rex_display`, etc.) — companions never call these.
+- **Functions** (`rex_not`, `rex_showFloat`, etc.) — companions never call these.
   Including them would create a maintenance surface. If we later change
-  `rex_eq`'s implementation, we'd need to worry about library-local copies.
+  their implementation, we'd need to worry about library-local copies. To show or
+  compare a value of any type, a companion would need the impl for it, and it gets
+  none. So a Rex function around the external does that and passes on the text, like
+  `println` in Std:IO.
 
 - **Actor types** (`RexPid`, channel setup) — if a library needs actor FFI,
   we add `RexPid` to `rex_runtime.go` later. Not needed for any current use case.

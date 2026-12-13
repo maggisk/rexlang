@@ -535,8 +535,9 @@ transforms, not function calls.
 transformation of surrounding code. The `receive` call restructures the
 continuation. Must stay in codegen.
 
-**Core runtime** — `$eq`, `$compare`, `$display` are internal runtime
-functions, not external builtins.
+**Core runtime** — `$not`, `$showFloat`, `$error` and the like are internal runtime
+functions, not external builtins. None of them compares or shows values of any type: that
+is done by the impls of `Eq`, `Ord` and `Show`, which externals do not get.
 
 ### Migration path
 

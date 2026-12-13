@@ -55,7 +55,10 @@ test "join" =
     assert (join "-" ["a", "b", "c"] == "a-b-c")
 
 
-export external toString : a -> String
+-- | The text of a value, as show gives it.
+export
+toString : Show a => a -> String
+toString x = show x
 
 test "toString" =
     assert (toString 42 == "42")

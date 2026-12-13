@@ -7,14 +7,14 @@ import (
 	"os"
 )
 
-func Std_IO_print(v any) any {
-	fmt.Print(rex_display(v))
-	return v
+func Std_IO_write(text string) any {
+	fmt.Print(text)
+	return nil
 }
 
-func Std_IO_println(v any) any {
-	fmt.Println(rex_display(v))
-	return v
+func Std_IO_writeLine(text string) any {
+	fmt.Println(text)
+	return nil
 }
 
 func Std_IO_readLine(prompt string) string {

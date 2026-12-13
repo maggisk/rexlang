@@ -224,7 +224,3 @@ func Std_String_fromList(lst *RexList) string {
 	}
 	return b.String()
 }
-
-func Std_String_toString(v any) string {
-	return rex_display(v)
-}

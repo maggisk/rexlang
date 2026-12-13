@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -56,10 +55,6 @@ type Tuple2 struct{ F0, F1 any }
 type Tuple3 struct{ F0, F1, F2 any }
 type Tuple4 struct{ F0, F1, F2, F3 any }
 
-func (t Tuple2) rexItems() []any { return []any{t.F0, t.F1} }
-func (t Tuple3) rexItems() []any { return []any{t.F0, t.F1, t.F2} }
-func (t Tuple4) rexItems() []any { return []any{t.F0, t.F1, t.F2, t.F3} }
-
 // ---------------------------------------------------------------------------
 // Numbers
 // ---------------------------------------------------------------------------
@@ -98,53 +93,6 @@ func (rexFloatNum) mul(a, b any) any  { return a.(float64) * b.(float64) }
 func (rexFloatNum) div(a, b any) any  { return a.(float64) / b.(float64) }
 func (rexFloatNum) neg(a any) any     { return -a.(float64) }
 func (rexFloatNum) fromInt(n any) any { return float64(n.(int64)) }
-
-// ---------------------------------------------------------------------------
-// Display
-// ---------------------------------------------------------------------------
-
-func rex_display(v any) string {
-	switch val := v.(type) {
-	case nil:
-		return "()"
-	case int64:
-		return strconv.FormatInt(val, 10)
-	case float64:
-		return rexFloatText(val)
-	case string:
-		return val
-	case bool:
-		if val { return "true" }
-		return "false"
-	case *RexList:
-		if val == nil { return "[]" }
-		var parts []string
-		for l := val; l != nil; l = l.Tail {
-			parts = append(parts, rex_display(l.Head))
-		}
-		return "[" + strings.Join(parts, ", ") + "]"
-	case interface{ rexItems() []any }: // a tuple
-		var parts []string
-		for _, item := range val.rexItems() {
-			parts = append(parts, rex_display(item))
-		}
-		return "(" + strings.Join(parts, ", ") + ")"
-	default:
-		// The value of a constructor, with its arguments in F0, F1, ...
-		named, ok := val.(interface{ rexName() string })
-		if !ok {
-			return fmt.Sprintf("%v", val)
-		}
-		text := named.rexName()
-		rv := reflect.ValueOf(val)
-		for i := 0; i < rv.NumField(); i++ {
-			if strings.HasPrefix(rv.Type().Field(i).Name, "F") {
-				text += " " + rex_display(rv.Field(i).Interface())
-			}
-		}
-		return text
-	}
-}
 
 // ---------------------------------------------------------------------------
 // Core builtins
