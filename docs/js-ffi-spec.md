@@ -630,6 +630,10 @@ Companions receive and return Rex values in their JS representation:
 **ADT field numbering**: constructor arguments are `_0`, `_1`, `_2`, etc.
 Zero-argument constructors have no `_N` fields.
 
+**List cells have no `$type`.** That is how they differ from the values of a
+program's own type with a constructor called `Cons`. `cons` and `arrayToList` from
+`rex_prelude.mjs` make them.
+
 **The `$type` field**: present on ADT values, says which type it is. Used by
 trait dispatch. Generated constructors in `*.types.mjs` include it. For types of a
 module with a companion, of the Prelude, `Std:Maybe` and `Std:Result` it is the

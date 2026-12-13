@@ -430,6 +430,12 @@ func analyzeJSFunc(body ir.Expr) *jsFuncInfo {
 func (g *jsGen) emitRuntimeHelpers() string {
 	var b strings.Builder
 
+	// Cells of the built-in list have no $type. A constructor of a program can be
+	// called Cons too, and its values do have one.
+	b.WriteString(`function $isCons(v) { return v !== null && typeof v === "object" && v.$tag === "Cons" && v.$type === undefined; }
+
+`)
+
 	// $eq: structural equality
 	b.WriteString(`function $eq(a, b) {
   if (a === b) return true;
@@ -476,13 +482,12 @@ func (g *jsGen) emitRuntimeHelpers() string {
   if (typeof v === "boolean") return v ? "true" : "false";
   if (Array.isArray(v)) return "(" + v.map($display).join(", ") + ")";
   if (typeof v === "object") {
-    if (v.$tag === "Cons") {
+    if ($isCons(v)) {
       const items = [];
       let cur = v;
-      while (cur !== null && cur.$tag === "Cons") { items.push($display(cur.head)); cur = cur.tail; }
+      while (cur !== null) { items.push($display(cur.head)); cur = cur.tail; }
       return "[" + items.join(", ") + "]";
     }
-    if (v.$tag === "Nil") return "[]";
     if (v.$tag !== undefined) {
       const fields = Object.keys(v).filter(k => k !== "$tag" && k !== "$type");
       if (fields.length === 0) return v.$tag;
@@ -602,7 +607,7 @@ function $getSelf() { return _currentPid; }
 		b.WriteString(`// Std:Js FFI helpers
 function $listToArray(lst) {
   const arr = [];
-  while (lst !== null && lst.$tag === "Cons") { arr.push(lst.head); lst = lst.tail; }
+  while (lst !== null) { arr.push(lst.head); lst = lst.tail; }
   return arr;
 }
 function $jsOk(v) { return {$tag: "Ok", $type: "Result", _0: v}; }
@@ -747,7 +752,7 @@ func (g *jsGen) emitDispatcher(d *jsDispatcher) {
 		case symbol.Bool:
 			condition = `typeof x === "boolean"`
 		case symbol.List: // an empty one looks like ()
-			condition = `x === null || typeof x === "object" && x.$tag === "Cons"`
+			condition = `x === null || $isCons(x)`
 		case symbol.Unit:
 			condition = `x === null`
 		case symbol.Tuple:
@@ -1434,7 +1439,7 @@ func (g *jsGen) patternCondition(scrutExpr string, pat ir.Pattern) (string, []js
 		return fmt.Sprintf("(%s === null)", scrutExpr), nil
 
 	case ir.PCons:
-		cond := fmt.Sprintf("(%s !== null && %s.$tag === \"Cons\")", scrutExpr, scrutExpr)
+		cond := fmt.Sprintf("%s !== null", scrutExpr)
 		headExpr := fmt.Sprintf("%s.head", scrutExpr)
 		tailExpr := fmt.Sprintf("%s.tail", scrutExpr)
 

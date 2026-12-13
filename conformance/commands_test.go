@@ -363,6 +363,49 @@ main _ =
     in 0
 `,
 		}, out: "12 own x\n"},
+		{id: "lists-from-a-companion-file", files: map[string]string{
+			"app/src/Nums.rex": "export external upTo : Int -> [Int]\n\nexport external with : Int -> [Int] -> [Int]\n",
+			"app/src/Nums.go": `package app
+
+func app_Nums_upTo(n int64) *RexList {
+	var list *RexList
+	for i := n; i > 0; i-- {
+		list = &RexList{Head: i, Tail: list}
+	}
+	return list
+}
+
+func app_Nums_with(n int64, rest *RexList) *RexList { return &RexList{Head: n, Tail: rest} }
+`,
+			"app/src/Nums.mjs": `import { arrayToList, cons } from "./rex_prelude.mjs";
+
+export function upTo(n) { return arrayToList(Array.from({ length: n }, (_, i) => i + 1)); }
+const add = (n, rest) => cons(n, rest);
+export { add as with };
+`,
+			"app/src/Main.rex": `import Std:IO (println)
+import Nums (upTo, with)
+
+type Own = Nil | Cons Int Own
+
+trait Describe a where
+    describe : a -> String
+
+impl Describe Own where
+    describe _ = "own"
+
+impl Describe (List a) where
+    describe _ = "list"
+
+export
+main _ =
+    let
+        _ = println "${upTo 3} ${Cons 1 Nil}"
+        _ = println (show (with 0 (upTo 2)))
+        _ = println "${describe (upTo 1)} ${describe (with 1 [])} ${describe (Cons 1 Nil)}"
+    in 0
+`,
+		}, out: "[1, 2, 3] Cons 1 Nil\n[0, 1, 2]\nlist list own\n"},
 		{id: "two-companion-files-with-one-type-name", files: map[string]string{
 			"other/rex.toml":      "[package]\nname = \"other\"\n",
 			"other/src/Value.rex": value,
