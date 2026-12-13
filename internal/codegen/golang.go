@@ -167,6 +167,7 @@ func newGoGen(testMode bool) *goGen {
 		constDicts: map[*symbol.Symbol]string{},
 		isRead:     map[string]bool{},
 		inAny:      map[*symbol.Symbol]string{},
+		depthOf:    map[*symbol.Symbol]int{},
 	}
 }
 
@@ -212,6 +213,9 @@ type goGen struct {
 	isRead     map[string]bool                // local variables of the definition that is being emitted, see declared
 	marks      []goMark                       // in its code
 	inAny      map[*symbol.Symbol]string      // the variable that has the same value in an any, see define
+	depth      int                            // how many functions are around this place
+	depthOf    map[*symbol.Symbol]int         // of variables in inAny: how many are around them
+	flow       *goFlow
 
 	// test mode support
 	testMode  bool
@@ -406,7 +410,6 @@ func (g *goGen) analyze(prog *ir.Program) {
 				} else {
 					g.global(f.Sym, goDefinitionName(f.Sym))
 				}
-				g.declare(f)
 			}
 
 		case ir.DTrait:
@@ -440,6 +443,14 @@ func (g *goGen) analyze(prog *ir.Program) {
 					name:     d.Name,
 					funcName: fmt.Sprintf("rex_test_%d", len(g.testFuncs)),
 				})
+			}
+		}
+	}
+	g.flow = newGoFlow(prog, g.goTypes, g.signature)
+	for _, d := range prog.Decls {
+		if d, ok := d.(ir.DFuncs); ok {
+			for _, f := range d.Funcs {
+				g.declare(f)
 			}
 		}
 	}

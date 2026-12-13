@@ -36,7 +36,7 @@ func (g *goGen) emitMatch(c ir.CMatch, to goDest) {
 		return
 	}
 	value := goValue{ty: g.goType(ir.TypeOf(c.Scrutinee))}
-	if v, ok := c.Scrutinee.(ir.AVar); ok && g.isVariable(v.Sym) && g.variables[v.Sym] == value.ty {
+	if v, ok := c.Scrutinee.(ir.AVar); ok && g.isVariable(v.Sym) && g.variables[v.Sym] == value.ty && !g.isKept(v.Sym) {
 		value.code = g.value(v).code
 	} else {
 		value.code = g.fresh()
@@ -44,6 +44,10 @@ func (g *goGen) emitMatch(c ir.CMatch, to goDest) {
 	}
 	for i := range rows {
 		rows[i].parts[0].value = value
+		if p, ok := rows[i].parts[0].pat.(ir.PVar); ok {
+			g.variables[p.Sym] = value.ty
+			g.sameAs(p.Sym, c.Scrutinee)
+		}
 	}
 	if cases := g.cases(rows); len(cases) > mostTested {
 		g.emitSwitch(value, rows, cases, to)

@@ -87,6 +87,7 @@ type goMark struct {
 	value             goValue
 	ty, before, after string
 	inAny             string
+	or                string // another variable: it is enough if that one is read
 }
 
 func (g *goGen) mark(m goMark) {
@@ -110,10 +111,21 @@ func (g *goGen) define(s *symbol.Symbol, value goValue, ty string, withType bool
 	if value.ty != goAny || ty == goAny || value.code != inAny && !g.isBoxed(ty) {
 		g.w("%s%s%s%s", before, name, after, bare(value.as(ty)))
 		g.declared(name)
+		g.share(s)
 		return
 	}
-	g.inAny[s] = inAny
+	g.inAny[s], g.depthOf[s] = inAny, g.depth
 	g.mark(goMark{name: name, value: value, ty: ty, before: before, after: after, inAny: inAny})
+}
+
+// share declares a variable for the any that some uses of a variable need together.
+func (g *goGen) share(s *symbol.Symbol) {
+	if g.flow.variables[s].isShared() && g.kinds[g.variables[s]] != goInterface {
+		name := g.read(s)
+		g.inAny[s], g.depthOf[s] = name+"_any", g.depth
+		g.w("var %s_any any = %s", name, name)
+		g.declared(name + "_any")
+	}
 }
 
 // resolve returns code without the marks in it.
@@ -147,7 +159,7 @@ func (g *goGen) resolve(code string) string {
 		default:
 			w("%s%s%s%s", m.before, m.name, m.after, value.as(m.ty))
 		}
-		if !g.isRead[m.name] {
+		if !g.isRead[m.name] && !g.isRead[m.or] {
 			w("_ = %s", m.name)
 		}
 	}
@@ -204,13 +216,24 @@ func (s goSignature) String() string {
 
 // declare notes the type of a function of the program.
 func (g *goGen) declare(f *ir.Func) {
-	g.signatures[f.Sym] = g.signatureOf(f.Scheme.Constraints, f.Scheme.Ty, len(f.Params))
+	s := g.signatureOf(f.Scheme.Constraints, f.Scheme.Ty, len(f.Params))
+	for i, p := range g.flow.params[f.Sym] {
+		if p.staysAny() {
+			s.params[i] = goAny
+		}
+	}
+	if g.flow.results[f.Sym].staysAny() {
+		s.result = goAny
+	}
+	g.signatures[f.Sym] = s
 }
 
-// goParam is what a function gets: a dictionary or an argument.
+// goParam is what a function gets: a dictionary or an argument. ty is the type that it has as a
+// parameter. If that is an any although the type is known (see goflow.go), real is the type of the variable for
+// the body, and name is another one than that of the variable.
 type goParam struct {
 	funcParam
-	ty string
+	name, ty, real string
 }
 
 func (g *goGen) paramsOf(f *ir.Func) []goParam {
@@ -218,8 +241,21 @@ func (g *goGen) paramsOf(f *ir.Func) []goParam {
 	tys := slices.Concat(s.dicts, s.params)
 	params := make([]goParam, len(tys))
 	for i, p := range paramsOf(f) {
-		params[i] = goParam{p, tys[i]}
-		g.variables[p.sym] = tys[i]
+		params[i] = goParam{p, g.local(p.sym), tys[i], tys[i]}
+		if j := i - len(s.dicts); j >= 0 && params[i].name != "_" {
+			if params[i].real = g.goType(f.Params[j].Ty); params[i].real != tys[i] {
+				params[i].name += "_any" // as define calls it
+			}
+		}
+	}
+	return params
+}
+
+// enter notes the types of the variables that a function gets, and returns its parameters.
+func (g *goGen) enter(f *ir.Func) []goParam {
+	params := g.paramsOf(f)
+	for _, p := range params {
+		g.variables[p.sym] = p.real
 	}
 	return params
 }
@@ -232,12 +268,11 @@ func (g *goGen) nextName(s *symbol.Symbol) string { return g.local(s) + "_next" 
 // have another name than in the body.
 func (g *goGen) head(f *ir.Func, inLoop bool) string {
 	var list []string
-	for _, p := range g.paramsOf(f) {
-		name := g.local(p.sym)
-		if inLoop && !p.fixed && name != "_" {
-			name = g.nextName(p.sym)
+	for _, p := range g.enter(f) {
+		if inLoop && !p.fixed && p.name != "_" {
+			p.name = g.nextName(p.sym)
 		}
-		list = append(list, name+" "+p.ty)
+		list = append(list, p.name+" "+p.ty)
 	}
 	return fmt.Sprintf("(%s) %s", strings.Join(list, ", "), g.signatures[f.Sym].result)
 }
@@ -324,7 +359,9 @@ func (g *goGen) inFunction(emit func()) {
 	outer := g.loops
 	g.loops = nil
 	g.indent++
+	g.depth++
 	emit()
+	g.depth--
 	g.indent--
 	g.loops = outer
 }
@@ -335,6 +372,15 @@ func (g *goGen) emitBody(f *ir.Func, isLoop bool) {
 	g.inFunction(func() {
 		for _, d := range f.Entry {
 			g.emitNewDict(d)
+		}
+		for _, p := range g.paramsOf(f) {
+			switch {
+			case isLoop && !p.fixed:
+			case p.real != p.ty:
+				g.define(p.sym, goValue{p.name, goAny}, p.real, false)
+			case p.trait == nil:
+				g.share(p.sym)
+			}
 		}
 		if !isLoop {
 			g.emitExpr(f.Body, to)
@@ -369,7 +415,7 @@ func (g *goGen) emitJoined(body ir.Expr, group *ir.FuncGroup, to goDest) {
 	for _, f := range group.Funcs {
 		g.declare(f)
 		var next []string
-		for _, p := range g.paramsOf(f) {
+		for _, p := range g.enter(f) {
 			name := ""
 			if p.sym.Name != "_" {
 				name = g.nextName(p.sym)
@@ -419,10 +465,9 @@ func (g *goGen) endBlock() {
 // emitParams gives the parameters of a function in a loop their values for this turn. Those
 // that stay the same get them before the first one.
 func (g *goGen) emitParams(l *loop, i int, fixed bool) {
-	for j, p := range paramsOf(l.funcs[i]) {
+	for j, p := range g.paramsOf(l.funcs[i]) {
 		if next := l.next[i][j]; next != "" && p.sym.Name != "_" && p.fixed == fixed {
-			g.w("%s := %s", g.local(p.sym), next)
-			g.declared(g.local(p.sym))
+			g.define(p.sym, goValue{next, p.ty}, p.real, false)
 			if fixed {
 				l.next[i][j] = ""
 			}
@@ -481,7 +526,7 @@ func (g *goGen) sharedLoop(group *ir.FuncGroup) (*sharedLoop, string) {
 		}
 		var next []string
 		taken := map[int]bool{}
-		for _, p := range g.paramsOf(f) {
+		for _, p := range g.enter(f) {
 			i := 0
 			for i < len(l.params) && (taken[i] || l.params[i] != p.ty) {
 				i++
@@ -597,14 +642,33 @@ func (g *goGen) emitLet(e ir.ELet) {
 		}
 	}
 	name, ty := g.local(e.Sym), g.goType(e.Scheme.Ty)
+	if takesStatements(e.Bind) && g.flow.variables[e.Sym].staysAny() {
+		inAny := name + "_any"
+		g.w("var %s any", inAny)
+		g.mark(goMark{name: inAny, or: name})
+		g.emitCExpr(e.Bind, assignTo(inAny, goAny))
+		g.define(e.Sym, goValue{inAny, goAny}, ty, true)
+		return
+	}
 	if takesStatements(e.Bind) {
 		g.variables[e.Sym] = ty
 		g.w("var %s %s", name, ty)
 		g.declared(name)
 		g.emitCExpr(e.Bind, assignTo(name, ty))
+		g.share(e.Sym)
 		return
 	}
 	g.define(e.Sym, g.cexpr(e.Bind), ty, true)
+	if c, ok := e.Bind.(ir.CAtom); ok {
+		g.sameAs(e.Sym, c.A)
+	}
+}
+
+// sameAs notes that a variable has the value of an atom, which can be in an any already.
+func (g *goGen) sameAs(s *symbol.Symbol, a ir.Atom) {
+	if v, ok := a.(ir.AVar); ok && g.inAny[v.Sym] != "" && g.variables[s] == g.variables[v.Sym] {
+		g.inAny[s], g.depthOf[s] = g.inAny[v.Sym], g.depthOf[v.Sym]
+	}
 }
 
 // inlined is the value of a variable that the generated code does not have, and the variables that it
@@ -880,6 +944,8 @@ func (g *goGen) lambdaFrom(c ir.CLambda, i int) string {
 	if ty != goAny && name != "_" {
 		param = name + "_any" // as define calls it
 	}
+	g.depth++
+	defer func() { g.depth-- }()
 	return fmt.Sprintf("func(%s any) any {\n", param) + g.indented(func() {
 		if param != name {
 			g.define(p.Sym, goValue{param, goAny}, ty, false)
@@ -980,6 +1046,10 @@ func (g *goGen) partial(c ir.Callee, args []ir.Atom) goValue {
 			g.w("var %s %s = %s", g.local(v.Sym), value.ty, value.code)
 			g.declared(g.local(v.Sym))
 		}
+	}
+	if len(missing) > 0 { // they stand in a function
+		g.depth++
+		defer func() { g.depth-- }()
 	}
 	list := g.arguments(args, s)
 	for i := range missing {
@@ -1141,6 +1211,10 @@ func (g *goGen) value(a ir.Atom) goValue {
 				maps.Copy(g.isRead, value.reads)
 				return value.goValue
 			}
+			if ty := g.variables[a.Sym]; g.isKept(a.Sym) {
+				g.isRead[g.inAny[a.Sym]] = true
+				return goValue{goValue{g.inAny[a.Sym], goAny}.as(ty), ty}
+			}
 			return goValue{g.read(a.Sym), g.variables[a.Sym]}
 		case symbol.Constructor:
 			return g.ctors[a.Sym].make(nil)
@@ -1148,6 +1222,12 @@ func (g *goGen) value(a ir.Atom) goValue {
 		return goValue{g.names[a.Sym], g.variables[a.Sym]}
 	}
 	panic(fmt.Sprintf("unknown atom %T", a))
+}
+
+// isKept reports whether a function value keeps a variable for later that is in an any too, and is a struct.
+// Then it keeps the any, which is smaller.
+func (g *goGen) isKept(s *symbol.Symbol) bool {
+	return g.inAny[s] != "" && g.depth > g.depthOf[s] && g.isStruct(g.variables[s])
 }
 
 // isConstant reports whether Go knows the number that an atom becomes.

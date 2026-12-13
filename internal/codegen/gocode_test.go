@@ -123,6 +123,179 @@ func rex_Main__move(pairs_1_next *RexList, names_2_next *RexList, places_3_next 
 	}
 }
 `},
+		{"a text that only goes from list to list", `
+longest : [String] -> String -> String
+longest xs best =
+    match xs
+        when [x|rest] ->
+            longest rest (if x > best then x else best)
+        when [] ->
+            best
+
+all : [[String]] -> [String]
+all groups =
+    match groups
+        when [xs|rest] ->
+            longest xs "" :: all rest
+        when [] ->
+            []
+
+main _ = if all [["a"]] == ["a"] then 0 else 1
+`, "func rex_Main__longest", `
+func rex_Main__longest(xs_1_next *RexList, best_2_next any) any {
+	for {
+		xs_1 := xs_1_next
+		best_2_any := best_2_next
+		best_2 := best_2_any.(string)
+		if xs_1 != nil {
+			x_3_any := xs_1.Head
+			x_3 := x_3_any.(string)
+			rest_4 := xs_1.Tail
+			var _t_5_any any
+			if x_3 > best_2 {
+				_t_5_any = x_3_any
+			} else {
+				_t_5_any = best_2_any
+			}
+			xs_1_next, best_2_next = rest_4, _t_5_any
+			continue
+		}
+		return best_2_any
+	}
+}
+`},
+		{"a result that is only compared", `
+longest : [String] -> String -> String
+longest xs best =
+    match xs
+        when [x|rest] ->
+            longest rest (if x > best then x else best)
+        when [] ->
+            best
+
+main _ = if longest ["a"] "" == "a" then 0 else 1
+`, "func rex_Main__longest", `
+func rex_Main__longest(xs_1_next *RexList, best_2_next string) string {
+	for {
+		xs_1 := xs_1_next
+		best_2 := best_2_next
+		if xs_1 != nil {
+			x_3 := xs_1.Head.(string)
+			rest_4 := xs_1.Tail
+			var _t_5 string
+			if x_3 > best_2 {
+				_t_5 = x_3
+			} else {
+				_t_5 = best_2
+			}
+			xs_1_next, best_2_next = rest_4, _t_5
+			continue
+		}
+		return best_2
+	}
+}
+`},
+		{"values that several lists get", `
+rows n acc =
+    if n == 0 then
+        acc
+    else
+        let name = "row ${n}"
+        in
+        let rec cells i row = if i == 0 then row else cells (i - 1) ((name, i) :: row)
+        in rows (n - 1) (cells 3 [] :: acc)
+
+main _ = if rows 2 [] == [] then 0 else 1
+`, "func rex_Main__rows", `
+func rex_Main__rows(n_1_next int64, acc_2_next *RexList) *RexList {
+	for {
+		n_1 := n_1_next
+		acc_2 := acc_2_next
+		if n_1 == int64(0) {
+			return acc_2
+		}
+		var _t_3 string = impl_Show_Int_show(n_1)
+		var name_4 string = ("row " + _t_3)
+		var name_4_any any = name_4
+		cells_5 := func(i_6_next int64, row_7_next *RexList) *RexList {
+			for {
+				i_6 := i_6_next
+				row_7 := row_7_next
+				if i_6 == int64(0) {
+					return row_7
+				}
+				var _t_8 *RexList = &RexList{Head: Tuple2{name_4_any, i_6}, Tail: row_7}
+				i_6_next, row_7_next = (i_6 - int64(1)), _t_8
+				continue
+			}
+		}
+		var _t_9 *RexList = cells_5(int64(3), (*RexList)(nil))
+		var _t_10 *RexList = &RexList{Head: _t_9, Tail: acc_2}
+		n_1_next, acc_2_next = (n_1 - int64(1)), _t_10
+		continue
+	}
+}
+`},
+		{"a function value that keeps a tuple", `
+apply : (a -> b -> c) -> a -> b -> c
+apply f x y = f x y
+
+moved n p =
+    apply (\p n ->
+        match p
+            when (a, b) ->
+                if n > 0 then (a + n, b) else p) p n
+
+main _ =
+    match moved 1 (0, 2)
+        when (a, b) ->
+            a - b
+`, "func rex_Main__moved", `
+func rex_Main__moved(n_1 int64, p_2 Tuple2) Tuple2 {
+	var _t_3 func(any) any = func(p_4_any any) any {
+		return func(n_5_any any) any {
+			n_5 := n_5_any.(int64)
+			var part1 Tuple2 = p_4_any.(Tuple2)
+			a_6 := part1.F0.(int64)
+			b_7 := part1.F1
+			if n_5 > int64(0) {
+				return Tuple2{(a_6 + n_5), b_7}
+			}
+			return p_4_any
+		}
+	}
+	return rex_Main__apply(_t_3, p_2, n_1).(Tuple2)
+}
+`},
+		{"fields", `
+type User = { name : String, size : Int, at : (Int, Int), note : String }
+
+names us =
+    match us
+        when [u|rest] ->
+            (u.name, u.size) :: names rest
+        when [] ->
+            []
+
+weight u =
+    match u.at
+        when (a, b) ->
+            if u.note == "" then a + b else 0
+
+main _ =
+    match names [User "a" 1 (1, 2) ""]
+        when [(_, n)|_] ->
+            n - weight (User "" 0 (0, 1) "")
+        when [] ->
+            1
+`, "type Rex_Main__User", `
+type Rex_Main__User struct {
+	name_0 any
+	size_1 int64
+	at_2 Tuple2
+	note_3 string
+}
+`},
 		{"a function for any type", `
 least : Ord a => a -> [a] -> a
 least x xs =

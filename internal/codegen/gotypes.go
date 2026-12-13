@@ -28,7 +28,8 @@ import (
 //	a record                   struct
 //	another type               an interface, with a struct for each constructor
 //
-// All others are made to be fast, and their fields have the types that the declaration says:
+// All others are made to be fast, and their fields have the types that the declaration says, but for some
+// that are an any in the end (see goflow.go):
 //
 //	a record                   a pointer to a struct
 //	without any arguments      a number: that of the constructor
@@ -57,7 +58,9 @@ import (
 //
 // Putting a value into an any can take as long as everything else that a function does: Go allocates
 // memory for it, except for pointers, functions and small numbers. So what came out of an any goes into
-// another one as that same any, and not as the value that was taken out (goGen.define).
+// another one as that same any, and not as the value that was taken out (goGen.define). For the same
+// reason, a parameter, a result, a variable or a field can be an any although its type is known, if all
+// it does is to pass values on. goflow.go finds these.
 
 const (
 	goAny      = "any"
@@ -73,7 +76,8 @@ const mostFields = 4
 type goKind int
 
 const (
-	goStruct    goKind = iota // a record that companion files know
+	goBasic     goKind = iota // not declared by the program
+	goStruct                  // a record that companion files know
 	goPointer                 // another record, or a type with one constructor
 	goNumber                  // a type of which no constructor has arguments
 	goInterface               // with a type for each constructor
@@ -106,13 +110,12 @@ type goField struct {
 type goTypes struct {
 	of    map[*symbol.Symbol]*goType
 	ctors map[*symbol.Symbol]*goCtor // also those of records
-	// numbers has the names of the types that are numbers
-	numbers map[string]bool
+	kinds map[string]goKind          // by the names of the types
 }
 
 // newGoTypes decides the form of types. names says what to call them.
 func newGoTypes(declared []ir.DType, names map[*symbol.Symbol]goTypeNames) *goTypes {
-	g := &goTypes{of: map[*symbol.Symbol]*goType{}, ctors: map[*symbol.Symbol]*goCtor{}, numbers: map[string]bool{}}
+	g := &goTypes{of: map[*symbol.Symbol]*goType{}, ctors: map[*symbol.Symbol]*goCtor{}, kinds: map[string]goKind{}}
 	for _, d := range declared {
 		t := &goType{name: names[d.Sym].name, kind: goInterface}
 		switch {
@@ -122,8 +125,8 @@ func newGoTypes(declared []ir.DType, names map[*symbol.Symbol]goTypeNames) *goTy
 			t.kind = goPointer
 		case !d.Public && len(d.Ctors) > 0 && !slices.ContainsFunc(d.Ctors, func(c ir.CtorDef) bool { return c.Args > 0 }):
 			t.kind = goNumber
-			g.numbers[t.name] = true
 		}
+		g.kinds[t.name] = t.kind
 		for i, c := range d.Decl.Ctors {
 			ctor := &goCtor{of: t, number: i, name: t.name, fields: make([]goField, len(c.Args))}
 			if d.Record == nil {
@@ -203,12 +206,17 @@ func (t *goType) ty() string {
 // isBoxed reports whether it takes time to put a value of a Go type into an any, or to take it out: Go
 // allocates memory, or has to look for the methods of an interface.
 func (g *goTypes) isBoxed(ty string) bool {
-	return ty != "bool" && ty != goAny && ty != goFunction && ty[0] != '*' && !g.numbers[ty]
+	return ty != "bool" && ty != goAny && ty != goFunction && ty[0] != '*' && g.kinds[ty] != goNumber
+}
+
+// isStruct reports whether the values of a Go type are structs.
+func (g *goTypes) isStruct(ty string) bool {
+	return g.kinds[ty] == goStruct || strings.HasPrefix(ty, "Tuple")
 }
 
 // field returns a field of a record.
-func (c *goCtor) field(name string) goField {
-	return c.fields[slices.IndexFunc(c.fields, func(f goField) bool { return f.rex == name })]
+func (c *goCtor) field(name string) *goField {
+	return &c.fields[slices.IndexFunc(c.fields, func(f goField) bool { return f.rex == name })]
 }
 
 // make returns a value made with the constructor, given what is between the braces of the struct.
