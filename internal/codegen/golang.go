@@ -198,6 +198,7 @@ type goGen struct {
 	traits    map[*symbol.Symbol]*goTrait
 	impls     map[*ir.Impl]string // the struct that is the dictionary of an impl
 	constants []ir.DConst
+	data      []string     // the arrays data1, data2 and so on, see ir.CList in cexpr
 	loops     []*loop      // those of the function that is being emitted which are around this place
 	labels    int          // how many there are
 	tuples    map[int]bool // the sizes of tuples that the program makes or takes apart
@@ -291,6 +292,9 @@ func (g *goGen) emit(prog *ir.Program) (GoCode, error) {
 		}
 	}
 	g.emitConstants()
+	for i, array := range g.data {
+		g.w("\nvar data%d = %s", i+1, array)
+	}
 	maps.Copy(g.tuples, tupleSizes(prog.Tree.Modules)) // the rest of the program may not mention some
 	for _, size := range slices.Sorted(maps.Keys(g.tuples)) {
 		if size > 4 { // the runtime has the others
@@ -746,8 +750,10 @@ func (g *goGen) emitDExternal(sym *symbol.Symbol) {
 // type already, or be an any or a struct.
 func fromCompanion(value, ty string) string {
 	switch ty {
-	case goAny, "int64", "float64", "string", "bool", goList: // it has to have this type
+	case goAny, "int64", "string", "bool", goList: // it has to have this type
 		return value
+	case "float64": // it can be a product, see binop
+		return "float64(" + value + ")"
 	}
 	return fmt.Sprintf("any(%s).(%s)", value, ty)
 }

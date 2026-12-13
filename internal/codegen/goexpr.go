@@ -515,10 +515,10 @@ func (g *goGen) emitLet(e ir.ELet) {
 		g.emitCExpr(e.Bind, goDest{})
 		return
 	}
-	if g.isInlined(e) {
+	if is, isData := g.isInlined(e); is {
 		outer := g.isRead
 		g.isRead = map[string]bool{}
-		value := inlined{goValue: g.cexpr(e.Bind), reads: g.isRead}
+		value := inlined{goValue: g.cexpr(e.Bind), reads: g.isRead, isData: isData}
 		g.isRead = outer
 		if len(value.code) < longest {
 			g.inlined[e.Sym] = value
@@ -538,32 +538,65 @@ func (g *goGen) emitLet(e ir.ELet) {
 }
 
 // inlined is the value of a variable that the generated code does not have, and the variables that it
-// reads. They count as read once the value is used.
+// reads. They count as read once the value is used. If isData is set, the value only consists of
+// literals and constructors, so that Go can have it ready when the program starts.
 type inlined struct {
 	goValue
-	reads map[string]bool
+	reads  map[string]bool
+	isData bool
 }
 
 // longest is how long the code of something is at most that is not put into a variable. Otherwise a
 // sum of a thousand numbers would be one expression.
-const longest = 200
+const longest = 500
 
 // isInlined reports whether the value of a let stands where it is used, and not in a variable of its
-// own. That is so for small steps which have no name in the source. Nothing can happen while they
-// are worked out, so it makes no difference when that is.
-func (g *goGen) isInlined(e ir.ELet) bool {
+// own. That is so for steps which have no name in the source. Nothing can happen while they are
+// worked out, so it makes no difference when that is. isData is as above.
+func (g *goGen) isInlined(e ir.ELet) (is, isData bool) {
 	if g.mentions[e.Sym] != 1 || !strings.HasPrefix(e.Sym.Name, "_") || len(e.Scheme.Params) > 0 {
-		return false
+		return false, false
 	}
 	switch c := e.Bind.(type) {
 	case ir.CBinop:
-		return c.Num == nil && c.Op != "Div" && c.Op != "Mod" && c.Op != "Cons" && c.Op != "Concat"
+		return c.Num == nil && c.Op != "Div" && c.Op != "Mod" && c.Op != "Cons" && c.Op != "Concat", false
 	case ir.CUnaryMinus:
-		return c.Num == nil
+		return c.Num == nil, isNegative(c)
 	case ir.CFieldAccess, ir.CPosition, ir.CSameCtor:
-		return true
+		return true, false
+	case ir.CCall:
+		return c.Sym.Kind == symbol.Constructor, g.areData(c.Args)
+	case ir.CTuple:
+		return true, g.areData(c.Items)
+	case ir.CList:
+		return len(c.Items) <= mostNested, g.areData(c.Items)
+	case ir.CRecord:
+		values := make([]ir.Atom, len(c.Fields))
+		for i, f := range c.Fields {
+			values[i] = f.Value
+		}
+		return true, g.areData(values)
 	}
-	return false
+	return false, false
+}
+
+// areData reports whether some values only consist of literals and constructors.
+func (g *goGen) areData(atoms []ir.Atom) bool {
+	return !slices.ContainsFunc(atoms, func(a ir.Atom) bool {
+		switch a := a.(type) {
+		case ir.AFunc:
+			return true
+		case ir.AVar:
+			return a.Sym.Kind != symbol.Constructor && !g.inlined[a.Sym].isData
+		}
+		return false
+	})
+}
+
+// isNegative reports whether something is a negative number in the source. A zero does not become
+// one: Go would make 0.0 of -0.0.
+func isNegative(c ir.CUnaryMinus) bool {
+	return isLiteral(c.Expr) && c.Expr != ir.Atom(ir.AInt{}) && c.Expr != ir.Atom(ir.AFloat{})
 }
 
 // isVariable reports whether something is a variable of the generated code.
@@ -636,8 +669,16 @@ func (g *goGen) cexpr(c ir.CExpr) goValue {
 			return goValue{fmt.Sprintf("%s.neg(%s)", g.dict(c.Num), g.as(c.Expr, goAny)), goAny}
 		}
 		ty := g.goType(c.Ty)
+		switch n := c.Expr.(type) {
+		case ir.AInt:
+			return g.value(ir.AInt{Value: -n.Value})
+		case ir.AFloat:
+			if isNegative(c) {
+				return g.value(ir.AFloat{Value: -n.Value})
+			}
+		}
 		operand := g.as(c.Expr, ty)
-		if isLiteral(c.Expr) {
+		if g.isConstant(c.Expr) {
 			operand = notConstant(operand)
 		}
 		return goValue{"(-" + operand + ")", ty}
@@ -654,7 +695,7 @@ func (g *goGen) cexpr(c ir.CExpr) goValue {
 	case ir.CFieldAccess:
 		record := g.of[c.Type]
 		field := record.ctors[0].field(c.Field)
-		return goValue{g.as(c.Record, record.ctors[0].value) + "." + field.name, field.ty}
+		return goValue{g.operand(c.Record, record.ctors[0].value) + "." + field.name, field.ty}
 	case ir.CRecordUpdate:
 		return g.recordUpdate(c)
 	case ir.CList:
@@ -663,7 +704,7 @@ func (g *goGen) cexpr(c ir.CExpr) goValue {
 			for i, item := range c.Items {
 				items[i] = g.as(item, goAny)
 			}
-			return goValue{"rexListOf([]any{" + strings.Join(items, ", ") + "})", goList}
+			return goValue{"rexListOf(" + g.array(items, g.areData(c.Items)) + ")", goList}
 		}
 		list := "(*RexList)(nil)"
 		for _, item := range slices.Backward(c.Items) {
@@ -694,6 +735,31 @@ func (g *goGen) cexpr(c ir.CExpr) goValue {
 		return goValue{fmt.Sprintf("(%s == %s)", g.position(c.Left, of), g.position(c.Right, of)), "bool"}
 	}
 	panic(fmt.Sprintf("unknown expression %T", c))
+}
+
+// array returns an array of many values. Go takes very long to compile a function that makes thousands
+// of them. Data is no code, and other values are made in functions of which each makes some.
+func (g *goGen) array(items []string, isData bool) string {
+	const inOne = 100
+	all := "[]any{" + strings.Join(items, ", ") + "}"
+	if isData {
+		g.data = append(g.data, all)
+		return fmt.Sprintf("data%d", len(g.data))
+	} else if made := slices.IndexFunc(items, func(item string) bool { return strings.HasSuffix(item, "}") }); made < 0 || len(items) <= inOne {
+		return all
+	}
+	name := g.fresh()
+	g.w("%s := make([]any, %d)", name, len(items))
+	for i, item := range items {
+		if i%inOne == 0 {
+			g.w("func() {")
+		}
+		g.w("\t%s[%d] = %s", name, i, item)
+		if i%inOne == inOne-1 || i == len(items)-1 {
+			g.w("}()")
+		}
+	}
+	return name
 }
 
 // position returns the number of a value's constructor, as some kind of integer.
@@ -878,7 +944,8 @@ func (g *goGen) binop(c ir.CBinop) goValue {
 		if c.Num != nil {
 			return goValue{fmt.Sprintf("%s.%s(%s, %s)", g.dict(c.Num), method, left, right), goAny}
 		}
-		if isLiteral(c.Right) && (isLiteral(c.Left) || op == "/" && (c.Right == ir.Atom(ir.AInt{}) || c.Right == ir.Atom(ir.AFloat{}))) {
+		isZero := c.Right == ir.Atom(ir.AInt{}) || c.Right == ir.Atom(ir.AFloat{})
+		if g.isConstant(c.Right) && (g.isConstant(c.Left) || op == "/" && isZero) {
 			right = notConstant(right)
 		}
 		return operator(op, ty)
@@ -965,13 +1032,14 @@ var goUnit = goValue{"nil", goAny}
 // as returns an atom as a value of a certain Go type.
 func (g *goGen) as(a ir.Atom, ty string) string { return g.value(a).as(ty) }
 
-// operand returns an atom as an expression that has exactly a certain Go type. What as returns can
-// also be something that Go would convert.
+// operand returns an atom as an expression that has exactly a certain Go type, and that a field or a
+// method can follow. What as returns can also be something that Go would convert.
 func (g *goGen) operand(a ir.Atom, ty string) string {
-	if v, ok := a.(ir.AVar); ok && v.Sym.Kind == symbol.Constructor {
-		return fmt.Sprintf("%s(%s)", ty, g.as(a, ty))
+	code := g.as(a, ty)
+	if v, ok := a.(ir.AVar); ok && !g.isVariable(v.Sym) && strings.HasSuffix(code, "}") {
+		return fmt.Sprintf("(%s)(%s)", ty, code)
 	}
-	return g.as(a, ty)
+	return code
 }
 
 // value returns an atom, with the type that it has where it comes from. If that is any, its Rex type
@@ -1004,6 +1072,12 @@ func (g *goGen) value(a ir.Atom) goValue {
 		return goValue{g.names[a.Sym], g.variables[a.Sym]}
 	}
 	panic(fmt.Sprintf("unknown atom %T", a))
+}
+
+// isConstant reports whether Go knows the number that an atom becomes.
+func (g *goGen) isConstant(a ir.Atom) bool {
+	v, ok := a.(ir.AVar)
+	return isLiteral(a) || ok && g.inlined[v.Sym].isData
 }
 
 func isLiteral(a ir.Atom) bool {

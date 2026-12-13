@@ -95,11 +95,9 @@ main _ = both 1 2
 `, "func rex_Main__both", `
 func rex_Main__both(x_1 int64, y_2 int64) int64 {
 	var _t_3 int64 = rex_Main__least(dict_Ord_Int{}, int64(1), x_1).(int64)
-	var _t_4 *RexList = &RexList{Head: x_1, Tail: (*RexList)(nil)}
-	var _t_5 *RexList = &RexList{Head: y_2, Tail: (*RexList)(nil)}
-	var _t_6 *RexList = rexList(rex_Main__least(dict_Ord_List_of, _t_4, _t_5))
-	var _t_7 int64 = rex_Main__length(_t_6)
-	return _t_3 + _t_7
+	var _t_4 *RexList = rexList(rex_Main__least(dict_Ord_List_of, &RexList{Head: x_1, Tail: (*RexList)(nil)}, &RexList{Head: y_2, Tail: (*RexList)(nil)}))
+	var _t_5 int64 = rex_Main__length(_t_4)
+	return _t_3 + _t_5
 }
 `},
 		{"function values", `

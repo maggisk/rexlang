@@ -101,6 +101,8 @@ func TestNamesOfConstructors(t *testing.T) {
 		{[]ir.DType{typ(a, true, "Row"), typ(b, true, "Row")}, "the modules A and B both have a type called Row"},
 		{[]ir.DType{typ(a, true, "Row", "Row"), typ(b, true, "Column", "Row")}, ""},
 		{[]ir.DType{typ(a, true, "Row"), typ(b, false, "Row")}, ""},
+		{[]ir.DType{{Sym: typ(a, true, "Row").Sym, Public: true, Fields: []string{"x", "id", "ıd"}}}, "the fields id and ıd of Row in A are both called Id in Go companion files"},
+		{[]ir.DType{{Sym: typ(a, true, "Row").Sym, Fields: []string{"x", "id", "ıd"}}}, ""},
 	} {
 		err := checkPublicTypes(tt.types)
 		if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {

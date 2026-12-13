@@ -92,7 +92,7 @@ type rexFloatNum struct{}
 
 func (rexFloatNum) add(a, b any) any  { return a.(float64) + b.(float64) }
 func (rexFloatNum) sub(a, b any) any  { return a.(float64) - b.(float64) }
-func (rexFloatNum) mul(a, b any) any  { return a.(float64) * b.(float64) }
+func (rexFloatNum) mul(a, b any) any  { return float64(a.(float64) * b.(float64)) } // see binop
 func (rexFloatNum) div(a, b any) any  { return a.(float64) / b.(float64) }
 func (rexFloatNum) neg(a any) any     { return -a.(float64) }
 func (rexFloatNum) fromInt(n int64) any { return float64(n) }

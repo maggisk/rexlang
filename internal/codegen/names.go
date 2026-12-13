@@ -194,7 +194,7 @@ func goFieldName(name string) string {
 
 // checkPublicTypes makes sure that the types which Go companion files know by name
 // have different names. A type and the constructor of another one can clash too:
-// Shape_Circle, and the Circle of Shape.
+// Shape_Circle, and the Circle of Shape. So can two fields of a record, such as id and ıd.
 func checkPublicTypes(types []ir.DType) error {
 	type named struct{ what, module string }
 	first := map[string]named{}
@@ -220,6 +220,14 @@ func checkPublicTypes(types []ir.DType) error {
 		add(names.name, named{"a type called " + t.Sym.Name, module})
 		for i, c := range t.Ctors {
 			add(names.ctors[i], named{fmt.Sprintf("the constructor %s of %s", c.Sym.Name, t.Sym.Name), module})
+		}
+		fields := map[string]string{}
+		for _, f := range t.Fields {
+			goName := goFieldName(f)
+			if other := fields[goName]; other != "" && err == nil {
+				err = fmt.Errorf("the fields %s and %s of %s in %s are both called %s in Go companion files. Rename one of them", other, f, t.Sym.Name, module, goName)
+			}
+			fields[goName] = f
 		}
 	}
 	return err
