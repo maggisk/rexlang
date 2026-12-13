@@ -149,7 +149,7 @@ func (tc *checker) checkSigned(d *definition) error {
 	if err := tc.finishFrame(); err != nil {
 		return atLine(err, d.line)
 	}
-	if v := tc.sharedVariable(d.body, ty); v != nil {
+	if v := tc.sharedVariable(d.body, ty, nil); v != nil {
 		return errorAt(d.sig.line, "the signature of '%s' says that %s can be any type, but '%s' is one actor, or something that uses one, and an actor works with one type. Write that type instead of %s. If '%s' is a function that starts actors, write out its parameters",
 			d.name, v.Rigid, d.name, v.Rigid, d.name)
 	}

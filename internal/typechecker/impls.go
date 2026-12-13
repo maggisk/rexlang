@@ -220,7 +220,7 @@ func (tc *checker) checkImplMethod(inst *instance, m ast.ImplMethod) error {
 	if err := tc.finishFrame(); err != nil {
 		return err
 	}
-	if v := tc.sharedVariable(m.Body, want); v != nil {
+	if v := tc.sharedByMethod(inst, m.Body, want); v != nil {
 		return errorAt(m.Line, "in %s, method '%s' starts an actor, or uses something that does, before it has all its arguments. Its uses would share that actor, which works with one type, but %s can be any type. Write out the parameters of '%s'",
 			checked.impl, m.Name, v.Rigid, m.Name)
 	}

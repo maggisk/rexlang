@@ -654,11 +654,17 @@ trait D a where
 impl D Int where
     d n =
         let c = spawn \_ -> ()
-        in \_ -> c
-two : (Pid String, Pid Int)
-two =
-    let next = d 1
-    in (next 1, next 2)`, 11, []string{"Pid Int", "Pid String"}},
+        in \_ -> c`, 5, []string{"impl D Int", "'d'", "before it has all its arguments", "b can be any type"}},
+		{"an actor of an impl that keeps it in a function", `
+import Std:Process (spawn)
+trait Swap t where
+    swap : t -> b -> b
+keeper : () -> b -> b
+keeper _ =
+    let _ = spawn \_ -> ()
+    in \x -> x
+impl Swap Int where
+    swap _ = keeper ()`, 9, []string{"impl Swap Int", "'swap'", "before it has all its arguments", "b can be any type"}},
 		{"an actor of an impl that all uses would share", `
 import Std:Process (Pid, spawn)
 type Foo = Foo
@@ -906,6 +912,72 @@ test "t" =
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("does not mention %q: %v", want, err)
 				}
+			}
+		})
+	}
+}
+
+// TestImplsWrittenLater covers a module that uses a trait for any type, while the
+// impl is in another module. One of the two has to be rejected if the impl could
+// hand out an actor for two types.
+func TestImplsWrittenLater(t *testing.T) {
+	const start = `
+import Std:Process (Pid, spawn, send)
+
+type Here = Here
+
+start : () -> Pid b
+start _ = spawn \_ -> ()
+`
+	tests := []struct {
+		name, method string // method is the type of m
+		use          string // in the module of the trait, for any t
+		impl         string
+		where        string // the module that is rejected, or "" for none
+	}{
+		{"hands out an actor", "t -> Pid b",
+			`let p = m t in (send p 1, send p "")`, `\_ -> start ()`, "Trait"},
+		{"passes it to a function", "t -> (Pid b -> c) -> c",
+			`let p = m t (\p -> p) in (send p 1, send p "")`, `\_ f -> f (start ())`, "Trait"},
+		{"passes it to a function, with a function in between", "t -> ((b -> ()) -> c) -> c",
+			`let s = m t (\s -> s) in (s 1, s "")`, `\_ f -> f (send (start ()))`, "Trait"},
+		{"keeps it in a function", "t -> b -> b",
+			`let f = m t in (f 1, f "")`, `\_ -> let p = start () in \x -> let _ = send p x in x`, "Main"},
+		{"keeps it between two arguments", "t -> Int -> b -> b",
+			`let f = m t 1 in (f 1, f "")`, `\_ n -> let p = start () in \x -> let _ = send p x in x`, "Main"},
+		{"keeps it before the first argument", "t -> b -> b",
+			`let f = m t in (f 1, f "")`, `let p = start () in \_ x -> let _ = send p x in x`, "Main"},
+		{"starts one for every use", "t -> b -> b",
+			`let f = m t in (f 1, f "")`, `\_ x -> let _ = send (start ()) x in x`, ""},
+		{"starts one for another type", "t -> b -> b",
+			`let f = m t in (f 1, f "")`, `\_ -> let p = start () in let _ = send p 1 in \x -> x`, "Main"},
+		{"has nothing to do with actors", "(Int -> b -> b) -> b -> t -> b",
+			`let count = m (\_ n -> n + 1) 0 in (count t, m (\_ s -> s ++ "a") "" t)`, `\f b _ -> f 1 b`, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetModuleCache()
+			srcRoot, cleanup := setupUserModule(t, map[string]string{
+				"Trait": "import Std:Process (Pid, send)\n\nexport trait T t where\n    m : " + tt.method +
+					"\n\nexport\nuse t = " + tt.use + "\n",
+			})
+			defer cleanup()
+			exprs, err := parser.Parse("import Trait (m, use)\n" + start + "\nimpl T Here where\n    m = " + tt.impl + "\n\nboth = use Here\n")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = CheckProgram(exprs, srcRoot)
+			where := ""
+			if te, ok := err.(*types.TypeError); ok {
+				where = "Main"
+				if strings.HasSuffix(te.File, "Trait.rex") {
+					where = "Trait"
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if where != tt.where {
+				t.Errorf("rejected in %q, want %q: %v", where, tt.where, err)
 			}
 		})
 	}

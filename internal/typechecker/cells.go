@@ -79,11 +79,21 @@ import (
 // impl that the module knows can create cells. Names that need this trait of a
 // type variable can end up with that impl, so they count too.
 //
-// If the type is a variable, the impl can be one that is written later. Such a
-// method counts if it has type variables besides the one of the trait, because
-// the impl can create a cell for those. The trait's own variable is different.
-// As long as nobody has chosen it, it belongs to an enclosing function and not to
-// e, or there is no value of that type to find an impl with.
+// If the type is a variable, the impl can be one that is written later. It has to
+// work for every choice of the method's other variables, so the type of the method
+// decides, as for an external. But an external does nothing before it has all its
+// arguments, and an impl is Rex code. With
+//
+//	trait Swap t where
+//	    swap : t -> b -> b
+//
+// an impl could create a cell once it has the t, and return a function that keeps
+// it. The type does not tell, so checkImplMethod rejects such an impl.
+//
+// The trait's own variable is left out of this. As long as nobody has chosen it,
+// it belongs to an enclosing function and not to e, or there is no value of that
+// type to find an impl with. And it says nothing about the other variables: if it
+// is chosen to contain one of them, it is known, and so is the impl.
 
 // givesAccess reports whether a function without visible code can hand out
 // something that accepts values of a type variable. It has all the arguments that
@@ -213,31 +223,45 @@ func (tc *checker) imported(name string) *binding {
 	return tc.globals[name]
 }
 
-// hasOtherVariables reports whether a trait method has type variables besides
-// the one of the trait.
-func hasOtherVariables(scheme types.Scheme, param string) bool {
-	for _, name := range scheme.Vars {
-		if name != param {
-			return true
-		}
-	}
-	return false
-}
-
 // sharedVariable looks for a type variable of a signature that cannot stand for
-// every type, because the definition can have created a cell for it. It returns
-// nil if there is none. The definition has just been checked, and ty is its type.
-func (tc *checker) sharedVariable(body ast.Expr, ty types.Type) *types.Var {
-	if !tc.cells || isValue(body) {
+// every type, because evaluating an expression of type ty can have created a cell
+// for it. It returns nil if there is none. The definition that the expression is
+// from has just been checked. fixed holds variables that are no problem.
+func (tc *checker) sharedVariable(expr ast.Expr, ty types.Type, fixed []*types.Var) *types.Var {
+	if !tc.cells || isValue(expr) {
 		return nil
 	}
 	var found *types.Var
 	for accepted := range tc.accepted(ty) {
-		if v, ok := accepted.(*types.Var); ok && v.Rigid != "" && (found == nil || v.ID < found.ID) {
+		v, ok := accepted.(*types.Var)
+		if ok && v.Rigid != "" && !slices.Contains(fixed, v) && (found == nil || v.ID < found.ID) {
 			found = v
 		}
 	}
 	return found
+}
+
+// sharedByMethod does the same for a method of an impl. body is evaluated once
+// all its parameters are given, which can be before the method has all the
+// arguments that its type shows.
+func (tc *checker) sharedByMethod(inst *instance, body ast.Expr, ty types.Type) *types.Var {
+	fun, isFun := body.(ast.Fun)
+	if !isFun {
+		return tc.sharedVariable(body, ty, nil)
+	}
+	for isFun {
+		_, result, ok := types.SplitFun(ty)
+		if !ok {
+			return nil
+		}
+		body, ty = fun.Body, result
+		fun, isFun = body.(ast.Fun)
+	}
+	if _, _, more := types.SplitFun(ty); !more {
+		return nil // only runs with all arguments
+	}
+	// What the type arguments of the impl stand for is fixed by now
+	return tc.sharedVariable(body, ty, inst.vars)
 }
 
 // isValue reports whether evaluating an expression does nothing.

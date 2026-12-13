@@ -337,7 +337,9 @@ func (tc *checker) declareTrait(d ast.TraitDecl) error {
 			scheme.Constraints = append(scheme.Constraints, own)
 		}
 		trait.Methods = append(trait.Methods, traitMethod{name: m.Name, scheme: scheme})
-		tc.globals[m.Name] = &binding{scheme: scheme, trait: d.Name, makesCells: hasOtherVariables(scheme, d.Param)}
+		// For impls that nobody has seen yet, see cells.go
+		others := substituteNames(scheme.Ty, map[string]types.Type{d.Param: types.TUnit})
+		tc.globals[m.Name] = &binding{scheme: scheme, trait: d.Name, makesCells: tc.givesAccess(others)}
 	}
 	return nil
 }

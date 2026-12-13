@@ -529,6 +529,42 @@ c = pairs [1]
 			want: map[string]string{"describe": "a -> a", "nothing": "[a]", "pairs": "[Int] -> [(Int, Int)]"},
 		},
 		{
+			name: "trait methods with a type variable of their own are ordinary functions",
+			code: `
+trait Fold t where
+    fold : (Int -> b -> b) -> b -> t -> b
+
+trait Pretty a where
+    pretty : Show b => a -> b -> String
+
+trait Convert a where
+    convert : a -> b -> (a, b)
+
+impl Fold Int where
+    fold f start n = f n start
+
+impl Pretty Int where
+    pretty _ x = show x
+
+impl Convert Int where
+    convert n =
+        let both = \x -> (n, x)
+        in both
+
+count : Fold t => t -> Int
+count = fold (\_ n -> n + 1) 0
+
+total = fold (\x y -> x + y) 0
+
+describe = pretty 1
+
+pairUp = convert 1
+
+a = (describe 1, describe "x", pairUp 1, pairUp "x")
+`,
+			want: map[string]string{"total": "Fold a => a -> Int", "describe": "Show a => a -> String", "pairUp": "a -> (Int, a)"},
+		},
+		{
 			name: "applying functions without actors stays general",
 			code: `
 import Std:List (foldr, append)
