@@ -417,6 +417,6 @@ type Program struct {
 	// Tree is what the program was made from.
 	Tree *core.Program
 	// Missing has what the backends cannot do yet, by the definition it is in. What
-	// is in an impl or test stands under nil.
+	// always runs, or is always kept, stands under nil: impls, tests and _ = ...
 	Missing map[*symbol.Symbol]error
 }

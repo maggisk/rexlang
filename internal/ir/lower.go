@@ -40,7 +40,7 @@ type lowerer struct {
 	prog    *Program
 	entry   *modules.Module
 	source  *modules.Module // of the module that is being lowered
-	current *symbol.Symbol  // the definition at top level, or nil
+	current *symbol.Symbol  // the definition at top level, or nil for what always runs
 	// How often what was not left out mentions each local variable
 	mentions map[*symbol.Symbol]int
 }
@@ -109,6 +109,9 @@ func (l *lowerer) module(m *core.Module) {
 		default:
 			b := step.Group.Bindings[0]
 			l.current = b.Sym
+			if b.Sym.Name == "_" { // it runs, although nothing mentions it
+				l.current = nil
+			}
 			l.add(DLet{Sym: b.Sym, Scheme: b.Scheme, PerUse: b.PerUse, Body: l.body(b.Body)})
 		}
 	}

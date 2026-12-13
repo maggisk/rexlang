@@ -264,8 +264,16 @@ func run(t *testing.T, dir string, timeout time.Duration, program string, args .
 	if cmd.ProcessState == nil {
 		t.Fatalf("cannot run %s: %v", program, err)
 	}
-	return result{stdout.String(), stderr.String(), cmd.ProcessState.ExitCode(), ctx.Err() != nil}
+	r := result{stdout.String(), stderr.String(), cmd.ProcessState.ExitCode(), ctx.Err() != nil}
+	if r.inconsistent() {
+		t.Errorf("rex found a mistake in its own work. This never counts as a known failure.\n%s", r)
+	}
+	return r
 }
+
+// inconsistent reports whether rex ended because its typed program or its IR make no
+// sense, see compile.verifies.
+func (r result) inconsistent() bool { return strings.Contains(r.stderr, "-- COMPILER ERROR") }
 
 // compile compiles entry for one target. On success it also returns the
 // command that runs the program.
@@ -278,6 +286,18 @@ func compile(t *testing.T, dir, target, entry string) (result, []string) {
 	}
 	program := filepath.Join(dir, "program")
 	return run(t, dir, compileTimeout, rex, "build", "--out="+program, entry), []string{program}
+}
+
+// TestInconsistentPrograms checks that the suite recognizes what rex prints then.
+func TestInconsistentPrograms(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join(repoRoot, "internal", "compile", "compile.go"))
+	if err != nil || !strings.Contains(string(source), `d.Kind = "Compiler error"`) {
+		t.Errorf("errors of the compiler have another name now: %v", err)
+	}
+	r := result{stderr: "\n-- COMPILER ERROR \n\nMain: f: a mistake\n"}
+	if !r.inconsistent() || (result{stderr: "\n-- TYPE ERROR ── a.rex \n"}).inconsistent() {
+		t.Error("not recognized")
+	}
 }
 
 // compilerBroke reports whether a failed compilation is the compiler's fault:

@@ -33,6 +33,7 @@ number s = parse s
 	}{
 		{"used", "export\nmain _ = number \"1\"\n", 10},
 		{"used through another definition", "two s = (number s, 1)\n\nexport\nmain _ = let (n, _) = two \"1\" in n\n", 10},
+		{"in something that only runs", "_ =\n    let read s = parse s\n    in read \"x\" + 1\n\nexport\nmain _ = 1\n", 13},
 		{"not used", "export\nmain _ = parse \"1\" + 1\n", 0},
 		{"only mentioned for a known impl", "export\nmain _ = (\\f -> f \"1\") Int:parse\n", 0},
 		{"in an impl", "impl Parse (Box a) where\n    parse s = Box (parse s)\n\nexport\nmain _ = 1\n", 13},

@@ -21,7 +21,6 @@ actors/receive-from-another-actor | both | 3 | reads the mailbox of the caller i
 actors/sends-to-itself | native | 3 | the actor gets nil as its own pid
 commands/program-arguments | native | 3 | main is called with () instead of a list
 commands/test-helper-that-ends-with-assert | native | 3 | Go build error: missing return
-data/discarded-values | browser | 3 | syntax error in the generated code
 data/five-tuple | native | 3 | Go build error
 data/main-without-arguments | both | 3 | main is called with () instead of a list
 data/match-on-unit | native | 3 | Go build error: the value that is matched is not used

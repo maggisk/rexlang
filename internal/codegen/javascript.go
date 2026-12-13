@@ -736,7 +736,7 @@ func (g *jsGen) emitExprStmt(expr ir.Expr, isReturn bool) error {
 			g.emitAtom(e.A)
 			g.buf.WriteString(";\n")
 		} else {
-			g.wn("")
+			g.wn("void ")
 			g.emitAtom(e.A)
 			g.buf.WriteString(";\n")
 		}
@@ -774,7 +774,7 @@ func (g *jsGen) emitExprStmt(expr ir.Expr, isReturn bool) error {
 		}
 
 		if e.Sym.Name == "_" {
-			g.wn("")
+			g.wn("void ")
 		} else {
 			g.wn("const %s = ", g.local(e.Sym))
 		}
@@ -856,7 +856,7 @@ func (g *jsGen) emitCExprStmt(c ir.CExpr, isReturn bool) error {
 		if isReturn {
 			g.wn("return ")
 		} else {
-			g.wn("")
+			g.wn("void ")
 		}
 		if err := g.emitCExprInline(c); err != nil {
 			return err
