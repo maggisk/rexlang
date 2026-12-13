@@ -26,8 +26,6 @@
 package ir
 
 import (
-	"fmt"
-
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
@@ -55,21 +53,7 @@ type AUnit struct{}
 // impl function — no runtime dispatch.
 type AImplRef struct {
 	Method *symbol.Symbol // of a trait
-	Target Target
-}
-
-// Target is what an impl is for: a type with any arguments.
-type Target struct {
-	Type *symbol.Symbol
-	Size int // of a tuple
-}
-
-// String returns the name of the type, or Tuple2 for a pair.
-func (t Target) String() string {
-	if t.Type == symbol.Tuple {
-		return fmt.Sprintf("Tuple%d", t.Size)
-	}
-	return t.Type.Name
+	Target types.Target
 }
 
 func (AVar) atomNode()     {}
@@ -154,7 +138,7 @@ type FieldInit struct {
 type CFieldAccess struct {
 	Record Atom
 	Field  string
-	Type   *symbol.Symbol // of the record, or nil if it is not known here
+	Type   *symbol.Symbol // of the record
 	Ty     types.Type
 }
 
@@ -162,12 +146,12 @@ type CFieldAccess struct {
 type CRecordUpdate struct {
 	Record  Atom
 	Updates []FieldUpdate
-	Type    *symbol.Symbol // of the record, or nil if it is not known here
 	Ty      types.Type
 }
 
 type FieldUpdate struct {
-	Path  []string // ["name"] or ["user", "name"] for nested
+	Path  []string         // ["name"] or ["user", "name"] for nested
+	Types []*symbol.Symbol // of the record that each part of the path is a field of
 	Value Atom
 }
 
@@ -334,7 +318,7 @@ type CtorDef struct {
 // DImpl is a trait implementation.
 type DImpl struct {
 	Trait   *symbol.Symbol
-	Target  Target
+	Target  types.Target
 	Methods []ImplMethodDef
 }
 

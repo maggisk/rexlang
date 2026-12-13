@@ -176,28 +176,3 @@ func FindProjectRoot(dir string) string {
 		dir = parent
 	}
 }
-
-// PackageRoots resolves all dependencies to a map of package name → src/ path.
-// For local overrides, it uses the override path directly.
-// For git dependencies, it looks in rex_modules/<name>/src/.
-func PackageRoots(projectRoot string, deps []ResolvedDep) (map[string]string, error) {
-	roots := make(map[string]string)
-	for _, dep := range deps {
-		if dep.Path != "" {
-			// Local override — use path directly
-			srcDir := filepath.Join(dep.Path, "src")
-			if _, err := os.Stat(srcDir); err != nil {
-				return nil, fmt.Errorf("package '%s' local override has no src/ directory: %s", dep.Name, srcDir)
-			}
-			roots[dep.Name] = srcDir
-		} else {
-			// Git dependency — use rex_modules/<name>/src/
-			srcDir := filepath.Join(projectRoot, "rex_modules", dep.Name, "src")
-			if _, err := os.Stat(srcDir); err != nil {
-				return nil, fmt.Errorf("package '%s' not installed (run 'rex install'): %s", dep.Name, srcDir)
-			}
-			roots[dep.Name] = srcDir
-		}
-	}
-	return roots, nil
-}

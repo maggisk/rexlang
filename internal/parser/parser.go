@@ -178,7 +178,7 @@ func (p *parser) parseAtom() (ast.Expr, error) {
 		if err := p.expect(lexer.TokRBrace); err != nil {
 			return nil, err
 		}
-		return ast.RecordUpdate{Record: recExpr, Updates: updates, Line: tok.Line, RecordTypeName: new(string)}, nil
+		return ast.RecordUpdate{Record: recExpr, Updates: updates, Line: tok.Line}, nil
 
 	case lexer.TokLParen:
 		p.advance()
@@ -296,7 +296,7 @@ func (p *parser) parseFields(record ast.Expr) (ast.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		record = ast.FieldAccess{Record: record, Field: field, Line: line, RecordTypeName: new(string)}
+		record = ast.FieldAccess{Record: record, Field: field, Line: line}
 	}
 	return record, nil
 }

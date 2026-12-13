@@ -2,6 +2,8 @@ package typechecker
 
 import (
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/diag"
+	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
@@ -24,7 +26,7 @@ func (tc *checker) infer(e ast.Expr) (types.Type, error) {
 // about the type yet is learned from the expression.
 func (tc *checker) check(e ast.Expr, want expected) error {
 	tc.at(e)
-	return atLine(tc.checkExpr(e, want), ast.LineOf(e))
+	return diag.AtLine(tc.checkExpr(e, want), ast.LineOf(e))
 }
 
 // at notes which expression is being looked at, for what is checked later.
@@ -58,32 +60,10 @@ func (tc *checker) checkExpr(expr ast.Expr, want expected) error {
 		return tc.expect(e, want, types.TUnit)
 
 	case ast.Var:
-		b := tc.lookup(e.Name)
-		if b == nil && e.Name == "_" {
-			return errorAt(e.Line, "_ stands for a value that is not used, so it cannot be read. Give the value a name")
+		if e.Sym == symbol.Todo {
+			tc.warn(e.Line, "todo remains in code").Todo = true
 		}
-		if b == nil {
-			return errorAt(e.Line, "unbound variable: %s", e.Name)
-		}
-		if b.todo {
-			tc.warn(Warning{Line: e.Line, Msg: "todo remains in code", Todo: true})
-		}
-		ty, err := tc.use(e.Name, b)
-		if err != nil {
-			return err
-		}
-		return tc.expect(e, want, ty)
-
-	case ast.DotAccess:
-		m := tc.modules[e.ModuleName]
-		if m == nil {
-			return errorAt(0, "'%s' is not a qualified module", e.ModuleName)
-		}
-		b := m.exports[e.FieldName]
-		if b == nil {
-			return errorAt(0, "module '%s' does not export '%s'", e.ModuleName, e.FieldName)
-		}
-		ty, err := tc.use(e.FieldName, b)
+		ty, err := tc.use(e.Name, e.Sym)
 		if err != nil {
 			return err
 		}
@@ -97,7 +77,7 @@ func (tc *checker) checkExpr(expr ast.Expr, want expected) error {
 		return tc.expect(e, want, ty)
 
 	case ast.StringInterp:
-		tc.mentionsTrait("Show")
+		tc.mentionsTrait(tc.source.Prelude.Show)
 		for _, part := range e.Parts {
 			if _, err := tc.infer(part); err != nil {
 				return err
@@ -195,13 +175,14 @@ func (tc *checker) checkExpr(expr ast.Expr, want expected) error {
 }
 
 // use returns the type of a name at one place where it is used.
-func (tc *checker) use(name string, b *binding) (types.Type, error) {
+func (tc *checker) use(name string, s *symbol.Symbol) (types.Type, error) {
+	b := tc.lookup(s)
 	// Which impl of a trait method runs is decided by the arguments, when the
 	// program runs. If only the result mentions the type, it cannot be decided.
-	if b.trait != "" {
+	if s.Kind == symbol.Method {
 		for _, c := range b.scheme.Constraints {
-			if c.Trait == b.trait && !isAccepted(b.scheme.Ty, c.Var) {
-				return nil, errorAt(0, "cannot infer which impl of `%s` to use — the type appears only in the return position. Use the qualified form: Type:%s", name, name)
+			if c.Trait == s.Owner && !isAccepted(b.scheme.Ty, c.Var) {
+				return nil, errorAt(0, "cannot infer which impl of `%s` to use — the type appears only in the return position. Use the qualified form: Type:%s", name, s.Name)
 			}
 		}
 	}
@@ -249,8 +230,6 @@ func (tc *checker) checkLet(e, in ast.Expr, want expected, define func() error) 
 	if in == nil {
 		return errorAt(0, "this let has no 'in': write 'in' and what to do with the definition")
 	}
-	mark := tc.scope.mark()
-	defer func() { tc.scope.reset(mark) }()
 	if err := define(); err != nil {
 		return err
 	}
@@ -266,10 +245,8 @@ func (tc *checker) checkFun(e ast.Fun, want expected) error {
 		ty = types.TFun(param, result)
 		mismatch = tc.attempt(want.ty, ty)
 	}
-	mark := tc.scope.mark()
-	tc.scope.bind(e.Param, &binding{scheme: types.Scheme{Ty: param}})
+	tc.bind(e.Sym, &binding{scheme: types.Scheme{Ty: param}})
 	err := tc.check(e.Body, expected{result, want.why.result()})
-	tc.scope.reset(mark)
 	if err == nil && mismatch != nil {
 		return tc.explain(mismatch, want, ty, e)
 	}
@@ -337,8 +314,6 @@ func calledName(head ast.Expr) string {
 	switch h := head.(type) {
 	case ast.Var:
 		return h.Name
-	case ast.DotAccess:
-		return h.ModuleName + "." + h.FieldName
 	case ast.TypeMember:
 		return h.TypeName + ":" + h.Member
 	case ast.FieldAccess:
@@ -348,11 +323,7 @@ func calledName(head ast.Expr) string {
 }
 
 func (tc *checker) checkTaggedTemplate(e ast.TaggedTemplate, want expected) error {
-	b := tc.lookup(e.Tag)
-	if b == nil {
-		return errorAt(0, "unbound tagged template function: %s", e.Tag)
-	}
-	tag, err := tc.use(e.Tag, b)
+	tag, err := tc.use(e.Tag, e.Sym)
 	if err != nil {
 		return err
 	}
@@ -377,18 +348,11 @@ func (tc *checker) checkMatch(e ast.Match, want expected) error {
 	arm := tc.sharedBy(want, becauseArms)
 	shapes := make([]shape, len(e.Arms))
 	for i, a := range e.Arms {
-		var vars []patternVariable
 		tc.line = a.Line
-		if shapes[i], err = tc.pattern(a.Pat, value, &vars); err != nil {
-			return atLine(err, a.Line)
+		if shapes[i], err = tc.pattern(a.Pat, value); err != nil {
+			return diag.AtLine(err, a.Line)
 		}
-		mark := tc.scope.mark()
-		for _, v := range vars {
-			tc.scope.bind(v.name, &binding{scheme: types.Scheme{Ty: v.ty}})
-		}
-		err := tc.check(a.Body, arm)
-		tc.scope.reset(mark)
-		if err != nil {
+		if err := tc.check(a.Body, arm); err != nil {
 			return err
 		}
 	}
@@ -396,7 +360,7 @@ func (tc *checker) checkMatch(e ast.Match, want expected) error {
 		return notExhaustive(missing)
 	}
 	for _, i := range unreachablePatterns(shapes) {
-		tc.warn(Warning{Line: e.Arms[i].Line, Msg: "unreachable pattern: the arms above it already match every value that it matches"})
+		tc.warn(e.Arms[i].Line, "unreachable pattern: the arms above it already match every value that it matches")
 	}
 	return nil
 }

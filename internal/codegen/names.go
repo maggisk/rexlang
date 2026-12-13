@@ -7,6 +7,7 @@ import (
 
 	"github.com/maggisk/rexlang/internal/ir"
 	"github.com/maggisk/rexlang/internal/symbol"
+	"github.com/maggisk/rexlang/internal/types"
 )
 
 // This file decides what things are called in the generated code.
@@ -175,6 +176,6 @@ func checkPublicTypes(prog *ir.Program, language string) error {
 }
 
 // implName returns the name of the function for a method of an impl.
-func implName(trait *symbol.Symbol, target ir.Target, method *symbol.Symbol) string {
+func implName(trait *symbol.Symbol, target types.Target, method *symbol.Symbol) string {
 	return identifier("impl_" + trait.Name + "_" + target.String() + "_" + method.Name)
 }

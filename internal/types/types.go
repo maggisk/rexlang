@@ -4,26 +4,11 @@
 // can also contain *Var: a type that is not worked out yet.
 package types
 
-import "fmt"
+import (
+	"fmt"
 
-// ---------------------------------------------------------------------------
-// Type error
-// ---------------------------------------------------------------------------
-
-// TypeError is an error in a program, found by the type checker.
-type TypeError struct {
-	Msg    string
-	Line   int    // source line (0 = unknown)
-	File   string // the file the error is in, when that is not the one being compiled
-	Source string // the text of that file, to show the line
-}
-
-func (e *TypeError) Error() string {
-	if e.Line > 0 {
-		return fmt.Sprintf("line %d: %s", e.Line, e.Msg)
-	}
-	return e.Msg
-}
+	"github.com/maggisk/rexlang/internal/symbol"
+)
 
 // ---------------------------------------------------------------------------
 // Types
@@ -35,9 +20,10 @@ type Type interface{ typeNode() }
 // TVar is a named type variable. In a Scheme it is one of Vars.
 type TVar struct{ Name string }
 
-// TCon is a type constructor with its arguments.
+// TCon is a type with its arguments. Two of them are the same type only if they
+// have the same symbol, whatever it is called.
 type TCon struct {
-	Name string
+	Sym  *symbol.Symbol
 	Args []Type
 }
 
@@ -46,10 +32,10 @@ type TCon struct {
 // variable has changed with it.
 type Var struct {
 	ID     int
-	Level  int      // how many enclosing definitions it was created in
-	Is     Type     // what it turned out to be, or nil
-	Rigid  string   // its name in a signature: it stands for any type, so it is never worked out
-	Traits []string // the traits it must have, or for a rigid variable: is known to have
+	Level  int              // how many enclosing definitions it was created in
+	Is     Type             // what it turned out to be, or nil
+	Rigid  string           // its name in a signature: it stands for any type, so it is never worked out
+	Traits []*symbol.Symbol // the traits it must have, or for a rigid variable: is known to have
 }
 
 func (TVar) typeNode() {}
@@ -58,7 +44,7 @@ func (*Var) typeNode() {}
 
 // Constraint says that a type variable must have a trait.
 type Constraint struct {
-	Trait string
+	Trait *symbol.Symbol
 	Var   string // type variable name
 }
 
@@ -104,7 +90,7 @@ func Map(ty Type, replace func(Type) Type) Type {
 		for j := i + 1; j < len(args); j++ {
 			args[j] = Map(con.Args[j], replace)
 		}
-		return TCon{Name: con.Name, Args: args}
+		return TCon{Sym: con.Sym, Args: args}
 	}
 	return con
 }
@@ -118,7 +104,7 @@ func same(a, b Type) bool {
 		return Type(a) == b
 	case TCon:
 		b, ok := b.(TCon)
-		return ok && a.Name == b.Name && len(a.Args) == len(b.Args) &&
+		return ok && a.Sym == b.Sym && len(a.Args) == len(b.Args) &&
 			(len(a.Args) == 0 || &a.Args[0] == &b.Args[0])
 	}
 	return false
@@ -129,30 +115,52 @@ func same(a, b Type) bool {
 // ---------------------------------------------------------------------------
 
 var (
-	TInt    = TCon{Name: "Int"}
-	TFloat  = TCon{Name: "Float"}
-	TString = TCon{Name: "String"}
-	TBool   = TCon{Name: "Bool"}
-	TUnit   = TCon{Name: "Unit"}
+	TInt    = TCon{Sym: symbol.Int}
+	TFloat  = TCon{Sym: symbol.Float}
+	TString = TCon{Sym: symbol.String}
+	TBool   = TCon{Sym: symbol.Bool}
+	TUnit   = TCon{Sym: symbol.Unit}
 )
 
 func TFun(a, b Type) Type {
-	return TCon{Name: "Fun", Args: []Type{a, b}}
+	return TCon{Sym: symbol.Fun, Args: []Type{a, b}}
 }
 
 func TList(a Type) Type {
-	return TCon{Name: "List", Args: []Type{a}}
+	return TCon{Sym: symbol.List, Args: []Type{a}}
 }
 
 func TTuple(ts []Type) Type {
-	return TCon{Name: "Tuple", Args: ts}
+	return TCon{Sym: symbol.Tuple, Args: ts}
 }
 
 // SplitFun returns the argument and the result of a function type.
 func SplitFun(ty Type) (arg, result Type, ok bool) {
 	con, ok := Prune(ty).(TCon)
-	if !ok || con.Name != "Fun" || len(con.Args) != 2 {
+	if !ok || con.Sym != symbol.Fun || len(con.Args) != 2 {
 		return nil, nil, false
 	}
 	return con.Args[0], con.Args[1], true
+}
+
+// Target is what an impl is for: a type with any arguments.
+type Target struct {
+	Type *symbol.Symbol
+	Size int // of a tuple
+}
+
+// Target returns what an impl for the type is for.
+func (t TCon) Target() Target {
+	if t.Sym == symbol.Tuple {
+		return Target{t.Sym, len(t.Args)}
+	}
+	return Target{Type: t.Sym}
+}
+
+// String returns the name of the type, or Tuple2 for a pair.
+func (t Target) String() string {
+	if t.Type == symbol.Tuple {
+		return fmt.Sprintf("Tuple%d", t.Size)
+	}
+	return t.Type.Name
 }

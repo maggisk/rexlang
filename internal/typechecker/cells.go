@@ -1,11 +1,12 @@
 package typechecker
 
 import (
+	"cmp"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
@@ -59,6 +60,9 @@ import (
 // along instead (plan step 3), a constant that needs an impl for its own type
 // variable has to be evaluated for each use.
 //
+// Here, what a name mentions is the symbol that it stands for. Two things with one
+// name are told apart, and a local variable is never taken for something else.
+//
 // What remains is to say which names can create cells where there is no
 // definition to look at.
 //
@@ -76,8 +80,9 @@ import (
 // # Trait methods
 //
 // Which impl runs depends on a type. If that type is known, so is the impl, since
-// it stands in the module of the trait or of the type. So a trait counts if some
-// impl that the module knows can create cells. Names that need this trait of a
+// it stands in the module of the trait or of the type, and the module knows the
+// impls of all modules that it imports, also through others. So a trait counts if
+// some impl that the module knows can create cells. Names that need this trait of a
 // type variable can end up with that impl, so they count too.
 //
 // If the type is a variable, the impl can be one that is written later. It has to
@@ -140,64 +145,89 @@ func (tc *checker) mentionsName(b *binding) {
 }
 
 // mentionsTrait notes what running any impl of a trait can do.
-func (tc *checker) mentionsTrait(trait string) { tc.noteCells(tc.cellTraits[trait]) }
+func (tc *checker) mentionsTrait(trait *symbol.Symbol) { tc.noteCells(tc.cellTraits[trait]) }
 
 // findCellMakers works out which names and traits of the module can create cells
 // by following what each definition and impl mentions. more holds impls that a
 // test is going to import.
-func (tc *checker) findCellMakers(more ...*instance) {
-	own := map[string]bool{}
-	for _, d := range tc.top.definitions {
-		own[d.name] = true
-	}
-	// Impls are in the same graph as names and traits
-	const implPrefix = "impl "
-	nodeOf := func(inst *instance) string { return implPrefix + inst.trait.Name + " " + inst.name() }
-	found := map[string]*cellSource{}
-	var queue []string
-	mark := func(node string, source *cellSource) {
+func (tc *checker) findCellMakers(more map[instanceKey]*instance) {
+	// The nodes of the graph are definitions, traits (both *symbol.Symbol) and
+	// impls (*instance)
+	found := map[any]*cellSource{}
+	var queue []any
+	mark := func(node any, source *cellSource) {
 		if source == nil || found[node] != nil {
 			return
 		}
-		if impl, ok := strings.CutPrefix(node, implPrefix); ok && source.impl == "" {
-			source = &cellSource{impl}
+		if inst, ok := node.(*instance); ok && source.impl == "" {
+			source = &cellSource{inst.name()}
 		}
 		found[node] = source
 		queue = append(queue, node)
 	}
-	users := map[string][]string{}
-	use := func(user, node string) { users[node] = append(users[node], user) }
-	mentions := func(user string, names []string) {
-		for _, name := range names {
-			if method, ok := strings.CutPrefix(name, memberPrefix); ok {
-				for _, trait := range tc.traits {
-					if _, ok := trait.method(method); ok {
-						use(user, traitPrefix+trait.Name)
-					}
-				}
-			} else if own[name] || strings.HasPrefix(name, traitPrefix) {
-				use(user, name)
-			} else if b := tc.imported(name); b != nil {
-				mark(user, b.makesCells)
-				for _, c := range b.scheme.Constraints {
-					use(user, traitPrefix+c.Trait)
-				}
+	users := map[any][]any{}
+	use := func(user any, node any) { users[node] = append(users[node], user) }
+
+	own := map[*symbol.Symbol]bool{}
+	for _, d := range tc.definitions {
+		own[d.sym] = true
+	}
+	mentions := func(user any, expr ast.Expr) {
+		seen := map[*symbol.Symbol]bool{}
+		name := func(s *symbol.Symbol) {
+			if s.Kind == symbol.Local || seen[s] {
+				return
+			}
+			seen[s] = true
+			if own[s] {
+				use(user, s)
+				return
+			}
+			b := tc.lookup(s)
+			mark(user, b.makesCells)
+			for _, c := range b.scheme.Constraints { // a method needs its own trait
+				use(user, c.Trait)
 			}
 		}
+		ast.Walk(expr, func(e ast.Expr) bool {
+			switch e := e.(type) {
+			case ast.Var:
+				name(e.Sym)
+			case ast.TaggedTemplate:
+				name(e.Sym)
+			case ast.TypeMember: // the type decides later which trait it is
+				for _, trait := range tc.traits {
+					if _, ok := trait.method(e.Member); ok {
+						use(user, trait.Sym)
+					}
+				}
+			case ast.Binop:
+				if trait := tc.traitOfOperator(e.Op); trait != nil {
+					use(user, trait)
+				}
+			case ast.StringInterp:
+				use(user, tc.source.Prelude.Show)
+			}
+			return true
+		})
 	}
-	for _, d := range tc.top.definitions {
-		mentions(d.name, d.mentions)
+	for _, d := range tc.definitions {
+		mentions(d.sym, d.body)
 	}
+	ownImpls := map[*instance]bool{}
 	for _, inst := range tc.impls {
-		mentions(nodeOf(inst), namesUsedByImpl(inst.decl))
+		ownImpls[inst] = true
+		mentions(inst, inst.decl)
 	}
-	known := slices.AppendSeq(more, maps.Values(tc.instances))
-	slices.SortFunc(known, func(a, b *instance) int { return strings.Compare(nodeOf(a), nodeOf(b)) })
+	known := slices.AppendSeq(slices.Collect(maps.Values(more)), maps.Values(tc.instances))
+	slices.SortFunc(known, func(a, b *instance) int {
+		return cmp.Or(compareSymbols(a.trait.Sym, b.trait.Sym), compareSymbols(a.target.Type, b.target.Type), cmp.Compare(a.target.Size, b.target.Size))
+	})
 	for _, inst := range known {
-		use(traitPrefix+inst.trait.Name, nodeOf(inst))
-		mark(nodeOf(inst), inst.makesCells)
+		use(inst.trait.Sym, inst)
+		mark(inst, inst.makesCells)
 		for _, n := range inst.needs {
-			use(nodeOf(inst), traitPrefix+n.trait)
+			use(inst, n.trait)
 		}
 	}
 	for len(queue) > 0 {
@@ -208,31 +238,23 @@ func (tc *checker) findCellMakers(more ...*instance) {
 		}
 	}
 
-	tc.cellTraits = map[string]*cellSource{}
+	tc.cellTraits = map[*symbol.Symbol]*cellSource{}
 	for node, source := range found {
-		if trait, ok := strings.CutPrefix(node, traitPrefix); ok {
-			tc.cellTraits[trait] = source
-		} else if b := tc.globals[node]; b != nil {
-			// One without a signature has no binding yet, but gets to know this
-			// from its body. See inferDefinitions
-			b.makesCells = source
+		switch n := node.(type) {
+		case *symbol.Symbol:
+			if n.Kind == symbol.Trait {
+				tc.cellTraits[n] = source
+			} else if b := tc.bindings[n]; b != nil {
+				// One without a signature has no binding yet, but gets to know
+				// this from its body. See inferDefinitions
+				b.makesCells = source
+			}
+		case *instance:
+			if ownImpls[n] {
+				n.makesCells = source
+			}
 		}
 	}
-	for _, inst := range tc.impls {
-		inst.makesCells = found[nodeOf(inst)]
-	}
-}
-
-// imported finds a name that the module does not define itself, written as name
-// or Alias.name.
-func (tc *checker) imported(name string) *binding {
-	if alias, rest, ok := strings.Cut(name, "."); ok {
-		if m := tc.modules[alias]; m != nil {
-			return m.exports[rest]
-		}
-		return nil
-	}
-	return tc.globals[name]
 }
 
 // sharedVariable looks for a type variable of a signature that cannot stand for
@@ -279,7 +301,7 @@ func (tc *checker) sharedByMethod(inst *instance, body ast.Expr, ty types.Type) 
 // isValue reports whether evaluating an expression does nothing.
 func isValue(expr ast.Expr) bool {
 	switch e := expr.(type) {
-	case ast.Fun, ast.Var, ast.DotAccess, ast.IntLit, ast.FloatLit, ast.StringLit, ast.BoolLit, ast.UnitLit:
+	case ast.Fun, ast.Var, ast.IntLit, ast.FloatLit, ast.StringLit, ast.BoolLit, ast.UnitLit:
 		return true
 	case ast.ListLit:
 		return !slices.ContainsFunc(e.Items, func(e ast.Expr) bool { return !isValue(e) })

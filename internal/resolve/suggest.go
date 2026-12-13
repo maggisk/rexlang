@@ -20,8 +20,11 @@ func didYouMean(name string, known []string) string { return diag.DidYouMean(nam
 // hint says what to do about a name that means nothing: the import that is
 // missing, or the name that was meant.
 func (r *resolver) hint(kind symbol.Kind, name string) string {
-	// What the module already imports something of comes first
-	for _, imp := range r.top.imports {
+	// What the module already imports something of comes first, and an import that
+	// can have one more name before one that gives the module a name
+	imports := slices.Clone(r.top.imports)
+	slices.SortStableFunc(imports, func(a, b importedNames) int { return min(len(a.alias), 1) - min(len(b.alias), 1) })
+	for _, imp := range imports {
 		if has(imp.of, kind, name) {
 			return fmt.Sprintf(". To use the one of %s, %s", imp.of.ID, imp.withName(name))
 		}

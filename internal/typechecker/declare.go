@@ -1,13 +1,14 @@
 package typechecker
 
 import (
-	"maps"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/diag"
+	"github.com/maggisk/rexlang/internal/resolve"
+	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
@@ -24,25 +25,14 @@ type signature struct {
 // declareTypes declares the types of a module. They can refer to each other
 // whatever their order.
 func (tc *checker) declareTypes(decls []ast.TypeDecl) error {
-	if len(decls) == 0 {
-		return nil
-	}
 	own := make([]*TypeInfo, len(decls))
-	first := map[string]int{}
 	for i, d := range decls {
-		if line, ok := first[d.Name]; ok {
-			return errorAt(d.Line, "duplicate type '%s' (first defined at line %d)", d.Name, line)
-		}
-		first[d.Name] = d.Line
-		if tc.isBuiltinType(d.Name) {
-			return errorAt(d.Line, "%s is a type of Rex itself, so a type of your own needs another name", d.Name)
-		}
 		for j, p := range d.Params {
 			if slices.Contains(d.Params[:j], p) {
 				return errorAt(d.Line, "the type %s lists the variable '%s' twice", d.Name, p)
 			}
 		}
-		info := &TypeInfo{Name: d.Name, Params: d.Params, Line: d.Line, Opaque: d.Opaque, uses: make([]usage, len(d.Params))}
+		info := &TypeInfo{Sym: d.Sym, Params: d.Params, Opaque: d.Opaque, uses: make([]usage, len(d.Params))}
 		switch {
 		case d.External:
 			info.Kind = externalType
@@ -52,56 +42,39 @@ func (tc *checker) declareTypes(decls []ast.TypeDecl) error {
 			info.Kind = recordType
 		}
 		own[i] = info
-		tc.types[d.Name] = info
-		tc.localTypes[d.Name] = true
+		tc.types[d.Sym] = info
 	}
-	tc.withField = nil
-
 	if err := tc.resolveAliases(decls); err != nil {
 		return err
 	}
-	ctors := map[string]*TypeInfo{}
 	for i, d := range decls {
-		if err := tc.declareConstructors(own[i], d, ctors); err != nil {
-			return atLine(err, d.Line)
+		if err := tc.declareConstructors(own[i], d); err != nil {
+			return diag.AtLine(err, d.Line)
 		}
 	}
 	tc.analyzeTypes(own)
 	return nil
 }
 
-// isBuiltinType reports whether a name is taken by a type that exists without
-// any import. Types are told apart by name only (plan step 2), so a second one
-// would be taken for the first.
-func (tc *checker) isBuiltinType(name string) bool {
-	switch name {
-	case "Fun", "Tuple": // what functions and tuples are called inside the compiler
-		return true
-	case "Maybe", "Result": // only known for the sake of the stdlib, see builtins
-		return false
-	}
-	return tc.base.types[name] != nil
-}
-
 // resolveAliases works out what the aliases stand for, each after the aliases
 // it uses. One that uses itself stays unresolved, which is reported on use.
 func (tc *checker) resolveAliases(decls []ast.TypeDecl) error {
-	aliases := map[string]ast.TypeDecl{}
+	aliases := map[*symbol.Symbol]ast.TypeDecl{}
 	for _, d := range decls {
 		if d.AliasType != nil {
-			aliases[d.Name] = d
+			aliases[d.Sym] = d
 		}
 	}
-	visited := map[string]bool{}
+	visited := map[*symbol.Symbol]bool{}
 	var resolve func(d ast.TypeDecl) error
 	resolve = func(d ast.TypeDecl) error {
-		if visited[d.Name] {
+		if visited[d.Sym] {
 			return nil
 		}
-		visited[d.Name] = true
+		visited[d.Sym] = true
 		var err error
-		typeNames(d.AliasType, func(name string) {
-			if other, ok := aliases[name]; ok && err == nil {
+		typesIn(d.AliasType, func(s *symbol.Symbol) {
+			if other, ok := aliases[s]; ok && err == nil {
 				err = resolve(other)
 			}
 		})
@@ -110,9 +83,9 @@ func (tc *checker) resolveAliases(decls []ast.TypeDecl) error {
 		}
 		ty, err := tc.resolveType(d.AliasType, onlyVariables(d.Name, d.Params))
 		if err != nil {
-			return atLine(err, d.Line)
+			return diag.AtLine(err, d.Line)
 		}
-		tc.types[d.Name].Alias = ty
+		tc.types[d.Sym].Alias = ty
 		return nil
 	}
 	for _, d := range decls {
@@ -125,51 +98,43 @@ func (tc *checker) resolveAliases(decls []ast.TypeDecl) error {
 	return nil
 }
 
-// typeNames visits the names of the types in the syntax of a type.
-func typeNames(syntax ast.TySyntax, visit func(string)) {
+// typesIn visits the types in the syntax of a type.
+func typesIn(syntax ast.TySyntax, visit func(*symbol.Symbol)) {
 	switch t := syntax.(type) {
 	case ast.TyName:
-		visit(t.Name)
+		visit(t.Sym)
 	case ast.TyApp:
-		visit(t.Name)
+		visit(t.Sym)
 		for _, a := range t.Args {
-			typeNames(a, visit)
+			typesIn(a, visit)
 		}
 	case ast.TyFun:
-		typeNames(t.Arg, visit)
-		typeNames(t.Ret, visit)
+		typesIn(t.Arg, visit)
+		typesIn(t.Ret, visit)
 	case ast.TyList:
-		typeNames(t.Elem, visit)
+		typesIn(t.Elem, visit)
 	case ast.TyTuple:
 		for _, e := range t.Elems {
-			typeNames(e, visit)
+			typesIn(e, visit)
 		}
 	}
 }
 
-// declareConstructors declares the constructors of a type as functions. ctors
-// holds those of the module so far.
-func (tc *checker) declareConstructors(info *TypeInfo, d ast.TypeDecl, ctors map[string]*TypeInfo) error {
+// declareConstructors declares the constructors of a type as functions.
+func (tc *checker) declareConstructors(info *TypeInfo, d ast.TypeDecl) error {
 	variable := onlyVariables(d.Name, d.Params)
-	add := func(name string, args []ast.TySyntax, fields []string) error {
-		if other, ok := ctors[name]; ok {
-			if other == info {
-				return errorAt(0, "the type %s has two constructors called '%s'", info.Name, name)
-			}
-			return errorAt(0, "the types %s and %s both have a constructor called '%s'", other.Name, info.Name, name)
-		}
-		ctors[name] = info
+	add := func(s *symbol.Symbol, args []ast.TySyntax, fields []string) error {
 		argTypes, err := tc.resolveTypes(args, variable)
 		if err != nil {
 			return err
 		}
-		ctor := &Ctor{Name: name, Type: info, Args: argTypes, Fields: fields}
+		ctor := &Ctor{Name: s.Name, Type: info, Args: argTypes, Fields: fields}
 		info.Ctors = append(info.Ctors, ctor)
-		tc.globals[name] = &binding{scheme: ctor.scheme(), ctor: ctor}
+		tc.bindings[s] = &binding{scheme: ctor.scheme(), ctor: ctor}
 		return nil
 	}
 	for _, c := range d.Ctors {
-		if err := add(c.Name, c.ArgTypes, nil); err != nil {
+		if err := add(c.Sym, c.ArgTypes, nil); err != nil {
 			return err
 		}
 	}
@@ -178,11 +143,11 @@ func (tc *checker) declareConstructors(info *TypeInfo, d ast.TypeDecl, ctors map
 		fields := make([]string, len(d.RecordFields))
 		for i, f := range d.RecordFields {
 			if slices.Contains(fields[:i], f.Name) {
-				return errorAt(0, "the type %s has two fields called '%s'", info.Name, f.Name)
+				return errorAt(0, "the type %s has two fields called '%s'", d.Name, f.Name)
 			}
 			args[i], fields[i] = f.Type, f.Name
 		}
-		return add(info.Name, args, fields)
+		return add(d.RecordCtor, args, fields)
 	}
 	return nil
 }
@@ -222,13 +187,10 @@ func (tc *checker) resolveSignature(syntax ast.TySyntax) (types.Scheme, error) {
 	}
 	scheme := types.Scheme{Vars: namedVariables(ty), Ty: ty}
 	for _, c := range constraints {
-		if tc.traits[c.Trait] == nil {
-			return types.Scheme{}, errorAt(0, "unknown trait '%s'%s", c.Trait, diag.DidYouMean(c.Trait, slices.Collect(maps.Keys(tc.traits))))
-		}
 		if !slices.Contains(scheme.Vars, c.Var) {
 			return types.Scheme{}, errorAt(0, "the signature asks for %s %s, but there is no %s in the type %s", c.Trait, c.Var, c.Var, types.TypeToString(ty))
 		}
-		constraint := types.Constraint{Trait: c.Trait, Var: c.Var}
+		constraint := types.Constraint{Trait: c.Sym, Var: c.Var}
 		if !slices.Contains(scheme.Constraints, constraint) {
 			scheme.Constraints = append(scheme.Constraints, constraint)
 		}
@@ -249,28 +211,18 @@ func namedVariables(ty types.Type) []string {
 	return names
 }
 
-// declareSignatures resolves the signatures of a module and gives each to its
-// definition.
-func (tc *checker) declareSignatures(top *topLevel) error {
-	byName := make(map[string]*definition, len(top.definitions))
-	names := make([]string, 0, len(top.definitions))
-	for _, d := range top.definitions {
-		byName[d.name] = d
-		names = append(names, d.name)
-	}
-	for _, s := range top.signatures {
-		d := byName[s.Name]
-		if d == nil {
-			return errorAt(s.Line, "there is a signature for '%s', but no definition%s", s.Name, diag.DidYouMean(s.Name, names))
+// declareSignatures resolves the signatures of the definitions in a module.
+func (tc *checker) declareSignatures(defs []*resolve.Definition) error {
+	for _, def := range defs {
+		d := &definition{sym: def.Sym, pattern: def.Pattern, body: def.Body, line: def.Line, exported: def.Exported}
+		if s := def.Signature; s != nil {
+			scheme, err := tc.resolveSignature(s.Type)
+			if err != nil {
+				return diag.AtLine(err, s.Line)
+			}
+			d.sig = &signature{scheme: scheme, line: s.Line}
 		}
-		if d.sig != nil {
-			return errorAt(s.Line, "'%s' has two signatures (the first one is at line %d)", s.Name, d.sig.line)
-		}
-		scheme, err := tc.resolveSignature(s.Type)
-		if err != nil {
-			return atLine(err, s.Line)
-		}
-		d.sig = &signature{scheme: scheme, line: s.Line}
+		tc.definitions = append(tc.definitions, d)
 	}
 	return nil
 }
@@ -283,13 +235,13 @@ func (tc *checker) declareExternals(decls []ast.ExternalDecl) error {
 	for _, d := range decls {
 		scheme, err := tc.resolveSignature(d.Type)
 		if err != nil {
-			return atLine(err, d.Line)
+			return diag.AtLine(err, d.Line)
 		}
 		if _, _, isFunction := types.SplitFun(scheme.Ty); !isFunction && len(tc.accepted(scheme.Ty)) > 0 {
 			return errorAt(d.Line, "'%s' is one value, but its type %s lets every use choose another type for what it accepts. Write a particular type, or make it a function that creates one",
 				d.Name, types.SchemeToString(scheme))
 		}
-		tc.globals[d.Name] = &binding{scheme: scheme, makesCells: tc.cellsByType(scheme.Ty)}
+		tc.bindings[d.Sym] = &binding{scheme: scheme, makesCells: tc.cellsByType(scheme.Ty)}
 	}
 	return nil
 }
@@ -301,46 +253,30 @@ func (tc *checker) declareExternals(decls []ast.ExternalDecl) error {
 func (tc *checker) declareTraits(decls []ast.TraitDecl) error {
 	for _, d := range decls {
 		if err := tc.declareTrait(d); err != nil {
-			return atLine(err, d.Line)
+			return diag.AtLine(err, d.Line)
 		}
 	}
 	return nil
 }
 
 func (tc *checker) declareTrait(d ast.TraitDecl) error {
-	if d.Name == numTrait {
-		return errorAt(0, "the trait Num is built in: it stands for the number types Int and Float. Choose another name")
-	}
-	if tc.localTraits[d.Name] {
-		return errorAt(0, "duplicate trait '%s'", d.Name)
-	}
-	// Impls belong to a trait by its name (plan step 2), so those of the other
-	// trait would count for this one
-	if tc.traits[d.Name] != nil {
-		return errorAt(0, "there is already a trait called %s, so this one needs another name", d.Name)
-	}
-	trait := &Trait{Name: d.Name, Param: d.Param}
-	// A method's type can ask for the trait itself, so it has to exist already
-	tc.traits[d.Name] = trait
-	tc.localTraits[d.Name] = true
+	trait := &Trait{Sym: d.Sym, Param: d.Param}
+	tc.traits[d.Sym] = trait
 	for _, m := range d.Methods {
-		if _, ok := trait.method(m.Name); ok {
-			return errorAt(m.Line, "the trait %s has two methods called '%s'", d.Name, m.Name)
-		}
 		scheme, err := tc.resolveSignature(m.Type)
 		if err != nil {
-			return atLine(err, m.Line)
+			return diag.AtLine(err, m.Line)
 		}
 		if !slices.Contains(scheme.Vars, d.Param) {
 			return errorAt(m.Line, "the type of '%s' has to mention %s: that is how Rex knows which impl of %s to use", m.Name, d.Param, d.Name)
 		}
-		if own := (types.Constraint{Trait: d.Name, Var: d.Param}); !slices.Contains(scheme.Constraints, own) {
+		if own := (types.Constraint{Trait: d.Sym, Var: d.Param}); !slices.Contains(scheme.Constraints, own) {
 			scheme.Constraints = append(scheme.Constraints, own)
 		}
-		trait.Methods = append(trait.Methods, traitMethod{name: m.Name, scheme: scheme})
+		trait.Methods = append(trait.Methods, traitMethod{sym: m.Sym, scheme: scheme})
 		// For impls that nobody has seen yet, see cells.go
 		others := substituteNames(scheme.Ty, map[string]types.Type{d.Param: types.TUnit})
-		tc.globals[m.Name] = &binding{scheme: scheme, trait: d.Name, makesCells: tc.cellsByType(others)}
+		tc.bindings[m.Sym] = &binding{scheme: scheme, makesCells: tc.cellsByType(others)}
 	}
 	return nil
 }
@@ -349,7 +285,7 @@ func (tc *checker) declareTrait(d ast.TraitDecl) error {
 func (t *Trait) methodNames() string {
 	names := make([]string, len(t.Methods))
 	for i, m := range t.Methods {
-		names[i] = m.name
+		names[i] = m.sym.Name
 	}
 	return strings.Join(names, ", ")
 }

@@ -3,23 +3,25 @@ package typechecker
 import (
 	"testing"
 
+	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
 // A failed attempt leaves no traces: not in variables, also those that only
 // point to another one, and not in what has to be checked later.
 func TestFailedAttemptChangesNothing(t *testing.T) {
-	tc, err := newChecker("")
+	p, err := resolved(nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	tc := (&program{source: p}).checker(p.Entries[0])
 	tc.level = 2
 	outer := &types.Var{ID: -1, Level: 1}
 	rigid := tc.rigid("r")
 	number := tc.fresh()
-	number.Traits = []string{numTrait}
+	number.Traits = []*symbol.Symbol{symbol.Num}
 	shown := tc.fresh()
-	shown.Traits = []string{"Show"}
+	shown.Traits = []*symbol.Symbol{p.Prelude.Show}
 	// a -> b -> c: looking at a shortens the chain
 	c := tc.fresh()
 	b := &types.Var{ID: -2, Level: 2, Is: c}

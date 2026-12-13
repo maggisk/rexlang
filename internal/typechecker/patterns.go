@@ -10,15 +10,9 @@ import (
 	"github.com/maggisk/rexlang/internal/types"
 )
 
-// patternVariable is a name that a pattern gives to a part of a value.
-type patternVariable struct {
-	name string
-	ty   types.Type
-}
-
-// pattern checks that a pattern fits values of a type. It returns what the
-// pattern matches and adds its variables to vars.
-func (tc *checker) pattern(pat ast.Pattern, ty types.Type, vars *[]patternVariable) (shape, error) {
+// pattern checks that a pattern fits values of a type, and gives its variables
+// their types. It returns what the pattern matches.
+func (tc *checker) pattern(pat ast.Pattern, ty types.Type) (shape, error) {
 	// fits compares with the type that the pattern is for
 	fits := func(of types.Type) error {
 		if c := tc.unify(ty, of); c != nil {
@@ -33,10 +27,7 @@ func (tc *checker) pattern(pat ast.Pattern, ty types.Type, vars *[]patternVariab
 	case ast.PWild:
 		return shape{}, nil
 	case ast.PVar:
-		if slices.ContainsFunc(*vars, func(v patternVariable) bool { return v.name == p.Name }) {
-			return shape{}, errorAt(0, "the pattern uses the name '%s' twice. Give the parts different names and compare them afterwards", p.Name)
-		}
-		*vars = append(*vars, patternVariable{p.Name, ty})
+		tc.bind(p.Sym, &binding{scheme: types.Scheme{Ty: ty}})
 		return shape{}, nil
 	case ast.PUnit:
 		return shape{ctor: unitCtor}, fits(types.TUnit)
@@ -63,7 +54,7 @@ func (tc *checker) pattern(pat ast.Pattern, ty types.Type, vars *[]patternVariab
 		if err := fits(types.TList(elem)); err != nil {
 			return shape{}, err
 		}
-		return tc.patterns(consCtor, []ast.Pattern{p.Head, p.Tail}, []types.Type{elem, ty}, vars)
+		return tc.patterns(consCtor, []ast.Pattern{p.Head, p.Tail}, []types.Type{elem, ty})
 
 	case ast.PTuple:
 		elems := make([]types.Type, len(p.Pats))
@@ -73,19 +64,12 @@ func (tc *checker) pattern(pat ast.Pattern, ty types.Type, vars *[]patternVariab
 		if err := fits(types.TTuple(elems)); err != nil {
 			return shape{}, err
 		}
-		return tc.patterns(tupleCtor(len(elems)), p.Pats, elems, vars)
+		return tc.patterns(tupleCtor(len(elems)), p.Pats, elems)
 
 	case ast.PCtor:
-		b := tc.lookup(p.Name)
-		if alias, name, ok := strings.Cut(p.Name, "."); ok && tc.modules[alias] != nil {
-			b = tc.modules[alias].exports[name]
-		}
-		if b == nil || b.ctor == nil {
-			return shape{}, errorAt(0, "unknown constructor: %s", p.Name)
-		}
-		ctor := b.ctor
+		ctor := tc.bindings[p.Sym].ctor
 		if ctor.Type.isRecord() {
-			return shape{}, errorAt(0, "%s is a record, so match it with braces: %s", p.Name, recordPatternExample(ctor))
+			return shape{}, errorAt(0, "%s is a record, so match it with braces: %s", p.Name, recordPatternExample(p.Name, ctor))
 		}
 		if len(p.Args) != len(ctor.Args) {
 			return shape{}, errorAt(0, "the constructor %s has %s, but the pattern has %s", p.Name, plural(len(ctor.Args), "argument"), count(len(p.Args)))
@@ -102,10 +86,10 @@ func (tc *checker) pattern(pat ast.Pattern, ty types.Type, vars *[]patternVariab
 		for i, arg := range ctor.Args {
 			tys[i] = substituteNames(arg, values)
 		}
-		return tc.patterns(ctor, p.Args, tys, vars)
+		return tc.patterns(ctor, p.Args, tys)
 
 	case ast.PRecord:
-		info, err := tc.namedRecord(p.TypeName)
+		info, err := tc.namedRecord(p.TypeName, p.Sym)
 		if err != nil {
 			return shape{}, err
 		}
@@ -129,7 +113,7 @@ func (tc *checker) pattern(pat ast.Pattern, ty types.Type, vars *[]patternVariab
 				return shape{}, errorAt(0, "the pattern has the field '%s' twice", f.Name)
 			}
 			seen = append(seen, f.Name)
-			if s.args[index], err = tc.pattern(f.Pat, info.fieldType(index, args), vars); err != nil {
+			if s.args[index], err = tc.pattern(f.Pat, info.fieldType(index, args)); err != nil {
 				return shape{}, err
 			}
 		}
@@ -139,19 +123,19 @@ func (tc *checker) pattern(pat ast.Pattern, ty types.Type, vars *[]patternVariab
 }
 
 // patterns checks the patterns for the arguments of a constructor.
-func (tc *checker) patterns(ctor *Ctor, pats []ast.Pattern, tys []types.Type, vars *[]patternVariable) (shape, error) {
+func (tc *checker) patterns(ctor *Ctor, pats []ast.Pattern, tys []types.Type) (shape, error) {
 	s := shape{ctor: ctor, args: make([]shape, len(pats))}
 	for i, p := range pats {
 		var err error
-		if s.args[i], err = tc.pattern(p, tys[i], vars); err != nil {
+		if s.args[i], err = tc.pattern(p, tys[i]); err != nil {
 			return shape{}, err
 		}
 	}
 	return s, nil
 }
 
-func recordPatternExample(ctor *Ctor) string {
-	s := ctor.Name + " { "
+func recordPatternExample(name string, ctor *Ctor) string {
+	s := name + " { "
 	for i, f := range ctor.Fields {
 		if i > 0 {
 			s += ", "

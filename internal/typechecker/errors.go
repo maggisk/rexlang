@@ -6,19 +6,13 @@ import (
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/diag"
+	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
 func errorAt(line int, format string, args ...any) error {
-	return &types.TypeError{Msg: fmt.Sprintf(format, args...), Line: line}
-}
-
-// atLine adds a line to an error that has none.
-func atLine(err error, line int) error {
-	if te, ok := err.(*types.TypeError); ok && te.Line == 0 && te.File == "" {
-		te.Line = line
-	}
-	return err
+	return diag.Errorf("Type error", line, format, args...)
 }
 
 // because says where an expected type comes from, to explain a mismatch.
@@ -157,23 +151,23 @@ func (tc *checker) hint(c *clash, want expected, found types.Type, e ast.Expr, a
 			return fmt.Sprintf(".\nThe signature lets %s and %s be different types, but the code only works if they are the same type", min(a, b), max(a, b))
 		}
 		what := "any type"
-		if slices.Contains(c.a.(*types.Var).Traits, numTrait) {
+		if slices.Contains(c.a.(*types.Var).Traits, symbol.Num) {
 			what = "any type of number"
 		}
 		return fmt.Sprintf(".\nThe signature lets %s be %s, but the code only works if it is %s", a, what, b)
 	case outlives:
 		return fmt.Sprintf(".\nThe signature lets %s be any type, but this is also used elsewhere with one particular type", b)
 	}
-	if isCon(want.ty, "Float") && isCon(found, "Int") {
+	if isCon(want.ty, symbol.Float) && isCon(found, symbol.Int) {
 		if want.why.kind == becausePattern {
 			return ". Write the number with a point, such as 1.0"
 		}
 		return intAsFloat(e)
 	}
-	if isCon(want.ty, "Int") && isCon(found, "Float") && want.why.left != nil {
+	if isCon(want.ty, symbol.Int) && isCon(found, symbol.Float) && want.why.left != nil {
 		return intAsFloat(want.why.left)
 	}
-	if _, _, ok := types.SplitFun(found); ok && !isCon(want.ty, "Fun") {
+	if _, _, ok := types.SplitFun(found); ok && !isCon(want.ty, symbol.Fun) {
 		if _, app := e.(ast.App); app {
 			return ". Is an argument missing?"
 		}

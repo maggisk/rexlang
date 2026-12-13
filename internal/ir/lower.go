@@ -15,22 +15,14 @@ type Options struct {
 	// Tests includes the tests of the entry module. Otherwise the result starts
 	// with its main.
 	Tests bool
-	// TypeOf returns the type of an external.
-	TypeOf func(*symbol.Symbol) types.Type
+	// TypeOf returns the type of what a module defines. It can be nil.
+	TypeOf func(*symbol.Symbol) types.Scheme
 }
 
 // Lower turns a resolved and checked program into IR. Everything comes after
 // what it uses, as far as possible.
 func Lower(p *resolve.Program, options Options) (*Program, error) {
-	l := &lowerer{Options: options, records: map[string][]*symbol.Symbol{}, members: map[member][]*symbol.Symbol{}}
-	for _, m := range p.Modules {
-		for _, impl := range m.Impls {
-			for _, method := range impl.Methods {
-				key := member{targetOf(impl.TargetType), method.Name}
-				l.members[key] = append(l.members[key], method.Sym)
-			}
-		}
-	}
+	l := &lowerer{Options: options}
 	prog := &Program{}
 	entry := p.Entries[0]
 	for _, m := range p.Modules {
@@ -59,23 +51,7 @@ func Lower(p *resolve.Program, options Options) (*Program, error) {
 // lowerer holds the state of lowering a program.
 type lowerer struct {
 	Options
-	decls   []Decl
-	records map[string][]*symbol.Symbol // record types by name
-	members map[member][]*symbol.Symbol // methods of the traits that a type has an impl of
-}
-
-type member struct {
-	target Target
-	name   string
-}
-
-// memberOf returns the method that Type:member stands for.
-func (l *lowerer) memberOf(e ast.TypeMember) (*symbol.Symbol, error) {
-	methods := l.members[member{Target{Type: e.Sym}, e.Member}]
-	if len(methods) != 1 {
-		return nil, fmt.Errorf("there are %d impls that provide '%s:%s'", len(methods), e.TypeName, e.Member)
-	}
-	return methods[0], nil
+	decls []Decl
 }
 
 // fresh returns a new variable that the source does not have.
@@ -105,14 +81,11 @@ func Types(m *resolve.Module) []DType {
 func (l *lowerer) module(m *resolve.Module) error {
 	for _, t := range Types(m) {
 		l.decls = append(l.decls, t)
-		if t.Record != nil {
-			l.records[t.Sym.Name] = append(l.records[t.Sym.Name], t.Sym)
-		}
 	}
 	for _, e := range m.Externals {
 		d := DExternal{Sym: e.Sym}
 		if l.TypeOf != nil {
-			d.Ty = l.TypeOf(e.Sym)
+			d.Ty = l.TypeOf(e.Sym).Ty
 		}
 		l.decls = append(l.decls, d)
 	}
@@ -156,18 +129,18 @@ func (l *lowerer) impl(impl *ast.ImplDecl) (Decl, error) {
 }
 
 // targetOf returns what an impl is for.
-func targetOf(syntax ast.TySyntax) Target {
+func targetOf(syntax ast.TySyntax) types.Target {
 	switch t := syntax.(type) {
 	case ast.TyName:
-		return Target{Type: t.Sym}
+		return types.Target{Type: t.Sym}
 	case ast.TyApp:
-		return Target{Type: t.Sym}
+		return types.Target{Type: t.Sym}
 	case ast.TyList:
-		return Target{Type: symbol.List}
+		return types.Target{Type: symbol.List}
 	case ast.TyTuple:
-		return Target{Type: symbol.Tuple, Size: len(t.Elems)}
+		return types.Target{Type: symbol.Tuple, Size: len(t.Elems)}
 	}
-	return Target{Type: symbol.Unit}
+	return types.Target{Type: symbol.Unit}
 }
 
 // bindings lowers definitions that can use each other.
@@ -358,11 +331,7 @@ func (l *lowerer) lowerExpr(expr ast.Expr) (Expr, error) {
 
 	// --- Static type member (Type:member) ---
 	case ast.TypeMember:
-		method, err := l.memberOf(e)
-		if err != nil {
-			return nil, err
-		}
-		return EAtom{A: AImplRef{Method: method, Target: Target{Type: e.Sym}}}, nil
+		return EAtom{A: AImplRef{Method: e.Method.Sym, Target: types.Target{Type: e.Sym}}}, nil
 
 	// --- Assert ---
 	case ast.Assert:
@@ -604,7 +573,7 @@ func (l *lowerer) normalizeRecordCreate(e ast.RecordCreate) (Expr, error) {
 
 func (l *lowerer) normalizeFieldAccess(e ast.FieldAccess) (Expr, error) {
 	return l.normalize(e.Record, func(rec Atom) (Expr, error) {
-		return EComplex{C: CFieldAccess{Record: rec, Field: e.Field, Type: l.recordType(e.RecordTypeName)}}, nil
+		return EComplex{C: CFieldAccess{Record: rec, Field: e.Field, Type: e.Type.Sym}}, nil
 	})
 }
 
@@ -618,9 +587,13 @@ func (l *lowerer) normalizeRecordUpdate(e ast.RecordUpdate) (Expr, error) {
 		return l.normalizeAtoms(updateExprs, func(atoms []Atom) (Expr, error) {
 			var updates []FieldUpdate
 			for i, u := range e.Updates {
-				updates = append(updates, FieldUpdate{Path: u.Path, Value: atoms[i]})
+				types := make([]*symbol.Symbol, len(u.Types))
+				for j, t := range u.Types {
+					types[j] = t.Sym
+				}
+				updates = append(updates, FieldUpdate{Path: u.Path, Types: types, Value: atoms[i]})
 			}
-			return EComplex{C: CRecordUpdate{Record: rec, Updates: updates, Type: l.recordType(e.RecordTypeName)}}, nil
+			return EComplex{C: CRecordUpdate{Record: rec, Updates: updates}}, nil
 		})
 	})
 }
@@ -687,13 +660,4 @@ func lowerPattern(pat ast.Pattern) Pattern {
 	default:
 		return PWild{}
 	}
-}
-
-// recordType returns the record type of a name that the checker found, if there
-// is only one. Types do not have an identity there yet.
-func (l *lowerer) recordType(name *string) *symbol.Symbol {
-	if name != nil && len(l.records[*name]) == 1 {
-		return l.records[*name][0]
-	}
-	return nil
 }

@@ -10,17 +10,12 @@
 
 # Step 2: one front end
 
-modules/two-models | both | 2 | types are known by their bare name only
-modules/types-with-one-name-stay-apart | both | 2 | types are known by their bare name only
 
 # Step 2: one front end (test blocks)
 
 
 # Step 2: one front end (stdlib exports)
 
-Std:DateTime.Duration | both | 2 | type names are not exported
-Std:DateTime.Instant | both | 2 | type names are not exported
-Std:Random.Rng | both | 2 | type names are not exported
 
 # Step 3: backends on the typed program
 

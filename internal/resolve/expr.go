@@ -155,6 +155,7 @@ func (r *resolver) test(t *Test) error {
 		body = append(body, expr)
 	}
 	t.Body = body
+	t.scope = r.top
 	return nil
 }
 
@@ -230,6 +231,7 @@ func (r *resolver) exprInside(expr ast.Expr) (ast.Expr, error) {
 			d.Msg = fmt.Sprintf("in '%s:%s': %s", e.TypeName, e.Member, d.Msg)
 			return nil, d
 		}
+		e.Method = &ast.Found{}
 		return e, nil
 
 	case ast.StringInterp:
@@ -307,12 +309,17 @@ func (r *resolver) exprInside(expr ast.Expr) (ast.Expr, error) {
 		return e, err
 	case ast.FieldAccess:
 		e.Record = of(e.Record)
+		e.Type = &ast.Found{}
 		return e, err
 	case ast.RecordUpdate:
 		e.Record = of(e.Record)
 		updates := make([]ast.RecordFieldUpdate, len(e.Updates))
 		for i, u := range e.Updates {
-			updates[i] = ast.RecordFieldUpdate{Path: u.Path, Value: of(u.Value)}
+			types := make([]*ast.Found, len(u.Path))
+			for j := range types {
+				types[j] = &ast.Found{}
+			}
+			updates[i] = ast.RecordFieldUpdate{Path: u.Path, Types: types, Value: of(u.Value)}
 		}
 		e.Updates = updates
 		return e, err

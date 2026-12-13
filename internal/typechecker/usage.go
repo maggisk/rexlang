@@ -1,6 +1,9 @@
 package typechecker
 
-import "github.com/maggisk/rexlang/internal/types"
+import (
+	"github.com/maggisk/rexlang/internal/symbol"
+	"github.com/maggisk/rexlang/internal/types"
+)
 
 // usage says how the values of a type depend on one of its type arguments. The
 // bits combine.
@@ -109,18 +112,18 @@ func (tc *checker) visitUsage(ty types.Type, u usage, visit func(types.Type, usa
 			function = true
 		}
 	}
-	switch con.Name {
-	case "Fun":
+	switch con.Sym {
+	case symbol.Fun:
 		argument(con.Args[0], (u &^ holds).flipped())
 		argument(con.Args[1], u&^holds)
 		return true
-	case "Tuple":
+	case symbol.Tuple:
 		for _, arg := range con.Args {
 			argument(arg, u)
 		}
 		return function
 	}
-	info := tc.types[con.Name]
+	info := tc.types[con.Sym]
 	if info == nil || info.Kind == externalType {
 		// The host language can put something into it and take it out again
 		for _, arg := range con.Args {

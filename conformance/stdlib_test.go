@@ -37,8 +37,8 @@ func TestStdlibExports(t *testing.T) {
 	modules := stdlibModules(t)
 	for _, module := range modules {
 		for _, target := range targets {
-			source, err := stdlib.SourceForTarget(module, target)
-			if err != nil {
+			source := sourceFor(module, target)
+			if source == "" {
 				continue // Js.browser.rex has no native version
 			}
 			t.Run(module+"/"+target, func(t *testing.T) {
@@ -47,6 +47,14 @@ func TestStdlibExports(t *testing.T) {
 			})
 		}
 	}
+}
+
+// sourceFor returns the source of a stdlib module on one target, or "".
+func sourceFor(module, target string) string {
+	path := strings.ReplaceAll(module, ".", "/")
+	base, _ := stdlib.ReadFile(path + ".rex")
+	overlay, _ := stdlib.ReadFile(path + "." + target + ".rex")
+	return base + overlay
 }
 
 // testExports first tries all exports that should work in one program, which is

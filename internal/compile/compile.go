@@ -20,7 +20,6 @@ import (
 	"github.com/maggisk/rexlang/internal/resolve"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/typechecker"
-	"github.com/maggisk/rexlang/internal/types"
 )
 
 // Options says what to compile and how.
@@ -56,7 +55,7 @@ type Result struct {
 	Source   *modules.Program
 	Program  *resolve.Program
 	Entry    *resolve.Module
-	Types    typechecker.TypeEnv // of the names in the entry module
+	Types    *typechecker.Result
 	Warnings []*diag.Diagnostic
 
 	ir *ir.Program
@@ -81,8 +80,7 @@ func Check(o Options) (*Result, error) {
 			return r, err
 		}
 	}
-	defer o.phase("Types")()
-	return r, r.check(r.Entry)
+	return r, r.check()
 }
 
 // load finds the modules of the program and resolves their names.
@@ -113,42 +111,16 @@ func checkHasMain(m *resolve.Module) error {
 
 const typeError = "Type error"
 
-func (r *Result) check(m *resolve.Module) error {
-	// The checker still loads modules itself, until it works on the resolved
-	// program
-	typechecker.SetTarget(r.Target)
-	roots := map[string]string{}
-	for _, p := range r.Source.Packages {
-		if p.Name != "" {
-			roots[p.Name] = p.Src
-		}
+// check checks the types of the program.
+func (r *Result) check() error {
+	defer r.phase("Types")()
+	starts := func(m *resolve.Module) bool {
+		return r.For == Program || r.For == Library && len(m.Exports("main")) > 0
 	}
-	typechecker.SetPackageRoots(roots)
-	check := typechecker.CheckFile
-	if r.For == Program || r.For == Library && len(m.Exports("main")) > 0 {
-		check = typechecker.CheckProgram
-	}
-	entry := m.Source
-	env, warnings, err := check(entry.Decls, entry.Package.Src)
-	for _, w := range warnings {
-		d := entry.Report(&diag.Diagnostic{Severity: diag.Warning, Kind: "Warning", Msg: w.Msg, Line: w.Line, Todo: w.Todo})
-		r.Warnings = append(r.Warnings, d)
-	}
-	r.Types = env
-	if te, ok := err.(*types.TypeError); ok {
-		d := &diag.Diagnostic{Kind: typeError, Msg: te.Msg, Line: te.Line, File: te.File}
-		if te.File == "" {
-			return entry.Report(d)
-		}
-		if text := strings.Split(te.Source, "\n"); te.Line > 0 && te.Line <= len(text) {
-			d.Source = text[te.Line-1]
-		}
-		return d
-	}
-	if err != nil {
-		return diag.Of(err)
-	}
-	return nil
+	var err error
+	r.Types, err = typechecker.Check(r.Program, starts)
+	r.Warnings = r.Types.Warnings
+	return err
 }
 
 // IR returns the program that the backends translate. It only has what can run.
@@ -157,7 +129,7 @@ func (r *Result) IR() (*ir.Program, error) {
 		return r.ir, nil
 	}
 	defer r.phase("Lowering")()
-	prog, err := ir.Lower(r.Program, ir.Options{Tests: r.For == Tests, TypeOf: func(s *symbol.Symbol) types.Type { return r.TypeOf(s).Ty }})
+	prog, err := ir.Lower(r.Program, ir.Options{Tests: r.For == Tests, TypeOf: r.Types.TypeOf})
 	if err != nil {
 		return nil, internalError(err)
 	}
@@ -166,15 +138,6 @@ func (r *Result) IR() (*ir.Program, error) {
 	}
 	r.ir = prog
 	return prog, nil
-}
-
-// TypeOf returns the type of a definition or external.
-func (r *Result) TypeOf(s *symbol.Symbol) types.Scheme {
-	if s.Module == r.Entry.ID {
-		return r.Types[s.Name]
-	}
-	scheme, _ := typechecker.TypeIn(s.Module.String(), s.Name)
-	return scheme
 }
 
 // Reachable returns the program with only what the given definitions use.

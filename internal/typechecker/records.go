@@ -1,12 +1,13 @@
 package typechecker
 
 import (
-	"maps"
+	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/diag"
+	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
@@ -19,7 +20,7 @@ type fieldUse struct {
 	with   []string // the fields that the same expression uses of the record
 	ty     types.Type
 	line   int
-	found  *string // where the backends look for the name of the record type
+	found  []*ast.Found // where the backends look for the type of each record
 }
 
 // useField works out the type of a field, now or later.
@@ -28,7 +29,7 @@ func (tc *checker) useField(use *fieldUse) error {
 	if err == nil && !done {
 		tc.fields = append(tc.fields, use)
 	}
-	return atLine(err, use.line)
+	return diag.AtLine(err, use.line)
 }
 
 // settleField works out the type of a field, if the record allows that now.
@@ -41,7 +42,7 @@ func (tc *checker) settleField(use *fieldUse) (done bool, err error) {
 		candidates := tc.recordsWith(use.with)
 		switch len(candidates) {
 		case 0:
-			return false, errorAt(0, "no record type has %s", fieldList(use.with))
+			return false, tc.noRecordWith(use.with)
 		case 1:
 			if err := tc.isRecordOf(v, candidates[0]); err != nil {
 				return false, err
@@ -58,11 +59,9 @@ func (tc *checker) settleField(use *fieldUse) (done bool, err error) {
 		}
 		index, ok := info.field(name)
 		if !ok {
-			return false, errorAt(0, "record '%s' has no field '%s'%s", info.Name, name, diag.DidYouMean(name, info.Ctors[0].Fields))
+			return false, errorAt(0, "record '%s' has no field '%s'%s", info.Sym.Name, name, diag.DidYouMean(name, info.Ctors[0].Fields))
 		}
-		if i == 0 && use.found != nil {
-			*use.found = info.Name
-		}
+		use.found[i].Sym = info.Sym
 		ty = info.fieldType(index, args)
 	}
 	if c := tc.unify(use.ty, ty); c != nil {
@@ -78,12 +77,12 @@ func (tc *checker) recordType(ty types.Type, field string) (*TypeInfo, []types.T
 	if !ok {
 		return nil, nil, errorAt(0, "cannot use the field '%s' of a value of unknown type. Add a signature that says which record it is", field)
 	}
-	info := tc.types[con.Name]
+	info := tc.types[con.Sym]
 	if info == nil || !info.isRecord() {
 		return nil, nil, errorAt(0, "%s is not a record type, so it has no field '%s'", types.TypeToString(ty), field)
 	}
-	if info.Private {
-		return nil, nil, errorAt(0, "the type %s is opaque: only the module that defines it can use its fields, such as '%s'", info.Name, field)
+	if tc.isClosed(info) {
+		return nil, nil, errorAt(0, "the type %s is opaque: only the module that defines it can use its fields, such as '%s'", info.Sym.Name, field)
 	}
 	return info, con.Args, nil
 }
@@ -119,21 +118,43 @@ func (tc *checker) isRecordOf(v *types.Var, info *TypeInfo) error {
 	return nil
 }
 
-// recordsWith returns the record types that have all the given fields.
+// isClosed reports whether the module may not look inside a type.
+func (tc *checker) isClosed(info *TypeInfo) bool {
+	return info.Opaque && info.Sym.Module != tc.module.ID
+}
+
+// recordsWith returns the record types that have all the given fields, among
+// those that the module has a name for: what a field means should not depend on
+// types that it never mentions.
 func (tc *checker) recordsWith(fields []string) []*TypeInfo {
 	if tc.withField == nil {
 		tc.withField = map[string][]*TypeInfo{}
-		for _, name := range slices.Sorted(maps.Keys(tc.types)) {
-			if info := tc.types[name]; info.isRecord() && !info.Private {
+		for _, s := range tc.typesInScope {
+			if info := tc.types[s]; info.isRecord() && !tc.isClosed(info) {
 				for _, f := range info.Ctors[0].Fields {
 					tc.withField[f] = append(tc.withField[f], info)
 				}
 			}
 		}
 	}
-	return slices.DeleteFunc(slices.Clone(tc.withField[fields[0]]), func(info *TypeInfo) bool {
-		return slices.ContainsFunc(fields, func(f string) bool { _, ok := info.field(f); return !ok })
-	})
+	return slices.DeleteFunc(slices.Clone(tc.withField[fields[0]]), func(info *TypeInfo) bool { return !info.hasFields(fields) })
+}
+
+func (t *TypeInfo) hasFields(fields []string) bool {
+	return !slices.ContainsFunc(fields, func(f string) bool { _, ok := t.field(f); return !ok })
+}
+
+// noRecordWith explains that no type has some fields.
+func (tc *checker) noRecordWith(fields []string) error {
+	hint := ""
+	for _, m := range tc.source.Modules {
+		for _, d := range m.Types {
+			if info := tc.types[d.Sym]; info != nil && d.Exported && !d.Opaque && info.isRecord() && info.hasFields(fields) && hint == "" {
+				hint = fmt.Sprintf(". If this is the %s of %s, say so in a signature, or import the type", d.Name, m.ID)
+			}
+		}
+	}
+	return errorAt(0, "no record type has %s%s", fieldList(fields), hint)
 }
 
 // settleFields works out the types of fields that had to wait. At the end of a
@@ -183,9 +204,9 @@ func (tc *checker) combineFields() error {
 		record := tc.prune(use.record)
 		switch candidates := tc.recordsWith(with[record]); {
 		case len(candidates) == 1:
-			return atLine(tc.isRecordOf(record.(*types.Var), candidates[0]), use.line)
+			return diag.AtLine(tc.isRecordOf(record.(*types.Var), candidates[0]), use.line)
 		case len(candidates) == 0:
-			return errorAt(use.line, "no record type has %s", fieldList(with[record]))
+			return diag.AtLine(tc.noRecordWith(with[record]), use.line)
 		case unclear == nil:
 			unclear = use
 		}
@@ -193,7 +214,7 @@ func (tc *checker) combineFields() error {
 	candidates := tc.recordsWith(with[tc.prune(unclear.record)])
 	names := make([]string, len(candidates))
 	for i, info := range candidates {
-		names[i] = info.Name
+		names[i] = info.Sym.Name
 	}
 	return errorAt(unclear.line, "ambiguous field '%s': the record types %s have it, and nothing says which one this is. Add a signature that does",
 		unclear.path[0], joinAnd(names))
@@ -215,7 +236,7 @@ func (tc *checker) inferFieldAccess(e ast.FieldAccess) (types.Type, error) {
 	if err != nil {
 		return nil, err
 	}
-	use := &fieldUse{record: record, path: []string{e.Field}, with: []string{e.Field}, ty: tc.fresh(), line: e.Line, found: e.RecordTypeName}
+	use := &fieldUse{record: record, path: []string{e.Field}, with: []string{e.Field}, ty: tc.fresh(), line: e.Line, found: []*ast.Found{e.Type}}
 	return use.ty, tc.useField(use)
 }
 
@@ -234,17 +255,14 @@ func (tc *checker) checkRecordUpdate(e ast.RecordUpdate, want expected) error {
 			with = append(with, upd.Path[0])
 		}
 	}
-	for i, upd := range e.Updates {
-		use := &fieldUse{record: record, path: upd.Path, with: with, ty: tc.fresh(), line: e.Line}
-		if i == 0 {
-			use.found = e.RecordTypeName
-		}
+	for _, upd := range e.Updates {
+		use := &fieldUse{record: record, path: upd.Path, with: with, ty: tc.fresh(), line: e.Line, found: upd.Types}
 		if err := tc.useField(use); err != nil {
 			return err
 		}
 		why := because{kind: becauseField, name: strings.Join(upd.Path, "."), of: "the record"}
 		if info, _, err := tc.recordType(record, upd.Path[0]); err == nil {
-			why.of = info.Name
+			why.of = info.Sym.Name
 		}
 		if err := tc.check(upd.Value, expected{use.ty, why}); err != nil {
 			return err
@@ -253,29 +271,18 @@ func (tc *checker) checkRecordUpdate(e ast.RecordUpdate, want expected) error {
 	return nil
 }
 
-// namedRecord finds the type in Name { field = ... }, in an expression or a
-// pattern.
-func (tc *checker) namedRecord(name string) (*TypeInfo, error) {
-	info, _ := tc.findType(name)
-	switch {
-	case info == nil:
-		var known []string
-		for _, other := range tc.types {
-			if other.isRecord() {
-				known = append(known, other.Name)
-			}
-		}
-		return nil, errorAt(0, "unknown record type: %s%s", name, diag.DidYouMean(name, known))
-	case !info.isRecord():
+// namedRecord returns the type in Name { field = ... }, in an expression or a
+// pattern, given its constructor.
+func (tc *checker) namedRecord(name string, ctor *symbol.Symbol) (*TypeInfo, error) {
+	info := tc.types[ctor.Owner]
+	if !info.isRecord() {
 		return nil, errorAt(0, "%s is not a record type, so it cannot be written with braces", name)
-	case info.Private:
-		return nil, errorAt(0, "the type %s is opaque: only the module that defines it can look inside or create values", name)
 	}
 	return info, nil
 }
 
 func (tc *checker) checkRecordCreate(e ast.RecordCreate, want expected) error {
-	info, err := tc.namedRecord(e.TypeName)
+	info, err := tc.namedRecord(e.TypeName, e.Sym)
 	if err != nil {
 		return err
 	}

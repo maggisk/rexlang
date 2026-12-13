@@ -5,8 +5,6 @@ import (
 	"math/rand"
 	"strings"
 	"testing"
-
-	"github.com/maggisk/rexlang/internal/parser"
 )
 
 // The programs below create an actor and get it to a constant in a random way:
@@ -104,7 +102,7 @@ func (p *actorProgram) step(maker string) string {
 		}},
 		{"through an impl that the trait's type does not show", func() string {
 			fmt.Fprintf(p.current, "%strait %s t where\n    %s : t -> t\n\n", exportType(name("renew")), name("Renew"), name("renew"))
-			fmt.Fprintf(p.current, "%stype %s b = %s | %s (Pid b)\n\n", exportType(name("None"), name("Some")), name("Opt"), name("None"), name("Some"))
+			fmt.Fprintf(p.current, "%stype %s b = %s | %s (Pid b)\n\n", exportType(name("Opt"), name("None"), name("Some")), name("Opt"), name("None"), name("Some"))
 			fmt.Fprintf(p.current, "impl %s (%s b) where\n    %s _ = %s (%s ())\n\n", name("Renew"), name("Opt"), name("renew"), name("Some"), maker)
 			p.define(name("again"), fmt.Sprintf("%s t => t -> t", name("Renew")), fmt.Sprintf(" t = %s t", name("renew")))
 			p.define(name("open"), fmt.Sprintf("%s b -> Pid b", name("Opt")), fmt.Sprintf(" o =\n    match o\n        when %s p ->\n            p\n        when %s ->\n            error \"\"", name("Some"), name("None")))
@@ -197,16 +195,10 @@ sendAll ps v =
 			return source + fmt.Sprintf("test \"t\" =\n    let actor = %s\n    let _ = %s\n    let _ = %s\n    assert true\n", constant, a, b)
 		}
 		check := func(source string) error {
-			resetLibrary()
-			srcRoot, cleanup := setupUserModule(t, map[string]string{
+			library := map[string]string{
 				"Library": "import Std:Process (Pid, spawn, send, receive)\n\n" + p.library.String(),
-			})
-			defer cleanup()
-			exprs, err := parser.Parse(source)
-			if err != nil {
-				t.Fatalf("seed %d: %v\n%s", seed, err, source)
 			}
-			_, _, err = CheckProgram(exprs, srcRoot)
+			_, err := checkWith(library, source)
 			return err
 		}
 		if source := program("1", "2"); check(source) != nil {
@@ -263,7 +255,8 @@ func TestExternalsThatGiveAccess(t *testing.T) {
 		{"This a -> That a -> Int", false},
 	}
 	for _, tt := range tests {
-		exprs, err := parser.Parse(`
+		p, err := resolved(nil, `
+import Std:Maybe (Maybe)
 external type Cell a
 type Ref a = Ref Int
 type Use a b = Use (Cell a -> b)
@@ -274,25 +267,17 @@ type This a = This (That a) (This [a]) | NoThis
 type That a = That (This (a, a)) (That (That a)) | NoThat a
 type Give a b = Give (Got a -> b)
 type Got a = Got (Cell a)
-external f : ` + tt.ty)
+external f : `+tt.ty)
 		if err != nil {
 			t.Fatal(err)
 		}
-		tc, err := newChecker("")
+		result, err := Check(p, nil)
 		if err != nil {
-			t.Fatal(err)
-		}
-		if err := tc.checkModule(exprs, forFile); err != nil {
 			t.Fatalf("%s: %v", tt.ty, err)
 		}
-		if got := tc.globals["f"].makesCells != nil; got != tt.want {
+		f := p.Entries[0].Externals[0].Sym
+		if got := result.bindings[f].makesCells != nil; got != tt.want {
 			t.Errorf("%s: %v, want %v", tt.ty, got, tt.want)
 		}
 	}
-}
-
-func resetLibrary() {
-	moduleCacheMu.Lock()
-	delete(moduleCache, "Library")
-	moduleCacheMu.Unlock()
 }

@@ -96,7 +96,6 @@ f = List:show [1, 2, 3]
 
 func TestTypeMemberParametricImplRejectsIneligibleElem(t *testing.T) {
 	// Show (List a) requires Show a — functions have no Show instance.
-	resetModuleCache()
 	code := `
 f = List:show [(\x -> x)]
 `
@@ -154,23 +153,31 @@ f = Card:pretty
 }
 
 func TestTypeMemberAmbiguous(t *testing.T) {
-	code := `
-trait Renderable a where
+	// One module cannot have two methods with one name
+	library := map[string]string{"Printing": `
+export trait Printable a where
     render : a -> String
 
-trait Printable a where
+impl Printable Int where
+    render x = "p"
+`}
+	code := `
+import Printing as P
+
+trait Renderable a where
     render : a -> String
 
 impl Renderable Int where
     render x = "r"
 
-impl Printable Int where
-    render x = "p"
-
 f = Int:render
 `
-	expectTypeMemberError(t, "ambiguous", code,
-		"ambiguous", "Printable", "Renderable")
+	_, err := checkWith(library, code)
+	for _, want := range []string{"ambiguous", "Printable", "Renderable"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("expected error to mention %q, got: %v", want, err)
+		}
+	}
 }
 
 // --- Return-position rule ---

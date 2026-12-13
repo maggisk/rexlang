@@ -30,65 +30,46 @@ func CompanionModules(prog *ir.Program) []*symbol.Module {
 	return modules
 }
 
-// returnKind inspects a Rex return type and returns "simple", "maybe", or "result".
-// Only uses "result" when the error type is String — otherwise the companion
-// constructs the full Result ADT itself and the wrapper passes through ("simple").
+// returnKind says how the result of a companion function becomes a Rex value:
+// "maybe" for a pointer, "result" for a value and an error, "unit" for only an
+// error, or "simple" if it is one already. For a Result with another error type
+// than String, the companion constructs the Result itself.
 func returnKind(ty types.Type) string {
-	if ty == nil {
-		return "simple"
-	}
 	tc, ok := ty.(types.TCon)
-	if !ok {
-		return "simple"
-	}
-	switch tc.Name {
-	case "Maybe":
+	switch {
+	case ok && tc.Sym.IsStd("Maybe", "Maybe"):
 		return "maybe"
-	case "Result":
-		if len(tc.Args) >= 2 {
-			if errTc, ok := tc.Args[1].(types.TCon); ok && errTc.Name == "String" {
-				return "result"
-			}
+	case ok && tc.Sym.IsStd("Result", "Result") && isType(tc.Args[1], symbol.String):
+		if isType(tc.Args[0], symbol.Unit) {
+			return "unit"
 		}
-		return "simple"
+		return "result"
 	}
 	return "simple"
 }
 
-// resultOkIsUnit returns true if the Result's ok type is Unit.
-func resultOkIsUnit(ty types.Type) bool {
+func isType(ty types.Type, s *symbol.Symbol) bool {
 	tc, ok := ty.(types.TCon)
-	if !ok || tc.Name != "Result" || len(tc.Args) < 1 {
-		return false
-	}
-	okTy := tc.Args[0]
-	otc, ok := okTy.(types.TCon)
-	return ok && otc.Name == "Unit"
+	return ok && tc.Sym == s
 }
 
 // goTypeForExternalParam maps a Rex type to the Go type used in companion function parameters.
 func goTypeForExternalParam(ty types.Type) string {
-	if ty == nil {
-		return "any"
+	if tc, ok := ty.(types.TCon); ok {
+		switch tc.Sym {
+		case symbol.Int:
+			return "int64"
+		case symbol.Float:
+			return "float64"
+		case symbol.String:
+			return "string"
+		case symbol.Bool:
+			return "bool"
+		case symbol.List:
+			return "*RexList"
+		}
 	}
-	tc, ok := ty.(types.TCon)
-	if !ok {
-		return "any" // type variable
-	}
-	switch tc.Name {
-	case "Int":
-		return "int64"
-	case "Float":
-		return "float64"
-	case "String":
-		return "string"
-	case "Bool":
-		return "bool"
-	case "List":
-		return "*RexList"
-	default:
-		return "any"
-	}
+	return "any"
 }
 
 // EmitGo converts an IR program to Go source code.
@@ -152,12 +133,12 @@ type goDispatcher struct {
 
 type goImplKey struct {
 	method *symbol.Symbol
-	target ir.Target
+	target types.Target
 }
 
 // goImplCase is a method of an impl.
 type goImplCase struct {
-	target ir.Target
+	target types.Target
 	goName string
 	arity  int // how many lambdas its body starts with
 }
@@ -178,8 +159,7 @@ type goGen struct {
 	records   map[*symbol.Symbol]*goRecordInfo // by the type
 	dispatch  map[*symbol.Symbol]*goDispatcher // by the method
 	impls     map[goImplKey]*goImplCase
-	// The same in the order of the program, because maps have none
-	allRecords  []*goRecordInfo
+	// The same in the order of the program, because a map has none
 	dispatchers []*goDispatcher
 
 	// test mode support
@@ -215,11 +195,6 @@ func (g *goGen) wn(format string, args ...any) {
 		g.buf.WriteByte('\t')
 	}
 	fmt.Fprintf(g.buf, format, args...)
-}
-
-func (g *goGen) raw(s string) {
-	g.buf.WriteString(s)
-	g.buf.WriteByte('\n')
 }
 
 // ---------------------------------------------------------------------------
@@ -340,9 +315,7 @@ func (g *goGen) analyze(prog *ir.Program) {
 			name := g.unique(goTypeName(d))
 			g.typeNames[d.Sym] = name
 			if d.Record != nil {
-				ri := &goRecordInfo{goName: name, fields: d.Fields}
-				g.allRecords = append(g.allRecords, ri)
-				g.records[d.Sym] = ri
+				g.records[d.Sym] = &goRecordInfo{goName: name, fields: d.Fields}
 			}
 			for _, c := range d.Ctors {
 				g.ctors[c.Sym] = &goCtorInfo{goName: goCtorName(name, c.Sym), arity: c.Args}
@@ -519,7 +492,7 @@ func (g *goGen) emitTraitDispatchers() string {
 	return b.String()
 }
 
-func (g *goGen) goTypeForDispatch(target ir.Target) string {
+func (g *goGen) goTypeForDispatch(target types.Target) string {
 	switch target.Type {
 	case symbol.Int:
 		return "int64"
@@ -652,16 +625,15 @@ func (g *goGen) emitDExternal(sym *symbol.Symbol) error {
 		g.buf.WriteString("\tif val == nil { return Rex_Maybe_Nothing{} }\n")
 		g.buf.WriteString("\treturn Rex_Maybe_Just{F0: *val}\n")
 
+	case "unit":
+		fmt.Fprintf(g.buf, "\terr := %s\n", call)
+		g.buf.WriteString("\tif err != nil { return Rex_Result_Err{F0: err.Error()} }\n")
+		g.buf.WriteString("\treturn Rex_Result_Ok{F0: nil}\n")
+
 	case "result":
-		if resultOkIsUnit(fi.retType) {
-			fmt.Fprintf(g.buf, "\terr := %s\n", call)
-			g.buf.WriteString("\tif err != nil { return Rex_Result_Err{F0: err.Error()} }\n")
-			g.buf.WriteString("\treturn Rex_Result_Ok{F0: nil}\n")
-		} else {
-			fmt.Fprintf(g.buf, "\tval, err := %s\n", call)
-			g.buf.WriteString("\tif err != nil { return Rex_Result_Err{F0: err.Error()} }\n")
-			g.buf.WriteString("\treturn Rex_Result_Ok{F0: val}\n")
-		}
+		fmt.Fprintf(g.buf, "\tval, err := %s\n", call)
+		g.buf.WriteString("\tif err != nil { return Rex_Result_Err{F0: err.Error()} }\n")
+		g.buf.WriteString("\treturn Rex_Result_Ok{F0: val}\n")
 
 	default:
 		fmt.Fprintf(g.buf, "\treturn %s\n", call)
@@ -1134,8 +1106,8 @@ func (g *goGen) emitBinop(c ir.CBinop) error {
 }
 
 func (g *goGen) emitArithBinop(c ir.CBinop, op string) error {
-	isFloat := isFloatType(c.Ty) || isFloatAtom(c.Left) || isFloatAtom(c.Right)
-	isInt := isIntType(c.Ty) || isIntAtom(c.Left) || isIntAtom(c.Right)
+	isFloat := isType(c.Ty, symbol.Float) || isFloatAtom(c.Left) || isFloatAtom(c.Right)
+	isInt := isType(c.Ty, symbol.Int) || isIntAtom(c.Left) || isIntAtom(c.Right)
 	if isFloat {
 		g.buf.WriteString("(")
 		g.emitAtomAsFloat(c.Left)
@@ -1194,72 +1166,16 @@ func (g *goGen) emitRecord(c ir.CRecord) error {
 	return nil
 }
 
-// recordWith returns the record type with the given fields, or nil if there are
-// several. known is the type if the checker says what it is.
-func (g *goGen) recordWith(known *symbol.Symbol, fields ...string) *goRecordInfo {
-	if known != nil {
-		return g.records[known]
-	}
-	var found *goRecordInfo
-	for _, ri := range g.allRecords {
-		if slices.ContainsFunc(fields, func(f string) bool { return !slices.Contains(ri.fields, f) }) {
-			continue
-		}
-		if found != nil {
-			return nil
-		}
-		found = ri
-	}
-	return found
-}
-
 func (g *goGen) emitFieldAccess(c ir.CFieldAccess) error {
-	if ri := g.recordWith(c.Type, c.Field); ri != nil {
-		g.emitAtom(c.Record)
-		fmt.Fprintf(g.buf, ".(%s).%s", ri.goName, goFieldName(c.Field))
-		return nil
-	}
-	g.buf.WriteString("rexGetField(")
 	g.emitAtom(c.Record)
-	fmt.Fprintf(g.buf, ", %q)", goFieldName(c.Field))
+	fmt.Fprintf(g.buf, ".(%s).%s", g.records[c.Type].goName, goFieldName(c.Field))
 	return nil
 }
 
-// updatedRecord returns the type of an updated record, or nil if it is not
-// clear which types the update changes. The type of an inner record is never
-// known here.
-func (g *goGen) updatedRecord(c ir.CRecordUpdate) *goRecordInfo {
-	var fields []string
-	for _, u := range c.Updates {
-		fields = append(fields, u.Path[0])
-		for _, field := range u.Path[1:] {
-			if g.recordWith(nil, field) == nil {
-				return nil
-			}
-		}
-	}
-	return g.recordWith(c.Type, fields...)
-}
-
 func (g *goGen) emitRecordUpdate(c ir.CRecordUpdate) error {
-	ri := g.updatedRecord(c)
-	if ri == nil {
-		g.buf.WriteString(strings.Repeat("rexSetField(", len(c.Updates)))
-		g.emitAtom(c.Record)
-		for _, u := range c.Updates {
-			g.buf.WriteString(", ")
-			g.emitAtom(u.Value)
-			for _, field := range u.Path {
-				fmt.Fprintf(g.buf, ", %q", goFieldName(field))
-			}
-			g.buf.WriteString(")")
-		}
-		return nil
-	}
 	g.buf.WriteString("func() any {\n")
 	g.indent++
-	g.w("r := %s", g.atomStr(c.Record))
-	g.w("copy := r.(%s)", ri.goName)
+	g.w("copy := any(%s).(%s)", g.atomStr(c.Record), g.records[c.Updates[0].Types[0]].goName)
 	for _, u := range c.Updates {
 		g.emitFieldUpdate("copy", u)
 	}
@@ -1275,19 +1191,19 @@ func (g *goGen) emitRecordUpdate(c ir.CRecordUpdate) error {
 func (g *goGen) emitFieldUpdate(varName string, u ir.FieldUpdate) {
 	// Nested path: clone each intermediate record
 	last := len(u.Path) - 1
-	outer := make([]string, last)
+	outer, inners := make([]string, last), make([]string, last)
 	for i, field := range u.Path[:last] {
 		outer[i] = varName
-		inner := fmt.Sprintf("inner%d", i)
-		g.w("%s := %s.%s.(%s)", inner, varName, goFieldName(field), g.recordWith(nil, u.Path[i+1]).goName)
-		varName = inner
+		inners[i] = g.fresh()
+		g.w("%s := %s.%s.(%s)", inners[i], varName, goFieldName(field), g.records[u.Types[i+1]].goName)
+		varName = inners[i]
 	}
 	g.wn("%s.%s = ", varName, goFieldName(u.Path[last]))
 	g.emitAtom(u.Value)
 	g.buf.WriteByte('\n')
 	// Write back up the chain
 	for i := last - 1; i >= 0; i-- {
-		g.w("%s.%s = inner%d", outer[i], goFieldName(u.Path[i]), i)
+		g.w("%s.%s = %s", outer[i], goFieldName(u.Path[i]), inners[i])
 	}
 }
 
@@ -1721,20 +1637,12 @@ func (g *goGen) atomToBool(a ir.Atom) string {
 // Go type helpers
 // ---------------------------------------------------------------------------
 
-func isIntType(ty types.Type) bool {
-	if ty == nil {
-		return false
-	}
-	tc, ok := ty.(types.TCon)
-	return ok && tc.Name == "Int"
-}
-
 func isIntAtom(a ir.Atom) bool {
 	switch v := a.(type) {
 	case ir.AInt:
 		return true
 	case ir.AVar:
-		return v.Ty != nil && isIntType(v.Ty)
+		return isType(v.Ty, symbol.Int)
 	}
 	return false
 }
@@ -1744,22 +1652,12 @@ func isFloatAtom(a ir.Atom) bool {
 	case ir.AFloat:
 		return true
 	case ir.AVar:
-		return v.Ty != nil && isFloatType(v.Ty)
+		return isType(v.Ty, symbol.Float)
 	}
 	return false
 }
 
 func isLiteralZero(a ir.Atom) bool {
-	if v, ok := a.(ir.AInt); ok {
-		return v.Value == 0
-	}
-	return false
-}
-
-func isFloatType(ty types.Type) bool {
-	if ty == nil {
-		return false
-	}
-	tc, ok := ty.(types.TCon)
-	return ok && tc.Name == "Float"
+	v, ok := a.(ir.AInt)
+	return ok && v.Value == 0
 }

@@ -238,7 +238,7 @@ func (o options) compileJavaScript(path, dir string) {
 func (o options) showTypes(path string) {
 	r := o.mustCheck(o.fileFor(path), compile.Library)
 	for _, s := range r.Definitions() {
-		fmt.Printf("%s : %s\n", s.Name, types.SchemeToString(r.TypeOf(s)))
+		fmt.Printf("%s : %s\n", s.Name, types.SchemeToString(r.Types.TypeOf(s)))
 	}
 }
 

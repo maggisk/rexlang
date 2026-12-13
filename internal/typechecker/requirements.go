@@ -1,8 +1,11 @@
 package typechecker
 
 import (
+	"cmp"
 	"slices"
 
+	"github.com/maggisk/rexlang/internal/diag"
+	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
@@ -22,7 +25,7 @@ import (
 // the type must have every trait that this variable turns out to need: ty is
 // what the variable stands for at one use of a definition.
 type requirement struct {
-	trait string
+	trait *symbol.Symbol
 	from  types.Type
 	ty    types.Type
 	line  int // what caused it
@@ -31,7 +34,7 @@ type requirement struct {
 // requirementSolver holds the state of solveRequirements.
 type requirementSolver struct {
 	tc     *checker
-	needs  map[types.Type][]string // by variable
+	needs  map[types.Type][]*symbol.Symbol // traits by variable
 	passes map[types.Type][]requirement
 	passed map[[2]any]bool
 	queue  []requirement
@@ -43,7 +46,7 @@ type requirementSolver struct {
 func (tc *checker) solveRequirements() *requirementSolver {
 	s := &requirementSolver{
 		tc:     tc,
-		needs:  map[types.Type][]string{},
+		needs:  map[types.Type][]*symbol.Symbol{},
 		passes: map[types.Type][]requirement{},
 		passed: map[[2]any]bool{},
 	}
@@ -77,7 +80,7 @@ func (s *requirementSolver) follow(r requirement) {
 		}
 		return
 	}
-	inst := s.tc.instances[instanceKey(r.trait, instanceName(con))]
+	inst := s.tc.instances[instanceKey{r.trait, con.Target()}]
 	if inst == nil {
 		s.lacks = append(s.lacks, r)
 		return
@@ -119,20 +122,25 @@ func identity(ty types.Type) any {
 	case !ok:
 		return ty
 	case len(con.Args) == 0:
-		return con.Name
+		return con.Sym
 	}
 	return &con.Args[0]
 }
 
+// compareSymbols orders symbols by name.
+func compareSymbols(a, b *symbol.Symbol) int {
+	return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Qualified(), b.Qualified()))
+}
+
 // unmet returns what a variable needs beyond the given traits, sorted.
-func (s *requirementSolver) unmet(v types.Type, given []string) []string {
-	var out []string
+func (s *requirementSolver) unmet(v types.Type, given []*symbol.Symbol) []*symbol.Symbol {
+	var out []*symbol.Symbol
 	for _, trait := range s.needs[v] {
 		if !slices.Contains(given, trait) {
 			out = append(out, trait)
 		}
 	}
-	slices.Sort(out)
+	slices.SortFunc(out, compareSymbols)
 	return out
 }
 
@@ -163,13 +171,13 @@ func (tc *checker) finishRequirements() error {
 		for _, v := range m.vars {
 			if lacks := s.unmet(v, v.Traits); len(lacks) > 0 {
 				problems = append(problems, errorAt(m.line, "in %s, method '%s' needs %s %s, but the trait %s does not promise that. Add it to the type of '%s' in the trait",
-					m.impl, m.name, lacks[0], v.Rigid, m.trait, m.name))
+					m.impl, m.name, lacks[0].Name, v.Rigid, m.trait, m.name))
 			}
 		}
 	}
 	if len(problems) > 0 {
 		return slices.MinFunc(problems, func(a, b error) int {
-			return a.(*types.TypeError).Line - b.(*types.TypeError).Line
+			return diag.Of(a).Line - diag.Of(b).Line
 		})
 	}
 	for _, b := range tc.inferred {
@@ -191,6 +199,14 @@ func (tc *checker) finishRequirements() error {
 		}
 		inst.vars = nil
 	}
+	// A type that only the tests will decide has to satisfy what was found here
+	for _, u := range tc.unfinished {
+		for _, v := range unknowns(u.binding.scheme.Ty) {
+			v.Traits = append(slices.Clone(v.Traits), s.unmet(v, v.Traits)...)
+		}
+	}
+	// That settles the module. What comes now is only about its tests
+	tc.required, tc.signed, tc.methods, tc.inferred = nil, nil, nil, nil
 	return nil
 }
 
@@ -216,15 +232,15 @@ func signatureLacks(d *definition, lacks []types.Constraint) error {
 	full.Constraints = append(slices.Clone(full.Constraints), lacks...)
 	needs := make([]string, len(lacks))
 	for i, c := range lacks {
-		needs[i] = c.Trait + " " + c.Var
+		needs[i] = c.Trait.Name + " " + c.Var
 	}
 	return errorAt(d.sig.line, "the body of '%s' needs %s, but its signature does not say so. Change the signature to:\n\n    %s : %s",
-		d.name, joinAnd(needs), d.name, types.SchemeToString(full))
+		d.sym.Name, joinAnd(needs), d.sym.Name, types.SchemeToString(full))
 }
 
-func lacksInstance(trait string, ty types.Type, line int) error {
-	if trait == numTrait {
+func lacksInstance(trait *symbol.Symbol, ty types.Type, line int) error {
+	if trait == symbol.Num {
 		return errorAt(line, "%s is not a number: Num stands for Int and Float", types.TypeToString(ty))
 	}
-	return errorAt(line, "no %s instance for type %s", trait, types.TypeToString(ty))
+	return errorAt(line, "no %s instance for type %s", trait.Name, types.TypeToString(ty))
 }

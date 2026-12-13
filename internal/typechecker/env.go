@@ -3,18 +3,14 @@ package typechecker
 import (
 	"maps"
 
+	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
-// TypeEnv gives the types of the names a module can use at its top level.
-type TypeEnv map[string]types.Scheme
-
-// binding is what a name stands for.
+// binding is the type of something that a name can stand for.
 type binding struct {
 	scheme types.Scheme
-	ctor   *Ctor  // when it is a constructor
-	trait  string // when it is a trait method: the trait
-	todo   bool   // when it is the builtin todo
+	ctor   *Ctor // when it is a constructor
 
 	// An expression that mentions the name can create something like an actor: a
 	// place that accepts and hands out values of one type. See cells.go.
@@ -40,15 +36,13 @@ const (
 
 // TypeInfo describes a declared or built-in type.
 type TypeInfo struct {
-	Name   string
+	Sym    *symbol.Symbol
 	Params []string
 	Kind   typeKind
 	Ctors  []*Ctor
 	Alias  types.Type // what an alias stands for, in terms of Params
-	Line   int
 
-	Opaque  bool // other modules may name the type but not look inside
-	Private bool // this is the view of such a module
+	Opaque bool // other modules may name the type but not look inside
 
 	// What its values are made of, in terms of Params. See analyzeTypes.
 	holdsFunction bool
@@ -65,7 +59,7 @@ type Ctor struct {
 
 // applied returns the type with the given arguments.
 func (t *TypeInfo) applied(args []types.Type) types.Type {
-	return types.TCon{Name: t.Name, Args: args}
+	return types.TCon{Sym: t.Sym, Args: args}
 }
 
 // substitution gives each type parameter a value.
@@ -95,97 +89,90 @@ func (t *TypeInfo) field(name string) (int, bool) {
 
 // Trait is a declared trait.
 type Trait struct {
-	Name    string
+	Sym     *symbol.Symbol
 	Param   string
 	Methods []traitMethod
 }
 
 type traitMethod struct {
-	name   string
+	sym    *symbol.Symbol
 	scheme types.Scheme
 }
 
 func (t *Trait) method(name string) (traitMethod, bool) {
 	for _, m := range t.Methods {
-		if m.name == name {
+		if m.sym.Name == name {
 			return m, true
 		}
 	}
 	return traitMethod{}, false
 }
 
-// declarations holds what a module knows besides the types of names.
-type declarations struct {
-	types     map[string]*TypeInfo
-	traits    map[string]*Trait
-	instances map[string]*instance // by instanceKey
-	modules   map[string]*Module   // imported modules by alias
-
-	withField map[string][]*TypeInfo // records by field name, or nil when out of date
+// instanceKey is what impls are found by.
+type instanceKey struct {
+	trait  *symbol.Symbol
+	target types.Target
 }
 
-func newDeclarations() declarations {
-	return declarations{
-		types:     map[string]*TypeInfo{},
-		traits:    map[string]*Trait{},
-		instances: map[string]*instance{},
-		modules:   map[string]*Module{},
-	}
+// knowledge is what a module knows about types apart from names: the traits and
+// impls that it declares, and those of the modules that it imports, directly or
+// through others. Every type and trait that an expression in the module can have
+// to do with is declared in one of them, and an impl stands next to its type or
+// trait. So other modules of the program cannot change what a module means.
+type knowledge struct {
+	traits    map[*symbol.Symbol]*Trait
+	instances map[instanceKey]*instance
 }
 
-func (d *declarations) clone() declarations {
-	return declarations{
-		types:     maps.Clone(d.types),
-		traits:    maps.Clone(d.traits),
-		instances: maps.Clone(d.instances),
-		modules:   maps.Clone(d.modules),
-	}
+func newKnowledge() knowledge {
+	return knowledge{map[*symbol.Symbol]*Trait{}, map[instanceKey]*instance{}}
 }
 
-// merge adds what a module declares or has imported itself.
-func (d *declarations) merge(m *Module) {
-	maps.Copy(d.types, m.types)
-	maps.Copy(d.traits, m.traits)
-	maps.Copy(d.instances, m.instances)
-	d.withField = nil
+func (k knowledge) clone() knowledge {
+	return knowledge{maps.Clone(k.traits), maps.Clone(k.instances)}
+}
+
+func (k knowledge) add(other knowledge) {
+	maps.Copy(k.traits, other.traits)
+	maps.Copy(k.instances, other.instances)
 }
 
 // ---------------------------------------------------------------------------
-// Local names
+// What exists without any declaration
 // ---------------------------------------------------------------------------
 
-// scope holds the local names that are visible. Binding a name hides an outer
-// one until the scope is reset to a mark taken before.
-type scope struct {
-	names  map[string]*binding
-	hidden []hiddenName
-}
-
-type hiddenName struct {
-	name string
-	old  *binding
-}
-
-func (s *scope) mark() int { return len(s.hidden) }
-
-func (s *scope) bind(name string, b *binding) {
-	if name == "_" {
-		return
+// builtinTypes describes the types that are built into the language.
+var builtinTypes = func() map[*symbol.Symbol]*TypeInfo {
+	infos := map[*symbol.Symbol]*TypeInfo{}
+	for _, s := range []*symbol.Symbol{symbol.Int, symbol.Float, symbol.String, symbol.Bool, symbol.Unit} {
+		infos[s] = &TypeInfo{Sym: s}
 	}
-	if s.names == nil {
-		s.names = map[string]*binding{}
-	}
-	s.hidden = append(s.hidden, hiddenName{name, s.names[name]})
-	s.names[name] = b
-}
+	infos[symbol.List] = &TypeInfo{Sym: symbol.List, Params: []string{"a"}, uses: []usage{gives | holds}}
+	return infos
+}()
 
-func (s *scope) reset(mark int) {
-	for i := len(s.hidden) - 1; i >= mark; i-- {
-		if h := s.hidden[i]; h.old == nil {
-			delete(s.names, h.name)
-		} else {
-			s.names[h.name] = h.old
-		}
+// builtinValues gives the types of the functions that are built into the
+// language.
+var builtinValues = func() map[*symbol.Symbol]*binding {
+	a := types.TVar{Name: "a"}
+	anyA := []string{"a"}
+	return map[*symbol.Symbol]*binding{
+		symbol.Not:       {scheme: types.Scheme{Ty: types.TFun(types.TBool, types.TBool)}},
+		symbol.Error:     {scheme: types.Scheme{Vars: anyA, Ty: types.TFun(types.TString, a)}},
+		symbol.Todo:      {scheme: types.Scheme{Vars: anyA, Ty: types.TFun(types.TString, a)}},
+		symbol.ShowInt:   {scheme: types.Scheme{Ty: types.TFun(types.TInt, types.TString)}},
+		symbol.ShowFloat: {scheme: types.Scheme{Ty: types.TFun(types.TFloat, types.TString)}},
 	}
-	s.hidden = s.hidden[:mark]
-}
+}()
+
+// builtinKnowledge has the trait of numbers.
+var builtinKnowledge = func() knowledge {
+	k := newKnowledge()
+	num := &Trait{Sym: symbol.Num, Param: "a"}
+	k.traits[symbol.Num] = num
+	for _, s := range []*symbol.Symbol{symbol.Int, symbol.Float} {
+		target := types.Target{Type: s}
+		k.instances[instanceKey{symbol.Num, target}] = &instance{trait: num, target: target}
+	}
+	return k
+}()

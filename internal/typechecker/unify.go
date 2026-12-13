@@ -3,14 +3,15 @@ package typechecker
 import (
 	"slices"
 
+	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
 // clash says why two types cannot be equal, or why a type lacks a trait.
 type clash struct {
 	kind  clashKind
-	a, b  types.Type // the parts that differ
-	trait string     // for missingInstance
+	a, b  types.Type     // the parts that differ
+	trait *symbol.Symbol // for missingInstance
 }
 
 type clashKind int
@@ -98,7 +99,7 @@ func (tc *checker) unify(a, b types.Type) *clash {
 		}
 		return &clash{kind: different, a: a, b: b}
 	}
-	if x.Name != y.Name || len(x.Args) != len(y.Args) {
+	if x.Sym != y.Sym || len(x.Args) != len(y.Args) {
 		return &clash{kind: different, a: a, b: b}
 	}
 	for i := range x.Args {
@@ -171,13 +172,10 @@ func (tc *checker) lower(ty types.Type, level int) {
 // Traits
 // ---------------------------------------------------------------------------
 
-// numTrait is the built-in trait of the types that arithmetic works on.
-const numTrait = "Num"
-
 // require makes sure that a type has a trait. If the type is not known yet, the
 // variable remembers the trait until it is. What an impl of this module needs
 // of the type's arguments is settled later, see requirements.go.
-func (tc *checker) require(trait string, ty types.Type) *clash {
+func (tc *checker) require(trait *symbol.Symbol, ty types.Type) *clash {
 	switch t := tc.prune(ty).(type) {
 	case *types.Var:
 		if slices.Contains(t.Traits, trait) {
@@ -189,11 +187,11 @@ func (tc *checker) require(trait string, ty types.Type) *clash {
 		}
 		tc.record(t)
 		t.Traits = append(slices.Clone(t.Traits), trait)
-		if trait == numTrait {
+		if trait == symbol.Num {
 			tc.numbers = append(tc.numbers, t)
 		}
 	case types.TCon:
-		inst := tc.instances[instanceKey(trait, instanceName(t))]
+		inst := tc.instances[instanceKey{trait, t.Target()}]
 		if inst == nil {
 			return &clash{kind: missingInstance, trait: trait, a: t}
 		}
@@ -202,9 +200,6 @@ func (tc *checker) require(trait string, ty types.Type) *clash {
 			return nil
 		}
 		for _, n := range inst.needs {
-			if n.argument >= len(t.Args) {
-				continue // another type with the same name, see plan step 2
-			}
 			if c := tc.require(n.trait, t.Args[n.argument]); c != nil {
 				return c
 			}
@@ -236,7 +231,7 @@ func (tc *checker) withVariables(s types.Scheme, vars map[string]types.Type) typ
 	for _, c := range s.Constraints {
 		v := vars[c.Var].(*types.Var)
 		v.Traits = append(v.Traits, c.Trait)
-		if c.Trait == numTrait && v.Rigid == "" {
+		if c.Trait == symbol.Num && v.Rigid == "" {
 			tc.numbers = append(tc.numbers, v)
 		}
 	}

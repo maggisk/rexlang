@@ -1,17 +1,13 @@
 package typechecker
 
 import (
-	"maps"
 	"slices"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
-	"github.com/maggisk/rexlang/internal/diag"
+	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
-
-// lowercaseTypes are other names for built-in types.
-var lowercaseTypes = map[string]string{"int": "Int", "float": "Float", "string": "String", "bool": "Bool"}
 
 // typeVariables decides what a type variable in the syntax of a type stands for.
 type typeVariables func(name string) (types.Type, error)
@@ -32,24 +28,21 @@ func onlyVariables(what string, params []string) typeVariables {
 	}
 }
 
-// resolveType turns the syntax of a type into the type. Every name in it must
-// be a known type with the right number of arguments.
+// resolveType turns the syntax of a type into the type. Every type in it must
+// have the right number of arguments.
 func (tc *checker) resolveType(syntax ast.TySyntax, variable typeVariables) (types.Type, error) {
 	switch t := syntax.(type) {
 	case ast.TyName:
-		if name, ok := lowercaseTypes[t.Name]; ok {
-			return types.TCon{Name: name}, nil
-		}
-		if c := t.Name[0]; c >= 'a' && c <= 'z' || c == '_' {
+		if t.Sym == nil {
 			return variable(t.Name)
 		}
-		return tc.namedType(t.Name, nil)
+		return tc.namedType(t.Name, t.Sym, nil)
 	case ast.TyApp:
 		args, err := tc.resolveTypes(t.Args, variable)
 		if err != nil {
 			return nil, err
 		}
-		return tc.namedType(t.Name, args)
+		return tc.namedType(t.Name, t.Sym, args)
 	case ast.TyFun:
 		arg, err := tc.resolveType(t.Arg, variable)
 		if err != nil {
@@ -94,12 +87,10 @@ func (tc *checker) resolveTypes(syntax []ast.TySyntax, variable typeVariables) (
 	return out, nil
 }
 
-// namedType returns a declared or built-in type with its arguments.
-func (tc *checker) namedType(name string, args []types.Type) (types.Type, error) {
-	info, err := tc.findType(name)
-	if err != nil {
-		return nil, err
-	}
+// namedType returns a declared or built-in type with its arguments. name is what
+// the source calls it.
+func (tc *checker) namedType(name string, s *symbol.Symbol, args []types.Type) (types.Type, error) {
+	info := tc.types[s]
 	if len(args) != len(info.Params) {
 		return nil, errorAt(0, "%s", wrongArgumentCount(name, info, len(args)))
 	}
@@ -116,21 +107,6 @@ func (tc *checker) namedType(name string, args []types.Type) (types.Type, error)
 		}
 		return leaf
 	}), nil
-}
-
-// findType looks up a type by the name it has in the source: Int or Alias.Int.
-func (tc *checker) findType(name string) (*TypeInfo, error) {
-	bare := name
-	if alias, rest, ok := strings.Cut(name, "."); ok {
-		if tc.modules[alias] == nil {
-			return nil, errorAt(0, "unknown type '%s': no module is imported as %s", name, alias)
-		}
-		bare = rest
-	}
-	if info, ok := tc.types[bare]; ok {
-		return info, nil
-	}
-	return nil, errorAt(0, "unknown type '%s'%s", name, diag.DidYouMean(bare, slices.Collect(maps.Keys(tc.types))))
 }
 
 func wrongArgumentCount(name string, info *TypeInfo, given int) string {

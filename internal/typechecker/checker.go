@@ -9,13 +9,15 @@
 // expression with a type, infer asks for its type. What a signature says is
 // therefore known inside the body.
 //
+// The names in the program have been resolved, so everything that has one is a
+// symbol here. Names only occur in messages.
+//
 // Files:
 //
-//	checker.go     the state, and how a module is checked from start to end
-//	modules.go     loading imported modules
+//	checker.go     how a program is checked from start to end
+//	env.go         what is known about types, traits and names
 //	declare.go     types, traits, externals and signatures
 //	typesyntax.go  from the syntax of a type to the type
-//	order.go       which definitions depend on which
 //	define.go      definitions: inferring, generalizing and checking signatures
 //	expr.go        expressions
 //	operators.go   operators
@@ -31,36 +33,104 @@
 package typechecker
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/diag"
+	"github.com/maggisk/rexlang/internal/resolve"
+	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
-// Warning is something suspicious in a program that does not stop it.
-type Warning struct {
-	Line int
-	Msg  string
-	Todo bool // a todo is left. Commands that make a finished program reject it
+// Result is what the checker found out about a program.
+type Result struct {
+	// Warnings are about the entry modules.
+	Warnings []*diag.Diagnostic
+
+	bindings map[*symbol.Symbol]*binding
+}
+
+// TypeOf returns the type of what a module defines at top level.
+func (r *Result) TypeOf(s *symbol.Symbol) types.Scheme {
+	b := r.bindings[s]
+	if b == nil {
+		b = builtinValues[s]
+	}
+	return b.scheme
+}
+
+// Check checks the types of a program. If one of the entry modules is going to
+// run, starts says so: its main has to be a function to start with. An error is
+// a *diag.Diagnostic. There is a result in any case, for the warnings.
+func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, error) {
+	prog := &program{
+		source:   p,
+		bindings: map[*symbol.Symbol]*binding{},
+		types:    maps.Clone(builtinTypes),
+		known:    map[*resolve.Module]knowledge{},
+	}
+	result := &Result{bindings: prog.bindings}
+	warn := func(tc *checker) {
+		slices.SortStableFunc(tc.warnings, func(a, b *diag.Diagnostic) int { return a.Line - b.Line })
+		for _, w := range tc.warnings {
+			result.Warnings = append(result.Warnings, tc.module.Source.Report(w))
+		}
+	}
+	var entries []*checker
+	for _, m := range p.Modules {
+		tc := prog.checker(m)
+		err := tc.checkModule(starts != nil && m.Source.Entry && starts(m))
+		if err == nil && m.Source.Entry {
+			entries = append(entries, tc)
+			continue
+		}
+		if m.Source.Entry {
+			warn(tc)
+		}
+		if err != nil {
+			return result, m.Source.Report(err)
+		}
+	}
+	// Tests can use modules that use the tested one
+	for _, tc := range entries {
+		err := tc.checkTests()
+		warn(tc)
+		if err != nil {
+			return result, tc.module.Source.Report(err)
+		}
+	}
+	return result, nil
+}
+
+// program holds what is known about all modules.
+type program struct {
+	source   *resolve.Program
+	bindings map[*symbol.Symbol]*binding  // of everything at top level
+	types    map[*symbol.Symbol]*TypeInfo // also the built-in ones
+	known    map[*resolve.Module]knowledge
 }
 
 // checker holds the state of checking one module.
 type checker struct {
-	base *Module // what every module can use: the Prelude
-	top  *topLevel
-	declarations
-	globals     map[string]*binding
+	*program
+	module *resolve.Module
+	knowledge
+
+	definitions []*definition
 	impls       []*instance        // those of this module
 	required    []requirement      // see requirements.go, also for the next three
 	inferred    []*binding         // top-level definitions without a signature
 	signed      []signedDefinition // those with one
 	methods     []checkedMethod    // of impls
 	unfinished  []unfinishedType
-	cellTraits  map[string]*cellSource // traits of which an impl can create cells, see cells.go
-	localTypes  map[string]bool
-	localTraits map[string]bool
-	srcRoot     string // src/ directory of the module, or ""
-	warnings    []Warning
+	cellTraits  map[*symbol.Symbol]*cellSource // traits of which an impl can create cells, see cells.go
+	warnings    []*diag.Diagnostic
+
+	// The types that have a name here, and the records among them by field name.
+	// See recordsWith
+	typesInScope []*symbol.Symbol
+	withField    map[string][]*TypeInfo
 
 	lastID int
 	line   int       // of the expression that is being checked
@@ -71,12 +141,24 @@ type checker struct {
 // frame is the state of checking one group of top-level definitions, impl method
 // or test.
 type frame struct {
-	scope    scope
+	locals   map[*symbol.Symbol]*binding
 	level    int
 	fields   []*fieldUse  // fields of records of a type that is not known yet
 	numbers  []*types.Var // what has to be a number
 	compared []comparison // what is compared with == or <
 	cells    *cellSource  // a name was mentioned that can create cells, see cells.go
+}
+
+func newFrame() frame { return frame{locals: map[*symbol.Symbol]*binding{}} }
+
+// checker returns the checker for a module. The modules it imports have been
+// checked.
+func (p *program) checker(m *resolve.Module) *checker {
+	tc := &checker{program: p, module: m, knowledge: builtinKnowledge.clone(), typesInScope: m.TypesInScope(), frame: newFrame()}
+	for _, imported := range m.Imports {
+		tc.knowledge.add(p.known[imported])
+	}
+	return tc
 }
 
 // fresh returns a type that is not known yet.
@@ -85,48 +167,37 @@ func (tc *checker) fresh() *types.Var {
 	return &types.Var{ID: tc.lastID, Level: tc.level}
 }
 
-// lookup finds a name, or returns nil.
-func (tc *checker) lookup(name string) *binding {
-	if b := tc.scope.names[name]; b != nil {
+// lookup returns the type of a name.
+func (tc *checker) lookup(s *symbol.Symbol) *binding {
+	if b := tc.locals[s]; b != nil {
 		return b
 	}
-	return tc.globals[name]
+	if b := tc.bindings[s]; b != nil {
+		return b
+	}
+	return builtinValues[s]
 }
 
-// purpose says what a module is checked for.
-type purpose int
+// bind gives a local name its type.
+func (tc *checker) bind(s *symbol.Symbol, b *binding) { tc.locals[s] = b }
 
-const (
-	forImport  purpose = iota // by another module, which does not see its tests
-	forFile                   // on its own
-	forProgram                // to run it: it starts with main
-)
-
-// checkModule checks the declarations of a module.
-func (tc *checker) checkModule(exprs []ast.Expr, why purpose) error {
-	top, err := collect(exprs)
-	if err != nil {
+// checkModule checks the declarations of a module. starts says that the program
+// starts with its main.
+func (tc *checker) checkModule(starts bool) error {
+	m := tc.module
+	if err := tc.declareTypes(m.Types); err != nil {
 		return err
 	}
-	tc.top = top
-	for _, imp := range top.imports {
-		if err := tc.importModule(imp, func(name string, b *binding) { tc.globals[name] = b }); err != nil {
-			return atLine(err, imp.Line)
-		}
-	}
-	if err := tc.declareTypes(top.types); err != nil {
+	if err := tc.declareTraits(m.Traits); err != nil {
 		return err
 	}
-	if err := tc.declareTraits(top.traits); err != nil {
+	if err := tc.declareExternals(m.Externals); err != nil {
 		return err
 	}
-	if err := tc.declareExternals(top.externals); err != nil {
+	if err := tc.declareSignatures(m.Definitions); err != nil {
 		return err
 	}
-	if err := tc.declareSignatures(top); err != nil {
-		return err
-	}
-	if err := tc.declareImpls(top.impls); err != nil {
+	if err := tc.declareImpls(m.Impls); err != nil {
 		return err
 	}
 	groups, err := tc.groupDefinitions()
@@ -141,42 +212,54 @@ func (tc *checker) checkModule(exprs []ast.Expr, why purpose) error {
 	for _, inst := range tc.impls {
 		for _, m := range inst.decl.Methods {
 			if err := tc.checkImplMethod(inst, m); err != nil {
-				return atLine(err, m.Line)
+				return diag.AtLine(err, m.Line)
 			}
 		}
 	}
-	if why == forProgram {
+	if starts {
 		if err := tc.checkMain(); err != nil {
 			return err
 		}
 	}
-	if why != forImport {
-		for _, test := range top.tests {
-			if err := tc.checkTest(test); err != nil {
-				return atLine(err, test.Line)
-			}
+	if err := tc.finishTypes(len(m.Tests) > 0); err != nil {
+		return err
+	}
+	if err := tc.finishRequirements(); err != nil {
+		return err
+	}
+	tc.known[m] = tc.knowledge.clone()
+	return nil
+}
+
+// checkTests checks the tests of a module.
+func (tc *checker) checkTests() error {
+	if len(tc.module.Tests) == 0 {
+		return nil
+	}
+	for _, test := range tc.module.Tests {
+		if err := tc.checkTest(test); err != nil {
+			return diag.AtLine(err, test.Line)
 		}
 	}
-	if err := tc.finishTypes(top); err != nil {
+	if err := tc.finishTypes(false); err != nil {
 		return err
 	}
 	return tc.finishRequirements()
 }
 
-// checkMain checks the function that a program starts with, if it has one. The
-// command that runs the program makes sure that it does.
+// checkMain checks the function that a program starts with.
 func (tc *checker) checkMain() error {
-	i := slices.IndexFunc(tc.top.definitions, func(d *definition) bool { return d.name == "main" })
+	i := slices.IndexFunc(tc.definitions, func(d *definition) bool { return d.sym == tc.module.Main() })
 	if i < 0 {
 		return nil
 	}
-	main := tc.top.definitions[i]
+	main := tc.definitions[i]
 	if _, ok := main.body.(ast.Fun); !ok {
 		return errorAt(main.line, "main has to be a function, because the program starts by calling it: main args = ...")
 	}
-	tc.frame = frame{}
+	tc.frame = newFrame()
 	tc.line = main.line
-	b := tc.globals["main"]
+	b := tc.bindings[main.sym]
 	want := types.TFun(types.TList(types.TString), types.TInt)
 	if c := tc.unify(want, tc.instantiate(b)); c != nil {
 		return errorAt(main.line, "main must have type List String -> Int, got %s", types.SchemeToString(b.scheme))
@@ -184,53 +267,8 @@ func (tc *checker) checkMain() error {
 	return nil
 }
 
-func (tc *checker) warn(w Warning) {
+func (tc *checker) warn(line int, msg string) *diag.Diagnostic {
+	w := &diag.Diagnostic{Severity: diag.Warning, Kind: "Warning", Line: line, Msg: msg}
 	tc.warnings = append(tc.warnings, w)
-}
-
-// typeEnv returns the types of all top-level names.
-func (tc *checker) typeEnv() TypeEnv {
-	env := make(TypeEnv, len(tc.globals))
-	for name, b := range tc.globals {
-		env[name] = b.scheme
-	}
-	return env
-}
-
-// CheckProgram checks the types of a file that is going to run, so if it has a
-// main function, that has to be one to start with. srcRoot is the src/ directory
-// that its modules are in, or "".
-func CheckProgram(exprs []ast.Expr, srcRoot string) (TypeEnv, []Warning, error) {
-	return checkFile(exprs, srcRoot, forProgram)
-}
-
-// CheckFile checks the types of a file that can be a library. A function called
-// main is nothing special there.
-func CheckFile(exprs []ast.Expr, srcRoot string) (TypeEnv, []Warning, error) {
-	return checkFile(exprs, srcRoot, forFile)
-}
-
-func checkFile(exprs []ast.Expr, srcRoot string, why purpose) (TypeEnv, []Warning, error) {
-	tc, err := newChecker(srcRoot)
-	if err != nil {
-		return nil, nil, err
-	}
-	if isPrelude(exprs, tc.base) {
-		tc = checkerOn(builtins(), srcRoot)
-	}
-	err = tc.checkModule(exprs, why)
-	slices.SortStableFunc(tc.warnings, func(a, b Warning) int { return a.Line - b.Line })
-	if err != nil {
-		return nil, tc.warnings, err
-	}
-	return tc.typeEnv(), tc.warnings, nil
-}
-
-// CheckHasMain makes sure that a program has a main function. CheckProgram has
-// already checked the one it has.
-func CheckHasMain(env TypeEnv) error {
-	if _, ok := env["main"]; !ok {
-		return errorAt(0, "no main function — add 'export main args = ...'")
-	}
-	return nil
+	return w
 }

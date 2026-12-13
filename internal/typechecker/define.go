@@ -7,8 +7,42 @@ import (
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/diag"
+	"github.com/maggisk/rexlang/internal/resolve"
+	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
+
+// definition is one name = body, at top level or local.
+type definition struct {
+	sym      *symbol.Symbol
+	pattern  string // for the value of a pattern at top level: the pattern
+	body     ast.Expr
+	line     int
+	exported bool
+	sig      *signature
+}
+
+// label returns what to call a definition in an error message.
+func (d *definition) label() string {
+	if d.pattern != "" {
+		return d.pattern
+	}
+	return d.sym.Name
+}
+
+// usesOf returns which of the definitions each of them uses, by number.
+func usesOf(defs []*definition) [][]int {
+	index := make(map[*symbol.Symbol]int, len(defs))
+	for i, d := range defs {
+		index[d.sym] = i
+	}
+	uses := make([][]int, len(defs))
+	for i, d := range defs {
+		uses[i] = resolve.Uses(d.body, index)
+	}
+	return uses
+}
 
 // ---------------------------------------------------------------------------
 // Definitions at top level
@@ -19,40 +53,32 @@ import (
 // it uses. The type of a definition with a signature is known, so it always
 // forms a group of its own.
 func (tc *checker) groupDefinitions() ([][]*definition, error) {
-	defs := tc.top.definitions
-	index := indexByName(defs)
-	uses := make([][]int, len(defs))
+	defs := tc.definitions
+	uses := usesOf(defs)
+	if err := checkCycles(defs, uses); err != nil {
+		return nil, err
+	}
 	unsigned := make([][]int, len(defs)) // the uses that decide a type
-	for i, d := range defs {
-		d.mentions = namesUsed(d.body)
-		uses[i] = index.of(d.mentions)
+	for i := range defs {
 		for _, j := range uses[i] {
 			if defs[j].sig == nil {
 				unsigned[i] = append(unsigned[i], j)
 			}
 		}
 	}
-	if err := checkCycles(defs, uses); err != nil {
-		return nil, err
-	}
-
 	var groups [][]*definition
-	for _, component := range components(inOrder(len(defs)), unsigned) {
+	for _, component := range resolve.Components(resolve.InOrder(len(defs)), unsigned) {
 		group := make([]*definition, len(component))
 		for i, j := range component {
 			d := defs[j]
 			group[i] = d
-			switch {
-			case d.name == "_":
-			case d.sig != nil:
-				tc.globals[d.name] = &binding{scheme: d.sig.scheme}
-			default:
-				delete(tc.globals, d.name) // hides a name from the Prelude or an import
+			if d.sig != nil {
+				tc.bindings[d.sym] = &binding{scheme: d.sig.scheme}
 			}
 		}
 		groups = append(groups, group)
 	}
-	tc.findCellMakers()
+	tc.findCellMakers(nil)
 	return groups, nil
 }
 
@@ -61,7 +87,7 @@ func (tc *checker) groupDefinitions() ([][]*definition, error) {
 // only mentions itself inside of a function there would be, but the Go backend
 // cannot create it. uses holds the numbers of the definitions that each uses.
 func checkCycles(defs []*definition, uses [][]int) error {
-	for _, component := range components(inOrder(len(defs)), uses) {
+	for _, component := range resolve.Components(resolve.InOrder(len(defs)), uses) {
 		for _, start := range component {
 			if _, isFunction := defs[start].body.(ast.Fun); isFunction {
 				continue
@@ -111,7 +137,7 @@ func shortestCycle(start int, uses [][]int) []int {
 
 // checkGroup checks the definitions of a group and makes their types known.
 func (tc *checker) checkGroup(group []*definition) error {
-	tc.frame = frame{}
+	tc.frame = newFrame()
 	if group[0].sig != nil {
 		return tc.checkSigned(group[0])
 	}
@@ -122,11 +148,9 @@ func (tc *checker) checkGroup(group []*definition) error {
 	for i, d := range group {
 		b := bindings[i]
 		tc.inferred = append(tc.inferred, b)
-		if d.name != "_" {
-			tc.globals[d.name] = b
-			if len(unknowns(b.scheme.Ty)) > 0 {
-				tc.unfinished = append(tc.unfinished, unfinishedType{d, b})
-			}
+		tc.bindings[d.sym] = b
+		if d.sym.Name != "_" && len(unknowns(b.scheme.Ty)) > 0 {
+			tc.unfinished = append(tc.unfinished, unfinishedType{d, b})
 		}
 	}
 	return nil
@@ -145,10 +169,10 @@ func (tc *checker) checkSigned(d *definition) error {
 	ty := tc.withVariables(scheme, vars)
 	why := because{kind: becauseSignature, name: d.label(), whole: ty}
 	if err := tc.check(d.body, expected{ty, why}); err != nil {
-		return atLine(err, d.line)
+		return diag.AtLine(err, d.line)
 	}
 	if err := tc.finishFrame(); err != nil {
-		return atLine(err, d.line)
+		return diag.AtLine(err, d.line)
 	}
 	if v := tc.sharedVariable(d.body, ty, nil); v != nil {
 		through := ""
@@ -156,7 +180,7 @@ func (tc *checker) checkSigned(d *definition) error {
 			through = " (through the impl " + tc.cells.impl + ")"
 		}
 		return errorAt(d.sig.line, "the signature of '%s' says that %s can be any type, but '%s' is one actor, or something that uses one%s, and an actor works with one type. Write that type instead of %s. If '%s' is a function that starts actors, write out its parameters",
-			d.name, v.Rigid, d.name, through, v.Rigid, d.name)
+			d.label(), v.Rigid, d.label(), through, v.Rigid, d.label())
 	}
 	tc.signed = append(tc.signed, signedDefinition{d, vars})
 	return nil
@@ -171,27 +195,30 @@ func (tc *checker) checkSigned(d *definition) error {
 func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*binding, error) {
 	outerCells := tc.cells
 	tc.cells = nil
-	mark := tc.scope.mark()
 	tc.level++
 	tys := make([]types.Type, len(defs))
 	for i, d := range defs {
 		tys[i] = tc.fresh()
 		if recursive {
-			tc.scope.bind(d.name, &binding{scheme: types.Scheme{Ty: tys[i]}})
+			tc.bind(d.sym, &binding{scheme: types.Scheme{Ty: tys[i]}})
 		}
 	}
 	for i, d := range defs {
 		why := because{kind: becauseRecursive, name: d.label()}
 		if err := tc.check(d.body, expected{tys[i], why}); err != nil {
-			return nil, atLine(err, d.line)
+			return nil, diag.AtLine(err, d.line)
 		}
 	}
 	tc.level--
-	tc.scope.reset(mark)
+	if recursive {
+		for _, d := range defs { // the general type comes later
+			delete(tc.locals, d.sym)
+		}
+	}
 
 	if tc.level == 0 {
 		if err := tc.finishBody(); err != nil {
-			return nil, atLine(err, defs[0].line)
+			return nil, diag.AtLine(err, defs[0].line)
 		}
 	} else if err := tc.settleFields(false); err != nil {
 		return nil, err
@@ -207,7 +234,7 @@ func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*bind
 	bindings := tc.generalize(tys)
 	if tc.level == 0 {
 		if err := tc.finishNumbers(); err != nil {
-			return nil, atLine(err, defs[0].line)
+			return nil, diag.AtLine(err, defs[0].line)
 		}
 	}
 	for _, b := range bindings {
@@ -241,7 +268,7 @@ func (tc *checker) generalize(tys []types.Type) []*binding {
 			return leaf
 		})
 		for _, name := range scheme.Vars {
-			for _, trait := range slices.Sorted(slices.Values(own[name].Traits)) {
+			for _, trait := range slices.SortedFunc(slices.Values(own[name].Traits), compareSymbols) {
 				scheme.Constraints = append(scheme.Constraints, types.Constraint{Trait: trait, Var: name})
 				tc.required = append(tc.required, requirement{trait: trait, ty: types.TVar{Name: name}, line: tc.line})
 			}
@@ -287,15 +314,11 @@ func (tc *checker) finishNumbers() error {
 func (tc *checker) define(defs []*definition, recursive bool) error {
 	order := [][]int{{0}}
 	if recursive {
-		index := indexByName(defs)
-		uses := make([][]int, len(defs))
-		for i, d := range defs {
-			uses[i] = index.of(namesUsed(d.body))
-		}
+		uses := usesOf(defs)
 		if err := checkCycles(defs, uses); err != nil {
 			return err
 		}
-		order = components(inOrder(len(defs)), uses)
+		order = resolve.Components(resolve.InOrder(len(defs)), uses)
 	}
 	for _, component := range order {
 		members := make([]*definition, len(component))
@@ -307,20 +330,20 @@ func (tc *checker) define(defs []*definition, recursive bool) error {
 			return err
 		}
 		for i, d := range members {
-			tc.scope.bind(d.name, bindings[i])
+			tc.bind(d.sym, bindings[i])
 		}
 	}
 	return nil
 }
 
 func (tc *checker) defineLet(e ast.Let) error {
-	return tc.define([]*definition{{name: e.Name, body: e.Body, line: e.Line}}, e.Recursive)
+	return tc.define([]*definition{{sym: e.Sym, body: e.Body, line: e.Line}}, e.Recursive)
 }
 
 func (tc *checker) defineLetRec(e ast.LetRec) error {
 	defs := make([]*definition, len(e.Bindings))
 	for i, b := range e.Bindings {
-		defs[i] = &definition{name: b.Name, body: b.Body, line: b.Line}
+		defs[i] = &definition{sym: b.Sym, body: b.Body, line: b.Line}
 	}
 	return tc.define(defs, true)
 }
@@ -332,52 +355,36 @@ func (tc *checker) definePattern(e ast.LetPat) error {
 	if err != nil {
 		return err
 	}
-	var vars []patternVariable
-	pat, err := tc.pattern(e.Pat, ty, &vars)
+	pat, err := tc.pattern(e.Pat, ty)
 	if err != nil {
-		return atLine(err, e.Line)
+		return diag.AtLine(err, e.Line)
 	}
 	if missing := missingPatterns([]shape{pat}); len(missing) > 0 {
 		return errorAt(e.Line, "the pattern in this let does not match every value, for example not %s. Use 'match' to say what happens then", missing[0])
-	}
-	for _, v := range vars {
-		tc.scope.bind(v.name, &binding{scheme: types.Scheme{Ty: v.ty}})
 	}
 	return nil
 }
 
 // checkTest checks a test block. Its definitions and imports are its own.
-func (tc *checker) checkTest(test ast.TestDecl) error {
-	var imported []*instance
-	for _, expr := range test.Body {
-		if e, ok := expr.(ast.Import); ok {
-			m, err := CheckModule(e.Module, tc.srcRoot)
-			if err != nil {
-				return atLine(err, e.Line)
-			}
-			imported = slices.AppendSeq(imported, maps.Values(m.instances))
+func (tc *checker) checkTest(test *resolve.Test) error {
+	if len(test.Imports) > 0 {
+		imported := newKnowledge()
+		for _, m := range test.Imports {
+			imported.add(tc.known[m])
 		}
-	}
-	if imported != nil {
 		// Their impls also decide about what comes before the import
-		tc.findCellMakers(imported...)
-		outer := tc.declarations
-		tc.declarations = outer.clone()
-		defer func() {
-			// New impls stay known, because what the test requires is settled
-			// later
-			for key, inst := range tc.instances {
-				if outer.instances[key] == nil {
-					outer.instances[key] = inst
-				}
-			}
-			tc.declarations = outer
-		}()
+		tc.findCellMakers(imported.instances)
+		traits, inScope := maps.Clone(tc.traits), tc.typesInScope
+		defer func() { tc.traits, tc.typesInScope, tc.withField = traits, inScope, nil }()
+		tc.typesInScope, tc.withField = test.TypesInScope(), nil
+		// New impls stay known, because what the test requires is settled later
+		tc.knowledge.add(imported)
 	}
-	tc.frame = frame{level: 1}
+	tc.frame = newFrame()
+	tc.level = 1
 	for _, expr := range test.Body {
 		if err := tc.checkTestStep(expr); err != nil {
-			return atLine(err, ast.LineOf(expr))
+			return diag.AtLine(err, ast.LineOf(expr))
 		}
 	}
 	return tc.finishFrame()
@@ -386,7 +393,7 @@ func (tc *checker) checkTest(test ast.TestDecl) error {
 func (tc *checker) checkTestStep(expr ast.Expr) error {
 	switch e := expr.(type) {
 	case ast.Import:
-		return tc.importModule(e, tc.scope.bind)
+		return nil // the names are resolved
 	case ast.Let:
 		if e.InExpr == nil {
 			return tc.defineLet(e)
@@ -428,21 +435,22 @@ func unknowns(ty types.Type) []*types.Var {
 }
 
 // finishTypes names the last variables in the types of top-level names. If other
-// modules can see one that is not worked out, they could disagree about it.
-func (tc *checker) finishTypes(top *topLevel) error {
-	exported := map[string]bool{}
-	for _, e := range top.exports {
-		for _, name := range e.Names {
-			exported[name] = true
-		}
+// modules can see one that is not worked out, they could disagree about it. If
+// tests come later, they can still work out the others.
+func (tc *checker) finishTypes(testsFollow bool) error {
+	tc.frame = newFrame()
+	var waiting []unfinishedType
+	if testsFollow {
+		private := func(u unfinishedType) bool { return !u.def.exported }
+		waiting = slices.DeleteFunc(slices.Clone(tc.unfinished), func(u unfinishedType) bool { return !private(u) })
+		tc.unfinished = slices.DeleteFunc(tc.unfinished, private)
 	}
-	tc.frame = frame{}
 	for _, u := range tc.unfinished {
 		tc.line = u.def.line
 		for _, v := range unknowns(u.binding.scheme.Ty) {
-			if slices.Contains(v.Traits, numTrait) {
+			if slices.Contains(v.Traits, symbol.Num) {
 				if c := tc.unify(v, types.TInt); c != nil {
-					return atLine(tc.explain(c, expected{ty: v}, types.TInt, nil), u.def.line)
+					return diag.AtLine(tc.explain(c, expected{ty: v}, types.TInt, nil), u.def.line)
 				}
 			}
 		}
@@ -450,7 +458,7 @@ func (tc *checker) finishTypes(top *topLevel) error {
 	// All errors come before the first name, because definitions share variables
 	for _, u := range tc.unfinished {
 		ty := u.binding.scheme.Ty
-		if left := unknowns(ty); len(left) > 0 && (u.def.exported || exported[u.def.name]) {
+		if left := unknowns(ty); len(left) > 0 && u.def.exported {
 			s := types.Strings(ty, left[0])
 			return errorAt(u.def.line, "the type of '%s' is not fully known: in %s, nothing says what %s is. Other modules could disagree about it, so add a signature that says it",
 				u.def.label(), s[0], s[1])
@@ -462,5 +470,6 @@ func (tc *checker) finishTypes(top *topLevel) error {
 		}
 		u.binding.scheme.Ty = types.Resolve(u.binding.scheme.Ty)
 	}
+	tc.unfinished = waiting
 	return nil
 }

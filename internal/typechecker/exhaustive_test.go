@@ -3,33 +3,7 @@ package typechecker
 import (
 	"strings"
 	"testing"
-
-	"github.com/maggisk/rexlang/internal/parser"
 )
-
-// typecheck parses and typechecks a program, returning any error.
-func typecheck(code string) error {
-	exprs, err := parser.Parse(code)
-	if err != nil {
-		return err
-	}
-	_, _, err = CheckProgram(exprs, "")
-	return err
-}
-
-// warningsOf typechecks a program that is right and returns its warnings.
-func warningsOf(t *testing.T, code string) []Warning {
-	t.Helper()
-	exprs, err := parser.Parse(code)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, warnings, err := CheckProgram(exprs, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return warnings
-}
 
 // expectExhaustiveError asserts that code fails with a non-exhaustive pattern error.
 func expectExhaustiveError(t *testing.T, name, code string, substrs ...string) {

@@ -616,6 +616,80 @@ b = flatten [["x"]]
 	}
 }
 
+// A module can have its own types and traits with the names of built-in ones and
+// those of the Prelude. They hide the others in this module, and are not the same.
+func TestOwnNamesHideBuiltInOnes(t *testing.T) {
+	for name, tt := range map[string]struct {
+		code string
+		want map[string]string
+	}{
+		"List": {`
+type List a = Nil | Cons a (List a)
+
+own = Cons 1 Nil
+
+builtIn = [1]
+
+both = (own, builtIn)
+`, map[string]string{"own": "List Int", "builtIn": "[Int]", "both": "(Main.List Int, [Int])"}},
+		"Int": {`
+type Int = Int String
+
+f : Int -> int
+f _ = 1
+`, map[string]string{"f": "Main.Int -> Int"}},
+		"Tuple and Fun": {`
+type Tuple a b = Tuple a b
+
+type Fun = Fun
+
+f t =
+    match t
+        when Tuple a b ->
+            (a, b, Fun)
+`, map[string]string{"f": "Tuple a b -> (a, b, Fun)"}},
+		"Ordering": {`
+type Ordering = Ascending | Descending
+
+x = Ascending
+
+y = compare 1 2
+`, map[string]string{"x": "Ordering", "y": "Ordering"}},
+		"Show": {`
+trait Show a where
+    show : a -> Int
+
+impl Show Int where
+    show n = n
+
+size = show 1
+
+text = "${1}"
+
+f x = show x
+`, map[string]string{"size": "Int", "text": "String", "f": "Show a => a -> Int"}},
+		"Num": {`
+trait Num a where
+    zero : a -> a
+
+impl Num String where
+    zero _ = ""
+
+f x = zero x
+
+g x = x + x
+`, map[string]string{"f": "Num a => a -> a", "g": "Num a => a -> a"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for definition, want := range tt.want {
+				if got := types.SchemeToString(getScheme(t, tt.code, definition)); got != want {
+					t.Errorf("%s : %s, want %s", definition, got, want)
+				}
+			}
+		})
+	}
+}
+
 // TestUnreachableArms checks the warnings for arms that never get a value.
 func TestUnreachableArms(t *testing.T) {
 	code := `

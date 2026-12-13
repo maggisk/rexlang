@@ -49,10 +49,10 @@ func CheckProject(dir, target string) (*Project, error) {
 	if err := p.load(entries...); err != nil {
 		return p, err
 	}
+	if err := p.check(); err != nil {
+		return p, err
+	}
 	for _, m := range p.Program.Entries {
-		if err := p.check(m); err != nil {
-			return p, err
-		}
 		p.types[m] = ir.Types(m)
 	}
 	return p, nil

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/maggisk/rexlang/internal/parser"
+	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
@@ -22,23 +22,6 @@ func expectConstraintError(t *testing.T, name, code string, substrs ...string) {
 	}
 }
 
-func getScheme(t *testing.T, code, name string) types.Scheme {
-	t.Helper()
-	exprs, err := parser.Parse(code)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	env, _, err := CheckProgram(exprs, "")
-	if err != nil {
-		t.Fatalf("typecheck error: %v", err)
-	}
-	s, ok := env[name]
-	if !ok {
-		t.Fatalf("name %q not found in env", name)
-	}
-	return s
-}
-
 func TestConstraintSortConcreteOK(t *testing.T) {
 	// sort [1, 2, 3] should type-check (Int has Ord)
 	code := `
@@ -52,7 +35,6 @@ test "sort ints" =
 
 func TestConstraintSortFunctionFails(t *testing.T) {
 	// sort [(\x -> x)] should fail — no Ord for functions
-	resetModuleCache()
 	code := `
 import Std:List (sort)
 f = sort [(\x -> x)]
@@ -168,7 +150,7 @@ h = true == false
 func TestConstraintSchemeToString(t *testing.T) {
 	s := types.Scheme{
 		Vars:        []string{"a"},
-		Constraints: []types.Constraint{{Trait: "Ord", Var: "a"}},
+		Constraints: []types.Constraint{{Trait: traitCalled("Ord"), Var: "a"}},
 		Ty:          types.TFun(types.TList(types.TVar{Name: "a"}), types.TList(types.TVar{Name: "a"})),
 	}
 	str := types.SchemeToString(s)
@@ -181,7 +163,7 @@ func TestConstraintSchemeToString(t *testing.T) {
 func TestConstraintSchemeToStringMultiple(t *testing.T) {
 	s := types.Scheme{
 		Vars:        []string{"a"},
-		Constraints: []types.Constraint{{Trait: "Eq", Var: "a"}, {Trait: "Show", Var: "a"}},
+		Constraints: []types.Constraint{{Trait: traitCalled("Eq"), Var: "a"}, {Trait: traitCalled("Show"), Var: "a"}},
 		Ty:          types.TFun(types.TVar{Name: "a"}, types.TString),
 	}
 	str := types.SchemeToString(s)
@@ -205,19 +187,9 @@ func TestConstraintSchemeToStringNoConstraints(t *testing.T) {
 
 func TestConstraintSortModuleScheme(t *testing.T) {
 	// Verify sort carries Ord constraint after module loading
-	resetModuleCache()
-
-	result, err := CheckModule("Std:List", "")
-	if err != nil {
-		t.Fatalf("module error: %v", err)
-	}
-	if b, ok := result.exports["sort"]; ok {
-		str := types.SchemeToString(b.scheme)
-		if !strings.Contains(str, "Ord") {
-			t.Fatalf("expected Ord constraint on sort, got: %s", str)
-		}
-	} else {
-		t.Fatal("sort not found in module env")
+	got := types.SchemeToString(getScheme(t, "import Std:List as L\nsorted = L.sort\n", "sorted"))
+	if got != "Ord a => [a] -> [a]" {
+		t.Fatalf("expected Ord constraint on sort, got: %s", got)
 	}
 }
 
@@ -329,7 +301,6 @@ g b = show b
 func TestNestedConstraintCrossModule(t *testing.T) {
 	// instance requirements propagate through imports: Eq (Maybe a)
 	// is defined in Std:Maybe and requires Eq a
-	resetModuleCache()
 	code := `
 import Std:Maybe (Just, Nothing)
 
@@ -339,7 +310,6 @@ f = eq (Just (\x -> x + 1)) Nothing
 }
 
 func TestNestedConstraintCrossModuleSatisfied(t *testing.T) {
-	resetModuleCache()
 	code := `
 import Std:Maybe (Just, Nothing)
 
@@ -404,8 +374,4 @@ setShared n r = { r | shared = n }
 	}
 }
 
-func resetModuleCache() {
-	moduleCacheMu.Lock()
-	moduleCache = map[string]*Module{}
-	moduleCacheMu.Unlock()
-}
+func traitCalled(name string) *symbol.Symbol { return &symbol.Symbol{Name: name, Kind: symbol.Trait} }

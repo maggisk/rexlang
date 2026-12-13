@@ -11,7 +11,7 @@ import (
 // Names of another module can stand wherever a name of this one can.
 func TestQualifiedNames(t *testing.T) {
 	field := func(record ast.Expr, name string) ast.Expr {
-		return ast.FieldAccess{Record: record, Field: name, Line: 1, RecordTypeName: new(string)}
+		return ast.FieldAccess{Record: record, Field: name, Line: 1}
 	}
 	exprs := []struct {
 		source string

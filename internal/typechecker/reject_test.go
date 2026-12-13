@@ -4,8 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/maggisk/rexlang/internal/parser"
-	"github.com/maggisk/rexlang/internal/types"
+	"github.com/maggisk/rexlang/internal/diag"
 )
 
 // TestRejected checks programs that are wrong: the error, and the line it is
@@ -125,15 +124,14 @@ type alias T a = (a, b)`, 1, []string{"type variable 'b'"}},
 		{"alias of itself", `
 type alias A = [B]
 type alias B = A`, 2, []string{"type alias A", "itself"}},
-		{"a type named like a built-in one", `
-type List a = Nil | Cons a (List a)`, 1, []string{"List", "another name"}},
-		{"a type named like tuples are inside", `
-type Tuple a b = Tuple a b`, 1, []string{"Tuple", "another name"}},
-		{"a type named like one of the Prelude", `
-type Ordering = Ascending | Descending`, 1, []string{"Ordering", "another name"}},
-		{"a trait named like one of the Prelude", `
-trait Show a where
-    show : a -> Int`, 1, []string{"Show", "another name"}},
+		{"an own type in place of the built-in one", `
+type List a = Nil | Cons a (List a)
+f : List Int
+f = [1]`, 3, []string{"Main.List Int", "[Int]"}},
+		{"an own type in place of the one of the Prelude", `
+type Ordering = LT | EQ | GT
+f : Ordering
+f = compare 1 2`, 3, []string{"Main.Ordering", "Std:Prelude.Ordering"}},
 		{"two types with one name", `
 type A = A
 type A = B`, 2, []string{"duplicate type 'A'", "line 1"}},
@@ -176,9 +174,6 @@ y = double "a"`, 2, []string{"String is not a number", "Int and Float"}},
 type Money = Money Int
 impl Num Money where
     add a b = a`, 2, []string{"Num is built in", "Int and Float"}},
-		{"an own Num", `
-trait Num a where
-    add : a -> a`, 1, []string{"Num is built in"}},
 
 		// --- Records --------------------------------------------------------
 		{"a shared field without a clue", `
@@ -465,7 +460,7 @@ sink = spawn \me ->
 a = send sink 1
 b = send sink "x"`, 6, []string{"must be Int", "String"}},
 		{"an actor for two types behind functions", `
-import Std:Process (spawn, send, receive, call)
+import Std:Process (Pid, spawn, send, receive, call)
 
 type Msg a = Set a | Get (Pid a)
 
@@ -542,7 +537,7 @@ pid = withActor (\p -> p)
 a = send pid "text"
 b = send pid 1`, 5, []string{"Int"}},
 		{"an actor that a function may return", `
-import Std:Maybe (Just, Nothing)
+import Std:Maybe (Maybe, Just, Nothing)
 import Std:Process (Pid, spawn)
 withActor : (Pid a -> b) -> Maybe b
 withActor f = Just (f (spawn \_ -> ()))
@@ -763,20 +758,17 @@ sink = spawn \_ -> ()`, 2, []string{"'sink'", "one type"}},
 			if err == nil {
 				t.Fatal("accepted")
 			}
-			te, ok := err.(*types.TypeError)
-			if !ok {
-				t.Fatalf("%T: %v", err, err)
-			}
-			if te.Line != tt.line {
-				t.Errorf("reported on line %d, want %d", te.Line, tt.line)
+			d := diag.Of(err)
+			if d.Line != tt.line {
+				t.Errorf("reported on line %d, want %d", d.Line, tt.line)
 			}
 			for _, want := range tt.want {
-				if !strings.Contains(te.Msg, want) {
+				if !strings.Contains(d.Msg, want) {
 					t.Errorf("does not mention %q", want)
 				}
 			}
 			if t.Failed() {
-				t.Log(te.Msg)
+				t.Log(d.Msg)
 			}
 		})
 	}
@@ -784,33 +776,24 @@ sink = spawn \_ -> ()`, 2, []string{"'sink'", "one type"}},
 
 // TestErrorInImportedModule checks that an error says which file it is in.
 func TestErrorInImportedModule(t *testing.T) {
-	resetModuleCache()
 	source := "export\nlabel : Int -> String\nlabel n =\n    n\n"
-	srcRoot, cleanup := setupUserModule(t, map[string]string{"Broken": source})
-	defer cleanup()
-	exprs, err := parser.Parse("\n\n\n\n\nimport Broken (label)\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _, err = CheckProgram(exprs, srcRoot)
-	te, ok := err.(*types.TypeError)
-	if !ok || te.Line != 4 || te.Source != source || !strings.HasSuffix(te.File, "Broken.rex") {
+	library := map[string]string{"Broken": source}
+	_, err := checkWith(library, "\n\n\n\n\nimport Broken (label)\n")
+	if d := diag.Of(err); err == nil || d.Line != 4 || d.Source != "    n" || d.File != "src/Broken.rex" {
 		t.Errorf("got %#v", err)
 	}
 }
 
 // A type that only its module can finish must not be left open for others.
 func TestExportedActorNeedsItsType(t *testing.T) {
-	resetModuleCache()
 	module := "import Std:Process (spawn)\n\nexport\nsink = spawn \\_ -> ()\n"
-	srcRoot, cleanup := setupUserModule(t, map[string]string{
+	library := map[string]string{
 		"Open":     module,
 		"Indirect": "import Std:Process (spawn)\n\nworker = spawn \\_ -> ()\n\nexport\nsink = worker\n",
 		"Pattern":  "import Std:Process (spawn)\n\nexport\nlet (sink, size) = (spawn (\\_ -> ()), 1)\n",
-		"Closed":   strings.Replace(module, "sink =", "sink : Pid Int\nsink =", 1),
+		"Closed":   strings.NewReplacer("sink =", "sink : Pid Int\nsink =", "(spawn)", "(Pid, spawn)").Replace(module),
 		"Used":     module + "\nfirst = send sink 1\n\nimport Std:Process (send)\n",
-	})
-	defer cleanup()
+	}
 	for name, want := range map[string]string{
 		"Open":     "'sink' is not fully known",
 		"Indirect": "'sink' is not fully known",
@@ -818,11 +801,7 @@ func TestExportedActorNeedsItsType(t *testing.T) {
 		"Closed":   "",
 		"Used":     "",
 	} {
-		exprs, err := parser.Parse("import " + name + " (sink)\n")
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _, err = CheckProgram(exprs, srcRoot)
+		_, err := checkWith(library, "import "+name+" (sink)\n")
 		switch {
 		case want == "" && err != nil:
 			t.Errorf("%s: %v", name, err)
@@ -835,16 +814,10 @@ func TestExportedActorNeedsItsType(t *testing.T) {
 // Two modules each number their variables. One that was left open in the first
 // must not be taken for one of the second.
 func TestOpenTypesOfOtherModulesStayOpen(t *testing.T) {
-	resetModuleCache()
-	srcRoot, cleanup := setupUserModule(t, map[string]string{
+	library := map[string]string{
 		"Store": "import Std:Process (spawn, send)\n\nworker = spawn \\_ -> ()\n\nexport\nfirst _ = send worker\n",
-	})
-	defer cleanup()
-	exprs, err := parser.Parse("import Store (first)\n\nput = first ()\na = put 1\nb = put \"x\"\n")
-	if err != nil {
-		t.Fatal(err)
 	}
-	if _, _, err = CheckProgram(exprs, srcRoot); err == nil {
+	if _, err := checkWith(library, "import Store (first)\n\nput = first ()\na = put 1\nb = put \"x\"\n"); err == nil {
 		t.Error("accepted")
 	} else if !strings.Contains(err.Error(), "'first' is not fully known") {
 		t.Errorf("got %v", err)
@@ -871,7 +844,7 @@ impl Refresh (Wrap a) where
 `
 	const maker = `
 import Std:Process (Pid, spawn, send)
-import Traits (renew)
+import Traits (Renew, renew)
 
 export type Opt b = None | Some (Pid b)
 
@@ -923,7 +896,7 @@ test "t" =
     let _ = put actor "text"
     assert true`, 9, []string{"Int", "String"}},
 		{"a local function before the import of the impl", `
-import Traits (renew)
+import Traits (Renew, renew)
 
 type Box a = Box a
 
@@ -973,23 +946,17 @@ test "t" =
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resetModuleCache()
-			srcRoot, cleanup := setupUserModule(t, map[string]string{
+			library := map[string]string{
 				"Traits": traits,
 				"Maker":  maker,
 				"Games":  games,
 				"Boxes":  "export type Box a = Box a\n\nimpl Show (Box a) where\n    show _ = \"box\"\n",
-			})
-			defer cleanup()
-			exprs, err := parser.Parse(strings.TrimPrefix(tt.code, "\n"))
-			if err != nil {
-				t.Fatal(err)
 			}
-			_, _, err = CheckProgram(exprs, srcRoot)
+			_, err := checkWith(library, strings.TrimPrefix(tt.code, "\n"))
 			if err == nil {
 				t.Fatal("accepted")
 			}
-			if te, ok := err.(*types.TypeError); !ok || te.Line != tt.line {
+			if d := diag.Of(err); d.Line != tt.line {
 				t.Errorf("not on line %d: %#v", tt.line, err)
 			}
 			for _, want := range tt.want {
@@ -1040,25 +1007,14 @@ start _ = spawn \_ -> ()
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resetModuleCache()
-			srcRoot, cleanup := setupUserModule(t, map[string]string{
+			library := map[string]string{
 				"Trait": "import Std:Process (Pid, send)\n\nexport trait T t where\n    m : " + tt.method +
 					"\n\nexport\nuse t = " + tt.use + "\n",
-			})
-			defer cleanup()
-			exprs, err := parser.Parse("import Trait (m, use)\n" + start + "\nimpl T Here where\n    m = " + tt.impl + "\n\nboth = use Here\n")
-			if err != nil {
-				t.Fatal(err)
 			}
-			_, _, err = CheckProgram(exprs, srcRoot)
+			_, err := checkWith(library, "import Trait (T, m, use)\n"+start+"\nimpl T Here where\n    m = "+tt.impl+"\n\nboth = use Here\n")
 			where := ""
-			if te, ok := err.(*types.TypeError); ok {
-				where = "Main"
-				if strings.HasSuffix(te.File, "Trait.rex") {
-					where = "Trait"
-				}
-			} else if err != nil {
-				t.Fatal(err)
+			if err != nil {
+				where = strings.TrimSuffix(strings.TrimPrefix(diag.Of(err).File, "src/"), ".rex")
 			}
 			if where != tt.where {
 				t.Errorf("rejected in %q, want %q: %v", where, tt.where, err)

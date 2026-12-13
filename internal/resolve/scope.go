@@ -2,6 +2,7 @@ package resolve
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/diag"
@@ -81,6 +82,24 @@ type moduleScope struct {
 	aliases map[string]*Module
 	// What the module imports by name, for hints
 	imports []importedNames
+}
+
+// types returns the types that have a name in the scope, in a fixed order.
+func (s moduleScope) types() []*symbol.Symbol {
+	var found []*symbol.Symbol
+	add := func(part map[string]*symbol.Symbol) {
+		for _, t := range part {
+			if !slices.Contains(found, t) {
+				found = append(found, t)
+			}
+		}
+	}
+	add(s.names.types)
+	for _, m := range s.aliases {
+		add(m.exports.types)
+	}
+	slices.SortFunc(found, func(a, b *symbol.Symbol) int { return strings.Compare(a.Qualified(), b.Qualified()) })
+	return found
 }
 
 // origin says where a module has a name from.

@@ -99,12 +99,12 @@ type jsDispatcher struct {
 
 type jsImplKey struct {
 	method *symbol.Symbol
-	target ir.Target
+	target types.Target
 }
 
 // jsImplCase is a method of an impl.
 type jsImplCase struct {
-	target ir.Target
+	target types.Target
 	jsName string
 	arity  int // how many lambdas its body starts with
 }
@@ -157,9 +157,8 @@ func jsFunctionFor(s *symbol.Symbol) *jsFunction {
 // ---------------------------------------------------------------------------
 
 type jsGen struct {
-	buf         *strings.Builder
-	indent      int
-	tempCounter int
+	buf    *strings.Builder
+	indent int
 
 	*namer
 	funcs    map[*symbol.Symbol]*jsFuncInfo
@@ -188,11 +187,6 @@ type companionImport struct {
 	functions, names []string
 }
 
-func (g *jsGen) fresh() string {
-	g.tempCounter++
-	return fmt.Sprintf("_t%d", g.tempCounter)
-}
-
 // ---------------------------------------------------------------------------
 // Output helpers
 // ---------------------------------------------------------------------------
@@ -210,11 +204,6 @@ func (g *jsGen) wn(format string, args ...any) {
 		g.buf.WriteString("  ")
 	}
 	fmt.Fprintf(g.buf, format, args...)
-}
-
-func (g *jsGen) raw(s string) {
-	g.buf.WriteString(s)
-	g.buf.WriteByte('\n')
 }
 
 // ---------------------------------------------------------------------------
@@ -1089,7 +1078,7 @@ func (g *jsGen) emitBinop(c ir.CBinop) error {
 		g.buf.WriteString(")")
 		return nil
 	case "Div":
-		if isFloatType(c.Ty) || isFloatAtom(c.Left) || isFloatAtom(c.Right) {
+		if isType(c.Ty, symbol.Float) || isFloatAtom(c.Left) || isFloatAtom(c.Right) {
 			g.buf.WriteString("(")
 			g.emitAtom(c.Left)
 			g.buf.WriteString(" / ")

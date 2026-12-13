@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/maggisk/rexlang/internal/parser"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
@@ -165,15 +164,7 @@ func TestNeedsOfRandomImpls(t *testing.T) {
 	for seed := range int64(600) {
 		r := rand.New(rand.NewSource(seed))
 		p := randomImpls(r)
-		check := func(source string) (TypeEnv, error) {
-			exprs, err := parser.Parse(source)
-			if err != nil {
-				t.Fatalf("seed %d: %v\n%s", seed, err, source)
-			}
-			env, _, err := CheckProgram(exprs, "")
-			return env, err
-		}
-		env, err := check(p.source)
+		program, err := checkWith(nil, p.source)
 		if err != nil {
 			t.Fatalf("seed %d: %v\n%s", seed, err, p.source)
 		}
@@ -192,7 +183,7 @@ func TestNeedsOfRandomImpls(t *testing.T) {
 						}
 					}
 				}
-				got := types.SchemeToString(env[helper(trait, i)])
+				got := types.SchemeToString(program.typeOf(t, helper(trait, i)))
 				constraints, _, ok := strings.Cut(got, " => ")
 				if !ok {
 					constraints = ""
@@ -226,7 +217,7 @@ value = N%d
 
 result = %s value
 `, i, strings.Join(args, " "), i, method(trait))
-				_, err := check(source)
+				_, err := checkWith(nil, source)
 				if needed := p.needsOf(trait, i)[argument][lacking]; needed != (err != nil) {
 					t.Fatalf("seed %d: needs %v, but the checker says: %v\n%s", seed, needed, err, source)
 				}

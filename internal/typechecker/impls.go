@@ -1,14 +1,12 @@
 package typechecker
 
 import (
-	"fmt"
-	"maps"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/diag"
+	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
@@ -16,7 +14,7 @@ import (
 // arguments: impl Show (List a).
 type instance struct {
 	trait  *Trait
-	target *TypeInfo // nil for a tuple
+	target types.Target
 	decl   ast.ImplDecl
 
 	// needs lists what the type arguments have to satisfy. It follows from the
@@ -32,19 +30,12 @@ type instance struct {
 func (inst *instance) open() bool { return inst.vars != nil }
 
 type need struct {
-	trait    string
+	trait    *symbol.Symbol
 	argument int
 }
 
-func instanceKey(trait, typeName string) string { return trait + ":" + typeName }
-
-// instanceName returns the name under which the impls for a type are found.
-func instanceName(ty types.TCon) string {
-	if ty.Name == "Tuple" {
-		return fmt.Sprintf("Tuple%d", len(ty.Args))
-	}
-	return ty.Name
-}
+// name returns what to call the impl, such as Show Dice.
+func (inst *instance) name() string { return inst.trait.Sym.Name + " " + inst.target.String() }
 
 // ---------------------------------------------------------------------------
 // Declaring
@@ -53,55 +44,53 @@ func instanceName(ty types.TCon) string {
 func (tc *checker) declareImpls(decls []ast.ImplDecl) error {
 	for _, d := range decls {
 		if err := tc.declareImpl(d); err != nil {
-			return atLine(err, d.Line)
+			return diag.AtLine(err, d.Line)
 		}
 	}
 	return nil
 }
 
 func (tc *checker) declareImpl(d ast.ImplDecl) error {
-	if d.TraitName == numTrait {
+	if d.Trait == symbol.Num {
 		return errorAt(0, "Num is built in and only covers the number types Int and Float, so it cannot have other impls")
 	}
-	trait := tc.traits[d.TraitName]
-	if trait == nil {
-		return errorAt(0, "unknown trait '%s'%s", d.TraitName, diag.DidYouMean(d.TraitName, slices.Collect(maps.Keys(tc.traits))))
-	}
-	target, info, err := tc.implTarget(d)
+	trait := tc.traits[d.Trait]
+	con, err := tc.implTarget(d)
 	if err != nil {
 		return err
 	}
-	name := instanceName(target)
-	if !tc.localTraits[d.TraitName] && !tc.localTypes[name] {
+	target := con.Target()
+	name := target.String()
+	if own := tc.module.ID; d.Trait.Module != own && target.Type.Module != own {
 		return errorAt(0, "orphan impl: 'impl %s %s' is not allowed here — the impl must be in the same module that defines either the trait or the type", d.TraitName, name)
 	}
-	key := instanceKey(d.TraitName, name)
+	key := instanceKey{d.Trait, target}
 	for _, other := range tc.impls {
-		if instanceKey(other.trait.Name, other.name()) == key {
-			return errorAt(0, "duplicate impl of %s for %s (the first one is at line %d)", d.TraitName, name, other.decl.Line)
+		if (instanceKey{other.trait.Sym, other.target}) == key {
+			return errorAt(0, "duplicate impl of %s for %s (the first one is at %s)", d.TraitName, name, tc.module.Source.LineFrom(d.Line, other.decl.Line))
 		}
 	}
 	var given []string
 	for _, m := range d.Methods {
 		if _, ok := trait.method(m.Name); !ok {
-			return errorAt(m.Line, "'%s' is not a method of trait %s, which has: %s", m.Name, trait.Name, trait.methodNames())
+			return errorAt(m.Line, "'%s' is not a method of trait %s, which has: %s", m.Name, d.TraitName, trait.methodNames())
 		}
 		if slices.Contains(given, m.Name) {
-			return errorAt(m.Line, "impl %s %s defines '%s' twice", trait.Name, name, m.Name)
+			return errorAt(m.Line, "impl %s %s defines '%s' twice", d.TraitName, name, m.Name)
 		}
 		given = append(given, m.Name)
 	}
 	var missing []string
 	for _, m := range trait.Methods {
-		if !slices.Contains(given, m.name) {
-			missing = append(missing, m.name)
+		if !slices.Contains(given, m.sym.Name) {
+			missing = append(missing, m.sym.Name)
 		}
 	}
 	if len(missing) > 0 {
-		return errorAt(0, "impl %s %s is missing: %s", trait.Name, name, strings.Join(missing, ", "))
+		return errorAt(0, "impl %s %s is missing: %s", d.TraitName, name, strings.Join(missing, ", "))
 	}
-	inst := &instance{trait: trait, target: info, decl: d}
-	for _, arg := range target.Args {
+	inst := &instance{trait: trait, target: target, decl: d}
+	for _, arg := range con.Args {
 		v := tc.rigid(arg.(types.TVar).Name)
 		v.Level = 1 // that of the methods
 		inst.vars = append(inst.vars, v)
@@ -113,56 +102,53 @@ func (tc *checker) declareImpl(d ast.ImplDecl) error {
 
 // implTarget returns the type an impl is for. Impls are found by the name of
 // the type alone, so one cannot be for a type with particular arguments.
-func (tc *checker) implTarget(d ast.ImplDecl) (types.TCon, *TypeInfo, error) {
+func (tc *checker) implTarget(d ast.ImplDecl) (types.TCon, error) {
+	fail := func(format string, args ...any) (types.TCon, error) {
+		return types.TCon{}, errorAt(0, format, args...)
+	}
 	ty, err := tc.resolveType(d.TargetType, anyVariable)
 	if err != nil {
-		return types.TCon{}, nil, err
+		return types.TCon{}, err
 	}
 	con, ok := ty.(types.TCon)
-	if !ok || con.Name == "Fun" {
-		return types.TCon{}, nil, errorAt(0, "impl %s %s: an impl is for a type with a name, a list or a tuple", d.TraitName, types.TypeToString(ty))
+	if !ok || con.Sym == symbol.Fun {
+		return fail("impl %s %s: an impl is for a type with a name, a list or a tuple", d.TraitName, types.TypeToString(ty))
 	}
-	info := tc.types[con.Name]
-	if info != nil && info.Kind == externalType {
-		return types.TCon{}, nil, errorAt(0, "impl %s %s: %s is an external type, and Rex cannot tell its values apart from others when the program runs. Wrap it in a type of your own, such as type My%s = My%s ...",
-			d.TraitName, con.Name, con.Name, con.Name, con.Name)
+	if info := tc.types[con.Sym]; info != nil && info.Kind == externalType {
+		name := con.Sym.Name
+		return fail("impl %s %s: %s is an external type, and Rex cannot tell its values apart from others when the program runs. Wrap it in a type of your own, such as type My%s = My%s ...",
+			d.TraitName, name, name, name, name)
 	}
-	if written := writtenName(d.TargetType); tc.types[written] != nil && tc.types[written].Kind == aliasType {
-		return types.TCon{}, nil, errorAt(0, "impl %s %s: %s is a type alias. Write the impl for the type it stands for, %s", d.TraitName, written, written, types.TypeToString(ty))
+	if name, written := writtenType(d.TargetType); tc.types[written] != nil && tc.types[written].Kind == aliasType {
+		return fail("impl %s %s: %s is a type alias. Write the impl for the type it stands for, %s", d.TraitName, name, name, types.TypeToString(ty))
 	}
 	for i, arg := range con.Args {
 		if _, isVar := arg.(types.TVar); !isVar || slices.Index(con.Args, arg) != i {
-			general := types.TCon{Name: con.Name}
+			general := types.TCon{Sym: con.Sym}
 			for j := range con.Args {
 				general.Args = append(general.Args, types.TVar{Name: types.GeneratedName(j)})
 			}
 			example := types.TypeToString(general)
-			if con.Name != "List" && con.Name != "Tuple" {
+			if con.Sym != symbol.List && con.Sym != symbol.Tuple {
 				example = "(" + example + ")"
 			}
-			return types.TCon{}, nil, errorAt(0, "impl %s %s: an impl covers a type with any arguments, not only with those given here. Write impl %s %s",
+			return fail("impl %s %s: an impl covers a type with any arguments, not only with those given here. Write impl %s %s",
 				d.TraitName, types.TypeToString(ty), d.TraitName, example)
 		}
 	}
-	return con, info, nil
+	return con, nil
 }
 
-// writtenName returns the name of the type an impl is for, as it is written.
-func writtenName(syntax ast.TySyntax) string {
+// writtenType returns the type an impl is for as it is written, which can be an
+// alias.
+func writtenType(syntax ast.TySyntax) (string, *symbol.Symbol) {
 	switch t := syntax.(type) {
 	case ast.TyName:
-		return t.Name
+		return t.Name, t.Sym
 	case ast.TyApp:
-		return t.Name
+		return t.Name, t.Sym
 	}
-	return ""
-}
-
-func (inst *instance) name() string {
-	if inst.target == nil {
-		return fmt.Sprintf("Tuple%d", len(inst.vars))
-	}
-	return inst.target.Name
+	return "", nil
 }
 
 // targetType returns the type the impl is for, as its methods see it.
@@ -171,10 +157,7 @@ func (inst *instance) targetType() types.Type {
 	for i, v := range inst.vars {
 		args[i] = v
 	}
-	if inst.target == nil {
-		return types.TTuple(args)
-	}
-	return inst.target.applied(args)
+	return types.TCon{Sym: inst.target.Type, Args: args}
 }
 
 // ---------------------------------------------------------------------------
@@ -182,11 +165,12 @@ func (inst *instance) targetType() types.Type {
 // ---------------------------------------------------------------------------
 
 func (tc *checker) checkImplMethod(inst *instance, m ast.ImplMethod) error {
-	tc.frame = frame{level: 1}
+	tc.frame = newFrame()
+	tc.level = 1
 	method, _ := inst.trait.method(m.Name)
 	checked := checkedMethod{
-		impl:  fmt.Sprintf("impl %s %s", inst.trait.Name, inst.name()),
-		trait: inst.trait.Name,
+		impl:  "impl " + inst.name(),
+		trait: inst.trait.Sym.Name,
 		name:  m.Name,
 		line:  m.Line,
 	}
@@ -244,25 +228,24 @@ func (tc *checker) rigid(name string) *types.Var {
 // only trait that has a method with that name and an impl for the type.
 func (tc *checker) inferTypeMember(e ast.TypeMember) (types.Type, error) {
 	form := e.TypeName + ":" + e.Member
-	info := tc.types[e.TypeName]
-	if info == nil {
-		return nil, errorAt(e.Line, "unknown type '%s' in '%s'%s", e.TypeName, form, diag.DidYouMean(e.TypeName, slices.Collect(maps.Keys(tc.types))))
-	}
+	info := tc.types[e.Sym]
 	if info.Kind == aliasType {
 		return nil, errorAt(e.Line, "'%s' is a type alias — use the concrete type name in '%s'", e.TypeName, form)
 	}
-	var found, defining []string
-	for name, trait := range tc.traits {
+	var found []*Trait
+	var providing, defining []string
+	for s, trait := range tc.traits {
 		if _, ok := trait.method(e.Member); !ok {
 			continue
 		}
-		defining = append(defining, name)
-		if tc.instances[instanceKey(name, e.TypeName)] != nil {
-			found = append(found, name)
+		defining = append(defining, s.Name)
+		if tc.instances[instanceKey{s, types.Target{Type: e.Sym}}] != nil {
+			found = append(found, trait)
+			providing = append(providing, s.Name)
 		}
 	}
-	sort.Strings(found)
-	sort.Strings(defining)
+	slices.Sort(providing)
+	slices.Sort(defining)
 	switch {
 	case len(defining) == 0:
 		return nil, errorAt(e.Line, "unknown member '%s' in '%s' — no trait in scope defines a method '%s'", e.Member, form, e.Member)
@@ -270,15 +253,17 @@ func (tc *checker) inferTypeMember(e ast.TypeMember) (types.Type, error) {
 		return nil, errorAt(e.Line, "no impl provides '%s' — trait %s defines '%s' but has no impl for type %s", form, strings.Join(defining, " or "), e.Member, e.TypeName)
 	case len(found) > 1:
 		last := len(found) - 1
-		return nil, errorAt(e.Line, "'%s' is ambiguous — traits %s and %s both define '%s' with an impl for %s", form, strings.Join(found[:last], ", "), found[last], e.Member, e.TypeName)
+		return nil, errorAt(e.Line, "'%s' is ambiguous — traits %s and %s both define '%s' with an impl for %s", form, strings.Join(providing[:last], ", "), providing[last], e.Member, e.TypeName)
 	}
-	method, _ := tc.traits[found[0]].method(e.Member)
+	trait := found[0]
+	method, _ := trait.method(e.Member)
+	e.Method.Sym = method.sym
 	args := make([]types.Type, len(info.Params))
 	for i := range args {
 		args[i] = tc.fresh()
 	}
 	self := tc.fresh()
-	vars := map[string]types.Type{tc.traits[found[0]].Param: self}
+	vars := map[string]types.Type{trait.Param: self}
 	for _, name := range method.scheme.Vars {
 		if vars[name] == nil {
 			vars[name] = tc.fresh()
@@ -290,6 +275,6 @@ func (tc *checker) inferTypeMember(e ast.TypeMember) (types.Type, error) {
 	if c := tc.unify(self, target); c != nil {
 		return nil, tc.explain(c, expected{ty: self}, target, e)
 	}
-	tc.mentionsTrait(found[0])
+	tc.mentionsTrait(trait.Sym)
 	return ty, nil
 }

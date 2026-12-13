@@ -68,7 +68,7 @@ type Module struct {
 
 	exports table // what others can import
 	all     table // what it defines, exported or not
-	scope   table // what it can use at top level, without the Prelude
+	scope   moduleScope
 }
 
 // Definition is one name = body at top level.
@@ -95,11 +95,20 @@ type Test struct {
 	Line    int
 	Body    []ast.Expr
 	Imports []*Module
+
+	scope moduleScope
 }
 
 // Main returns what main stands for in a module, or nil. A program starts there,
 // so it has to be from the module itself.
-func (m *Module) Main() *symbol.Symbol { return m.scope.values["main"] }
+func (m *Module) Main() *symbol.Symbol { return m.scope.names.values["main"] }
+
+// TypesInScope returns the types that have a name in a module, such as Msg or
+// A.Msg, apart from the built-in ones.
+func (m *Module) TypesInScope() []*symbol.Symbol { return m.scope.types() }
+
+// TypesInScope does the same for a test, which can have imports of its own.
+func (t *Test) TypesInScope() []*symbol.Symbol { return t.scope.types() }
 
 // Exports returns what other modules can import under a name: values, types and
 // traits.
@@ -118,17 +127,16 @@ func Resolve(source *modules.Program) (*Program, error) {
 		if err := r.module(); err != nil {
 			return nil, src.Report(err)
 		}
-		m.scope = r.top.names
+		m.scope = r.top
 		if src == source.Prelude {
 			r.prelude = m
 			p.Prelude = Prelude{Eq: m.all.traits["Eq"], Ord: m.all.traits["Ord"], Show: m.all.traits["Show"]}
 		}
 		if src.Entry {
 			// What only tests import is loaded after the module itself
-			scope := r.top
 			tests = append(tests, func() error {
 				r.enter(m)
-				r.top = scope
+				r.top = m.scope
 				if err := r.tests(); err != nil {
 					return src.Report(err)
 				}

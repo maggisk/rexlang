@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/maggisk/rexlang/internal/symbol"
 )
 
 // GeneratedName returns the name of a type variable that has none in the
@@ -19,7 +21,8 @@ func TypeToString(ty Type) string {
 }
 
 // Strings prints several types. A variable that occurs in more than one of them
-// has the same name in each.
+// has the same name in each. If two different types have the same name, it says
+// which module each is from.
 func Strings(tys ...Type) []string {
 	p := newPrinter(tys...)
 	out := make([]string, len(tys))
@@ -33,6 +36,9 @@ func Strings(tys ...Type) []string {
 // "Ord a => [a] -> [a]".
 func SchemeToString(s Scheme) string {
 	p := newPrinter(s.Ty)
+	for _, c := range s.Constraints {
+		p.meet(c.Trait)
+	}
 	ty := p.print(s.Ty, 0)
 	if len(s.Constraints) == 0 {
 		return ty
@@ -43,11 +49,11 @@ func SchemeToString(s Scheme) string {
 		if a.Var != b.Var {
 			return p.order(a.Var) < p.order(b.Var)
 		}
-		return a.Trait < b.Trait
+		return a.Trait.Qualified() < b.Trait.Qualified()
 	})
 	parts := make([]string, len(constraints))
 	for i, c := range constraints {
-		parts[i] = c.Trait + " " + p.name(TVar{Name: c.Var})
+		parts[i] = p.con(c.Trait) + " " + p.name(TVar{Name: c.Var})
 	}
 	if len(parts) == 1 {
 		return parts[0] + " => " + ty
@@ -59,10 +65,12 @@ type printer struct {
 	taken map[string]bool
 	names map[any]string // by the name of a TVar or by *Var
 	seen  []any
+	// The types and traits by name, or nil for a name that several have
+	cons map[string]*symbol.Symbol
 }
 
 func newPrinter(tys ...Type) *printer {
-	p := &printer{taken: map[string]bool{}, names: map[any]string{}}
+	p := &printer{taken: map[string]bool{}, names: map[any]string{}, cons: map[string]*symbol.Symbol{}}
 	var collect func(ty Type)
 	collect = func(ty Type) {
 		switch t := Prune(ty).(type) {
@@ -75,6 +83,7 @@ func newPrinter(tys ...Type) *printer {
 				p.taken[t.Rigid] = true
 			}
 		case TCon:
+			p.meet(t.Sym)
 			for _, arg := range t.Args {
 				collect(arg)
 			}
@@ -84,6 +93,26 @@ func newPrinter(tys ...Type) *printer {
 		collect(ty)
 	}
 	return p
+}
+
+// meet notes that a type or trait is going to be printed.
+func (p *printer) meet(s *symbol.Symbol) {
+	if s == symbol.Fun || s == symbol.Tuple {
+		return // these are never printed by name
+	}
+	if other, seen := p.cons[s.Name]; seen && other != s {
+		p.cons[s.Name] = nil
+	} else {
+		p.cons[s.Name] = s
+	}
+}
+
+// con returns what to call a type or trait.
+func (p *printer) con(s *symbol.Symbol) string {
+	if p.cons[s.Name] == s {
+		return s.Name
+	}
+	return s.Qualified()
 }
 
 // name returns what to call a type variable.
@@ -150,23 +179,24 @@ func (p *printer) print(ty Type, context int) string {
 		return s
 	}
 	switch {
-	case con.Name == "Fun" && len(con.Args) == 2:
+	case con.Sym == symbol.Fun && len(con.Args) == 2:
 		arg := p.print(con.Args[0], asArgument)
 		return parenthesize(arg+" -> "+p.print(con.Args[1], 0), context >= asArgument)
-	case con.Name == "Unit" && len(con.Args) == 0:
+	case con.Sym == symbol.Unit:
 		return "()"
-	case con.Name == "List" && len(con.Args) == 1:
+	case con.Sym == symbol.List && len(con.Args) == 1:
 		return "[" + p.print(con.Args[0], 0) + "]"
-	case con.Name == "Tuple":
+	case con.Sym == symbol.Tuple:
 		parts := make([]string, len(con.Args))
 		for i, arg := range con.Args {
 			parts[i] = p.print(arg, 0)
 		}
 		return "(" + strings.Join(parts, ", ") + ")"
-	case len(con.Args) == 0:
-		return con.Name
 	}
-	s := con.Name
+	s := p.con(con.Sym)
+	if len(con.Args) == 0 {
+		return s
+	}
 	for _, arg := range con.Args {
 		s += " " + p.print(arg, inType)
 	}
