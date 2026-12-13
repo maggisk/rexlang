@@ -26,6 +26,7 @@ func Verify(p *Program) error {
 		program:   p,
 		funcs:     map[*symbol.Symbol]*Func{},
 		constants: map[*symbol.Symbol]int{},
+		joined:    map[*symbol.Symbol]bool{},
 		declared:  map[*symbol.Symbol]bool{},
 		slots:     map[*symbol.Symbol]MethodSlot{},
 		dicts:     map[*symbol.Symbol]*dictInfo{},
@@ -67,7 +68,7 @@ func Verify(p *Program) error {
 	for _, d := range p.Decls {
 		switch d := d.(type) {
 		case DFuncs:
-			v.check(d.Funcs[0].Sym.Qualified(), func() { v.group(&d.FuncGroup) })
+			v.check(d.Funcs[0].Sym.Qualified(), func() { v.group(&d.FuncGroup, nil) })
 		case DConst:
 			v.check(d.Sym.Qualified(), func() {
 				v.like(v.bindings[d.Sym], d.Sym, d.Scheme, 0)
@@ -105,6 +106,7 @@ type verifier struct {
 	program   *Program
 	funcs     map[*symbol.Symbol]*Func // all that were seen, also local ones
 	constants map[*symbol.Symbol]int   // by the number of the declaration
+	joined    map[*symbol.Symbol]bool  // the functions that are parts of others
 	declared  map[*symbol.Symbol]bool  // externals, types and constructors of the program
 	slots     map[*symbol.Symbol]MethodSlot
 	dicts     map[*symbol.Symbol]*dictInfo // that exist here
@@ -127,22 +129,28 @@ type dictInfo struct {
 	fixed bool // it is the same in all rounds of the loop
 }
 
-// loopInfo is what is known about the group of functions that is being checked.
+// loopInfo is what is known about the group of functions that is being checked. One without
+// functions stands for a function that nothing can jump to.
 type loopInfo struct {
 	*FuncGroup
-	jumps   int
-	changed map[*symbol.Symbol]bool // parameters for which some jump has another value
+	outer *loopInfo // of the function that this one is joined to
+	// entering says that this is not about the functions of the group, but about what comes
+	// before: the body of the EFuncs that they are in
+	entering bool
+	jumps    int                     // from its own functions
+	changed  map[*symbol.Symbol]bool // parameters for which some jump has another value
 }
 
-func (l *loopInfo) function(s *symbol.Symbol) *Func {
-	if l != nil {
+// find returns the function that a jump goes to, and the loop that has it.
+func (l *loopInfo) find(s *symbol.Symbol) (*loopInfo, *Func) {
+	for ; l != nil; l = l.outer {
 		for _, f := range l.Funcs {
 			if f.Sym == s {
-				return f
+				return l, f
 			}
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // proof says that a dictionary was found to fit a type. Types are told apart by where their
@@ -318,18 +326,22 @@ func (v *verifier) like(b *core.Binding, s *symbol.Symbol, scheme types.Scheme, 
 	}
 }
 
-// group checks functions that can jump to each other.
-func (v *verifier) group(g *FuncGroup) {
-	loop := &loopInfo{FuncGroup: g, changed: map[*symbol.Symbol]bool{}}
+// group checks functions that can jump to each other. outer is the loop of the function that
+// they are joined to, or nil.
+func (v *verifier) group(g *FuncGroup, outer *loopInfo) *loopInfo {
+	if g.Joined != (outer != nil) {
+		fail("%s is joined to something that is no function", g.Funcs[0].Sym.Name)
+	}
+	loop := &loopInfo{FuncGroup: g, outer: outer, changed: map[*symbol.Symbol]bool{}}
 	for _, f := range g.Funcs {
 		v.function(f, loop)
 	}
-	if g.Loop != (loop.jumps > 0) || len(g.Funcs) > 1 && !g.Loop {
+	if g.Loop != (loop.jumps > 0) || len(g.Funcs) > 1 && !g.Loop && !g.Joined {
 		fail("Loop is %v for %d functions with %d jumps", g.Loop, len(g.Funcs), loop.jumps)
 	}
 	for _, f := range g.Funcs {
 		fixed := func(s *symbol.Symbol, is bool) {
-			if is != (g.Loop && len(g.Funcs) == 1 && !loop.changed[s]) {
+			if is != (g.Loop && !g.Joined && len(g.Funcs) == 1 && !loop.changed[s]) {
 				fail("Fixed is %v for %s", is, s.Name)
 			}
 		}
@@ -340,6 +352,7 @@ func (v *verifier) group(g *FuncGroup) {
 			fixed(p.Sym, p.Fixed)
 		}
 	}
+	return loop
 }
 
 func (v *verifier) function(f *Func, loop *loopInfo) {
@@ -375,7 +388,7 @@ func (v *verifier) function(f *Func, loop *loopInfo) {
 		v.dict(d.Sym, &dictInfo{given: d.Constraint, open: true, fixed: d.Fixed})
 	}
 	v.must(v.Valid(f.Scheme.Ty))
-	if len(f.Entry) > 0 && (!loop.Loop || len(loop.Funcs) > 1) {
+	if len(f.Entry) > 0 && (!loop.Loop || loop.Joined || len(loop.Funcs) > 1) {
 		fail("%s has no loop of its own, but makes dictionaries before it", f.Sym.Name)
 	}
 	for _, d := range f.Entry {
@@ -633,6 +646,13 @@ func (v *verifier) callee(c Callee) types.Type {
 	return types.Substitute(scheme.Ty, scheme.Params, c.Types)
 }
 
+// isFunction requires that something is not just a part of another function.
+func (v *verifier) isFunction(c Callee) {
+	if v.joined[c.Sym] {
+		fail("%s is joined to the function around it, but is used as a function", c.Sym.Name)
+	}
+}
+
 // call checks the arguments of a known function and returns what it results in.
 func (v *verifier) call(c Callee, args []Atom) types.Type {
 	ty := v.callee(c)
@@ -672,6 +692,7 @@ func (v *verifier) atom(a Atom) types.Type {
 		if a.Params == 0 {
 			fail("%s is worked out for each use, and stands where a value should be", a.Sym.Name)
 		}
+		v.isFunction(a.Callee)
 		v.same(a.Sym.Name, v.callee(a.Callee), a.Ty)
 	case nil:
 		fail("an atom is missing")
@@ -702,8 +723,10 @@ func (v *verifier) expr(expr Expr) types.Type {
 	case EAtom:
 		return v.atom(e.A)
 	case EComplex:
-		if call, ok := e.C.(CCall); ok && v.loop.function(call.Sym) != nil {
-			fail("a tail call of %s is no jump", call.Sym.Name)
+		if call, ok := e.C.(CCall); ok {
+			if _, f := v.loop.find(call.Sym); f != nil {
+				fail("a tail call of %s is no jump", call.Sym.Name)
+			}
 		}
 		return v.cexpr(e.C, true)
 	case ELet:
@@ -722,12 +745,22 @@ func (v *verifier) expr(expr Expr) types.Type {
 				if v.funcs[f.Sym] != nil {
 					fail("%s is defined twice", f.Sym.Name)
 				}
-				v.funcs[f.Sym] = f
+				v.funcs[f.Sym], v.joined[f.Sym] = f, g.Joined
 				v.bind(f.Sym, f.Scheme)
 			}
 		}
-		for _, g := range e.Groups {
-			v.notAtEnd(func() types.Type { v.group(g); return nil })
+		around := v.loop
+		defer func() { v.loop = around }()
+		for i, g := range e.Groups {
+			if !g.Joined {
+				v.notAtEnd(func() types.Type { v.group(g, nil); return nil })
+				continue
+			}
+			if i != len(e.Groups)-1 {
+				fail("%s is joined, but not last", g.Funcs[0].Sym.Name)
+			}
+			v.loop = v.group(g, around)
+			v.loop.entering = true
 		}
 		return v.expr(e.Body)
 	case ELetDict:
@@ -736,7 +769,7 @@ func (v *verifier) expr(expr Expr) types.Type {
 		}
 		return v.expr(e.Body)
 	case EJump:
-		to := v.loop.function(e.Sym)
+		loop, to := v.loop.find(e.Sym)
 		if to == nil {
 			fail("a jump to %s, which is not in this loop, or not from the end of a function", e.Sym.Name)
 		}
@@ -744,15 +777,17 @@ func (v *verifier) expr(expr Expr) types.Type {
 			fail("a jump to %s with %d arguments", e.Sym.Name, len(e.Args))
 		}
 		v.same("the result of a jump", e.Ty, v.call(e.Callee, e.Args))
-		v.loop.jumps++
+		if !loop.entering {
+			loop.jumps++
+		}
 		for i, p := range to.Params {
 			if arg, ok := e.Args[i].(AVar); !ok || arg.Sym != p.Sym {
-				v.loop.changed[p.Sym] = true
+				loop.changed[p.Sym] = true
 			}
 		}
 		for i, d := range to.Dicts {
 			if e.Dicts[i] != d.Sym {
-				v.loop.changed[d.Sym] = true
+				loop.changed[d.Sym] = true
 			}
 		}
 		return e.Ty
@@ -777,12 +812,14 @@ func (v *verifier) cexpr(c CExpr, last bool) types.Type {
 		if len(c.Args) != c.Params {
 			fail("a call of %s with %d of %d arguments", c.Sym.Name, len(c.Args), c.Params)
 		}
+		v.isFunction(c.Callee)
 		v.same("the result of "+c.Sym.Name, v.call(c.Callee, c.Args), c.Ty)
 		return c.Ty
 	case CPartial:
 		if len(c.Args) == 0 || len(c.Args) >= c.Params {
 			fail("%s lacks arguments, but has %d of %d", c.Sym.Name, len(c.Args), c.Params)
 		}
+		v.isFunction(c.Callee)
 		v.same(c.Sym.Name, v.call(c.Callee, c.Args), c.Ty)
 		return c.Ty
 	case CApp:
@@ -839,7 +876,10 @@ func (v *verifier) cexpr(c CExpr, last bool) types.Type {
 		v.must(v.Valid(c.Ty))
 		defer v.scope()()
 		v.params(c.Params, c.Ty, func(result types.Type) {
-			v.same("the result of a lambda", result, v.notAtEnd(func() types.Type { return v.expr(c.Body) }))
+			outer := v.loop
+			v.loop = &loopInfo{FuncGroup: &FuncGroup{}}
+			v.same("the result of a lambda", result, v.expr(c.Body))
+			v.loop = outer
 		})
 		return c.Ty
 	case CRecord:

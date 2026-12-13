@@ -57,7 +57,8 @@
 // Functions that end in calls of each other are in one FuncGroup with Loop set, and these
 // calls are EJumps. The backends make one loop of them, so that no jump uses stack. A
 // jump gives all parameters their new values at once, and a closure keeps the values of
-// its round.
+// its round. A local function that is only called like that is part of the function around
+// it (FuncGroup.Joined), so it can jump to that one too.
 //
 // # Constants
 //
@@ -346,8 +347,9 @@ type ELetDict struct {
 }
 
 // EJump ends the round of a loop: a function of the FuncGroup that this is in starts with
-// these arguments instead, and its result is the result. It only stands at the end of the
-// body of a function, not in a value that something gets.
+// these arguments instead, and its result is the result. It can also go to a function that
+// is Joined to this one. It only stands at the end of the body of a function, not in a value
+// that something gets.
 type EJump struct {
 	Callee
 	Args []Atom
@@ -405,9 +407,15 @@ type DictParam struct {
 
 // FuncGroup is one function, or several that jump to each other. Loop says that there are
 // jumps at all.
+//
+// If it is Joined, these are no functions of their own, but parts of the one around them.
+// They are only mentioned by jumps, from the end of EFuncs.Body and from each other, and can
+// jump to what the function around them can jump to. Loop then says that they jump to each
+// other. No more than one group of an EFuncs is Joined, and that is the last one.
 type FuncGroup struct {
-	Funcs []*Func
-	Loop  bool
+	Funcs  []*Func
+	Loop   bool
+	Joined bool
 }
 
 // DictDef makes the dictionary of an impl. Needs has a dictionary for each constraint that

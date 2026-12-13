@@ -113,6 +113,10 @@ more n =
 
 partly = label 1
 
+total n =
+    let rec go i = if i == 0 then total (n - 1) else if n == 0 then i else go (i - 1)
+    in go n
+
 arithmetic x y = [x + y, x - y, x * y, x / y, -x]
 
 -- two constraints each, so that their order matters: a method, functions that use each
@@ -148,7 +152,7 @@ list x = show [x]
 impl Show Place where
     show _ = twos
 
-main args = kind [(make (blocks 1), ""), (make (steps args), ""), (older (make late), "x")] + (arithmetic 1 2 |> first2) + (arithmetic 1.5 2.0 |> count)
+main args = kind [(make (blocks 1), ""), (make (steps args), ""), (older (make late), "x")] + (arithmetic 1 2 |> first2) + total 1 + (arithmetic 1.5 2.0 |> count)
 
 first2 xs = match xs
     when [_, x|_] -> x
@@ -285,7 +289,7 @@ func TestVerifyCatchesEveryChange(t *testing.T) {
 					switch v.Type().Field(i).Name {
 					case "Op":
 						out.Field(i).Set(replace(v.Field(i).String(), "Nothing"))
-					case "Fixed", "Loop":
+					case "Fixed", "Loop", "Joined":
 						out.Field(i).Set(replace(v.Field(i).Bool(), !v.Field(i).Bool()))
 					case "Params":
 						if v.Field(i).Kind() == reflect.Int {
@@ -475,6 +479,19 @@ func TestVerifyCatchesMistakes(t *testing.T) {
 				return e
 			})
 		}, "not from the end of a function"},
+		"a function that is joined is called": {func(p *ir.Program) {
+			f := function(p, "total")
+			e := f.Body.(ir.EFuncs)
+			j := e.Body.(ir.EJump)
+			s := symbol.NewLocal("x", diag.Span{})
+			e.Body = ir.ELet{Sym: s, Scheme: types.Scheme{Ty: j.Ty}, Bind: ir.CCall{Callee: j.Callee, Args: j.Args, Ty: j.Ty}, Body: j}
+			f.Body = e
+		}, "go is joined to the function around it, but is used as a function"},
+		"a joined function in a value": {func(p *ir.Program) {
+			f := function(p, "total")
+			s := symbol.NewLocal("x", diag.Span{})
+			f.Body = ir.ELet{Sym: s, Scheme: types.Scheme{Ty: types.TInt}, Bind: ir.CBlock{Body: f.Body}, Body: ir.EAtom{A: ir.AVar{Sym: s, Ty: types.TInt}}}
+		}, "go is joined to something that is no function"},
 		"a type is gone": {func(p *ir.Program) {
 			i := slices.IndexFunc(p.Decls, func(d ir.Decl) bool { x, ok := d.(ir.DType); return ok && x.Sym.Name == "User" })
 			p.Decls = slices.Delete(p.Decls, i, i+1)

@@ -122,34 +122,6 @@ func (g *jsGen) dictNames(dicts []*symbol.Symbol) []string {
 // Functions
 // ---------------------------------------------------------------------------
 
-// jsLoop is a loop that the code being emitted is in. Each turn runs one of its functions.
-type jsLoop struct {
-	funcs []*ir.Func
-	which string // the variable that says which function is next, if there are several
-	// next has the variables with what each function gets: dictionaries, then arguments. It is
-	// "" for what never changes
-	next [][]string
-	// calls says that there is no loop after all, and a jump is a call. See waits
-	calls bool
-}
-
-// jsParam is a dictionary or argument that a function gets.
-type jsParam struct {
-	sym   *symbol.Symbol
-	fixed bool
-}
-
-func jsParamsOf(f *ir.Func) []jsParam {
-	var params []jsParam
-	for _, d := range f.Dicts {
-		params = append(params, jsParam{d.Sym, d.Fixed})
-	}
-	for _, p := range f.Params {
-		params = append(params, jsParam{p.Sym, p.Fixed})
-	}
-	return params
-}
-
 // param returns the name of a parameter. Two cannot have the same.
 func (g *jsGen) param(s *symbol.Symbol, i int) string {
 	if s.Name == "_" {
@@ -158,30 +130,48 @@ func (g *jsGen) param(s *symbol.Symbol, i int) string {
 	return g.local(s)
 }
 
-// waits reports whether a function waits for a message before it is done. What comes after
-// that is in a function of its own, which runs later (see emitLet). From there nothing can
-// go back to the start of a loop, so the function calls itself instead.
-func waits(expr ir.Expr) bool {
-	inside := func(c ir.CExpr) bool {
-		switch c := c.(type) {
-		case ir.CIf:
-			return waits(c.Then) || waits(c.Else)
-		case ir.CMatch:
-			return slices.ContainsFunc(c.Arms, func(arm ir.MatchArm) bool { return waits(arm.Body) })
-		case ir.CBlock:
-			return waits(c.Body)
-		}
-		return false
+// What comes after a function waits for a message is in a function of its own, which runs
+// later (see emitLet). From there nothing can go back to the start of a loop. So a jump from
+// there is a call, which every function can get that is not joined to another one.
+
+// areFunctions reports whether the joined functions of an EFuncs have to be functions
+// nevertheless, because a jump to them is a call.
+func (g *jsGen) areFunctions(e ir.EFuncs) bool {
+	group := e.Groups[len(e.Groups)-1]
+	are, known := g.notJoined[group]
+	if !known {
+		are = g.callsFrom(e.Body, group.Funcs, false) ||
+			slices.ContainsFunc(group.Funcs, func(f *ir.Func) bool { return g.callsFrom(f.Body, group.Funcs, false) })
+		g.notJoined[group] = are
 	}
+	return are
+}
+
+// callsFrom reports whether an expression has a jump to one of some functions that has to
+// be a call. outside says that the expression is in a function of its own.
+func (g *jsGen) callsFrom(expr ir.Expr, to []*ir.Func, outside bool) bool {
 	switch e := expr.(type) {
 	case ir.EComplex:
-		return inside(e.C)
+		switch c := e.C.(type) {
+		case ir.CIf:
+			return g.callsFrom(c.Then, to, outside) || g.callsFrom(c.Else, to, outside)
+		case ir.CMatch:
+			return slices.ContainsFunc(c.Arms, func(arm ir.MatchArm) bool { return g.callsFrom(arm.Body, to, outside) })
+		}
 	case ir.ELet:
-		return isReceive(e.Bind) || inside(e.Bind) || waits(e.Body)
+		return g.callsFrom(e.Body, to, outside || isReceive(e.Bind))
 	case ir.EFuncs:
-		return waits(e.Body)
+		if group := e.Groups[len(e.Groups)-1]; group.Joined {
+			inside := outside || g.areFunctions(e)
+			if slices.ContainsFunc(group.Funcs, func(f *ir.Func) bool { return g.callsFrom(f.Body, to, inside) }) {
+				return true
+			}
+		}
+		return g.callsFrom(e.Body, to, outside)
 	case ir.ELetDict:
-		return waits(e.Body)
+		return g.callsFrom(e.Body, to, outside)
+	case ir.EJump:
+		return outside && slices.ContainsFunc(to, func(f *ir.Func) bool { return f.Sym == e.Sym })
 	}
 	return false
 }
@@ -192,75 +182,48 @@ func isReceive(c ir.CExpr) bool {
 	return ok && call.Sym.IsStd("Process", "receive")
 }
 
+// inFunction emits the statements of a function. No loop around it is one for them.
+func (g *jsGen) inFunction(emit func()) {
+	outer := g.loops
+	g.loops = nil
+	g.indent++
+	emit()
+	g.indent--
+	g.loops = outer
+}
+
 // emitFuncs emits functions that can jump to each other, at top level or in a function.
 func (g *jsGen) emitFuncs(group *ir.FuncGroup) {
 	top := group.Funcs[0].Sym.Kind != symbol.Local
 	if top {
 		g.startFunction()
 	}
-	for _, f := range group.Funcs {
+	names := make([]string, len(group.Funcs))
+	for i, f := range group.Funcs {
 		g.funcs[f.Sym] = f
-	}
-	name := func(f *ir.Func) string {
-		if top {
-			return g.names[f.Sym]
+		if names[i] = g.names[f.Sym]; !top {
+			names[i] = g.local(f.Sym)
 		}
-		return g.local(f.Sym)
 	}
-	callsOnly := slices.ContainsFunc(group.Funcs, func(f *ir.Func) bool { return waits(f.Body) })
-	if len(group.Funcs) == 1 || callsOnly {
-		for _, f := range group.Funcs {
-			l := jsLoop{funcs: group.Funcs, calls: callsOnly}
-			params, list := jsParamsOf(f), []string{}
-			loops := group.Loop && !callsOnly
-			if loops {
-				l.next = [][]string{nil}
-			}
-			for i, p := range params {
-				name := g.param(p.sym, i)
-				if loops && p.fixed {
-					l.next[0] = append(l.next[0], "")
-				} else if loops {
-					name += "_next"
-					l.next[0] = append(l.next[0], name)
-				}
-				list = append(list, name)
-			}
-			g.w("function %s(%s) {", name(f), strings.Join(list, ", "))
-			g.indent++
-			for _, d := range f.Entry {
-				g.emitNewDict(d)
-			}
-			if loops {
-				g.emitLoop(l)
-			} else {
-				g.loops = append(g.loops, l)
-				g.emitExpr(f.Body, jsDest{isReturn: true})
-				g.loops = g.loops[:len(g.loops)-1]
-			}
-			g.indent--
-			g.w("}")
-		}
+	if len(group.Funcs) == 1 {
+		g.emitFunction(names[0], group.Funcs[0], group.Loop)
 	} else {
-		l := jsLoop{funcs: group.Funcs, which: "which", next: make([][]string, len(group.Funcs))}
+		l := &loop{funcs: group.Funcs, which: "which", label: g.label("loop")}
 		shared := []string{l.which}
-		for i, f := range group.Funcs {
-			for j := range jsParamsOf(f) {
-				if j+1 == len(shared) {
-					shared = append(shared, fmt.Sprintf("next%d", j))
-				}
-				l.next[i] = append(l.next[i], shared[j+1])
+		for _, f := range group.Funcs {
+			params := len(f.Dicts) + len(f.Params)
+			for len(shared) <= params {
+				shared = append(shared, fmt.Sprintf("next%d", len(shared)-1))
 			}
+			l.next = append(l.next, shared[1:params+1:params+1])
 		}
-		loop := g.unique("$loop_" + strings.TrimPrefix(name(group.Funcs[0]), "$"))
-		g.w("function %s(%s) {", loop, strings.Join(shared, ", "))
-		g.indent++
-		g.emitLoop(l)
-		g.indent--
+		name := g.unique("$loop_" + strings.TrimPrefix(names[0], "$"))
+		g.w("function %s(%s) {", name, strings.Join(shared, ", "))
+		g.inFunction(func() { g.emitLoop(l, true) })
 		g.w("}")
-		for i, f := range group.Funcs {
+		for i := range group.Funcs {
 			params := strings.Join(l.next[i], ", ")
-			g.w("function %s(%s) { return %s(%s); }", name(f), params, loop, strings.Join(slices.Concat([]string{fmt.Sprint(i)}, l.next[i]), ", "))
+			g.w("function %s(%s) { return %s(%s); }", names[i], params, name, strings.Join(slices.Concat([]string{fmt.Sprint(i)}, l.next[i]), ", "))
 		}
 	}
 	if top {
@@ -268,58 +231,145 @@ func (g *jsGen) emitFuncs(group *ir.FuncGroup) {
 	}
 }
 
-// emitLoop emits a loop that runs until one of its functions returns. Each turn has its own
-// copy of what the function gets, so that a closure keeps the values of its turn.
-func (g *jsGen) emitLoop(l jsLoop) {
-	g.loops = append(g.loops, l)
-	g.w("for (;;) {")
-	g.indent++
-	if l.which != "" {
-		g.w("switch (%s) {", l.which)
-	}
-	for i, f := range l.funcs {
-		if i == len(l.funcs)-1 && l.which != "" {
-			g.w("default: {")
-		} else if l.which != "" {
-			g.w("case %d: {", i)
+func (g *jsGen) emitFunction(name string, f *ir.Func, isLoop bool) {
+	l := &loop{funcs: []*ir.Func{f}, next: [][]string{nil}}
+	var list []string
+	for i, p := range paramsOf(f) {
+		name, next := g.param(p.sym, i), ""
+		if isLoop && !p.fixed && p.sym.Name != "_" {
+			name += "_next"
+			next = name
 		}
-		for j, p := range jsParamsOf(f) {
-			if next := l.next[i][j]; next != "" && p.sym.Name != "_" {
-				g.w("const %s = %s;", g.local(p.sym), next)
+		list = append(list, name)
+		l.next[0] = append(l.next[0], next)
+	}
+	g.w("function %s(%s) {", name, strings.Join(list, ", "))
+	g.inFunction(func() {
+		for _, d := range f.Entry {
+			g.emitNewDict(d)
+		}
+		if isLoop {
+			l.label = g.label("loop")
+			g.emitLoop(l, true)
+		} else {
+			g.emitExpr(f.Body, jsDest{isReturn: true})
+		}
+	})
+	g.w("}")
+}
+
+// label returns a name for a label. Labels cannot clash with anything else.
+func (g *jsGen) label(what string) string {
+	g.labels++
+	return fmt.Sprintf("%s%d", what, g.labels)
+}
+
+// emitJoined emits code that ends by going on with one of some functions, and after that
+// the functions.
+func (g *jsGen) emitJoined(body ir.Expr, group *ir.FuncGroup) {
+	l := &loop{funcs: group.Funcs, label: g.label("loop"), enter: g.label("enter"), isBlock: !isOnePath(body, group.Funcs)}
+	var variables []string
+	if len(group.Funcs) > 1 {
+		l.which = g.local(symbol.NewLocal("which", group.Funcs[0].Sym.At))
+		variables = append(variables, l.which)
+	}
+	for _, f := range group.Funcs {
+		g.funcs[f.Sym] = f
+		var next []string
+		for _, p := range paramsOf(f) {
+			name := ""
+			if p.sym.Name != "_" {
+				name = g.local(p.sym) + "_next"
+				variables = append(variables, name)
+			}
+			next = append(next, name)
+		}
+		l.next = append(l.next, next)
+	}
+	if len(variables) > 0 {
+		g.w("let %s;", strings.Join(variables, ", "))
+	}
+	g.loops = append(g.loops, l)
+	if l.isBlock {
+		g.w("%s: {", l.enter)
+		g.indent++
+	}
+	g.emitExpr(body, jsDest{isReturn: true})
+	if l.isBlock {
+		g.indent--
+		g.w("}")
+	}
+	g.loops = g.loops[:len(g.loops)-1]
+	l.enter = ""
+	g.emitLoop(l, group.Loop)
+}
+
+// emitLoop emits the functions of a loop. If they do not jump to each other, only one of
+// them runs, and once.
+func (g *jsGen) emitLoop(l *loop, repeats bool) {
+	emit := func() {
+		if l.which != "" {
+			g.w("switch (%s) {", l.which)
+		}
+		for i, f := range l.funcs {
+			if i == len(l.funcs)-1 && l.which != "" {
+				g.w("default: {")
+			} else if l.which != "" {
+				g.w("case %d: {", i)
+			}
+			for j, p := range paramsOf(f) {
+				if next := l.next[i][j]; next != "" && p.sym.Name != "_" {
+					g.w("const %s = %s;", g.local(p.sym), next)
+				}
+			}
+			g.emitExpr(f.Body, jsDest{isReturn: true})
+			if l.which != "" {
+				g.w("}")
 			}
 		}
-		g.emitExpr(f.Body, jsDest{isReturn: true})
 		if l.which != "" {
 			g.w("}")
 		}
 	}
-	if l.which != "" {
+	if !repeats {
+		g.w("{")
+		g.indent++
+		emit()
+		g.indent--
 		g.w("}")
-	}
-	g.indent--
-	g.w("}")
-	g.loops = g.loops[:len(g.loops)-1]
-}
-
-// emitJump starts the next round of a loop.
-func (g *jsGen) emitJump(e ir.EJump) {
-	l := g.loops[len(g.loops)-1]
-	args := g.atoms(e.Args)
-	if l.calls {
-		g.w("return %s;", g.callStr(e.Callee, args))
 		return
 	}
-	args = slices.Concat(g.dictNames(e.Dicts), args)
-	i := slices.IndexFunc(l.funcs, func(f *ir.Func) bool { return f.Sym == e.Sym })
-	for j, next := range l.next[i] {
-		if next != "" {
-			g.w("%s = %s;", next, args[j])
-		}
+	outer := g.buf
+	g.buf = &strings.Builder{}
+	g.loops = append(g.loops, l)
+	g.indent++
+	emit()
+	g.indent--
+	g.loops = g.loops[:len(g.loops)-1]
+	turn := g.buf.String()
+	g.buf = outer
+	label := ""
+	if l.labeled {
+		label = l.label + ": "
 	}
-	if l.which != "" {
-		g.w("%s = %d;", l.which, i)
+	g.w("%sfor (;;) {", label)
+	g.buf.WriteString(turn)
+	g.w("}")
+}
+
+// emitJump starts the next turn of a loop.
+func (g *jsGen) emitJump(e ir.EJump) {
+	variables, values, then, ok := jumpTo(g.loops, e.Sym, slices.Concat(g.dictNames(e.Dicts), g.atoms(e.Args)))
+	if !ok {
+		g.w("return %s;", g.callStr(e.Callee, g.atoms(e.Args)))
+		return
 	}
-	g.w("continue;")
+	for i, v := range variables {
+		g.w("%s = %s;", v, values[i])
+	}
+	if then != "" {
+		g.w("%s;", then)
+	}
 }
 
 func (g *jsGen) emitNewDict(d ir.DictDef) {
@@ -367,6 +417,10 @@ func (g *jsGen) emitExpr(expr ir.Expr, to jsDest) {
 		g.emitLet(e, to)
 	case ir.EFuncs:
 		for _, group := range e.Groups {
+			if group.Joined && !g.areFunctions(e) {
+				g.emitJoined(e.Body, group)
+				return
+			}
 			g.emitFuncs(group)
 		}
 		g.emitExpr(e.Body, to)
@@ -387,10 +441,11 @@ func (g *jsGen) emitLet(e ir.ELet, to jsDest) {
 		// Instead of waiting for a message, the function ends here, and what comes after
 		// this is called with the message
 		g.w("$receive_cps(%s, (%s) => {", g.atom(e.Bind.(ir.CCall).Args[0]), name)
-		g.indent++
-		g.emitExpr(e.Body, to)
-		g.indent--
+		g.inFunction(func() { g.emitExpr(e.Body, to) })
 		g.w("});")
+		if to.isReturn {
+			g.w("return;") // and not go on with a loop around this
+		}
 		return
 	case e.Sym.Name == "_":
 		g.emitCExpr(e.Bind, jsDest{})
@@ -496,11 +551,7 @@ func (g *jsGen) lambda(c ir.CLambda) string {
 	}
 	outer := g.buf
 	g.buf = &strings.Builder{}
-	g.loops = append(g.loops, jsLoop{})
-	g.indent++
-	g.emitExpr(c.Body, jsDest{isReturn: true})
-	g.indent--
-	g.loops = g.loops[:len(g.loops)-1]
+	g.inFunction(func() { g.emitExpr(c.Body, jsDest{isReturn: true}) })
 	body := g.buf.String()
 	g.buf = outer
 	return fmt.Sprintf("(%s{\n%s%s})", strings.Join(params, ""), body, strings.Repeat("  ", g.indent))

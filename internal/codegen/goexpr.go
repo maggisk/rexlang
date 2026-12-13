@@ -40,59 +40,52 @@ func (g *goGen) result(value string, to goDest) {
 // Functions
 // ---------------------------------------------------------------------------
 
-// goSlot is a parameter of the function that runs a loop.
-type goSlot struct{ name, goType string }
-
-// goLoop is a loop that the code being emitted is in. Each turn runs one of its functions,
-// with the arguments that the variables in slots have.
-type goLoop struct {
-	funcs []*ir.Func
-	which string // the variable that says which function is next, if there are several
-	slots []goSlot
-	// The numbers of the slots for what each function gets: dictionaries, then arguments. It
-	// is -1 for what never changes
-	slotsOf [][]int
+// goType returns the type of what a function gets.
+func (g *goGen) goType(p funcParam) string {
+	if p.trait != nil {
+		return g.dictType(p.trait)
+	}
+	return "any"
 }
 
-// goParam is a dictionary or argument that a function gets.
-type goParam struct {
-	sym    *symbol.Symbol
-	goType string
-	fixed  bool
-}
+// nextName returns the variable that has the value of a parameter for the next turn of a
+// loop.
+func (g *goGen) nextName(s *symbol.Symbol) string { return g.local(s) + "_next" }
 
-func (g *goGen) paramsOf(f *ir.Func) []goParam {
-	var params []goParam
-	for _, d := range f.Dicts {
-		params = append(params, goParam{d.Sym, g.dictType(d.Trait), d.Fixed})
+// signature returns the parameters of a function. In a loop, those that change have another
+// name than in the body.
+func (g *goGen) signature(f *ir.Func, inLoop bool) string {
+	list := make([]string, 0, len(f.Dicts)+len(f.Params))
+	for _, p := range paramsOf(f) {
+		name := g.local(p.sym)
+		if inLoop && !p.fixed && name != "_" {
+			name = g.nextName(p.sym)
+		}
+		list = append(list, name+" "+g.goType(p))
 	}
-	for _, p := range f.Params {
-		params = append(params, goParam{p.Sym, "any", p.Fixed})
-	}
-	return params
+	return "(" + strings.Join(list, ", ") + ") any"
 }
 
 // emitFuncs emits functions at top level.
 func (g *goGen) emitFuncs(group *ir.FuncGroup) {
-	if len(group.Funcs) > 1 {
-		name := g.unique("loop_" + strings.TrimPrefix(g.names[group.Funcs[0].Sym], "rex_"))
+	if len(group.Funcs) == 1 {
+		f := group.Funcs[0]
 		g.startFunction()
-		loop, params := g.sharedLoop(group)
-		g.w("func %s(%s) any {", name, params)
-		g.emitLoop(loop)
+		g.w("func %s%s {", g.names[f.Sym], g.signature(f, group.Loop))
+		g.emitBody(f, group.Loop)
 		g.w("}\n")
-		for i, f := range group.Funcs {
-			g.startFunction()
-			params, call := g.enterLoop(loop, i, name)
-			g.w("func %s(%s) any { return %s }\n", g.names[f.Sym], params, call)
-		}
 		return
 	}
-	f := group.Funcs[0]
+	name := g.unique("loop_" + strings.TrimPrefix(g.names[group.Funcs[0].Sym], "rex_"))
 	g.startFunction()
-	g.w("func %s%s", g.names[f.Sym], g.signature(f, group.Loop))
-	g.emitBody(f, group.Loop)
+	l, shared := g.sharedLoop(group)
+	g.w("func %s(%s) any {", name, strings.Join(shared, ", "))
+	g.inFunction(func() { g.emitLoop(l, true) })
 	g.w("}\n")
+	for i, f := range group.Funcs {
+		params, call := g.startShared(l, shared, i, name)
+		g.w("func %s(%s) any { return %s }\n", g.names[f.Sym], params, call)
+	}
 }
 
 // emitLocalFuncs does the same for functions in an expression, which become variables.
@@ -100,182 +93,205 @@ func (g *goGen) emitLocalFuncs(groups []*ir.FuncGroup) {
 	for _, group := range groups {
 		for _, f := range group.Funcs {
 			g.funcs[f.Sym] = f
-			g.w("var %s func(%s) any", g.local(f.Sym), g.typesOf(g.paramsOf(f)))
+			types := make([]string, 0, len(f.Dicts)+len(f.Params))
+			for _, p := range paramsOf(f) {
+				types = append(types, g.goType(p))
+			}
+			g.w("var %s func(%s) any", g.local(f.Sym), strings.Join(types, ", "))
 		}
 	}
 	for _, group := range groups {
 		if len(group.Funcs) == 1 {
 			f := group.Funcs[0]
-			g.w("%s = func%s", g.local(f.Sym), g.signature(f, group.Loop))
+			g.w("%s = func%s {", g.local(f.Sym), g.signature(f, group.Loop))
 			g.emitBody(f, group.Loop)
 			g.w("}")
 			continue
 		}
 		name := g.local(symbol.NewLocal("loop", group.Funcs[0].Sym.At))
-		loop, params := g.sharedLoop(group)
-		g.w("%s := func(%s) any {", name, params)
-		g.emitLoop(loop)
+		l, shared := g.sharedLoop(group)
+		g.w("%s := func(%s) any {", name, strings.Join(shared, ", "))
+		g.inFunction(func() { g.emitLoop(l, true) })
 		g.w("}")
 		for i, f := range group.Funcs {
-			params, call := g.enterLoop(loop, i, name)
+			params, call := g.startShared(l, shared, i, name)
 			g.w("%s = func(%s) any { return %s }", g.local(f.Sym), params, call)
 			g.w("_ = %s", g.local(f.Sym)) // the others may only jump to it
 		}
 	}
 }
 
-func (g *goGen) typesOf(params []goParam) string {
-	list := make([]string, len(params))
-	for i, p := range params {
-		list[i] = p.goType
-	}
-	return strings.Join(list, ", ")
-}
-
-// signature returns the parameters of a function and what follows until its body. In a
-// loop, those that change have another name than in the body: the body sees a copy for each
-// round, so that a closure keeps the values of its own.
-func (g *goGen) signature(f *ir.Func, loop bool) string {
-	params := g.paramsOf(f)
-	list := make([]string, len(params))
-	for i, p := range params {
-		name := g.local(p.sym)
-		if loop && !p.fixed {
-			name = g.nextName(p.sym, i)
-		}
-		list[i] = name + " " + p.goType
-	}
-	return "(" + strings.Join(list, ", ") + ") any {"
-}
-
-// nextName returns the variable that has the value of a parameter for the next round.
-func (g *goGen) nextName(s *symbol.Symbol, i int) string {
-	if s.Name == "_" {
-		return fmt.Sprintf("_%d_next", i)
-	}
-	return g.local(s) + "_next"
+// inFunction emits the statements of a function. Nothing in it can jump out of it.
+func (g *goGen) inFunction(emit func()) {
+	outer := g.loops
+	g.loops = nil
+	g.indent++
+	emit()
+	g.indent--
+	g.loops = outer
 }
 
 // emitBody emits the body of a function that is alone in its group.
-func (g *goGen) emitBody(f *ir.Func, loop bool) {
-	g.indent++
-	for _, d := range f.Entry {
-		g.emitNewDict(d)
-	}
-	if !loop {
-		g.loops = append(g.loops, goLoop{})
-		g.emitExpr(f.Body, toReturn)
-		g.loops = g.loops[:len(g.loops)-1]
-		g.indent--
-		return
-	}
-	l := goLoop{funcs: []*ir.Func{f}, slotsOf: [][]int{nil}}
-	for i, p := range g.paramsOf(f) {
-		slot := -1
-		if !p.fixed {
-			slot = len(l.slots)
-			l.slots = append(l.slots, goSlot{g.nextName(p.sym, i), p.goType})
+func (g *goGen) emitBody(f *ir.Func, isLoop bool) {
+	g.inFunction(func() {
+		for _, d := range f.Entry {
+			g.emitNewDict(d)
 		}
-		l.slotsOf[0] = append(l.slotsOf[0], slot)
-	}
-	g.indent--
-	g.emitLoop(l)
+		if !isLoop {
+			g.emitExpr(f.Body, toReturn)
+			return
+		}
+		l := &loop{funcs: []*ir.Func{f}, next: [][]string{nil}, label: g.label("loop")}
+		for _, p := range paramsOf(f) {
+			next := ""
+			if !p.fixed && p.sym.Name != "_" {
+				next = g.nextName(p.sym)
+			}
+			l.next[0] = append(l.next[0], next)
+		}
+		g.emitLoop(l, true)
+	})
 }
 
-// emitLoop emits a loop that runs until one of its functions returns.
-func (g *goGen) emitLoop(l goLoop) {
-	g.loops = append(g.loops, l)
-	g.indent++
-	g.w("for {")
-	g.indent++
-	if l.which != "" {
-		g.w("switch %s {", l.which)
+// label returns a name for a label. Labels cannot clash with anything else.
+func (g *goGen) label(what string) string {
+	g.labels++
+	return fmt.Sprintf("%s%d", what, g.labels)
+}
+
+// emitJoined emits code that ends by going on with one of some functions, and after that
+// the functions.
+func (g *goGen) emitJoined(body ir.Expr, group *ir.FuncGroup) {
+	l := &loop{funcs: group.Funcs, label: g.label("loop"), enter: g.label("enter"), isBlock: !isOnePath(body, group.Funcs)}
+	if len(group.Funcs) > 1 {
+		l.which = g.local(symbol.NewLocal("which", group.Funcs[0].Sym.At))
+		g.w("var %s int", l.which)
 	}
-	for i, f := range l.funcs {
-		if i == len(l.funcs)-1 && l.which != "" {
-			g.w("default:")
-		} else if l.which != "" {
-			g.w("case %d:", i)
-		}
-		for j, p := range g.paramsOf(f) {
-			if slot := l.slotsOf[i][j]; slot >= 0 && p.sym.Name != "_" {
-				g.w("%s := %s", g.local(p.sym), l.slots[slot].name)
-				g.w("_ = %s", g.local(p.sym))
+	for _, f := range group.Funcs {
+		var next []string
+		for _, p := range paramsOf(f) {
+			name := ""
+			if p.sym.Name != "_" {
+				name = g.nextName(p.sym)
+				g.w("var %s %s", name, g.goType(p))
 			}
+			next = append(next, name)
 		}
-		g.emitExpr(f.Body, toReturn)
+		l.next = append(l.next, next)
 	}
-	if l.which != "" {
+	g.loops = append(g.loops, l)
+	if l.isBlock {
+		g.w("%s:", l.enter)
+		g.w("switch { // only a block that break can leave")
+		g.w("default:")
+		g.indent++
+	}
+	g.emitExpr(body, toReturn)
+	if l.isBlock {
+		g.indent--
 		g.w("}")
 	}
-	g.indent--
-	g.w("}")
-	g.indent--
 	g.loops = g.loops[:len(g.loops)-1]
+	l.enter = ""
+	g.emitLoop(l, group.Loop)
+}
+
+// emitLoop emits the functions of a loop. If they do not jump to each other, only one of
+// them runs, and once.
+func (g *goGen) emitLoop(l *loop, repeats bool) {
+	emit := func() {
+		if l.which != "" {
+			g.w("switch %s {", l.which)
+		}
+		for i, f := range l.funcs {
+			if i == len(l.funcs)-1 && l.which != "" {
+				g.w("default:")
+			} else if l.which != "" {
+				g.w("case %d:", i)
+			}
+			for j, p := range paramsOf(f) {
+				if next := l.next[i][j]; next != "" && p.sym.Name != "_" {
+					g.w("%s := %s", g.local(p.sym), next)
+					g.w("_ = %s", g.local(p.sym))
+				}
+			}
+			g.emitExpr(f.Body, toReturn)
+		}
+		if l.which != "" {
+			g.w("}")
+		}
+	}
+	if !repeats {
+		emit()
+		return
+	}
+	g.loops = append(g.loops, l)
+	turn := g.indented(emit)
+	g.loops = g.loops[:len(g.loops)-1]
+	if l.labeled { // Go rejects a label that nothing uses
+		g.w("%s:", l.label)
+	}
+	g.w("for {\n%s}", turn)
 }
 
 // sharedLoop returns the loop for functions that jump to each other, and the parameters of
 // the function that runs it. The functions share those that have the same type.
-func (g *goGen) sharedLoop(group *ir.FuncGroup) (goLoop, string) {
-	l := goLoop{funcs: group.Funcs, which: "which", slotsOf: make([][]int, len(group.Funcs))}
-	list := []string{"which int"}
-	for i, f := range group.Funcs {
+func (g *goGen) sharedLoop(group *ir.FuncGroup) (*loop, []string) {
+	l := &loop{funcs: group.Funcs, which: "which", label: g.label("loop")}
+	var types []string
+	for _, f := range group.Funcs {
+		var next []string
 		taken := map[int]bool{}
-		for _, p := range g.paramsOf(f) {
-			slot := -1
-			for j, s := range l.slots {
-				if s.goType == p.goType && !taken[j] {
-					slot = j
-					break
-				}
+		for _, p := range paramsOf(f) {
+			i := 0
+			for i < len(types) && (taken[i] || types[i] != g.goType(p)) {
+				i++
 			}
-			if slot < 0 {
-				slot = len(l.slots)
-				l.slots = append(l.slots, goSlot{fmt.Sprintf("next%d", slot), p.goType})
-				list = append(list, fmt.Sprintf("next%d %s", slot, p.goType))
+			if i == len(types) {
+				types = append(types, g.goType(p))
 			}
-			taken[slot] = true
-			l.slotsOf[i] = append(l.slotsOf[i], slot)
+			taken[i] = true
+			next = append(next, fmt.Sprintf("next%d", i))
 		}
+		l.next = append(l.next, next)
 	}
-	return l, strings.Join(list, ", ")
+	params := []string{"which int"}
+	for i, ty := range types {
+		params = append(params, fmt.Sprintf("next%d %s", i, ty))
+	}
+	return l, params
 }
 
-// enterLoop returns the parameters of one of the functions in a loop, and a call that
-// starts the loop with it.
-func (g *goGen) enterLoop(l goLoop, i int, loopName string) (params, call string) {
-	args := make([]string, 1+len(l.slots))
-	args[0] = fmt.Sprint(i)
-	for j := range l.slots {
-		args[j+1] = "nil"
+// startShared returns the parameters of one of the functions in a shared loop, and a call
+// that starts the loop with it. shared are the parameters of the loop.
+func (g *goGen) startShared(l *loop, shared []string, i int, loopName string) (params, call string) {
+	list := make([]string, 0, len(shared))
+	for j, p := range paramsOf(l.funcs[i]) {
+		list = append(list, l.next[i][j]+" "+g.goType(p))
 	}
-	var list []string
-	for j, p := range g.paramsOf(l.funcs[i]) {
-		name := fmt.Sprintf("a%d", j)
-		list = append(list, name+" "+p.goType)
-		args[l.slotsOf[i][j]+1] = name
+	args := []string{fmt.Sprint(i)}
+	for j, param := range shared[1:] {
+		if slices.Contains(list, param) {
+			args = append(args, fmt.Sprintf("next%d", j))
+		} else {
+			args = append(args, "nil")
+		}
 	}
 	return strings.Join(list, ", "), fmt.Sprintf("%s(%s)", loopName, strings.Join(args, ", "))
 }
 
-// emitJump starts the next round of a loop.
+// emitJump starts the next turn of a loop.
 func (g *goGen) emitJump(e ir.EJump) {
-	l := g.loops[len(g.loops)-1]
-	i := slices.IndexFunc(l.funcs, func(f *ir.Func) bool { return f.Sym == e.Sym })
-	var to, values []string
-	if l.which != "" {
-		to, values = append(to, l.which), append(values, fmt.Sprint(i))
+	variables, values, then, ok := jumpTo(g.loops, e.Sym, slices.Concat(g.dictNames(e.Dicts), g.atoms(e.Args)))
+	if !ok {
+		panic("a jump to " + e.Sym.Name + ", which is in no loop")
 	}
-	args := slices.Concat(g.dictNames(e.Dicts), g.atoms(e.Args))
-	for j, slot := range l.slotsOf[i] {
-		if slot >= 0 {
-			to, values = append(to, l.slots[slot].name), append(values, args[j])
-		}
+	if len(variables) > 0 {
+		g.w("%s = %s", strings.Join(variables, ", "), strings.Join(values, ", "))
 	}
-	if len(to) > 0 {
-		g.w("%s = %s", strings.Join(to, ", "), strings.Join(values, ", "))
+	if then != "" {
+		g.w("%s", then)
 	}
-	g.w("continue")
 }
 
 func (g *goGen) emitNewDict(d ir.DictDef) {
@@ -305,8 +321,13 @@ func (g *goGen) emitExpr(expr ir.Expr, to goDest) {
 		g.emitLet(e)
 		g.emitExpr(e.Body, to)
 	case ir.EFuncs:
-		g.emitLocalFuncs(e.Groups)
-		g.emitExpr(e.Body, to)
+		if last := len(e.Groups) - 1; e.Groups[last].Joined {
+			g.emitLocalFuncs(e.Groups[:last])
+			g.emitJoined(e.Body, e.Groups[last])
+		} else {
+			g.emitLocalFuncs(e.Groups)
+			g.emitExpr(e.Body, to)
+		}
 	case ir.ELetDict:
 		g.emitNewDict(e.DictDef)
 		g.emitExpr(e.Body, to)
@@ -433,7 +454,8 @@ func (g *goGen) indented(emit func()) string {
 }
 
 func (g *goGen) lambda(c ir.CLambda) string {
-	g.loops = append(g.loops, goLoop{})
+	outer := g.loops
+	g.loops = nil
 	text := ""
 	for i, p := range c.Params {
 		if i > 0 {
@@ -442,7 +464,7 @@ func (g *goGen) lambda(c ir.CLambda) string {
 		text += fmt.Sprintf("func(%s any) any { ", g.local(p.Sym))
 	}
 	text = strings.TrimSuffix(text, " ") + "\n" + g.indented(func() { g.emitExpr(c.Body, toReturn) }) + "}" + strings.Repeat(" }", len(c.Params)-1)
-	g.loops = g.loops[:len(g.loops)-1]
+	g.loops = outer
 	return text
 }
 

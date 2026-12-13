@@ -8,21 +8,130 @@ import (
 )
 
 // This file turns tail calls into jumps. A tail call is a call whose result is the result
-// of the function that it is in. If functions make tail calls of each other in a circle,
-// also a single one of itself, they become a FuncGroup with Loop. So a program that only
-// recurses in this way needs no stack for it. Other tail calls are calls like others: each
-// leads to a function that cannot come back this way, so they do not pile up.
+// of the function that it is in.
+//
+// If functions make tail calls of each other in a circle, also a single one of itself, they
+// become a FuncGroup with Loop. So a program that only recurses in this way needs no stack
+// for it. Other tail calls are calls like others: each leads to a function that cannot come
+// back this way, so they do not pile up.
+//
+// A local function that is only ever called at the end of the function around it is no
+// function at all then. It is Joined to it, and calling it is a jump. In
+//
+//	total xs =
+//	    let rec go acc rest =
+//	        match rest
+//	            when [x|more] ->
+//	                go (acc + x) more
+//	            when [] ->
+//	                acc
+//	    in go 0 xs
+//
+// go becomes a loop in total. If go made tail calls of total, both would be part of one loop.
 
-// makeLoops finds the loops among functions that can use each other, and in all of them.
-func makeLoops(groups []*FuncGroup) []*FuncGroup {
-	var funcs []*Func
-	number := map[*symbol.Symbol]int{}
-	for _, g := range groups {
-		for _, f := range g.Funcs {
-			f.Body = localLoops(f.Body)
-			number[f.Sym] = len(funcs)
-			funcs = append(funcs, f)
+// loopsIn finds the loops in an expression. atEnd says that it is the end of a function, so
+// that what it results in is the result of that.
+func loopsIn(expr Expr, atEnd bool) Expr {
+	inside := func(c CExpr, atEnd bool) CExpr {
+		switch c := c.(type) {
+		case CIf:
+			c.Then, c.Else = loopsIn(c.Then, atEnd), loopsIn(c.Else, atEnd)
+			return c
+		case CMatch:
+			c.Arms = slices.Clone(c.Arms)
+			for i, arm := range c.Arms {
+				c.Arms[i].Body = loopsIn(arm.Body, atEnd)
+			}
+			return c
+		case CLambda:
+			c.Body = loopsIn(c.Body, true)
+			return c
+		case CBlock:
+			c.Body = loopsIn(c.Body, false)
+			return c
 		}
+		return c
+	}
+	switch e := expr.(type) {
+	case EComplex:
+		e.C = inside(e.C, atEnd)
+		return e
+	case ELet:
+		e.Bind, e.Body = inside(e.Bind, false), loopsIn(e.Body, atEnd)
+		return e
+	case EFuncs:
+		var funcs []*Func
+		for _, g := range e.Groups {
+			for _, f := range g.Funcs {
+				f.Body = loopsIn(f.Body, true)
+				funcs = append(funcs, f)
+			}
+		}
+		e.Body = loopsIn(e.Body, atEnd)
+		var joined []*Func
+		if atEnd {
+			joined = e.join(funcs)
+		}
+		e.Groups = makeLoops(slices.DeleteFunc(funcs, func(f *Func) bool { return slices.Contains(joined, f) }))
+		if len(joined) > 0 {
+			g := &FuncGroup{Funcs: joined, Joined: true}
+			for _, f := range joined {
+				jumps(f.Body, func(j EJump) {
+					g.Loop = g.Loop || slices.ContainsFunc(joined, func(f *Func) bool { return f.Sym == j.Sym })
+				})
+			}
+			e.Groups = append(e.Groups, g)
+		}
+		return e
+	case ELetDict:
+		e.Body = loopsIn(e.Body, atEnd)
+		return e
+	}
+	return expr
+}
+
+// join finds the local functions that are only called at the end of e, or at the end of each
+// other, and replaces these calls by jumps.
+func (e *EFuncs) join(funcs []*Func) []*Func {
+	mentions := map[*symbol.Symbol]int{}
+	Refs(*e, func(s *symbol.Symbol) { mentions[s]++ })
+	joined := slices.Clone(funcs)
+	for {
+		calls := map[*symbol.Symbol]int{}
+		note := func(c CCall) Expr { calls[c.Sym]++; return nil }
+		tailCalls(e.Body, note)
+		for _, f := range joined {
+			tailCalls(f.Body, note)
+		}
+		before := len(joined)
+		joined = slices.DeleteFunc(joined, func(f *Func) bool { return calls[f.Sym] != mentions[f.Sym] })
+		if len(joined) == before {
+			break
+		}
+	}
+	jump := jumpTo(joined)
+	e.Body = tailCalls(e.Body, jump)
+	for _, f := range joined {
+		f.Body = tailCalls(f.Body, jump)
+	}
+	return joined
+}
+
+// jumpTo returns a function that makes jumps of the calls of some functions.
+func jumpTo(funcs []*Func) func(CCall) Expr {
+	return func(c CCall) Expr {
+		if !slices.ContainsFunc(funcs, func(f *Func) bool { return f.Sym == c.Sym }) {
+			return nil
+		}
+		return EJump{Callee: c.Callee, Args: c.Args, Ty: c.Ty}
+	}
+}
+
+// makeLoops groups functions that can use each other. The loops in them have been found.
+func makeLoops(funcs []*Func) []*FuncGroup {
+	number := map[*symbol.Symbol]int{}
+	for i, f := range funcs {
+		number[f.Sym] = i
 	}
 	calls := make([][]int, len(funcs))
 	for i, f := range funcs {
@@ -43,52 +152,48 @@ func makeLoops(groups []*FuncGroup) []*FuncGroup {
 			g.Funcs = append(g.Funcs, funcs[j])
 		}
 		if g.Loop {
-			g.makeLoop()
+			jump := jumpTo(g.Funcs)
+			for _, f := range g.Funcs {
+				f.Body = tailCalls(f.Body, jump)
+			}
+		}
+		if g.Loop && len(g.Funcs) == 1 {
+			g.Funcs[0].findFixed()
 		}
 		out[i] = g
 	}
 	return out
 }
 
-// makeLoop replaces the tail calls in a loop by jumps.
-func (g *FuncGroup) makeLoop() {
-	var jumps []EJump
-	for _, f := range g.Funcs {
-		f.Body = tailCalls(f.Body, func(c CCall) Expr {
-			if !slices.ContainsFunc(g.Funcs, func(f *Func) bool { return f.Sym == c.Sym }) {
-				return nil
-			}
-			jump := EJump{Callee: c.Callee, Args: c.Args, Ty: c.Ty}
-			jumps = append(jumps, jump)
-			return jump
-		})
-	}
-	if len(g.Funcs) > 1 {
-		return
-	}
-	f := g.Funcs[0]
-	fixed := map[*symbol.Symbol]bool{}
+// findFixed finds out what is the same in all rounds of a function that only jumps to
+// itself. Dictionaries that depend on nothing else are made before the first round.
+func (f *Func) findFixed() {
 	for i := range f.Dicts {
-		d := &f.Dicts[i]
-		d.Fixed = !slices.ContainsFunc(jumps, func(j EJump) bool { return j.Dicts[i] != d.Sym })
-		if !d.Fixed {
-			fixed[d.Sym] = false
-		}
+		f.Dicts[i].Fixed = true
 	}
 	for i := range f.Params {
-		p := &f.Params[i]
-		p.Fixed = !slices.ContainsFunc(jumps, func(j EJump) bool {
-			v, ok := j.Args[i].(AVar)
-			return !ok || v.Sym != p.Sym
-		})
+		f.Params[i].Fixed = true
 	}
-	// Dictionaries that are the same in every round are made before the first
+	jumps(f.Body, func(j EJump) {
+		if j.Sym != f.Sym {
+			return
+		}
+		for i, d := range j.Dicts {
+			f.Dicts[i].Fixed = f.Dicts[i].Fixed && d == f.Dicts[i].Sym
+		}
+		for i, arg := range j.Args {
+			v, ok := arg.(AVar)
+			f.Params[i].Fixed = f.Params[i].Fixed && ok && v.Sym == f.Params[i].Sym
+		}
+	})
+	changes := map[*symbol.Symbol]bool{}
+	for _, d := range f.Dicts {
+		changes[d.Sym] = !d.Fixed
+	}
 	f.Body = liftDicts(f.Body, func(d DictDef) bool {
-		for _, need := range d.Needs {
-			if _, changes := fixed[need]; changes {
-				fixed[d.Sym] = false
-				return false
-			}
+		if slices.ContainsFunc(d.Needs, func(need *symbol.Symbol) bool { return changes[need] }) {
+			changes[d.Sym] = true
+			return false
 		}
 		f.Entry = append(f.Entry, d)
 		return true
@@ -119,6 +224,9 @@ func tailCalls(expr Expr, visit func(CCall) Expr) Expr {
 		e.Body = tailCalls(e.Body, visit)
 		return e
 	case EFuncs:
+		for _, f := range e.joined() {
+			f.Body = tailCalls(f.Body, visit)
+		}
 		e.Body = tailCalls(e.Body, visit)
 		return e
 	case ELetDict:
@@ -126,6 +234,41 @@ func tailCalls(expr Expr, visit func(CCall) Expr) Expr {
 		return e
 	}
 	return expr
+}
+
+// joined returns the functions that are parts of the one around them.
+func (e EFuncs) joined() []*Func {
+	if last := e.Groups[len(e.Groups)-1]; last.Joined {
+		return last.Funcs
+	}
+	return nil
+}
+
+// jumps calls visit for the jumps of a function.
+func jumps(expr Expr, visit func(EJump)) {
+	switch e := expr.(type) {
+	case EComplex:
+		switch c := e.C.(type) {
+		case CIf:
+			jumps(c.Then, visit)
+			jumps(c.Else, visit)
+		case CMatch:
+			for _, arm := range c.Arms {
+				jumps(arm.Body, visit)
+			}
+		}
+	case ELet:
+		jumps(e.Body, visit)
+	case EFuncs:
+		for _, f := range e.joined() {
+			jumps(f.Body, visit)
+		}
+		jumps(e.Body, visit)
+	case ELetDict:
+		jumps(e.Body, visit)
+	case EJump:
+		visit(e)
+	}
 }
 
 // liftDicts removes the dictionaries for which take returns true that a function makes in
@@ -164,45 +307,6 @@ func liftDicts(expr Expr, take func(DictDef) bool) Expr {
 		if taken {
 			return e.Body
 		}
-		return e
-	}
-	return expr
-}
-
-// localLoops finds the loops among the local functions in an expression.
-func localLoops(expr Expr) Expr {
-	inside := func(c CExpr) CExpr {
-		switch c := c.(type) {
-		case CIf:
-			c.Then, c.Else = localLoops(c.Then), localLoops(c.Else)
-			return c
-		case CMatch:
-			c.Arms = slices.Clone(c.Arms)
-			for i, arm := range c.Arms {
-				c.Arms[i].Body = localLoops(arm.Body)
-			}
-			return c
-		case CLambda:
-			c.Body = localLoops(c.Body)
-			return c
-		case CBlock:
-			c.Body = localLoops(c.Body)
-			return c
-		}
-		return c
-	}
-	switch e := expr.(type) {
-	case EComplex:
-		e.C = inside(e.C)
-		return e
-	case ELet:
-		e.Bind, e.Body = inside(e.Bind), localLoops(e.Body)
-		return e
-	case EFuncs:
-		e.Groups, e.Body = makeLoops(e.Groups), localLoops(e.Body)
-		return e
-	case ELetDict:
-		e.Body = localLoops(e.Body)
 		return e
 	}
 	return expr

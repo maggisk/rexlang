@@ -174,7 +174,8 @@ type goGen struct {
 	traits    map[*symbol.Symbol]*goTrait
 	impls     map[*ir.Impl]string // the struct that is the dictionary of an impl
 	constants []ir.DConst
-	loops     []goLoop     // around this place
+	loops     []*loop      // those of the function that is being emitted which are around this place
+	labels    int          // how many there are
 	tuples    map[int]bool // the sizes of tuples that occur
 
 	// test mode support

@@ -36,7 +36,11 @@ func (p printer) expr(expr Expr, level int) string {
 	case EFuncs:
 		text := ""
 		for _, g := range e.Groups {
-			text += "let " + p.group(g, level) + "\n"
+			text += "let "
+			if g.Joined {
+				text += "joined "
+			}
+			text += p.group(g, level) + "\n"
 		}
 		return text + "in " + p.expr(e.Body, level)
 	case ELetDict:

@@ -32,7 +32,7 @@ func Lower(p *core.Program, tests bool) *Program {
 	}
 	l.prepare(used)
 	var declared, traits, impls, constants, last []Decl
-	var functions []*FuncGroup
+	var functions []*Func
 	for _, m := range used {
 		l.source = m.Source
 		for _, t := range Types(m) {
@@ -53,14 +53,14 @@ func Lower(p *core.Program, tests bool) *Program {
 				impl := l.impls[step.Impl]
 				impls = append(impls, DImpl{impl})
 				for i, b := range step.Impl.Methods {
-					functions = append(functions, &FuncGroup{Funcs: []*Func{l.method(impl, i, b)}})
+					functions = append(functions, l.method(impl, i, b))
 				}
 				continue
 			}
 			for _, b := range step.Group.Bindings {
 				switch {
 				case !l.constants[b.Sym]:
-					functions = append(functions, &FuncGroup{Funcs: []*Func{l.function(b)}})
+					functions = append(functions, l.function(b))
 				case !b.PerUse: // otherwise it is _ = sort, of which nothing says what it sorts
 					constants = append(constants, DConst{Sym: b.Sym, Scheme: b.Scheme, Body: l.body(b.Body)})
 				}
@@ -317,12 +317,12 @@ func (l *lowerer) callee(v *core.Var) (Callee, bool) {
 // ---------------------------------------------------------------------------
 
 // body lowers the value of a constant, or a test.
-func (l *lowerer) body(e core.Expr) Expr { return localLoops(sweep(l.expr(e))) }
+func (l *lowerer) body(e core.Expr) Expr { return loopsIn(sweep(l.expr(e)), false) }
 
 // function lowers a definition at top level that is a function.
 func (l *lowerer) function(b *core.Binding) *Func {
 	f := l.makeFunction(&Func{Sym: b.Sym, Scheme: b.Scheme}, b.Body, l.params[b.Sym])
-	f.Body = sweep(f.Body)
+	f.Body = loopsIn(sweep(f.Body), true)
 	return f
 }
 
@@ -340,7 +340,7 @@ func (l *lowerer) method(impl *Impl, i int, b *core.Binding) *Func {
 		Impl:   impl,
 		Method: b.Sym,
 	}, b.Body, l.params[impl.Methods[i]])
-	f.Body = sweep(f.Body)
+	f.Body = loopsIn(sweep(f.Body), true)
 	return f
 }
 

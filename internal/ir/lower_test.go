@@ -465,10 +465,24 @@ isOdd n = n != 0 && isEven (n - 1)
 
 notInTheLoop n = isEven n
 
-count n = let rec go i acc = if i == n then acc else i + 1 |> (go |> flip) acc
-    in go 0 0
+-- go is a part of count, and so is next, which goes back to the start of it
+count n acc =
+    let next k = count (n - 1) (acc + k)
+    in
+    let rec go i = if i % 3 == 0 then next i else go (i + 1)
+    in if n == 0 then acc else go n
 
-flip f a b = f b a
+-- here it is a function, because something gets it
+apart n =
+    let rec go i = if i == n then i else go (i + 1)
+    in twice go n
+
+-- and here because that is not the end
+middle n =
+    let rec go i = if i == n then i else go (i + 1)
+    in go 0 + 1
+
+twice f x = f (f x)
 
 main _ = 0
 `, `
@@ -486,6 +500,39 @@ else
     false
 
 notInTheLoop = \n -> isEven(n)
+
+loop count = \n acc -> let joined next = \k -> let _t = n Sub 1
+in let _t = acc Add k
+in jump count(_t, _t)
+in let joined loop go = \i -> let _t = i Mod 3
+in let _t = _t Eq 0
+in if _t then
+    jump next(i)
+else
+    let _t = i Add 1
+in jump go(_t)
+in let _t = n Eq 0
+in if _t then
+    acc
+else
+    jump go(n)
+
+apart = \n -> let loop go = \i -> let _t = i Eq n
+in if _t then
+    i
+else
+    let _t = i Add 1
+in jump go(_t)
+in twice[Int](go, n)
+
+middle = \n -> let loop go = \i -> let _t = i Eq n
+in if _t then
+    i
+else
+    let _t = i Add 1
+in jump go(_t)
+in let _t = go(0)
+in _t Add 1
 `},
 		{"applications", `
 add a b = a + b

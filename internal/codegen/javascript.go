@@ -34,6 +34,7 @@ func newJsGen(companions []JSCompanion, moduleMode string, testMode bool) *jsGen
 		never:       map[*symbol.Symbol]string{},
 		impls:       map[*ir.Impl]string{},
 		returnsUnit: map[*symbol.Symbol]bool{},
+		notJoined:   map[*ir.FuncGroup]bool{},
 		companions:  companions,
 		moduleMode:  moduleMode,
 		testMode:    testMode,
@@ -106,7 +107,9 @@ type jsGen struct {
 	impls  map[*ir.Impl]string       // the class of the dictionaries of an impl
 	// Functions in companion files with the result (). They can return anything, such as null
 	returnsUnit map[*symbol.Symbol]bool
-	loops       []jsLoop // around this place
+	loops       []*loop                // those of the function that is being emitted which are around this place
+	labels      int                    // how many there are
+	notJoined   map[*ir.FuncGroup]bool // see areFunctions
 
 	usesConcurrency bool // of Std:Process
 	usesJsFfi       bool // of Std:Js
