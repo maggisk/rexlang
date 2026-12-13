@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -42,7 +43,7 @@ type options struct {
 }
 
 func main() {
-	opts := options{target: "native"}
+	var opts options
 	var args []string
 	for _, a := range os.Args[1:] {
 		switch {
@@ -62,9 +63,8 @@ func main() {
 	if len(args) == 0 {
 		exitUsage(usage)
 	}
-	if opts.target != "native" && opts.target != "browser" {
-		fmt.Fprintf(os.Stderr, "%sError%s: unknown target '%s'. Use --target=native or --target=browser.\n", colorRed, colorReset, opts.target)
-		os.Exit(1)
+	if opts.target != "" && opts.target != "native" && opts.target != "browser" {
+		failUsage("unknown target '%s'. Use --target=native or --target=browser.", opts.target)
 	}
 
 	command, args := args[0], args[1:]
@@ -87,7 +87,7 @@ func main() {
 		opts.build(file, out)
 	case "--compile":
 		const usage = "Usage: rex --compile --target=browser [--out=<dir>] <file.rex>"
-		if opts.target != "browser" {
+		if opts.target == "" {
 			exitUsage(usage)
 		}
 		out, file := outAndFile(args, usage)
@@ -147,14 +147,26 @@ func onlyFile(args []string, usage string) string {
 	return args[0]
 }
 
-// fileFor returns the file that a program starts with. A file for one target,
-// such as Foo.browser.rex, stands for the module Foo on that target.
-func (o *options) fileFor(path string) string {
+// commandFor says how to make a program from a file for a target.
+var commandFor = map[string]string{"native": "rex build", "browser": "rex --compile --target=browser"}
+
+// fileFor returns the file that a program starts with, and settles the target. A
+// file for one target, such as Foo.browser.rex, stands for the module Foo on that
+// target. only is the target that the command is for, or "" if it is for all.
+func (o *options) fileFor(path, only string) string {
 	base, target := modules.SplitTarget(path)
+	switch {
+	case only != "" && o.target != "" && o.target != only:
+		failUsage("this command is for the %s target, not for %s. Write: %s %s", only, o.target, commandFor[o.target], path)
+	case only != "" && target != "" && target != only:
+		failUsage("%s is for the %s target, and this command is for %s. Write: %s %s", path, target, only, commandFor[target], path)
+	case o.target != "" && target != "" && o.target != target:
+		failUsage("%s is for the %s target, not for %s. Leave out --target=%s", path, target, o.target, o.target)
+	}
+	o.target = cmp.Or(only, target, o.target, "native")
 	if target == "" {
 		return path
 	}
-	o.target = target
 	if _, err := os.Stat(base); err != nil {
 		return path // the module is only for this target
 	}
@@ -162,12 +174,18 @@ func (o *options) fileFor(path string) string {
 	return base
 }
 
+// failUsage ends the command because of how it was called.
+func failUsage(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "%sError%s: %s\n", colorRed, colorReset, fmt.Sprintf(format, args...))
+	os.Exit(1)
+}
+
 // ---------------------------------------------------------------------------
 // Commands
 // ---------------------------------------------------------------------------
 
 func (o options) run(path string, programArgs []string) {
-	r := o.mustCheck(o.fileFor(path), compile.Program)
+	r := o.mustCheck(o.fileFor(path, "native"), compile.Program)
 	err := r.UseNative(func(binary string) error {
 		compileTiming.print()
 		cmd := exec.Command(binary, programArgs...)
@@ -183,7 +201,7 @@ func (o options) run(path string, programArgs []string) {
 }
 
 func (o options) build(path, out string) {
-	path = o.fileFor(path)
+	path = o.fileFor(path, "native")
 	if out == "" {
 		out = strings.ToLower(strings.TrimSuffix(filepath.Base(path), ".rex"))
 	}
@@ -205,7 +223,7 @@ func (o options) build(path, out string) {
 
 // compileGo keeps the generated Go code in <name>_go/.
 func (o options) compileGo(path string) {
-	path = o.fileFor(path)
+	path = o.fileFor(path, "native")
 	r := o.mustCheck(path, compile.Program)
 	out := strings.TrimSuffix(filepath.Base(path), ".rex")
 	dir := out + "_go"
@@ -220,7 +238,7 @@ func (o options) compileGo(path string) {
 }
 
 func (o options) compileJavaScript(path, dir string) {
-	path = o.fileFor(path)
+	path = o.fileFor(path, "browser")
 	r := o.mustCheck(path, compile.Program)
 	if dir == "" {
 		dir = "dist"
@@ -236,14 +254,14 @@ func (o options) compileJavaScript(path, dir string) {
 }
 
 func (o options) showTypes(path string) {
-	r := o.mustCheck(o.fileFor(path), compile.Library)
+	r := o.mustCheck(o.fileFor(path, ""), compile.Library)
 	for _, s := range r.Definitions() {
 		fmt.Printf("%s : %s\n", s.Name, types.SchemeToString(r.Types.TypeOf(s)))
 	}
 }
 
 func (o options) showGraph(path string) {
-	r := o.mustCheck(o.fileFor(path), compile.Editing)
+	r := o.mustCheck(o.fileFor(path, ""), compile.Editing)
 	prog, err := r.Reachable(r.Definitions())
 	if err != nil {
 		fail(err)
@@ -258,7 +276,7 @@ func (o options) checkProject() {
 	if err != nil {
 		fail(err)
 	}
-	p, err := compile.CheckProject(cwd, o.target)
+	p, err := compile.CheckProject(cwd, cmp.Or(o.target, "native"))
 	if p != nil {
 		for _, w := range p.Warnings {
 			printWarning(w)

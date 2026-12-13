@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -11,32 +12,31 @@ import (
 	"sync"
 
 	"github.com/maggisk/rexlang/internal/compile"
+	"github.com/maggisk/rexlang/internal/modules"
 )
 
 // runTestFiles runs the tests in all files on one target and reports whether
 // every file compiled and passed.
 func (o options) runTestFiles(files []string, only string) bool {
 	// An overlay file such as Foo.browser.rex picks its own target.
-	requested := o.target
+	targetOf := func(file string) string {
+		_, target := modules.SplitTarget(file)
+		return cmp.Or(target, o.target, "native")
+	}
 	paths := make([]string, len(files))
-	firstTarget := ""
-	for i, file := range files {
-		o.target = requested
-		paths[i] = o.fileFor(file)
-		if i == 0 {
-			firstTarget = o.target
-		} else if o.target != firstTarget {
-			fmt.Fprintf(os.Stderr, "%sError%s: %s runs on the %s target and %s on the %s target. Test them in separate runs.\n",
-				colorRed, colorReset, files[0], firstTarget, file, o.target)
-			return false
+	for _, file := range files {
+		if targetOf(file) != targetOf(files[0]) {
+			failUsage("%s runs on the %s target and %s on the %s target. Test them in separate runs.", files[0], targetOf(files[0]), file, targetOf(file))
 		}
+	}
+	for i, file := range files {
+		paths[i] = o.fileFor(file, "")
 	}
 	run := runNativeTests
 	if o.target == "browser" {
 		node, err := exec.LookPath("node")
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "%sError%s: browser tests run on Node.js, but 'node' was not found on your PATH. Install it from https://nodejs.org and try again.\n", colorRed, colorReset)
-			return false
+			failUsage("browser tests run on Node.js, but 'node' was not found on your PATH. Install it from https://nodejs.org and try again.")
 		}
 		run = func(r *compile.Result, only string, stdout, stderr io.Writer) bool {
 			return runBrowserTests(node, r, only, stdout, stderr)
