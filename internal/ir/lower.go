@@ -171,34 +171,49 @@ func (l *lowerer) prepare(used []*core.Module) {
 					name := step.Impl.Target.String() + ":" + b.Sym.Name
 					s := &symbol.Symbol{Name: name, Kind: symbol.Value, Module: m.ID, Owner: step.Impl.Trait, Line: step.Impl.Line}
 					impl.Methods = append(impl.Methods, s)
-					l.params[s] = lambdas(b.Body)
+					l.params[s] = arity(b.Scheme.Ty)
 				}
 				l.impls[step.Impl] = impl
 				continue
 			}
 			for _, b := range step.Group.Bindings {
-				if n := lambdas(b.Body); n > 0 || b.PerUse && b.Sym.Name != "_" {
+				switch n := lambdas(b.Body); {
+				case n > 0:
 					l.params[b.Sym] = n
-				} else {
+				case b.PerUse && b.Sym.Name != "_":
+					l.params[b.Sym] = arity(b.Scheme.Ty)
+				default:
 					l.constants[b.Sym] = true
 				}
 			}
 		}
 	}
-	// Each definition comes after those that it mentions, so this finds chains too
-	for _, m := range used {
-		for _, step := range m.Steps {
-			if step.Impl != nil {
-				for i, b := range step.Impl.Methods {
-					n := lambdas(b.Body) + l.missing(b)
-					l.params[l.impls[step.Impl].Methods[i]] = n
-					l.slots[b.Sym] = min(l.slots[b.Sym], n)
-				}
-				continue
+	// For the rest, one number depends on others: counter = next takes as many arguments as
+	// every impl of next does, and an impl can itself be next = counter. So they all start as
+	// high as their types allow, and go down until each fits those that it depends on. A
+	// lower number never lets another one go up (see missing), so this ends, and the result
+	// is the same in whatever order the definitions are looked at.
+	for changed := true; changed; {
+		changed = false
+		reduce := func(counts map[*symbol.Symbol]int, s *symbol.Symbol, n int) {
+			if n < counts[s] {
+				counts[s], changed = n, true
 			}
-			for _, b := range step.Group.Bindings {
-				if b.PerUse && !l.constants[b.Sym] {
-					l.params[b.Sym] = l.missing(b)
+		}
+		for _, m := range used {
+			for _, step := range m.Steps {
+				if step.Impl != nil {
+					for i, b := range step.Impl.Methods {
+						n := lambdas(b.Body) + l.missing(b)
+						reduce(l.params, l.impls[step.Impl].Methods[i], n)
+						reduce(l.slots, b.Sym, n)
+					}
+					continue
+				}
+				for _, b := range step.Group.Bindings {
+					if b.PerUse && !l.constants[b.Sym] {
+						reduce(l.params, b.Sym, l.missing(b))
+					}
 				}
 			}
 		}
@@ -232,7 +247,8 @@ func lambdas(body core.Expr) int {
 //
 // the body is a known function that lacks arguments, and evaluating it does nothing. So
 // this is the same as show a = showCard a, and then everything that calls show can do so
-// with its argument.
+// with its argument. If any function in the body takes fewer arguments, the result is the
+// same or lower, never higher.
 func (l *lowerer) missing(b *core.Binding) int {
 	body := b.Body
 	for lambda, ok := body.(*core.Lambda); ok; lambda, ok = body.(*core.Lambda) {

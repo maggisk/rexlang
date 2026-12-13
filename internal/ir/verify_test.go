@@ -31,6 +31,18 @@ impl Pair Int where
 
 ones x = one x
 
+-- impls that get their arguments from a function that lacks them, or not all at once
+trait Sum a where
+    sum : a -> Int -> Int -> Int
+
+impl Sum Bool where
+    sum _ = plus 1
+
+impl Sum Int where
+    sum a = if a == 0 then plus a else plus 2
+
+plus a b c = a + b + c
+
 trait Parse a where
     parse : String -> a
 
@@ -146,7 +158,9 @@ local z =
 twos = local "" ++ ping 3 1 "a" ++ two 1 "x" 2 ++ rounds 1 "" 2 "" ++ nest 2 1 ++ back 1 2 ++ partly 1 ++ show (more 2)
 
 -- needs twos, but only through the impl
-late = show (Place "x" 1.0) ++ list (Place "x" 1.0)
+late = show (Place "x" 1.0) ++ list (Place "x" 1.0) ++ show (sumOf 1 + sumOf true)
+
+sumOf x = sum x 1 2
 
 list : Show a => a -> String
 list x = show [x]
@@ -510,6 +524,22 @@ func TestVerifyCatchesMistakes(t *testing.T) {
 			s := symbol.NewLocal("x", diag.Span{})
 			f.Body = ir.ELet{Sym: s, Scheme: types.Scheme{Ty: types.TInt}, Bind: ir.CBlock{Body: f.Body}, Body: ir.EAtom{A: ir.AVar{Sym: s, Ty: types.TInt}}}
 		}, "go is joined to something that is no function"},
+		"an impl gets arguments one by one that it could take at once": {func(p *ir.Program) {
+			f := function(p, "Bool:sum")
+			last := f.Params[2]
+			f.Params = f.Params[:2]
+			c := f.Body.(ir.EComplex).C.(ir.CCall)
+			f.Body = ir.EComplex{C: ir.CPartial{Callee: c.Callee, Args: c.Args[:2], Ty: types.TFun(last.Ty, c.Ty)}}
+		}, "Bool:sum has 2 parameters, and should have 3"},
+		"an impl waits for an argument before it does something": {func(p *ir.Program) {
+			f := function(p, "Int:sum")
+			arg, rest := symbol.NewLocal("b", diag.Span{}), symbol.NewLocal("x", diag.Span{})
+			_, ty, _ := types.SplitFun(f.Scheme.Ty)
+			_, result, _ := types.SplitFun(ty)
+			f.Params = append(f.Params, ir.Param{Sym: arg, Ty: types.TInt})
+			f.Body = ir.ELet{Sym: rest, Scheme: types.Scheme{Ty: ty}, Bind: ir.CBlock{Body: f.Body}, Body: ir.EComplex{C: ir.CApp{
+				Func: ir.AVar{Sym: rest, Ty: ty}, Arg: ir.AVar{Sym: arg, Ty: types.TInt}, Ty: result}}}
+		}, "Int:sum has 2 parameters, and should have 1"},
 		"a type is gone": {func(p *ir.Program) {
 			i := slices.IndexFunc(p.Decls, func(d ir.Decl) bool { x, ok := d.(ir.DType); return ok && x.Sym.Name == "User" })
 			p.Decls = slices.Delete(p.Decls, i, i+1)

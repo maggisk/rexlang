@@ -32,6 +32,7 @@ func Verify(p *Program) error {
 		slots:     map[*symbol.Symbol]MethodSlot{},
 		dicts:     map[*symbol.Symbol]*dictInfo{},
 		impls:     map[*Impl]bool{},
+		implOf:    map[*core.Impl]*Impl{},
 		bindings:  map[*symbol.Symbol]*core.Binding{},
 		bound:     map[*symbol.Symbol]bool{},
 		proved:    map[proof]bool{},
@@ -122,6 +123,7 @@ type verifier struct {
 	slots     map[*symbol.Symbol]MethodSlot
 	dicts     map[*symbol.Symbol]*dictInfo // that exist here
 	impls     map[*Impl]bool
+	implOf    map[*core.Impl]*Impl             // those that have a function in the program
 	bindings  map[*symbol.Symbol]*core.Binding // all that the typed tree has, also local ones
 	bound     map[*symbol.Symbol]bool          // local variables that had a value already
 	inScope   []*symbol.Symbol                 // local variables that have one here
@@ -255,6 +257,9 @@ func (v *verifier) declare() {
 			for _, f := range d.Funcs {
 				define(f.Sym)
 				v.funcs[f.Sym] = f
+				if f.Impl != nil {
+					v.implOf[f.Impl.Decl] = f.Impl
+				}
 			}
 		case DDict:
 			kind = 4
@@ -323,8 +328,8 @@ func sameScheme(a, b types.Scheme) bool {
 }
 
 // like requires that a definition has the type of one in the typed tree, and as many
-// parameters as it was written with. A definition that is evaluated for each use can have
-// more, see lowerer.missing.
+// parameters as it was written with. One that is evaluated for each use, and any method of an
+// impl, also has those that its value lacks.
 func (v *verifier) like(b *core.Binding, s *symbol.Symbol, scheme types.Scheme, params int) {
 	if b == nil {
 		fail("the typed tree has no %s", s.Name)
@@ -332,9 +337,70 @@ func (v *verifier) like(b *core.Binding, s *symbol.Symbol, scheme types.Scheme, 
 	if !sameScheme(scheme, b.Scheme) {
 		fail("the type of %s, or the order of its type parameters and constraints, is not that of the typed tree", s.Name)
 	}
-	if n := lambdas(b.Body); params < n || params > n && !b.PerUse || params > arity(b.Scheme.Ty) {
-		fail("%s has %d parameters, and in the typed tree %d", s.Name, params, n)
+	want, body := 0, b.Body
+	for lambda, ok := body.(*core.Lambda); ok; lambda, ok = body.(*core.Lambda) {
+		want, body = want+1, lambda.Body
 	}
+	if b.PerUse || b.Sym.Kind == symbol.Method {
+		want += min(v.lacks(body), arity(body.Type()))
+	}
+	if params != want {
+		fail("%s has %d parameters, and should have %d", s.Name, params, want)
+	}
+}
+
+// lacks returns how many arguments an expression still needs before anything happens. It is
+// more than 0 for a known function that has some of its arguments, or none. These have to be
+// there already: literals, or names of which the value is known. A constant that is worked out
+// for each use is not.
+func (v *verifier) lacks(expr core.Expr) int {
+	switch e := expr.(type) {
+	case *core.App:
+		switch arg := e.Arg.(type) {
+		case *core.Int, *core.Float, *core.String, *core.Bool, *core.Unit:
+		case *core.Var:
+			if n, isFunction := v.takes(arg); isFunction && n == 0 {
+				return 0
+			}
+		default:
+			return 0
+		}
+		return max(0, v.lacks(e.Func)-1)
+	case *core.Var:
+		n, _ := v.takes(e)
+		return n
+	}
+	return 0
+}
+
+// takes returns how many arguments something takes that the typed tree mentions, and whether
+// it is a function of the program or a value.
+func (v *verifier) takes(e *core.Var) (int, bool) {
+	sym := e.Sym
+	if sym.Kind == symbol.Method {
+		by, ok := e.Evidence[0].(*core.ByImpl)
+		if !ok {
+			return v.slots[sym].Params, true
+		}
+		impl := v.implOf[by.Impl]
+		if impl == nil {
+			fail("the program has no impl for %s", sym.Name)
+		}
+		sym = impl.Methods[methodIndex(by.Impl, sym)]
+	}
+	if f := v.funcs[sym]; f != nil {
+		return len(f.Params), true
+	}
+	switch {
+	case isFromInt(sym):
+		return 1, true
+	case sym.Kind == symbol.Builtin, sym.Kind == symbol.External, sym.Kind == symbol.Constructor:
+		scheme, err := v.Lookup(sym)
+		v.must(err)
+		n := arity(scheme.Ty)
+		return n, n > 0
+	}
+	return 0, false
 }
 
 // mentions requires that a definition only uses what it uses in the typed tree: definitions,
