@@ -440,6 +440,9 @@ func (g *goGen) cexpr(c ir.CExpr) string {
 	case ir.CRecordUpdate:
 		return g.inBraces(func() { g.emitRecordUpdate(c) })
 	case ir.CList:
+		if len(c.Items) > mostNested {
+			return "rexListOf([]any{" + strings.Join(g.atoms(c.Items), ", ") + "})"
+		}
 		list := "(*RexList)(nil)"
 		for _, item := range slices.Backward(c.Items) {
 			list = fmt.Sprintf("&RexList{Head: %s, Tail: %s}", g.atom(item), list)

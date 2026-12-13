@@ -366,6 +366,14 @@ func (g *jsGen) emitRuntimeHelpers() string {
 
 `)
 
+	b.WriteString(`function $listOf(items) {
+  let list = null;
+  for (let i = items.length - 1; i >= 0; i--) list = {$tag: "Cons", head: items[i], tail: list};
+  return list;
+}
+
+`)
+
 	// $display: convert any value to string
 	b.WriteString(`function $display(v) {
   if (v === undefined) return "()";

@@ -30,6 +30,15 @@ func rexList(v any) *RexList {
 	return list
 }
 
+// rexListOf returns a list of some values, see mostNested.
+func rexListOf(items []any) *RexList {
+	var list *RexList
+	for i := len(items) - 1; i >= 0; i-- {
+		list = &RexList{Head: items[i], Tail: list}
+	}
+	return list
+}
+
 // rexArgs returns the arguments of the program, for main.
 func rexArgs() *RexList {
 	var args *RexList

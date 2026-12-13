@@ -533,6 +533,9 @@ func (g *jsGen) cexpr(c ir.CExpr) string {
 	case ir.CRecordUpdate:
 		return g.recordUpdate(c)
 	case ir.CList:
+		if len(c.Items) > mostNested {
+			return "$listOf([" + strings.Join(g.atoms(c.Items), ", ") + "])"
+		}
 		list := "null"
 		for _, item := range slices.Backward(c.Items) {
 			list = fmt.Sprintf(`{$tag: "Cons", head: %s, tail: %s}`, g.atom(item), list)
