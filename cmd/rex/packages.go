@@ -123,24 +123,48 @@ func addPathDep(projectRoot, path string) {
 	fmt.Printf("Added %s = { path = \"%s\" }\n", pkgName, relPath)
 }
 
+// installAllDeps installs the dependencies of the project, and those of its
+// dependencies. All of them end up in rex_modules of the project.
 func installAllDeps(projectRoot string) {
 	_, deps, err := manifest.Load(projectRoot)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
-	}
-
-	if len(deps) == 0 {
+	if err == nil && len(deps) == 0 {
 		fmt.Println("No dependencies to install.")
 		return
 	}
-
-	for _, dep := range deps {
-		if dep.Path != "" {
-			fmt.Printf("  %s → %s (local)\n", dep.Name, dep.Path)
+	var overrides map[string]string
+	if err == nil {
+		overrides, err = manifest.Overrides(projectRoot)
+	}
+	seen := map[string]string{} // where each package comes from
+	for len(deps) > 0 && err == nil {
+		dep := deps[0]
+		deps = deps[1:]
+		if source, ok := seen[dep.Name]; ok {
+			if source != dep.Source() {
+				err = fmt.Errorf("%s is needed from %s and from %s. A program can only have one of them, so the rex.toml files have to agree", dep.Name, source, dep.Source())
+			}
 			continue
 		}
-		installGitDep(projectRoot, dep.Name, dep.Git, dep.Ref)
+		seen[dep.Name] = dep.Source()
+		if dep.Path != "" {
+			fmt.Printf("  %s → %s (local)\n", dep.Name, dep.Path)
+		} else {
+			installGitDep(projectRoot, dep.Name, dep.Git, dep.Ref)
+		}
+		dir := dep.Dir(projectRoot)
+		if _, missing := os.Stat(filepath.Join(dir, "rex.toml")); missing != nil {
+			continue
+		}
+		var m *manifest.Manifest
+		if m, err = manifest.Read(dir); err == nil {
+			var more []manifest.ResolvedDep
+			more, err = m.Resolve(dir, overrides)
+			deps = append(deps, more...)
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
 	}
 }
 
@@ -263,6 +287,6 @@ func addAndInstallDep(projectRoot, gitURL, ref string) {
 
 	fmt.Printf("Added %s = { git = \"%s\", ref = \"%s\" }\n", pkgName, gitURL, ref)
 
-	// Now install it
-	installGitDep(projectRoot, pkgName, gitURL, ref)
+	// Now install it, with what it needs itself
+	installAllDeps(projectRoot)
 }
