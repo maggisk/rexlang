@@ -51,6 +51,11 @@ func paste(t *testing.T, files map[string]string, err error) map[string]string {
 	pasted := false
 	done := func() { pasted = true }
 
+	if m := find(`Say it in a signature:\n\n    (\w+)( : .*)`); m != nil {
+		replace("Main", `(?m)^`+m[1]+` .*= .*$`, m[1]+m[2]+"\n"+regexp.MustCompile(`(?m)^`+m[1]+` .*= .*$`).FindString(files["Main"]))
+		done()
+	}
+
 	if m := find(`Change the signature to:\n\n    (\w+)( : .*)`); m != nil {
 		replace("Main", `(?m)^`+m[1]+` : .*$`, m[1]+m[2])
 		done()
@@ -156,6 +161,9 @@ func TestSuggestionsWork(t *testing.T) {
 		{"a hidden Num", "trait Num a where\n    num : a -> a\n\nf : a -> a\nf x = x + x\n", ""},
 		{"own types in a list, a tuple and a function", "import A as A\n\nf : ([A.P A.Model], A.Model -> A.Msg) -> a -> String\nf _ x = show x\n", ""},
 		{"in a test", "test \"t\" =\n    import Tr (sh)\n    let g x = sh x\n    assert true\n\nf : a -> String\nf x = show x\n", ""},
+		// Types that only a test would decide
+		{"what an actor gets", "import Std:Process (spawn, send)\n\nsink = spawn \\_ -> ()\n\ntest \"t\" =\n    let _ = send sink \"a\"\n    assert true\n", ""},
+		{"what an actor gets, through a function", "import A as A\nimport Std:Process (spawn, send)\n\nsink = spawn \\_ -> ()\n\nput x y = let _ = show x in send sink y\n\ntest \"t\" =\n    let _ = put 1 (A.Click 1)\n    assert true\n", ""},
 		// Types of methods
 		{"a method of a trait", "trait Pretty a where\n    pretty : a -> b -> String\n\ntype T = T\n\nimpl Pretty T where\n    pretty _ x = show x\n", ""},
 		{"a method that needs a hidden trait", "import Tr (show2)\n\n" + ownShow + "trait Pretty a where\n    pretty : a -> b -> String\n\ntype T = T\n\nimpl Pretty T where\n    pretty _ x = show2 x\n", ""},

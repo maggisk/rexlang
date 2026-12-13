@@ -189,6 +189,9 @@ func (tc *checker) use(name string, s *symbol.Symbol) (types.Type, error) {
 		}
 	}
 	tc.mentionsName(b)
+	if b.undecided != nil {
+		tc.undecided = b.undecided
+	}
 	ty, _ := tc.instantiate(b)
 	return ty, nil
 }

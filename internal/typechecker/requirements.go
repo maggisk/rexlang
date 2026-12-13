@@ -197,12 +197,6 @@ func (tc *checker) finishRequirements() error {
 		}
 		inst.vars = nil
 	}
-	// A type that only the tests will decide has to satisfy what was found here
-	for _, u := range tc.unfinished {
-		for _, v := range unknowns(u.binding.scheme.Ty) {
-			v.Traits = append(slices.Clone(v.Traits), s.unmet(v, v.Traits)...)
-		}
-	}
 	// That settles the module. What comes now is only about its tests
 	tc.required, tc.signed, tc.methods, tc.inferred = nil, nil, nil, nil
 	return nil

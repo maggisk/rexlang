@@ -97,6 +97,10 @@ var (
 	Fun   = builtin("Fun", Type)
 	Tuple = builtin("Tuple", Type)
 
+	// Never is a type without values. What nothing in a program decides gets this
+	// type, as in show []. It has no name in the source either.
+	Never = builtin("Never", Type)
+
 	Num = builtin("Num", Trait)
 
 	Not       = builtin("not", Builtin)

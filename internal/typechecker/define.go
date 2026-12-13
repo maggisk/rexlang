@@ -149,7 +149,7 @@ func (tc *checker) checkGroup(group []*definition) error {
 		b := bindings[i]
 		tc.inferred = append(tc.inferred, b)
 		tc.bindings[d.sym] = b
-		if d.sym.Name != "_" && len(unknowns(b.scheme.Ty)) > 0 {
+		if len(unknowns(b.scheme.Ty)) > 0 {
 			tc.unfinished = append(tc.unfinished, unfinishedType{d, b})
 		}
 	}
@@ -452,24 +452,12 @@ func unknowns(ty types.Type) []*types.Var {
 	return found
 }
 
-// finishTypes names the last variables in the types of top-level names. If other
-// modules can see one that is not worked out, they could disagree about it. If
-// tests come later, they can still work out the others.
-func (tc *checker) finishTypes(testsFollow bool) error {
+// finishTypes decides the last variables in the types of top-level names. If other
+// modules can see one that is not worked out, they could disagree about it.
+// Otherwise no value of that type can ever come up.
+func (tc *checker) finishTypes() error {
 	tc.frame = newFrame()
-	now, later := tc.unfinished, []unfinishedType(nil)
-	if testsFollow {
-		now = nil
-		for _, u := range tc.unfinished {
-			if u.def.exported {
-				now = append(now, u)
-			} else {
-				later = append(later, u)
-			}
-		}
-	}
-	tc.unfinished = later
-	for _, u := range now {
+	for _, u := range tc.unfinished {
 		tc.line = u.def.line
 		for _, v := range unknowns(u.binding.scheme.Ty) {
 			if slices.Contains(v.Traits, symbol.Num) {
@@ -479,8 +467,8 @@ func (tc *checker) finishTypes(testsFollow bool) error {
 			}
 		}
 	}
-	// All errors come before the first name, because definitions share variables
-	for _, u := range now {
+	// All errors come before the first decision, because definitions share variables
+	for _, u := range tc.unfinished {
 		ty := u.binding.scheme.Ty
 		if left := unknowns(ty); len(left) > 0 && u.def.exported {
 			s := tc.print.Types(ty, left[0])
@@ -488,11 +476,15 @@ func (tc *checker) finishTypes(testsFollow bool) error {
 				u.def.label(), s[0], s[1])
 		}
 	}
-	for _, u := range now {
+	for _, u := range tc.unfinished {
+		if ty := u.binding.scheme.Ty; len(unknowns(ty)) > 0 || mentionsNever(ty) {
+			u.binding.undecided = u.def
+		}
 		for _, v := range unknowns(u.binding.scheme.Ty) {
-			v.Is = &types.Param{}
+			v.Is = types.TNever
 		}
 		u.binding.scheme.Ty = types.Resolve(u.binding.scheme.Ty)
 	}
+	tc.unfinished = nil
 	return nil
 }

@@ -20,6 +20,8 @@ type binding struct {
 	// module is not finished. Until then, inside has what stands for each of
 	// the parameters in the definition itself. See requirements.go.
 	inside []types.Type
+
+	undecided *definition // when nothing decides a part of the type, see finishTypes
 }
 
 // open reports whether some constraints can still be missing.
@@ -142,7 +144,7 @@ func (k knowledge) add(other knowledge) {
 // builtinTypes describes the types that are built into the language.
 var builtinTypes = func() map[*symbol.Symbol]*TypeInfo {
 	infos := map[*symbol.Symbol]*TypeInfo{}
-	for _, s := range []*symbol.Symbol{symbol.Int, symbol.Float, symbol.String, symbol.Bool, symbol.Unit} {
+	for _, s := range []*symbol.Symbol{symbol.Int, symbol.Float, symbol.String, symbol.Bool, symbol.Unit, symbol.Never} {
 		infos[s] = &TypeInfo{Sym: s}
 	}
 	infos[symbol.List] = &TypeInfo{Sym: symbol.List, Params: []*types.Param{{Name: "a"}}, uses: []usage{gives | holds}}

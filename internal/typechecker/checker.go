@@ -150,6 +150,8 @@ type frame struct {
 	numbers  []*types.Var // what has to be a number
 	compared []comparison // what is compared with == or <
 	cells    *cellSource  // a name was mentioned that can create cells, see cells.go
+	// What a test used of the module that has a type which nothing there decides
+	undecided *definition
 }
 
 func newFrame() frame { return frame{locals: map[*symbol.Symbol]*binding{}} }
@@ -224,7 +226,7 @@ func (tc *checker) checkModule(starts bool) error {
 			return err
 		}
 	}
-	if err := tc.finishTypes(len(m.Tests) > 0); err != nil {
+	if err := tc.finishTypes(); err != nil {
 		return err
 	}
 	if err := tc.finishRequirements(); err != nil {
@@ -234,7 +236,8 @@ func (tc *checker) checkModule(starts bool) error {
 	return nil
 }
 
-// checkTests checks the tests of a module.
+// checkTests checks the tests of a module, whose types are final by now: it means
+// the same whether it is tested or not.
 func (tc *checker) checkTests() error {
 	if len(tc.module.Tests) == 0 {
 		return nil
@@ -243,9 +246,6 @@ func (tc *checker) checkTests() error {
 		if err := tc.checkTest(test); err != nil {
 			return diag.AtLine(err, test.Line)
 		}
-	}
-	if err := tc.finishTypes(false); err != nil {
-		return err
 	}
 	return tc.finishRequirements()
 }

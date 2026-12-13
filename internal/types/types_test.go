@@ -30,6 +30,7 @@ func TestStrings(t *testing.T) {
 		{[]Type{TFun(b, rigid)}, []string{"b -> a"}}, // a is taken
 		{[]Type{TFun(&Param{Name: "k"}, &Param{})}, []string{"k -> a"}},
 		{[]Type{TList(solved)}, []string{"[Int]"}},
+		{[]Type{TFun(a, maybe(TNever))}, []string{"a -> Maybe _"}},
 		{[]Type{TFun(msgA, TInt), maybe(msgA)}, []string{"Msg -> Int", "Maybe Msg"}},
 		{[]Type{TFun(msgA, TInt), maybe(msgB)}, []string{"Pages.A.Msg -> Int", "Maybe Pages.B.Msg"}},
 		{[]Type{myInt, TInt}, []string{"Main.Int", "Int"}},

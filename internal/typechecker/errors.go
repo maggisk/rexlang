@@ -145,6 +145,12 @@ func (tc *checker) explain(c *clash, want expected, found types.Type, e ast.Expr
 // hint adds what may help to solve a mismatch, or "". a and b are the parts of
 // the types that differ.
 func (tc *checker) hint(c *clash, want expected, found types.Type, e ast.Expr, a, b string) string {
+	switch {
+	case isCon(c.a, symbol.Never) && tc.undecided != nil:
+		return tc.hintUndecided(c.b)
+	case isCon(c.b, symbol.Never) && tc.undecided != nil:
+		return tc.hintUndecided(c.a)
+	}
 	switch c.kind {
 	case tooGeneral:
 		if v, ok := c.b.(*types.Var); ok && v.Rigid != "" {
@@ -173,6 +179,46 @@ func (tc *checker) hint(c *clash, want expected, found types.Type, e ast.Expr, a
 		}
 	}
 	return ""
+}
+
+// hintUndecided explains that a test cannot decide a type of the module. needed is
+// what the test needs it to be.
+func (tc *checker) hintUndecided(needed types.Type) string {
+	b := tc.bindings[tc.undecided.sym]
+	text := fmt.Sprintf(".\nThe type of '%s' is %s, and only this test says what _ is there. A module does not depend on its tests. ",
+		tc.undecided.label(), tc.print.Scheme(b.scheme))
+	scheme, places := b.scheme, 0
+	scheme.Ty = withoutNever(b.scheme.Ty, func() types.Type { places++; return needed })
+	code := types.Printer{In: tc.module.Names()}.Code()
+	signature := fmt.Sprintf("Say it in a signature:\n\n    %s : %s", tc.undecided.sym.Name, code.Scheme(scheme))
+	signature += code.Imports("and import what it needs")
+	if places > 1 || len(code.Nameless()) > 0 || len(unknowns(needed)) > 0 || len(paramsIn(needed)) > 0 {
+		return text + "Say it in a signature"
+	}
+	return text + signature
+}
+
+// withoutNever replaces what nothing decides in a finished type.
+func withoutNever(ty types.Type, by func() types.Type) types.Type {
+	con, ok := ty.(types.TCon)
+	if !ok {
+		return ty
+	}
+	if con.Sym == symbol.Never {
+		return by()
+	}
+	args := make([]types.Type, len(con.Args))
+	for i, arg := range con.Args {
+		args[i] = withoutNever(arg, by)
+	}
+	return types.TCon{Sym: con.Sym, Args: args}
+}
+
+// mentionsNever reports whether something in a type was not decided.
+func mentionsNever(ty types.Type) bool {
+	found := false
+	withoutNever(types.Resolve(ty), func() types.Type { found = true; return types.TNever })
+	return found
 }
 
 // intAsFloat says how to get a Float where there is an Int.

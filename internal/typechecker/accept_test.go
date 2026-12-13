@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
@@ -744,20 +745,24 @@ func TestTodoWarning(t *testing.T) {
 	}
 }
 
-// What only the tests of a module say about a type counts, unless other modules
-// can see it.
-func TestTypesThatTestsDecide(t *testing.T) {
+// The types of a module do not depend on its tests. What nothing in the module
+// decides stays undecided in a test.
+func TestTestsDecideNoTypes(t *testing.T) {
 	const code = `
-import Std:Process (spawn, send)
+import Std:Process (spawn, send, receive)
 
 %ssink = spawn \_ -> ()
+
+counter = spawn \me -> show (receive me + receive me)
 
 total x = shown (x + 1)
 
 shown x = show x
 
 test "one" =
-    let _ = send sink "text"
+    import Std:List (map)
+    let _ = [] |> map (send sink)
+    let _ = send counter 2
     assert true
 
 test "two" =
@@ -770,31 +775,18 @@ test "two" =
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := types.SchemeToString(p.typeOf(t, "sink")); got != "Pid String" {
-		t.Errorf("sink : %s", got)
+	for name, want := range map[string]string{"sink": "Pid _", "counter": "Pid Int"} {
+		if got := types.SchemeToString(p.typeOf(t, name)); got != want {
+			t.Errorf("%s : %s, want %s", name, got, want)
+		}
 	}
 	if _, err := checkWith(library, fmt.Sprintf(code, "export\n")+double); err == nil || !strings.Contains(err.Error(), "'sink' is not fully known") {
 		t.Errorf("exported: got %v", err)
 	}
-	// A trait that the type needs is not forgotten
-	_, err = checkWith(nil, `
-type Box a = Box a
-
-impl Show (Box a) where
-    show b =
-        match b
-            when Box x ->
-                show x
-
-import Std:Process (spawn, send, receive)
-
-sink = spawn \me -> show (Box (receive me))
-
-test "t" =
-    let _ = send sink (\x -> x)
-    assert true
-`)
-	if err == nil || !strings.Contains(err.Error(), "no Show instance for type") {
-		t.Errorf("got %v", err)
+	for _, use := range []string{`send sink "text"`, "send counter 1.5"} {
+		_, err := checkWith(library, fmt.Sprintf(code, "")+double+"\ntest \"three\" =\n    let _ = "+use+"\n    assert true\n")
+		if err == nil || diag.Of(err).Line != 26 {
+			t.Errorf("%s: got %v", use, err)
+		}
 	}
 }

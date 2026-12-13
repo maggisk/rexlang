@@ -143,6 +143,7 @@ var (
 	TString = TCon{Sym: symbol.String}
 	TBool   = TCon{Sym: symbol.Bool}
 	TUnit   = TCon{Sym: symbol.Unit}
+	TNever  = TCon{Sym: symbol.Never}
 )
 
 func TFun(a, b Type) Type {
