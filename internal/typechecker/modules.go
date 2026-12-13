@@ -323,28 +323,15 @@ func (tc *checker) asModule(exprs []ast.Expr) *Module {
 	return m
 }
 
-// LookupModuleType returns the type of a name in an imported module, whether it
-// is exported or not. The backends write such names as Std$String$replace or
-// Std$Http$Server$httpServe.
-func LookupModuleType(qualifiedName string) (types.Scheme, bool) {
-	parts := strings.Split(qualifiedName, "$")
-	if len(parts) < 3 {
-		return types.Scheme{}, false
-	}
-	last := len(parts) - 1
-	module := parts[0] + ":" + strings.Join(parts[1:last], ".")
-
+// TypeIn returns the type of a name in a module that has been imported.
+func TypeIn(module, name string) (types.Scheme, bool) {
 	moduleCacheMu.Lock()
 	m := moduleCache[module]
 	moduleCacheMu.Unlock()
-	if m == nil {
+	if m == nil || m.all[name] == nil {
 		return types.Scheme{}, false
 	}
-	b := m.all[parts[last]]
-	if b == nil {
-		return types.Scheme{}, false
-	}
-	return b.scheme, true
+	return m.all[name].scheme, true
 }
 
 // ---------------------------------------------------------------------------

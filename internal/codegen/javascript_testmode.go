@@ -3,10 +3,10 @@ package codegen
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ir"
-	"github.com/maggisk/rexlang/internal/typechecker"
 )
 
 // This file holds what the JavaScript backend emits only for
@@ -36,7 +36,7 @@ func (g *jsGen) emitDTest(d ir.DTest) error {
 		}
 		g.w("function %s() {", tf.funcName)
 		g.indent = 1
-		g.locals = make(map[string]bool)
+		g.startFunction()
 		if err := g.emitExprStmt(d.Body, false); err != nil {
 			return err
 		}
@@ -80,19 +80,17 @@ func (g *jsGen) emitTestRunner() {
 
 // emitMissingExternals defines every external that has no JavaScript
 // implementation as something that fails with a readable message. Without it a
-// test would fail on a ReferenceError that names generated code, or, when the
-// external shares its name with a string builtin, silently run that instead.
+// test would fail on a ReferenceError that names generated code.
 func (g *jsGen) emitMissingExternals(prog *ir.Program) string {
 	var b strings.Builder
 	for _, d := range prog.Decls {
 		ext, ok := d.(ir.DExternal)
-		if !ok || g.hasJSImplementation(ext.Name) {
+		if !ok || jsFunctionFor(ext.Sym) != nil || slices.ContainsFunc(g.companions, func(c JSCompanion) bool { return c.Module == ext.Sym.Module }) {
 			continue
 		}
-		g.companionHandled[ext.Name] = true // keep builtin interception away
-		name := jsVarName(ext.Name)
-		throw := fmt.Sprintf("{ throw new Error(%s); }", jsString(externalDisplayName(ext.Name)+" is not available on the browser target"))
-		if g.externalIsFunction(ext.Name) {
+		name := g.names[ext.Sym]
+		throw := fmt.Sprintf("{ throw new Error(%s); }", jsString(ext.Sym.Qualified()+" is not available on the browser target"))
+		if arityOf(ext.Ty) > 0 {
 			fmt.Fprintf(&b, "const %s = () => %s;\n", name, throw)
 		} else {
 			fmt.Fprintf(&b, "Object.defineProperty(globalThis, %s, { get() %s });\n", jsString(name), throw)
@@ -102,47 +100,6 @@ func (g *jsGen) emitMissingExternals(prog *ir.Program) string {
 		b.WriteString("\n")
 	}
 	return b.String()
-}
-
-// hasJSImplementation reports whether a companion file or the code generator
-// itself provides an external.
-func (g *jsGen) hasJSImplementation(name string) bool {
-	if g.companionHandled[name] || jsFfiBuiltin(name) != "" {
-		return true
-	}
-	for _, b := range g.jsBindings {
-		if b.MangledName == name {
-			return true
-		}
-	}
-	switch name {
-	case "Std$Process$spawn", "Std$Process$send", "Std$Process$receive", "Std$Process$call":
-		return true
-	}
-	return false
-}
-
-// externalIsFunction reports whether an external takes arguments. When its type
-// is unknown the answer is no, which makes any use of it fail.
-func (g *jsGen) externalIsFunction(name string) bool {
-	scheme, ok := g.typeEnv[name]
-	if !ok {
-		scheme, ok = g.typeEnv[shortName(name)]
-	}
-	if !ok {
-		scheme, ok = typechecker.LookupModuleType(name)
-	}
-	return ok && paramType(scheme.Ty) != nil
-}
-
-// externalDisplayName turns "Std$Http$Server$httpServe" into
-// "Std:Http.Server.httpServe".
-func externalDisplayName(name string) string {
-	module := externalModule(name)
-	if module == "" {
-		return name
-	}
-	return externalNamespace(name) + ":" + module + "." + shortName(name)
 }
 
 // jsString returns s as a JavaScript string literal.

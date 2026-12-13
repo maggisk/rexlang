@@ -1,6 +1,6 @@
 -- (p).x is no expression, so it is an error inside "${...}" just like outside.
 -- rejects:
---   Parse error
+--   PARSE ERROR
 --   '.'
 
 import Std:IO (println)

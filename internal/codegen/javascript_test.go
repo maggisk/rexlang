@@ -1,50 +1,27 @@
-package codegen
+package codegen_test
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/maggisk/rexlang/internal/ir"
-	"github.com/maggisk/rexlang/internal/parser"
-	"github.com/maggisk/rexlang/internal/typechecker"
+	"github.com/maggisk/rexlang/internal/codegen"
 )
 
-// compileJSCode runs the full pipeline: parse → typecheck → resolve → lower → JS source.
+// compileJSCode compiles a program of one file to a single JavaScript file.
 func compileJSCode(t *testing.T, code string) string {
 	t.Helper()
-	exprs, err := parser.Parse(code)
+	files, err := compileCode(t, "browser", code).JavaScript("global:Rex")
 	if err != nil {
-		t.Fatalf("parse error: %v", err)
+		t.Fatal(err)
 	}
-	typeEnv, _, err := typechecker.CheckProgram(exprs, "")
-	if err != nil {
-		t.Fatalf("typecheck error: %v", err)
-	}
-	importInfo, err := ir.ResolveImports(exprs, "", "", nil)
-	if err != nil {
-		t.Fatalf("resolve imports: %v", err)
-	}
-	userExprs := ir.ApplyAliases(exprs, importInfo.Aliases)
-	allExprs := append(importInfo.Decls, userExprs...)
-	l := ir.NewLowerer()
-	prog, err := l.LowerProgram(allExprs)
-	if err != nil {
-		t.Fatalf("lower error: %v", err)
-	}
-	prog = ir.Shake(prog)
-	jsSrc, err := EmitJS(prog, typeEnv, nil, "")
-	if err != nil {
-		t.Fatalf("EmitJS error: %v", err)
-	}
-	return jsSrc
+	return files["Main.mjs"]
 }
 
 // runJS compiles Rex source to JS and runs it with Node.js, returning the exit code and stdout.
-// The generated JS uses $main(null) without process.exit (browser target),
-// so we append process.exit for testability with node.
+// The generated JS does not use process.exit (browser target), so we add it for
+// testability with node.
 func runJS(t *testing.T, code string) (int, string) {
 	t.Helper()
 	jsSrc := compileJSCode(t, code)
@@ -52,25 +29,11 @@ func runJS(t *testing.T, code string) (int, string) {
 	// Replace the module entry point with a node-testable one.
 	// The global module wraps as: ...Rex.main(); — replace with process.exit
 	jsSrc = strings.Replace(jsSrc, "Rex.main();\n", "process.exit(Rex.main());\n", 1)
-
-	dir := t.TempDir()
-	jsFile := filepath.Join(dir, "main.js")
-
+	jsFile := filepath.Join(t.TempDir(), "main.js")
 	if err := os.WriteFile(jsFile, []byte(jsSrc), 0644); err != nil {
 		t.Fatalf("write js file: %v", err)
 	}
-
-	cmd := exec.Command("node", jsFile)
-	stdout, err := cmd.CombinedOutput()
-	exitCode := 0
-	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			exitCode = exitErr.ExitCode()
-		} else {
-			t.Fatalf("run failed: %v\n%s\nJS source:\n%s", err, stdout, jsSrc)
-		}
-	}
-	return exitCode, string(stdout)
+	return runProgram(t, "node", jsFile)
 }
 
 // ---------------------------------------------------------------------------
@@ -598,7 +561,7 @@ main _ =
 func TestJSActorLoop(t *testing.T) {
 	_, stdout := runJS(t, `
 import Std:IO (println)
-import Std:Process (spawn, send, receive, call)
+import Std:Process (Pid, spawn, send, receive, call)
 import Std:String (toString)
 
 type Msg = Inc | Get (Pid Int) | Stop
@@ -651,7 +614,7 @@ main _ =
 // ---------------------------------------------------------------------------
 
 func TestJSBrowserHTMLOutput(t *testing.T) {
-	html := EmitBrowserHTML("counter.js")
+	html := codegen.EmitBrowserHTML("counter.js")
 	if !strings.Contains(html, `<script type="module" src="counter.js">`) {
 		t.Error("HTML should include script type=module tag for counter.js")
 	}

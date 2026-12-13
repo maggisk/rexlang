@@ -23,11 +23,11 @@ func exprToString(expr Expr, level int) string {
 	case ELet:
 		bind := cexprToString(e.Bind, level+1)
 		body := exprToString(e.Body, level)
-		return fmt.Sprintf("let %s = %s\nin %s", e.Name, bind, body)
+		return fmt.Sprintf("let %s = %s\nin %s", e.Sym.Name, bind, body)
 	case ELetRec:
 		var parts []string
 		for _, b := range e.Bindings {
-			parts = append(parts, fmt.Sprintf("%s = %s", b.Name, cexprToString(b.Bind, level+1)))
+			parts = append(parts, fmt.Sprintf("%s = %s", b.Sym.Name, cexprToString(b.Bind, level+1)))
 		}
 		body := exprToString(e.Body, level)
 		return fmt.Sprintf("let rec %s\nin %s", strings.Join(parts, "\n    and "), body)
@@ -39,7 +39,7 @@ func exprToString(expr Expr, level int) string {
 func atomToString(a Atom) string {
 	switch v := a.(type) {
 	case AVar:
-		return v.Name
+		return v.Sym.Name
 	case AInt:
 		return fmt.Sprintf("%d", v.Value)
 	case AFloat:
@@ -54,7 +54,7 @@ func atomToString(a Atom) string {
 	case AUnit:
 		return "()"
 	case AImplRef:
-		return fmt.Sprintf("%s:%s", v.TypeName, v.Member)
+		return fmt.Sprintf("%s:%s", v.Target, v.Method.Name)
 	default:
 		return fmt.Sprintf("<?%T>", a)
 	}
@@ -83,22 +83,15 @@ func cexprToString(c CExpr, level int) string {
 		}
 		return fmt.Sprintf("match %s\n%s", atomToString(e.Scrutinee), strings.Join(arms, "\n"))
 	case CLambda:
-		return fmt.Sprintf("\\%s -> %s", e.Param, exprToString(e.Body, level))
-	case CCtor:
-		if len(e.Args) == 0 {
-			return e.Name
-		}
-		args := make([]string, len(e.Args))
-		for i, a := range e.Args {
-			args[i] = atomToString(a)
-		}
-		return fmt.Sprintf("%s %s", e.Name, strings.Join(args, " "))
+		return fmt.Sprintf("\\%s -> %s", e.Param.Name, exprToString(e.Body, level))
+	case CAtom:
+		return atomToString(e.A)
 	case CRecord:
 		var fields []string
 		for _, f := range e.Fields {
 			fields = append(fields, fmt.Sprintf("%s = %s", f.Name, atomToString(f.Value)))
 		}
-		return fmt.Sprintf("%s { %s }", e.TypeName, strings.Join(fields, ", "))
+		return fmt.Sprintf("%s { %s }", e.Type.Name, strings.Join(fields, ", "))
 	case CFieldAccess:
 		return fmt.Sprintf("%s.%s", atomToString(e.Record), e.Field)
 	case CRecordUpdate:
@@ -137,7 +130,7 @@ func patternToString(p Pattern) string {
 	case PWild:
 		return "_"
 	case PVar:
-		return v.Name
+		return v.Sym.Name
 	case PInt:
 		return fmt.Sprintf("%d", v.Value)
 	case PFloat:
@@ -163,19 +156,19 @@ func patternToString(p Pattern) string {
 		return fmt.Sprintf("(%s)", strings.Join(pats, ", "))
 	case PCtor:
 		if len(v.Args) == 0 {
-			return v.Name
+			return v.Sym.Name
 		}
 		args := make([]string, len(v.Args))
 		for i, sub := range v.Args {
 			args[i] = patternToString(sub)
 		}
-		return fmt.Sprintf("%s %s", v.Name, strings.Join(args, " "))
+		return fmt.Sprintf("%s %s", v.Sym.Name, strings.Join(args, " "))
 	case PRecord:
 		fields := make([]string, len(v.Fields))
 		for i, f := range v.Fields {
 			fields[i] = fmt.Sprintf("%s = %s", f.Name, patternToString(f.Pat))
 		}
-		return fmt.Sprintf("%s { %s }", v.TypeName, strings.Join(fields, ", "))
+		return fmt.Sprintf("%s { %s }", v.Type.Name, strings.Join(fields, ", "))
 	default:
 		return fmt.Sprintf("<?%T>", p)
 	}
@@ -185,29 +178,25 @@ func patternToString(p Pattern) string {
 func DeclToString(d Decl) string {
 	switch decl := d.(type) {
 	case DLet:
-		exp := ""
-		if decl.Exported {
-			exp = "export "
-		}
-		return fmt.Sprintf("%s%s = %s", exp, decl.Name, exprToString(decl.Body, 0))
+		return fmt.Sprintf("%s = %s", decl.Sym.Name, exprToString(decl.Body, 0))
 	case DLetRec:
 		var parts []string
 		for _, b := range decl.Bindings {
-			parts = append(parts, fmt.Sprintf("%s = %s", b.Name, cexprToString(b.Bind, 1)))
+			parts = append(parts, fmt.Sprintf("%s = %s", b.Sym.Name, cexprToString(b.Bind, 1)))
 		}
 		return fmt.Sprintf("let rec %s", strings.Join(parts, "\n    and "))
 	case DType:
-		return fmt.Sprintf("type %s", decl.Name)
-	case DTrait:
-		return fmt.Sprintf("trait %s", decl.Name)
+		return fmt.Sprintf("type %s", decl.Sym.Name)
 	case DImpl:
-		return fmt.Sprintf("impl %s", decl.TraitName)
-	case DImport:
-		return fmt.Sprintf("import %s", decl.Module)
+		parts := []string{fmt.Sprintf("impl %s %s", decl.Trait.Name, decl.Target)}
+		for _, m := range decl.Methods {
+			parts = append(parts, fmt.Sprintf("  %s = %s", m.Sym.Name, exprToString(m.Body, 1)))
+		}
+		return strings.Join(parts, "\n")
 	case DTest:
 		return fmt.Sprintf("test %q = %s", decl.Name, exprToString(decl.Body, 1))
 	case DExternal:
-		return fmt.Sprintf("external %s", decl.Name)
+		return fmt.Sprintf("external %s", decl.Sym.Name)
 	default:
 		return fmt.Sprintf("<?%T>", d)
 	}

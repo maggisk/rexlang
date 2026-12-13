@@ -1,40 +1,16 @@
-package resolve
+package resolve_test
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/diag"
-	"github.com/maggisk/rexlang/internal/modules"
+	"github.com/maggisk/rexlang/internal/programtest"
+	"github.com/maggisk/rexlang/internal/resolve"
 	"github.com/maggisk/rexlang/internal/symbol"
 )
-
-// resolveFiles resolves a program of which the modules are not on disk. Main is
-// the entry.
-func resolveFiles(t *testing.T, target string, files map[string]string) (*Program, error) {
-	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(dir, "src"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(dir)
-	contents := map[string]string{}
-	for name, text := range files {
-		contents[filepath.Join(dir, "src", filepath.FromSlash(name)+".rex")] = text
-	}
-	source, err := modules.Load(modules.Config{Target: target, Entries: []string{"src/Main.rex"}, Contents: contents})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return Resolve(source)
-}
 
 // meaning describes what a symbol is: what kind of thing from where.
 func meaning(s *symbol.Symbol) string {
@@ -180,7 +156,7 @@ impl Show T where
 			for name, text := range library {
 				files[name] = text
 			}
-			p, err := resolveFiles(t, "native", files)
+			p, err := programtest.Resolve("native", files)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -226,7 +202,7 @@ impl Show T where
 
 // Both meanings of A.Msg and Msg, and what a record or lowercase name is.
 func TestTypes(t *testing.T) {
-	p, err := resolveFiles(t, "native", map[string]string{
+	p, err := programtest.Resolve("native", map[string]string{
 		"A": "export type Msg = Click\nexport type Point = { x : Int }\nexport trait Shape a where\n    area : a -> Int\n",
 		"B": "export type Msg = Type\nexport opaque type Id = Id Int\n",
 		"Main": `
@@ -276,7 +252,7 @@ external f : (A.Shape a, Shape b) => Msg -> A.Msg -> B.Msg -> A.Point -> [Id] ->
 
 // What a test imports is only visible in the test, and hides other names.
 func TestNamesInTests(t *testing.T) {
-	p, err := resolveFiles(t, "native", map[string]string{
+	p, err := programtest.Resolve("native", map[string]string{
 		"A": "export name = 1\nexport type T = T\n",
 		"B": "import Main (own)\nexport name = own\n",
 		"Main": `
@@ -301,7 +277,7 @@ test "two" =
 	var got []string
 	for _, test := range p.Entries[0].Tests {
 		for _, e := range test.Body {
-			Mentions(e, func(s *symbol.Symbol) { got = append(got, meaning(s)) })
+			resolve.Mentions(e, func(s *symbol.Symbol) { got = append(got, meaning(s)) })
 		}
 	}
 	want := "value B.name, local:10, value B.name, value A.name, value A.name, value Main.own"
@@ -311,7 +287,7 @@ test "two" =
 }
 
 func TestOrder(t *testing.T) {
-	p, err := resolveFiles(t, "native", map[string]string{"Main": `
+	p, err := programtest.Resolve("native", map[string]string{"Main": `
 text = show T ++ even 1
 
 even n = if n == 0 then "" else odd (n - 1)
@@ -434,7 +410,7 @@ export trait Shape a where
 			for name, text := range library {
 				files[name] = text
 			}
-			_, err := resolveFiles(t, "native", files)
+			_, err := programtest.Resolve("native", files)
 			if err == nil {
 				t.Fatal("accepted")
 			}
@@ -453,7 +429,7 @@ export trait Shape a where
 
 // Importing the same thing twice is no clash, however it gets there.
 func TestNamesThatMayRepeat(t *testing.T) {
-	_, err := resolveFiles(t, "native", map[string]string{
+	_, err := programtest.Resolve("native", map[string]string{
 		"Lib":         "export\nsize = 1\n",
 		"Forward":     "import Lib (size)\nexport size\n",
 		"Main":        "import Lib (size)\nimport Forward (size)\nimport Lib as L\nx = L.size\n",
@@ -466,7 +442,7 @@ func TestNamesThatMayRepeat(t *testing.T) {
 
 // A clash between the files of one module names the other file.
 func TestClashWithOverlay(t *testing.T) {
-	_, err := resolveFiles(t, "native", map[string]string{
+	_, err := programtest.Resolve("native", map[string]string{
 		"Main":        "x = 1\n",
 		"Main.native": "\n\nx = 2\n",
 	})

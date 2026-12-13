@@ -7,13 +7,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
-	"github.com/maggisk/rexlang/internal/parser"
-	"github.com/maggisk/rexlang/internal/typechecker"
-	"github.com/maggisk/rexlang/internal/types"
+	"github.com/maggisk/rexlang/internal/compile"
+	"github.com/maggisk/rexlang/internal/diag"
+	"github.com/maggisk/rexlang/internal/modules"
 )
 
 // Run starts the LSP server on stdin/stdout.
@@ -221,7 +223,7 @@ func (s *server) publishDiagnostics(out io.Writer, uri string, text string) {
 	var diags []diagnostic
 
 	if text != "" {
-		diags = s.diagnose(text)
+		diags = s.diagnose(uri)
 	}
 	if diags == nil {
 		diags = []diagnostic{} // empty array, not null
@@ -237,54 +239,56 @@ func (s *server) publishDiagnostics(out io.Writer, uri string, text string) {
 	})
 }
 
-func (s *server) diagnose(text string) []diagnostic {
+// diagnose checks an open file. Other open files count with what is in the
+// editor, saved or not.
+func (s *server) diagnose(uri string) []diagnostic {
+	path, ok := pathOf(uri)
+	if !ok {
+		return nil
+	}
+	contents := map[string]string{}
+	for other, text := range s.docs {
+		if p, ok := pathOf(other); ok {
+			contents[p] = text
+		}
+	}
+	_, target := modules.SplitTarget(path)
+	if target == "" {
+		target = "native"
+	}
+	r, err := compile.Check(compile.Options{Path: path, Target: target, For: compile.Editing, Contents: contents})
 	var diags []diagnostic
-
-	// Parse
-	exprs, err := parser.Parse(text)
 	if err != nil {
-		diags = append(diags, errorToDiag(err, 1))
-		return diags
+		diags = append(diags, toDiagnostic(diag.Of(err), path))
 	}
-
-	// Validate
-	if err := parser.ValidateToplevel(exprs); err != nil {
-		diags = append(diags, errorToDiag(err, 1))
-		return diags
+	for _, w := range r.Warnings {
+		if w.Path == path {
+			diags = append(diags, toDiagnostic(w, path))
+		}
 	}
-	if err := parser.ValidateIndentation(exprs); err != nil {
-		diags = append(diags, errorToDiag(err, 1))
-		return diags
-	}
-
-	// Typecheck
-	_, warnings, err := typechecker.CheckFile(exprs, "")
-	if err != nil {
-		diags = append(diags, errorToDiag(err, 1))
-	}
-
-	// Warnings (e.g., todo usage)
-	for _, w := range warnings {
-		diags = append(diags, diagnostic{
-			Range:    lineRange(w.Line),
-			Severity: 2, // Warning
-			Message:  w.Msg,
-		})
-	}
-
 	return diags
 }
 
-func errorToDiag(err error, severity int) diagnostic {
-	line := 0
-	if te, ok := err.(*types.TypeError); ok && te.Line > 0 {
-		line = te.Line
+// pathOf returns the path of a file:// URI.
+func pathOf(uri string) (string, bool) {
+	u, err := url.Parse(uri)
+	if err != nil || u.Scheme != "file" {
+		return "", false
 	}
-	return diagnostic{
-		Range:    lineRange(line),
-		Severity: severity,
-		Message:  err.Error(),
+	return filepath.FromSlash(u.Path), true
+}
+
+// toDiagnostic translates what is wrong for the editor. If it is in another
+// file, the message says where.
+func toDiagnostic(d *diag.Diagnostic, path string) diagnostic {
+	severity := 1
+	if d.Severity == diag.Warning {
+		severity = 2
 	}
+	if d.Path != path && d.File != "" {
+		return diagnostic{Range: lineRange(0), Severity: severity, Message: fmt.Sprintf("%s, line %d: %s", d.File, d.Line, d.Msg)}
+	}
+	return diagnostic{Range: lineRange(d.Line), Severity: severity, Message: d.Msg}
 }
 
 func lineRange(line int) diagRange {

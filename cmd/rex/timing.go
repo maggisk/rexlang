@@ -3,12 +3,14 @@ package main
 import (
 	"fmt"
 	"os"
+	"sync"
 	"time"
 )
 
 // timing tracks per-phase compilation timing when --time is active.
 type timing struct {
 	enabled bool
+	mu      sync.Mutex // tests of several files are built at the same time
 	phases  []timedPhase
 	start   time.Time
 }
@@ -24,6 +26,8 @@ func (t *timing) phase(name string) func() {
 	}
 	start := time.Now()
 	return func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
 		t.phases = append(t.phases, timedPhase{name, time.Since(start)})
 	}
 }

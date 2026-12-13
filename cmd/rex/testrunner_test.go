@@ -162,8 +162,8 @@ func TestRunnerSameOnBothTargets(t *testing.T) {
 			files:  map[string]string{"a.rex": ok},
 			args:   []string{"a.rex", "b.rex"},
 			exit:   1,
-			stdout: "\n1 passed, 0 failed\n",
-			stderr: "b.rex: error: open b.rex: no such file or directory\n1 of 2 files failed:\n  b.rex\n",
+			stdout: "1 passed, 0 failed\n",
+			stderr: "\n-- ERROR ── b.rex \n\ncannot read the file: no such file or directory\n\n1 of 2 files failed:\n  b.rex\n",
 		},
 	}
 	for _, tt := range tests {
@@ -201,15 +201,15 @@ test "does not use it" =
 			want: []string{"FAIL: uses it — Std:Bitwise.bitAnd is not available on the browser target", "1 passed, 1 failed"},
 		},
 		{
-			// A file named after a stdlib module is taken for that module.
-			name: "stdlib module tested directly",
+			// A file is not taken for a stdlib module because of its name.
+			name: "external without an implementation",
 			files: map[string]string{"Bitwise.rex": `export external bitNot : Int -> Int
 
 test "uses it" =
     assert (bitNot 0 == -1)
 `},
 			args: []string{"Bitwise.rex"},
-			want: []string{"FAIL: uses it — Std:Bitwise.bitNot is not available on the browser target", "0 passed, 1 failed"},
+			want: []string{"FAIL: uses it — Bitwise.bitNot is not available on the browser target", "0 passed, 1 failed"},
 		},
 		{
 			name: "waiting for a message outside an actor",

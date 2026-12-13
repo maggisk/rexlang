@@ -68,6 +68,7 @@ type Module struct {
 
 	exports table // what others can import
 	all     table // what it defines, exported or not
+	scope   table // what it can use at top level, without the Prelude
 }
 
 // Definition is one name = body at top level.
@@ -96,8 +97,9 @@ type Test struct {
 	Imports []*Module
 }
 
-// Main returns what main stands for in a module, or nil. Programs start there.
-func (m *Module) Main() *symbol.Symbol { return m.all.values["main"] }
+// Main returns what main stands for in a module, or nil. A program starts there,
+// so it has to be from the module itself.
+func (m *Module) Main() *symbol.Symbol { return m.scope.values["main"] }
 
 // Exports returns what other modules can import under a name: values, types and
 // traits.
@@ -116,6 +118,7 @@ func Resolve(source *modules.Program) (*Program, error) {
 		if err := r.module(); err != nil {
 			return nil, src.Report(err)
 		}
+		m.scope = r.top.names
 		if src == source.Prelude {
 			r.prelude = m
 			p.Prelude = Prelude{Eq: m.all.traits["Eq"], Ord: m.all.traits["Ord"], Show: m.all.traits["Show"]}

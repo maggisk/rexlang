@@ -1,0 +1,180 @@
+package codegen
+
+import (
+	"fmt"
+	"strings"
+	"unicode"
+
+	"github.com/maggisk/rexlang/internal/ir"
+	"github.com/maggisk/rexlang/internal/symbol"
+)
+
+// This file decides what things are called in the generated code.
+//
+// Names have a structure that keeps the kinds apart:
+//
+//	                 Go                            JavaScript
+//	runtime          rex_eq, RexList, Tuple2       $eq
+//	definitions      rex_Std__List__map            Std$List$map
+//	types            Rex_Pages__Home__Msg          only in $type: "Pages.Home.Msg"
+//	impls            impl_Show_Msg_show            $impl_Show_Msg_show
+//	local variables  count_3                       count_3
+//
+// A local variable always ends with a number, which no keyword does, and which
+// no other variable of the same function has. One that starts like something
+// else in this table gets a prefix. A namer also remembers every name that it gave
+// away. Should two definitions still get the same one, as those of a module A_B
+// and of a module A-B, then the later one gets a number.
+//
+// # Companion files
+//
+// Files that implement externals are written by hand, so the names they see are
+// fixed. In Go, the external rawOpen of the module Db in the package db is the
+// function db_Db_rawOpen. A type of such a module, and of those that every
+// companion file knows (the Prelude, Std:Maybe and Std:Result), is called after
+// itself only: Rex_SqlValue, with constructors Rex_SqlValue_SqlText. In
+// JavaScript an external is called what it is called in Rex, and $type is the
+// bare name of the type.
+
+// namer gives symbols the names that they have in the generated code. No two
+// symbols get the same one.
+type namer struct {
+	taken  map[string]bool
+	names  map[*symbol.Symbol]string
+	locals int // how many the current function has
+}
+
+func newNamer() *namer {
+	return &namer{taken: map[string]bool{}, names: map[*symbol.Symbol]string{}}
+}
+
+// unique returns a name that nothing has yet, and takes it.
+func (n *namer) unique(want string) string {
+	name := want
+	for i := 2; n.taken[name]; i++ {
+		name = fmt.Sprintf("%s_%d", want, i)
+	}
+	n.taken[name] = true
+	return name
+}
+
+// global names a definition. want says what it should be called.
+func (n *namer) global(s *symbol.Symbol, want string) { n.names[s] = n.unique(want) }
+
+// startFunction starts counting local variables again. Functions do not see
+// each other's.
+func (n *namer) startFunction() { n.locals = 0 }
+
+// local returns the name of a local variable.
+func (n *namer) local(s *symbol.Symbol) string {
+	if s.Name == "_" {
+		return "_"
+	}
+	name, ok := n.names[s]
+	if !ok {
+		n.locals++
+		name = fmt.Sprintf("%s_%d", identifier(s.Name), n.locals)
+		for _, start := range []string{"rex", "Rex", "impl_", "dispatch_"} {
+			if strings.HasPrefix(name, start) {
+				name = "v_" + name
+			}
+		}
+		n.names[s] = name
+	}
+	return name
+}
+
+// identifier replaces what cannot be in a name in Go or JavaScript. Names of Rex
+// only consist of letters, digits and _, but those of packages and files can
+// contain other characters.
+func identifier(name string) string {
+	return strings.Map(func(c rune) rune {
+		if unicode.IsLetter(c) || unicode.IsDigit(c) {
+			return c
+		}
+		return '_'
+	}, name)
+}
+
+// modulePath returns the parts that a module is named after in the generated
+// code, joined by a separator.
+func modulePath(m *symbol.Module, separator string, withPackage bool) string {
+	parts := strings.Split(m.Path, ".")
+	if m.Package != "" && withPackage {
+		parts = append([]string{m.Package}, parts...)
+	}
+	for i, p := range parts {
+		parts[i] = identifier(p)
+	}
+	return strings.Join(parts, separator)
+}
+
+// companionName returns the name of the Go function that implements an external.
+func companionName(s *symbol.Symbol) string {
+	return modulePath(s.Module, "_", true) + "_" + identifier(s.Name)
+}
+
+// goDefinitionName returns what a definition or external is called in Go.
+func goDefinitionName(s *symbol.Symbol) string {
+	return "rex_" + modulePath(s.Module, "__", true) + "__" + identifier(s.Name)
+}
+
+// goTypeName returns what the Go type of a Rex type is called.
+func goTypeName(t ir.DType) string {
+	if t.Public {
+		return "Rex_" + identifier(t.Sym.Name)
+	}
+	return "Rex_" + modulePath(t.Sym.Module, "__", true) + "__" + identifier(t.Sym.Name)
+}
+
+// jsDefinitionName returns what a definition or external is called in
+// JavaScript.
+func jsDefinitionName(s *symbol.Symbol) string {
+	return modulePath(s.Module, "$", !s.Module.Own) + "$" + identifier(s.Name)
+}
+
+// jsTypeTag returns the $type of the values of a type in JavaScript.
+func jsTypeTag(t ir.DType) string {
+	if t.Public {
+		return t.Sym.Name
+	}
+	module := t.Sym.Module.Path
+	if t.Sym.Module.Package != "" {
+		module = t.Sym.Module.Package + ":" + module
+	}
+	return module + "." + t.Sym.Name
+}
+
+// goFieldName returns what a field of a record is called in Go, where a name has
+// to start with an uppercase letter to be visible for reflection. Companion
+// files use these names: path becomes Path.
+func goFieldName(name string) string {
+	runes := []rune(name)
+	if first := unicode.ToUpper(runes[0]); first != runes[0] && !strings.HasPrefix(name, "x0") {
+		return string(first) + string(runes[1:])
+	}
+	// Does not start with a lowercase letter, or would look like it
+	return "X0" + name
+}
+
+// checkPublicTypes makes sure that the types which companion files know by name
+// have different names.
+func checkPublicTypes(prog *ir.Program, language string) error {
+	first := map[string]*symbol.Symbol{}
+	for _, t := range Types(prog) {
+		if !t.Public {
+			continue
+		}
+		if other := first[t.Sym.Name]; other != nil {
+			return fmt.Errorf("the modules %s and %s both have a type called %s. Both also have a companion file in %s, and those know the type only by this name. Rename one of the types",
+				other.Module, t.Sym.Module, t.Sym.Name, language)
+		}
+		first[t.Sym.Name] = t.Sym
+	}
+	return nil
+}
+
+// implName returns the name of the function for a method of an impl.
+func implName(trait *symbol.Symbol, target ir.Target, method *symbol.Symbol) string {
+	return identifier("impl_" + trait.Name + "_" + target.String() + "_" + method.Name)
+}

@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ir"
-	"github.com/maggisk/rexlang/internal/types"
 )
 
 // GenerateLibRuntime returns the content of rex_runtime.go — the minimal set
@@ -31,81 +30,12 @@ type Tuple4 struct{ F0, F1, F2, F3 any }
 }
 
 // GenerateLibTypes returns the content of a <Module>.types.go file containing
-// Go type definitions for ADTs and records declared in a single IR module.
-// Only modules with type declarations produce output; returns "" if the module
-// has no types.
-func GenerateLibTypes(pkgName string, decls []ir.Decl) string {
-	var adts []goAdtInfo
-	var records []goRecordInfo
-
-	for _, d := range decls {
-		dt, ok := d.(ir.DType)
-		if !ok {
-			continue
-		}
-		if len(dt.Fields) > 0 {
-			// Record
-			ri := goRecordInfo{name: dt.Name, origName: dt.Name}
-			for _, f := range dt.Fields {
-				ri.fieldNames = append(ri.fieldNames, f.Name)
-				ri.fieldTypes = append(ri.fieldTypes, f.Ty)
-			}
-			records = append(records, ri)
-		} else if len(dt.Ctors) > 0 {
-			// ADT
-			ai := goAdtInfo{name: dt.Name}
-			for i, c := range dt.Ctors {
-				ci := goCtorInfo{
-					name:     c.Name,
-					tag:      i,
-					typeName: dt.Name,
-				}
-				for _, t := range c.ArgTypes {
-					ci.fieldTypes = append(ci.fieldTypes, t)
-				}
-				ai.ctors = append(ai.ctors, ci)
-			}
-			adts = append(adts, ai)
-		}
-	}
-
-	if len(adts) == 0 && len(records) == 0 {
+// Go type definitions for the types of a module. It returns "" if there are none.
+func GenerateLibTypes(pkgName string, types []ir.DType) string {
+	if len(types) == 0 {
 		return ""
 	}
-
-	var b strings.Builder
-	fmt.Fprintf(&b, "package %s\n\n", pkgName)
-
-	for _, adt := range adts {
-		ifaceName := goTypeName(adt.name)
-		fmt.Fprintf(&b, "type %s interface{ tag%s() int }\n\n", ifaceName, ifaceName)
-
-		for _, ctor := range adt.ctors {
-			structName := goCtorStructName(ctor.typeName, ctor.name)
-			if len(ctor.fieldTypes) == 0 {
-				fmt.Fprintf(&b, "type %s struct{}\n", structName)
-			} else {
-				fmt.Fprintf(&b, "type %s struct {\n", structName)
-				for i, ft := range ctor.fieldTypes {
-					fmt.Fprintf(&b, "\tF%d %s\n", i, libGoType(ft))
-				}
-				b.WriteString("}\n")
-			}
-			fmt.Fprintf(&b, "func (%s) tag%s() int { return %d }\n\n",
-				structName, ifaceName, ctor.tag)
-		}
-	}
-
-	for _, rec := range records {
-		structName := goTypeName(rec.name)
-		fmt.Fprintf(&b, "type %s struct {\n", structName)
-		for i, fname := range rec.fieldNames {
-			fmt.Fprintf(&b, "\t%s %s\n", goExportedField(fname), libGoType(rec.fieldTypes[i]))
-		}
-		b.WriteString("}\n\n")
-	}
-
-	return b.String()
+	return fmt.Sprintf("package %s\n\n", pkgName) + emitGoTypes(types, goTypeName)
 }
 
 // GenerateJSPrelude returns the contents of rex_prelude.mjs — runtime helpers
@@ -180,128 +110,44 @@ export function send(pid, msg) {
 }
 
 // GenerateJSTypes returns the contents of a <Module>.types.mjs file containing
-// JS constructor functions for ADTs and records declared in a single IR module.
-// Only modules with type declarations produce output; returns "" if the module
-// has no types.
-func GenerateJSTypes(moduleName string, decls []ir.Decl) string {
-	var adts []jsAdtTypeInfo
-	var records []jsRecordTypeInfo
-
-	for _, d := range decls {
-		dt, ok := d.(ir.DType)
-		if !ok {
-			continue
-		}
-		if len(dt.Fields) > 0 {
-			// Record
-			ri := jsRecordTypeInfo{name: dt.Name}
-			for _, f := range dt.Fields {
-				ri.fieldNames = append(ri.fieldNames, f.Name)
-			}
-			records = append(records, ri)
-		} else if len(dt.Ctors) > 0 {
-			// ADT
-			ai := jsAdtTypeInfo{name: dt.Name}
-			for _, c := range dt.Ctors {
-				ci := jsCtorTypeInfo{
-					name:     c.Name,
-					typeName: dt.Name,
-					arity:    len(c.ArgTypes),
-				}
-				ai.ctors = append(ai.ctors, ci)
-			}
-			adts = append(adts, ai)
-		}
-	}
-
-	if len(adts) == 0 && len(records) == 0 {
+// JS constructor functions for the types of a module. It returns "" if there are
+// none.
+func GenerateJSTypes(moduleName string, types []ir.DType) string {
+	if len(types) == 0 {
 		return ""
 	}
-
 	var b strings.Builder
 	fmt.Fprintf(&b, "// %s.types.mjs — generated, do not edit\n\n", moduleName)
-
-	for _, adt := range adts {
-		fmt.Fprintf(&b, "// type %s\n", adt.name)
-		for _, ctor := range adt.ctors {
-			if ctor.arity == 0 {
-				fmt.Fprintf(&b, "export const %s = { $tag: \"%s\", $type: \"%s\" };\n",
-					ctor.name, ctor.name, ctor.typeName)
-			} else {
-				params := make([]string, ctor.arity)
-				fields := make([]string, ctor.arity)
-				for i := range ctor.arity {
-					params[i] = fmt.Sprintf("a%d", i)
-					fields[i] = fmt.Sprintf("_%d: a%d", i, i)
-				}
-				fmt.Fprintf(&b, "export function %s(%s) {\n    return { $tag: \"%s\", $type: \"%s\", %s };\n}\n",
-					ctor.name, strings.Join(params, ", "),
-					ctor.name, ctor.typeName,
-					strings.Join(fields, ", "))
+	for _, t := range types {
+		if t.Record != nil {
+			continue
+		}
+		fmt.Fprintf(&b, "// type %s\n", t.Sym.Name)
+		tag := jsString(jsTypeTag(t))
+		for _, ctor := range t.Ctors {
+			name := ctor.Sym.Name
+			if ctor.Args == 0 {
+				fmt.Fprintf(&b, "export const %s = { $tag: %q, $type: %s };\n", name, name, tag)
+				continue
 			}
+			params := make([]string, ctor.Args)
+			fields := make([]string, ctor.Args)
+			for i := range ctor.Args {
+				params[i] = fmt.Sprintf("a%d", i)
+				fields[i] = fmt.Sprintf("_%d: a%d", i, i)
+			}
+			fmt.Fprintf(&b, "export function %s(%s) {\n    return { $tag: %q, $type: %s, %s };\n}\n",
+				name, strings.Join(params, ", "), name, tag, strings.Join(fields, ", "))
 		}
 		b.WriteString("\n")
 	}
-
-	for _, rec := range records {
-		params := make([]string, len(rec.fieldNames))
-		fields := make([]string, len(rec.fieldNames))
-		for i, name := range rec.fieldNames {
-			params[i] = name
-			fields[i] = name
+	for _, t := range types {
+		if t.Record == nil {
+			continue
 		}
-		fmt.Fprintf(&b, "// record %s\n", rec.name)
-		fmt.Fprintf(&b, "export function %s(%s) {\n    return { %s };\n}\n\n",
-			rec.name, strings.Join(params, ", "), strings.Join(fields, ", "))
+		fields := strings.Join(t.Fields, ", ")
+		fmt.Fprintf(&b, "// record %s\n", t.Sym.Name)
+		fmt.Fprintf(&b, "export function %s(%s) {\n    return { %s };\n}\n\n", t.Sym.Name, fields, fields)
 	}
-
 	return b.String()
-}
-
-type jsAdtTypeInfo struct {
-	name  string
-	ctors []jsCtorTypeInfo
-}
-
-type jsCtorTypeInfo struct {
-	name     string
-	typeName string
-	arity    int
-}
-
-type jsRecordTypeInfo struct {
-	name       string
-	fieldNames []string
-}
-
-// libGoType maps a Rex type to a Go type string for library type stubs.
-// Same logic as goGen.goType but standalone (no receiver needed).
-func libGoType(ty types.Type) string {
-	if ty == nil {
-		return "any"
-	}
-	tc, ok := ty.(types.TCon)
-	if !ok {
-		return "any"
-	}
-	switch tc.Name {
-	case "Int":
-		return "int64"
-	case "Float":
-		return "float64"
-	case "String":
-		return "string"
-	case "Bool":
-		return "bool"
-	case "Unit":
-		return "any"
-	case "Fun":
-		return "func(any) any"
-	case "List":
-		return "*RexList"
-	case "Tuple":
-		return fmt.Sprintf("Tuple%d", len(tc.Args))
-	default:
-		return "any"
-	}
 }

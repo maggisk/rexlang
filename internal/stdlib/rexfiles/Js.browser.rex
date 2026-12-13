@@ -2,8 +2,7 @@
 --
 -- Provides low-level interop with JavaScript values via an opaque JsRef type.
 -- In compiled JS output, JsRef is just a raw JS value (no handle table).
--- The `error` bodies are placeholders — the JS codegen replaces all calls
--- with inline JS.
+-- The JS backend implements these functions itself, so there is no Js.mjs.
 
 import Std:Result (Result, Ok, Err)
 
@@ -17,95 +16,65 @@ export external type JsRef
 -- # Global access
 
 -- | Look up a global variable by name (e.g., "document", "console").
-export
-jsGlobal : String -> Result JsRef String
-jsGlobal _ = error "browser-only builtin"
+export external jsGlobal : String -> Result JsRef String
 
 
 -- # Property access
 
 -- | Get a property from a JS object by name.
-export
-jsGet : String -> JsRef -> Result JsRef String
-jsGet _ _ = error "browser-only builtin"
+export external jsGet : String -> JsRef -> Result JsRef String
 
 -- | Set a property on a JS object.
-export
-jsSet : String -> JsRef -> JsRef -> Result () String
-jsSet _ _ _ = error "browser-only builtin"
+export external jsSet : String -> JsRef -> JsRef -> Result () String
 
 
 -- # Method calls and constructors
 
 -- | Call a method on a JS object with arguments.
-export
-jsCall : String -> List JsRef -> JsRef -> Result JsRef String
-jsCall _ _ _ = error "browser-only builtin"
+export external jsCall : String -> List JsRef -> JsRef -> Result JsRef String
 
 -- | Invoke a global constructor with `new` (e.g., `jsNew "Date" []`).
-export
-jsNew : String -> List JsRef -> Result JsRef String
-jsNew _ _ = error "browser-only builtin"
+export external jsNew : String -> List JsRef -> Result JsRef String
 
 
 -- # Callbacks
 
 -- | Wrap a Rex function as a JS callback.
 -- The callback receives the first JS argument (or null if none).
-export
-jsCallback : (JsRef -> msg) -> JsRef
-jsCallback _ = error "browser-only builtin"
+export external jsCallback : (JsRef -> msg) -> JsRef
 
 
 -- # Conversion to JsRef
 
 -- | Convert a Rex String to a JsRef.
-export
-jsFromString : String -> JsRef
-jsFromString _ = error "browser-only builtin"
+export external jsFromString : String -> JsRef
 
 -- | Convert a Rex Int to a JsRef.
-export
-jsFromInt : Int -> JsRef
-jsFromInt _ = error "browser-only builtin"
+export external jsFromInt : Int -> JsRef
 
 -- | Convert a Rex Float to a JsRef.
-export
-jsFromFloat : Float -> JsRef
-jsFromFloat _ = error "browser-only builtin"
+export external jsFromFloat : Float -> JsRef
 
 -- | Convert a Rex Bool to a JsRef.
-export
-jsFromBool : Bool -> JsRef
-jsFromBool _ = error "browser-only builtin"
+export external jsFromBool : Bool -> JsRef
 
 
 -- # Conversion from JsRef
 
 -- | Extract a String from a JsRef.
-export
-jsToString : JsRef -> Result String String
-jsToString _ = error "browser-only builtin"
+export external jsToString : JsRef -> Result String String
 
 -- | Extract an Int from a JsRef.
-export
-jsToInt : JsRef -> Result Int String
-jsToInt _ = error "browser-only builtin"
+export external jsToInt : JsRef -> Result Int String
 
 -- | Extract a Float from a JsRef.
-export
-jsToFloat : JsRef -> Result Float String
-jsToFloat _ = error "browser-only builtin"
+export external jsToFloat : JsRef -> Result Float String
 
 -- | Extract a Bool from a JsRef.
-export
-jsToBool : JsRef -> Result Bool String
-jsToBool _ = error "browser-only builtin"
+export external jsToBool : JsRef -> Result Bool String
 
 
 -- # Constants
 
 -- | JavaScript `null`.
-export
-jsNull : JsRef
-jsNull = error "browser-only builtin"
+export external jsNull : JsRef

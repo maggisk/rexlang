@@ -1,105 +1,51 @@
-package codegen
+package codegen_test
 
 import (
-	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
-	"github.com/maggisk/rexlang/internal/stdlib"
-	"github.com/maggisk/rexlang/internal/ir"
-	"github.com/maggisk/rexlang/internal/parser"
-	"github.com/maggisk/rexlang/internal/typechecker"
+	"github.com/maggisk/rexlang/internal/compile"
+	"github.com/maggisk/rexlang/internal/programtest"
 )
 
-// compileGoCode runs the full pipeline: parse → typecheck → resolve → lower → Go source.
-// Returns Go source and the needed stdlib modules.
-func compileGoCode(t *testing.T, code string) (string, []string) {
+// compileCode checks a program of one file.
+func compileCode(t *testing.T, target, code string) *compile.Result {
 	t.Helper()
-	exprs, err := parser.Parse(code)
+	r, err := compile.Check(compile.Options{
+		Path:     programtest.Path("Main"),
+		Target:   target,
+		For:      compile.Program,
+		Contents: programtest.Contents(map[string]string{"Main": code}),
+	})
 	if err != nil {
-		t.Fatalf("parse error: %v", err)
+		t.Fatal(err)
 	}
-	typeEnv, _, err := typechecker.CheckProgram(exprs, "")
-	if err != nil {
-		t.Fatalf("typecheck error: %v", err)
-	}
-	importInfo, err := ir.ResolveImports(exprs, "", "", nil)
-	if err != nil {
-		t.Fatalf("resolve imports: %v", err)
-	}
-	userExprs := ir.ApplyAliases(exprs, importInfo.Aliases)
-	allExprs := append(importInfo.Decls, userExprs...)
-	l := ir.NewLowerer()
-	prog, err := l.LowerProgram(allExprs)
-	if err != nil {
-		t.Fatalf("lower error: %v", err)
-	}
-	prog = ir.Shake(prog)
-
-	modules := NeededModules(prog, typeEnv)
-
-	goSrc, err := EmitGo(prog, typeEnv)
-	if err != nil {
-		t.Fatalf("EmitGo error: %v", err)
-	}
-	return goSrc, modules
+	return r
 }
 
 // runGo compiles Rex source to Go, builds, and runs it, returning the exit code and stdout.
 func runGo(t *testing.T, code string) (int, string) {
 	t.Helper()
-	goSrc, modules := compileGoCode(t, code)
-
+	r := compileCode(t, "native", code)
 	dir := t.TempDir()
-	goFile := filepath.Join(dir, "main.go")
-	goMod := filepath.Join(dir, "go.mod")
-
-	if err := os.WriteFile(goFile, []byte(goSrc), 0644); err != nil {
-		t.Fatalf("write go file: %v", err)
-	}
-	if err := os.WriteFile(goMod, []byte("module test\n\ngo 1.24\n"), 0644); err != nil {
-		t.Fatalf("write go.mod: %v", err)
-	}
-
-	// Extract runtime
-	rtFile := filepath.Join(dir, "runtime.go")
-	if err := os.WriteFile(rtFile, []byte(RuntimeSource()), 0644); err != nil {
-		t.Fatalf("write runtime.go: %v", err)
-	}
-
-	// Extract companion files for needed stdlib modules
-	for _, mod := range modules {
-		src := stdlib.GoCompanion(mod)
-		if src != "" {
-			path := filepath.Join(dir, "stdlib_"+strings.ToLower(mod)+".go")
-			if err := os.WriteFile(path, []byte(src), 0644); err != nil {
-				t.Fatalf("write companion file: %v", err)
-			}
-		}
-	}
-
 	binary := filepath.Join(dir, "program")
-
-	buildCmd := exec.Command("go", "build", "-o", binary, ".")
-	buildCmd.Dir = dir
-	out, err := buildCmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("go build failed: %v\n%s\nGo source:\n%s", err, out, goSrc)
+	if err := r.BuildGoIn(dir, binary); err != nil {
+		t.Fatal(err)
 	}
+	return runProgram(t, binary)
+}
 
-	cmd := exec.Command(binary)
-	stdout, err := cmd.CombinedOutput()
-	exitCode := 0
-	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			exitCode = exitErr.ExitCode()
-		} else {
-			t.Fatalf("run failed: %v\n%s", err, stdout)
-		}
+// runProgram returns the exit code of a program and what it prints.
+func runProgram(t *testing.T, program string, args ...string) (int, string) {
+	t.Helper()
+	out, err := exec.Command(program, args...).CombinedOutput()
+	if exit, ok := err.(*exec.ExitError); ok {
+		return exit.ExitCode(), string(out)
+	} else if err != nil {
+		t.Fatalf("run failed: %v\n%s", err, out)
 	}
-	return exitCode, string(stdout)
+	return 0, string(out)
 }
 
 // ---------------------------------------------------------------------------

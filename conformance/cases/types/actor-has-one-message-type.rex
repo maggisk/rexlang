@@ -3,7 +3,7 @@
 --   String
 
 import Std:IO (println)
-import Std:Process (spawn, send, receive, call)
+import Std:Process (Pid, spawn, send, receive, call)
 
 type Cell a = Set a | Get (Pid a)
 

@@ -1,5 +1,5 @@
 -- rejects:
---   Parse error
+--   PARSE ERROR
 --   line 9
 
 f x =

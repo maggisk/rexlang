@@ -46,8 +46,9 @@ type Module struct {
 	Decls []ast.Expr // of all files
 	// Imports gives the module for each name in an import statement. Those in
 	// tests only count in an entry module.
-	Imports map[string]*Module
-	Entry   bool
+	Imports  map[string]*Module
+	Entry    bool
+	ForTests bool // only tests use it
 
 	// The file that implements the externals of the module for the target, if
 	// it has externals and there is such a file.

@@ -3,174 +3,203 @@ package ir
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/resolve"
+	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
-// Lowerer converts an AST program into ANF IR.
-type Lowerer struct {
-	counter    int
-	implTraits map[string][]string // "member:TypeName" → trait names with an impl
+// Options says what to lower, and what the type checker knows.
+type Options struct {
+	// Tests includes the tests of the entry module. Otherwise the result starts
+	// with its main.
+	Tests bool
+	// TypeOf returns the type of an external.
+	TypeOf func(*symbol.Symbol) types.Type
 }
 
-// NewLowerer creates a new Lowerer.
-func NewLowerer() *Lowerer {
-	return &Lowerer{implTraits: make(map[string][]string)}
-}
-
-// fresh generates a unique temporary variable name.
-func (l *Lowerer) fresh(prefix string) string {
-	l.counter++
-	return fmt.Sprintf("_%s%d", prefix, l.counter)
-}
-
-// LowerProgram converts a list of top-level AST expressions into an IR Program.
-func (l *Lowerer) LowerProgram(exprs []ast.Expr) (*Program, error) {
-	// Pre-pass: register impls so Type:member references resolve to a trait.
-	// The whole program (prelude + imported modules + user code) is in exprs,
-	// so this sees the same impls the typechecker validated against.
-	for _, expr := range exprs {
-		if impl, ok := expr.(ast.ImplDecl); ok {
-			targetName := implTargetName(impl.TargetType)
-			for _, m := range impl.Methods {
-				key := m.Name + ":" + targetName
-				l.implTraits[key] = append(l.implTraits[key], impl.TraitName)
+// Lower turns a resolved and checked program into IR. Everything comes after
+// what it uses, as far as possible.
+func Lower(p *resolve.Program, options Options) (*Program, error) {
+	l := &lowerer{Options: options, records: map[string][]*symbol.Symbol{}, members: map[member][]*symbol.Symbol{}}
+	for _, m := range p.Modules {
+		for _, impl := range m.Impls {
+			for _, method := range impl.Methods {
+				key := member{targetOf(impl.TargetType), method.Name}
+				l.members[key] = append(l.members[key], method.Sym)
 			}
 		}
 	}
-	var decls []Decl
-	for _, expr := range exprs {
-		d, err := l.lowerToplevel(expr)
-		if err != nil {
-			return nil, err
+	prog := &Program{}
+	entry := p.Entries[0]
+	for _, m := range p.Modules {
+		if m.Source.ForTests && !options.Tests {
+			continue
 		}
-		if d != nil {
-			decls = append(decls, d)
+		if err := l.module(m); err != nil {
+			return nil, m.Source.Report(err)
 		}
 	}
-	return &Program{Decls: decls}, nil
-}
-
-// lowerToplevel converts a single top-level AST expression into an IR declaration.
-func (l *Lowerer) lowerToplevel(expr ast.Expr) (Decl, error) {
-	switch e := expr.(type) {
-	case ast.Let:
-		body, err := l.lowerExpr(e.Body)
-		if err != nil {
-			return nil, err
-		}
-		return DLet{
-			Name:     e.Name,
-			Exported: e.Exported,
-			Body:     body,
-		}, nil
-
-	case ast.LetRec:
-		var bindings []RecBinding
-		for _, b := range e.Bindings {
-			body, err := l.lowerExpr(b.Body)
+	if !options.Tests {
+		prog.Main = entry.Main()
+	} else {
+		for _, t := range entry.Tests {
+			body, err := l.lowerExprList(t.Body)
 			if err != nil {
-				return nil, err
+				return nil, entry.Source.Report(err)
 			}
-			// If the body is already a lambda, use it directly as the binding
-			// to avoid wrapping in an extra zero-param CLambda.
-			var cexpr CExpr
-			if ec, ok := body.(EComplex); ok {
-				if _, isLam := ec.C.(CLambda); isLam {
-					cexpr = ec.C
-				}
-			}
-			if cexpr == nil {
-				cexpr = CLambda{Body: body}
-			}
-			bindings = append(bindings, RecBinding{Name: b.Name, Bind: cexpr})
+			l.decls = append(l.decls, DTest{Name: t.Name, Body: body})
 		}
-		exported := make(map[string]bool)
-		for _, b := range e.Bindings {
-			if b.Exported {
-				exported[b.Name] = true
-			}
+	}
+	prog.Decls = l.decls
+	return prog, nil
+}
+
+// lowerer holds the state of lowering a program.
+type lowerer struct {
+	Options
+	decls   []Decl
+	records map[string][]*symbol.Symbol // record types by name
+	members map[member][]*symbol.Symbol // methods of the traits that a type has an impl of
+}
+
+type member struct {
+	target Target
+	name   string
+}
+
+// memberOf returns the method that Type:member stands for.
+func (l *lowerer) memberOf(e ast.TypeMember) (*symbol.Symbol, error) {
+	methods := l.members[member{Target{Type: e.Sym}, e.Member}]
+	if len(methods) != 1 {
+		return nil, fmt.Errorf("there are %d impls that provide '%s:%s'", len(methods), e.TypeName, e.Member)
+	}
+	return methods[0], nil
+}
+
+// fresh returns a new variable that the source does not have.
+func (l *lowerer) fresh(name string) *symbol.Symbol { return symbol.NewLocal("_"+name, 0) }
+
+// Types returns the types of a module that exist in the generated code.
+func Types(m *resolve.Module) []DType {
+	// Companion files can also use these types
+	public := m.Source.Companion != nil || m.ID.IsStd(symbol.PreludePath) || m.ID.IsStd("Maybe") || m.ID.IsStd("Result")
+	var types []DType
+	for _, t := range m.Types {
+		if t.AliasType != nil || t.External {
+			continue
 		}
-		return DLetRec{Bindings: bindings, Exported: exported}, nil
-
-	case ast.TypeDecl:
-		return l.lowerTypeDecl(e), nil
-
-	case ast.TraitDecl:
-		return DTrait{
-			Name:     e.Name,
-			Exported: e.Exported,
-			Param:    e.Param,
-		}, nil
-
-	case ast.ImplDecl:
-		var methods []ImplMethodDef
-		for _, m := range e.Methods {
-			body, err := l.lowerExpr(m.Body)
-			if err != nil {
-				return nil, err
-			}
-			methods = append(methods, ImplMethodDef{Name: m.Name, Body: body})
+		d := DType{Sym: t.Sym, Record: t.RecordCtor, Public: public}
+		for _, c := range t.Ctors {
+			d.Ctors = append(d.Ctors, CtorDef{Sym: c.Sym, Args: len(c.ArgTypes)})
 		}
-		return DImpl{
-			TraitName:      e.TraitName,
-			TargetTypeName: implTargetName(e.TargetType),
-			Methods:        methods,
-		}, nil
+		for _, f := range t.RecordFields {
+			d.Fields = append(d.Fields, f.Name)
+		}
+		types = append(types, d)
+	}
+	return types
+}
 
-	case ast.Import:
-		return DImport{Module: e.Module, Names: e.Names, Alias: e.Alias}, nil
+func (l *lowerer) module(m *resolve.Module) error {
+	for _, t := range Types(m) {
+		l.decls = append(l.decls, t)
+		if t.Record != nil {
+			l.records[t.Sym.Name] = append(l.records[t.Sym.Name], t.Sym)
+		}
+	}
+	for _, e := range m.Externals {
+		d := DExternal{Sym: e.Sym}
+		if l.TypeOf != nil {
+			d.Ty = l.TypeOf(e.Sym)
+		}
+		l.decls = append(l.decls, d)
+	}
+	for _, g := range m.Order() {
+		var d Decl
+		var err error
+		switch {
+		case g.Impl != nil:
+			d, err = l.impl(g.Impl)
+		case len(g.Definitions) == 1:
+			var body Expr
+			body, err = l.lowerExpr(g.Definitions[0].Body)
+			d = DLet{Sym: g.Definitions[0].Sym, Body: body}
+		default:
+			bindings := make([]ast.LetRecBinding, len(g.Definitions))
+			for i, def := range g.Definitions {
+				bindings[i] = ast.LetRecBinding{Sym: def.Sym, Body: def.Body}
+			}
+			var group []RecBinding
+			group, err = l.bindings(bindings)
+			d = DLetRec{Bindings: group}
+		}
+		if err != nil {
+			return err
+		}
+		l.decls = append(l.decls, d)
+	}
+	return nil
+}
 
-	case ast.TestDecl:
-		// Lower test body as a sequence of expressions
-		body, err := l.lowerExprList(e.Body)
+func (l *lowerer) impl(impl *ast.ImplDecl) (Decl, error) {
+	d := DImpl{Trait: impl.Trait, Target: targetOf(impl.TargetType)}
+	for _, m := range impl.Methods {
+		body, err := l.lowerExpr(m.Body)
 		if err != nil {
 			return nil, err
 		}
-		return DTest{Name: e.Name, Body: body}, nil
-
-	case ast.ExternalDecl:
-		return DExternal{Name: e.Name}, nil
-
-	case ast.Export, ast.TypeAnnotation:
-		// These are metadata — no IR equivalent needed
-		return nil, nil
-
-	default:
-		return nil, fmt.Errorf("unsupported top-level expression: %T", expr)
+		d.Methods = append(d.Methods, ImplMethodDef{Sym: m.Sym, Body: body})
 	}
+	return d, nil
 }
 
-func (l *Lowerer) lowerTypeDecl(e ast.TypeDecl) Decl {
-	if e.AliasType != nil || e.External {
-		// Neither has constructors or fields to generate code for
-		return nil
+// targetOf returns what an impl is for.
+func targetOf(syntax ast.TySyntax) Target {
+	switch t := syntax.(type) {
+	case ast.TyName:
+		return Target{Type: t.Sym}
+	case ast.TyApp:
+		return Target{Type: t.Sym}
+	case ast.TyList:
+		return Target{Type: symbol.List}
+	case ast.TyTuple:
+		return Target{Type: symbol.Tuple, Size: len(t.Elems)}
 	}
-	d := DType{
-		Name:     e.Name,
-		Exported: e.Exported,
-		Opaque:   e.Opaque,
-		Params:   e.Params,
-	}
-	for _, c := range e.Ctors {
-		cd := CtorDef{Name: c.Name}
-		// Carry arg count so codegen knows constructor arity even without type env
-		for range c.ArgTypes {
-			cd.ArgTypes = append(cd.ArgTypes, nil)
+	return Target{Type: symbol.Unit}
+}
+
+// bindings lowers definitions that can use each other.
+func (l *lowerer) bindings(defs []ast.LetRecBinding) ([]RecBinding, error) {
+	out := make([]RecBinding, len(defs))
+	for i, d := range defs {
+		body, err := l.lowerExpr(d.Body)
+		if err != nil {
+			return nil, err
 		}
-		d.Ctors = append(d.Ctors, cd)
+		out[i] = RecBinding{Sym: d.Sym, Bind: recursive(body)}
 	}
-	for _, f := range e.RecordFields {
-		d.Fields = append(d.Fields, FieldDef{Name: f.Name})
+	return out, nil
+}
+
+// recursive returns the value of a recursive definition, which is meant to be a
+// function. A constant becomes a function without a parameter that is used.
+func recursive(body Expr) CExpr {
+	if e, ok := body.(EComplex); ok {
+		return e.C
 	}
-	return d
+	return CLambda{Param: symbol.NewLocal("_", 0), Body: body}
 }
 
 // lowerExprList lowers a sequence of expressions, threading them as
 // let _ = e1 in let _ = e2 in ... en
-func (l *Lowerer) lowerExprList(exprs []ast.Expr) (Expr, error) {
+func (l *lowerer) lowerExprList(exprs []ast.Expr) (Expr, error) {
+	exprs = slices.DeleteFunc(slices.Clone(exprs), func(e ast.Expr) bool { _, ok := e.(ast.Import); return ok })
+	return l.lowerSteps(exprs)
+}
+
+func (l *lowerer) lowerSteps(exprs []ast.Expr) (Expr, error) {
 	if len(exprs) == 0 {
 		return EAtom{A: AUnit{}}, nil
 	}
@@ -182,7 +211,7 @@ func (l *Lowerer) lowerExprList(exprs []ast.Expr) (Expr, error) {
 	switch e := exprs[0].(type) {
 	case ast.Let:
 		if e.InExpr == nil {
-			rest, err := l.lowerExprList(exprs[1:])
+			rest, err := l.lowerSteps(exprs[1:])
 			if err != nil {
 				return nil, err
 			}
@@ -191,46 +220,22 @@ func (l *Lowerer) lowerExprList(exprs []ast.Expr) (Expr, error) {
 				return nil, err
 			}
 			if e.Recursive {
-				var cexpr CExpr
-				switch be := bind.(type) {
-				case EComplex:
-					cexpr = be.C
-				default:
-					cexpr = CLambda{Body: bind}
-				}
-				return ELetRec{
-					Bindings: []RecBinding{{Name: e.Name, Bind: cexpr}},
-					Body:     rest,
-				}, nil
+				return ELetRec{Bindings: []RecBinding{{Sym: e.Sym, Bind: recursive(bind)}}, Body: rest}, nil
 			}
-			return l.wrapExpr(bind, e.Name, rest), nil
+			return l.wrapExpr(bind, e.Sym, rest), nil
 		}
 	case ast.LetRec:
 		if e.InExpr == nil {
-			rest, err := l.lowerExprList(exprs[1:])
+			rest, err := l.lowerSteps(exprs[1:])
 			if err != nil {
 				return nil, err
 			}
-			var bindings []RecBinding
-			for _, b := range e.Bindings {
-				body, err := l.lowerExpr(b.Body)
-				if err != nil {
-					return nil, err
-				}
-				var cexpr CExpr
-				switch be := body.(type) {
-				case EComplex:
-					cexpr = be.C
-				default:
-					cexpr = CLambda{Body: body}
-				}
-				bindings = append(bindings, RecBinding{Name: b.Name, Bind: cexpr})
-			}
-			return ELetRec{Bindings: bindings, Body: rest}, nil
+			bindings, err := l.bindings(e.Bindings)
+			return ELetRec{Bindings: bindings, Body: rest}, err
 		}
 	case ast.LetPat:
 		if e.InExpr == nil {
-			rest, err := l.lowerExprList(exprs[1:])
+			rest, err := l.lowerSteps(exprs[1:])
 			if err != nil {
 				return nil, err
 			}
@@ -241,7 +246,7 @@ func (l *Lowerer) lowerExprList(exprs []ast.Expr) (Expr, error) {
 			pat := lowerPattern(e.Pat)
 			tmp := l.fresh("pat")
 			inner := l.wrapExpr(bind, tmp, EComplex{C: CMatch{
-				Scrutinee: AVar{Name: tmp},
+				Scrutinee: AVar{Sym: tmp},
 				Arms:      []MatchArm{{Pat: pat, Body: rest}},
 			}})
 			return inner, nil
@@ -249,7 +254,7 @@ func (l *Lowerer) lowerExprList(exprs []ast.Expr) (Expr, error) {
 	}
 
 	// Thread: let _ = e1 in (let _ = e2 in ... en)
-	rest, err := l.lowerExprList(exprs[1:])
+	rest, err := l.lowerSteps(exprs[1:])
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +268,7 @@ func (l *Lowerer) lowerExprList(exprs []ast.Expr) (Expr, error) {
 		_ = f // discard the value, proceed to rest
 		return rest, nil
 	case EComplex:
-		return ELet{Name: "_", Bind: f.C, Body: rest}, nil
+		return ELet{Sym: symbol.NewLocal("_", 0), Bind: f.C, Body: rest}, nil
 	default:
 		// Wrap in a temporary
 		tmp := l.fresh("seq")
@@ -273,7 +278,7 @@ func (l *Lowerer) lowerExprList(exprs []ast.Expr) (Expr, error) {
 
 // lowerExpr converts an AST expression to an IR expression in ANF.
 // The result is in ANF: complex subexpressions are named via let bindings.
-func (l *Lowerer) lowerExpr(expr ast.Expr) (Expr, error) {
+func (l *lowerer) lowerExpr(expr ast.Expr) (Expr, error) {
 	switch e := expr.(type) {
 	// --- Atoms (already values) ---
 	case ast.IntLit:
@@ -287,7 +292,7 @@ func (l *Lowerer) lowerExpr(expr ast.Expr) (Expr, error) {
 	case ast.UnitLit:
 		return EAtom{A: AUnit{}}, nil
 	case ast.Var:
-		return EAtom{A: AVar{Name: e.Name}}, nil
+		return EAtom{A: AVar{Sym: e.Sym}}, nil
 
 	// --- Unary minus ---
 	case ast.UnaryMinus:
@@ -307,7 +312,7 @@ func (l *Lowerer) lowerExpr(expr ast.Expr) (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		return EComplex{C: CLambda{Param: e.Param, Body: body}}, nil
+		return EComplex{C: CLambda{Param: e.Sym, Body: body}}, nil
 
 	// --- If ---
 	case ast.If:
@@ -351,34 +356,19 @@ func (l *Lowerer) lowerExpr(expr ast.Expr) (Expr, error) {
 	case ast.RecordUpdate:
 		return l.normalizeRecordUpdate(e)
 
-	// --- Module access ---
-	case ast.DotAccess:
-		return EAtom{A: AVar{Name: e.ModuleName + "." + e.FieldName}}, nil
-
 	// --- Static type member (Type:member) ---
 	case ast.TypeMember:
-		traits := l.implTraits[e.Member+":"+e.TypeName]
-		if len(traits) == 0 {
-			return nil, fmt.Errorf("no impl provides '%s:%s'", e.TypeName, e.Member)
+		method, err := l.memberOf(e)
+		if err != nil {
+			return nil, err
 		}
-		if len(traits) > 1 {
-			return nil, fmt.Errorf("'%s:%s' is ambiguous: traits %v all define '%s' with an impl for %s",
-				e.TypeName, e.Member, traits, e.Member, e.TypeName)
-		}
-		return EAtom{A: AImplRef{Trait: traits[0], TypeName: e.TypeName, Member: e.Member}}, nil
+		return EAtom{A: AImplRef{Method: method, Target: Target{Type: e.Sym}}}, nil
 
 	// --- Assert ---
 	case ast.Assert:
 		return l.normalize(e.Expr, func(a Atom) (Expr, error) {
 			return EComplex{C: CAssert{Expr: a, Line: e.Line}}, nil
 		})
-
-	// --- Declarations that can appear in expression position ---
-	case ast.TypeDecl, ast.TraitDecl, ast.ImplDecl, ast.Import, ast.Export, ast.TypeAnnotation:
-		return EAtom{A: AUnit{}}, nil
-
-	case ast.TestDecl:
-		return l.lowerExprList(e.Body)
 
 	default:
 		return nil, fmt.Errorf("unsupported expression in IR lowering: %T", expr)
@@ -392,7 +382,7 @@ func (l *Lowerer) lowerExpr(expr ast.Expr) (Expr, error) {
 // normalize converts an AST expression to an atom, inserting let bindings
 // for complex subexpressions. It calls the continuation with the atom and
 // builds up the let chain.
-func (l *Lowerer) normalize(expr ast.Expr, k func(Atom) (Expr, error)) (Expr, error) {
+func (l *lowerer) normalize(expr ast.Expr, k func(Atom) (Expr, error)) (Expr, error) {
 	ir, err := l.lowerExpr(expr)
 	if err != nil {
 		return nil, err
@@ -402,15 +392,15 @@ func (l *Lowerer) normalize(expr ast.Expr, k func(Atom) (Expr, error)) (Expr, er
 		return k(e.A)
 	case EComplex:
 		tmp := l.fresh("t")
-		a, err := k(AVar{Name: tmp})
+		a, err := k(AVar{Sym: tmp})
 		if err != nil {
 			return nil, err
 		}
-		return ELet{Name: tmp, Bind: e.C, Body: a}, nil
+		return ELet{Sym: tmp, Bind: e.C, Body: a}, nil
 	default:
 		// General case: bind to a temp
 		tmp := l.fresh("t")
-		rest, err := k(AVar{Name: tmp})
+		rest, err := k(AVar{Sym: tmp})
 		if err != nil {
 			return nil, err
 		}
@@ -419,14 +409,12 @@ func (l *Lowerer) normalize(expr ast.Expr, k func(Atom) (Expr, error)) (Expr, er
 }
 
 // wrapExpr wraps an IR expression in let bindings to make it produce a named atom.
-func (l *Lowerer) wrapExpr(ir Expr, name string, body Expr) Expr {
+func (l *lowerer) wrapExpr(ir Expr, name *symbol.Symbol, body Expr) Expr {
 	switch e := ir.(type) {
 	case EAtom:
-		// No binding needed — but we need to substitute. For simplicity,
-		// just wrap in a let.
-		return ELet{Name: name, Bind: CApp{Func: AVar{Name: "__id"}, Arg: e.A}, Body: body}
+		return ELet{Sym: name, Bind: CAtom{A: e.A}, Body: body}
 	case EComplex:
-		return ELet{Name: name, Bind: e.C, Body: body}
+		return ELet{Sym: name, Bind: e.C, Body: body}
 	case ELet:
 		// Nest: let x = ... in (let name = <inner result> in body)
 		e.Body = l.wrapExpr(e.Body, name, body)
@@ -439,7 +427,7 @@ func (l *Lowerer) wrapExpr(ir Expr, name string, body Expr) Expr {
 	}
 }
 
-func (l *Lowerer) normalizeApp(e ast.App) (Expr, error) {
+func (l *lowerer) normalizeApp(e ast.App) (Expr, error) {
 	return l.normalize(e.Func, func(fn Atom) (Expr, error) {
 		return l.normalize(e.Arg, func(arg Atom) (Expr, error) {
 			return EComplex{C: CApp{Func: fn, Arg: arg}}, nil
@@ -447,7 +435,7 @@ func (l *Lowerer) normalizeApp(e ast.App) (Expr, error) {
 	})
 }
 
-func (l *Lowerer) normalizeBinop(e ast.Binop) (Expr, error) {
+func (l *lowerer) normalizeBinop(e ast.Binop) (Expr, error) {
 	// Short-circuit: && and || must not evaluate the right side eagerly
 	if e.Op == "And" {
 		return l.normalize(e.Left, func(left Atom) (Expr, error) {
@@ -474,13 +462,13 @@ func (l *Lowerer) normalizeBinop(e ast.Binop) (Expr, error) {
 	})
 }
 
-func (l *Lowerer) normalizeUnary(e ast.UnaryMinus) (Expr, error) {
+func (l *lowerer) normalizeUnary(e ast.UnaryMinus) (Expr, error) {
 	return l.normalize(e.Expr, func(a Atom) (Expr, error) {
 		return EComplex{C: CUnaryMinus{Expr: a}}, nil
 	})
 }
 
-func (l *Lowerer) normalizeIf(e ast.If) (Expr, error) {
+func (l *lowerer) normalizeIf(e ast.If) (Expr, error) {
 	return l.normalize(e.Cond, func(cond Atom) (Expr, error) {
 		thenBr, err := l.lowerExpr(e.ThenExpr)
 		if err != nil {
@@ -494,21 +482,7 @@ func (l *Lowerer) normalizeIf(e ast.If) (Expr, error) {
 	})
 }
 
-func (l *Lowerer) normalizeMatch(e ast.Match) (Expr, error) {
-	// The backends read the parts of the value one after another. If a pattern
-	// reuses the name of the value, the value needs another one by then. Plan
-	// step 2 gives every variable a name of its own, which makes this needless.
-	if v, ok := e.Scrutinee.(ast.Var); ok && slices.ContainsFunc(e.Arms, func(arm ast.MatchArm) bool {
-		return slices.Contains(ast.PatternNames(arm.Pat), v.Name)
-	}) {
-		value := l.fresh("value")
-		e.Scrutinee = ast.Var{Name: value}
-		match, err := l.normalizeMatch(e)
-		if err != nil {
-			return nil, err
-		}
-		return l.wrapExpr(EAtom{A: AVar{Name: v.Name}}, value, match), nil
-	}
+func (l *lowerer) normalizeMatch(e ast.Match) (Expr, error) {
 	return l.normalize(e.Scrutinee, func(scrut Atom) (Expr, error) {
 		var arms []MatchArm
 		for _, arm := range e.Arms {
@@ -523,14 +497,10 @@ func (l *Lowerer) normalizeMatch(e ast.Match) (Expr, error) {
 	})
 }
 
-func (l *Lowerer) normalizeLet(e ast.Let) (Expr, error) {
+func (l *lowerer) normalizeLet(e ast.Let) (Expr, error) {
 	bind, err := l.lowerExpr(e.Body)
 	if err != nil {
 		return nil, err
-	}
-	if e.InExpr == nil {
-		// Top-level let — just return the body
-		return bind, nil
 	}
 	cont, err := l.lowerExpr(e.InExpr)
 	if err != nil {
@@ -538,40 +508,15 @@ func (l *Lowerer) normalizeLet(e ast.Let) (Expr, error) {
 	}
 	// If recursive, produce ELetRec so codegen can handle self-capture
 	if e.Recursive {
-		var cexpr CExpr
-		switch be := bind.(type) {
-		case EComplex:
-			cexpr = be.C
-		default:
-			cexpr = CLambda{Body: bind}
-		}
-		return ELetRec{
-			Bindings: []RecBinding{{Name: e.Name, Bind: cexpr}},
-			Body:     cont,
-		}, nil
+		return ELetRec{Bindings: []RecBinding{{Sym: e.Sym, Bind: recursive(bind)}}, Body: cont}, nil
 	}
-	return l.wrapExpr(bind, e.Name, cont), nil
+	return l.wrapExpr(bind, e.Sym, cont), nil
 }
 
-func (l *Lowerer) normalizeLetRec(e ast.LetRec) (Expr, error) {
-	var bindings []RecBinding
-	for _, b := range e.Bindings {
-		body, err := l.lowerExpr(b.Body)
-		if err != nil {
-			return nil, err
-		}
-		// Wrap the body in a CLambda if it's not already one
-		var cexpr CExpr
-		switch be := body.(type) {
-		case EComplex:
-			cexpr = be.C
-		default:
-			cexpr = CLambda{Body: body}
-		}
-		bindings = append(bindings, RecBinding{Name: b.Name, Bind: cexpr})
-	}
-	if e.InExpr == nil {
-		return ELetRec{Bindings: bindings, Body: EAtom{A: AUnit{}}}, nil
+func (l *lowerer) normalizeLetRec(e ast.LetRec) (Expr, error) {
+	bindings, err := l.bindings(e.Bindings)
+	if err != nil {
+		return nil, err
 	}
 	cont, err := l.lowerExpr(e.InExpr)
 	if err != nil {
@@ -580,13 +525,10 @@ func (l *Lowerer) normalizeLetRec(e ast.LetRec) (Expr, error) {
 	return ELetRec{Bindings: bindings, Body: cont}, nil
 }
 
-func (l *Lowerer) normalizeLetPat(e ast.LetPat) (Expr, error) {
+func (l *lowerer) normalizeLetPat(e ast.LetPat) (Expr, error) {
 	bind, err := l.lowerExpr(e.Body)
 	if err != nil {
 		return nil, err
-	}
-	if e.InExpr == nil {
-		return bind, nil
 	}
 	cont, err := l.lowerExpr(e.InExpr)
 	if err != nil {
@@ -596,31 +538,31 @@ func (l *Lowerer) normalizeLetPat(e ast.LetPat) (Expr, error) {
 	pat := lowerPattern(e.Pat)
 	tmp := l.fresh("pat")
 	matchExpr := EComplex{C: CMatch{
-		Scrutinee: AVar{Name: tmp},
+		Scrutinee: AVar{Sym: tmp},
 		Arms:      []MatchArm{{Pat: pat, Body: cont}},
 	}}
 	return l.wrapExpr(bind, tmp, matchExpr), nil
 }
 
-func (l *Lowerer) normalizeList(e ast.ListLit) (Expr, error) {
+func (l *lowerer) normalizeList(e ast.ListLit) (Expr, error) {
 	return l.normalizeAtoms(e.Items, func(atoms []Atom) (Expr, error) {
 		return EComplex{C: CList{Items: atoms}}, nil
 	})
 }
 
-func (l *Lowerer) normalizeTuple(e ast.TupleLit) (Expr, error) {
+func (l *lowerer) normalizeTuple(e ast.TupleLit) (Expr, error) {
 	return l.normalizeAtoms(e.Items, func(atoms []Atom) (Expr, error) {
 		return EComplex{C: CTuple{Items: atoms}}, nil
 	})
 }
 
-func (l *Lowerer) normalizeStringInterp(e ast.StringInterp) (Expr, error) {
+func (l *lowerer) normalizeStringInterp(e ast.StringInterp) (Expr, error) {
 	return l.normalizeAtoms(e.Parts, func(atoms []Atom) (Expr, error) {
 		return EComplex{C: CStringInterp{Parts: atoms}}, nil
 	})
 }
 
-func (l *Lowerer) normalizeTaggedTemplate(e ast.TaggedTemplate) (Expr, error) {
+func (l *lowerer) normalizeTaggedTemplate(e ast.TaggedTemplate) (Expr, error) {
 	// Desugar to: tag ["s1", "s2", ...] [v1, v2, ...]
 	return l.normalizeAtoms(e.Values, func(valAtoms []Atom) (Expr, error) {
 		strAtoms := make([]Atom, len(e.Strings))
@@ -631,22 +573,22 @@ func (l *Lowerer) normalizeTaggedTemplate(e ast.TaggedTemplate) (Expr, error) {
 		valListName := l.fresh("vals")
 		partialName := l.fresh("tag")
 		return ELet{
-			Name: strListName,
+			Sym:  strListName,
 			Bind: CList{Items: strAtoms},
 			Body: ELet{
-				Name: valListName,
+				Sym:  valListName,
 				Bind: CList{Items: valAtoms},
 				Body: ELet{
-					Name: partialName,
-					Bind: CApp{Func: AVar{Name: e.Tag}, Arg: AVar{Name: strListName}},
-					Body: EComplex{C: CApp{Func: AVar{Name: partialName}, Arg: AVar{Name: valListName}}},
+					Sym:  partialName,
+					Bind: CApp{Func: AVar{Sym: e.Sym}, Arg: AVar{Sym: strListName}},
+					Body: EComplex{C: CApp{Func: AVar{Sym: partialName}, Arg: AVar{Sym: valListName}}},
 				},
 			},
 		}, nil
 	})
 }
 
-func (l *Lowerer) normalizeRecordCreate(e ast.RecordCreate) (Expr, error) {
+func (l *lowerer) normalizeRecordCreate(e ast.RecordCreate) (Expr, error) {
 	fieldExprs := make([]ast.Expr, len(e.Fields))
 	for i, f := range e.Fields {
 		fieldExprs[i] = f.Value
@@ -656,21 +598,17 @@ func (l *Lowerer) normalizeRecordCreate(e ast.RecordCreate) (Expr, error) {
 		for i, f := range e.Fields {
 			fields = append(fields, FieldInit{Name: f.Name, Value: atoms[i]})
 		}
-		return EComplex{C: CRecord{TypeName: bareName(e.TypeName), Fields: fields}}, nil
+		return EComplex{C: CRecord{Type: e.Sym.Owner, Fields: fields}}, nil
 	})
 }
 
-func (l *Lowerer) normalizeFieldAccess(e ast.FieldAccess) (Expr, error) {
+func (l *lowerer) normalizeFieldAccess(e ast.FieldAccess) (Expr, error) {
 	return l.normalize(e.Record, func(rec Atom) (Expr, error) {
-		var ty types.Type
-		if e.RecordTypeName != nil && *e.RecordTypeName != "" {
-			ty = types.TCon{Name: *e.RecordTypeName}
-		}
-		return EComplex{C: CFieldAccess{Record: rec, Field: e.Field, Ty: ty, Line: e.Line}}, nil
+		return EComplex{C: CFieldAccess{Record: rec, Field: e.Field, Type: l.recordType(e.RecordTypeName)}}, nil
 	})
 }
 
-func (l *Lowerer) normalizeRecordUpdate(e ast.RecordUpdate) (Expr, error) {
+func (l *lowerer) normalizeRecordUpdate(e ast.RecordUpdate) (Expr, error) {
 	// Normalize the record expression and all update values
 	return l.normalize(e.Record, func(rec Atom) (Expr, error) {
 		updateExprs := make([]ast.Expr, len(e.Updates))
@@ -682,23 +620,19 @@ func (l *Lowerer) normalizeRecordUpdate(e ast.RecordUpdate) (Expr, error) {
 			for i, u := range e.Updates {
 				updates = append(updates, FieldUpdate{Path: u.Path, Value: atoms[i]})
 			}
-			var ty types.Type
-			if e.RecordTypeName != nil && *e.RecordTypeName != "" {
-				ty = types.TCon{Name: *e.RecordTypeName}
-			}
-			return EComplex{C: CRecordUpdate{Record: rec, Updates: updates, Ty: ty}}, nil
+			return EComplex{C: CRecordUpdate{Record: rec, Updates: updates, Type: l.recordType(e.RecordTypeName)}}, nil
 		})
 	})
 }
 
 // normalizeAtoms normalizes a list of AST expressions to atoms, threading
 // let bindings for complex ones, then calls the continuation with all atoms.
-func (l *Lowerer) normalizeAtoms(exprs []ast.Expr, k func([]Atom) (Expr, error)) (Expr, error) {
+func (l *lowerer) normalizeAtoms(exprs []ast.Expr, k func([]Atom) (Expr, error)) (Expr, error) {
 	atoms := make([]Atom, len(exprs))
 	return l.normalizeAtomsHelper(exprs, atoms, 0, k)
 }
 
-func (l *Lowerer) normalizeAtomsHelper(exprs []ast.Expr, atoms []Atom, idx int, k func([]Atom) (Expr, error)) (Expr, error) {
+func (l *lowerer) normalizeAtomsHelper(exprs []ast.Expr, atoms []Atom, idx int, k func([]Atom) (Expr, error)) (Expr, error) {
 	if idx >= len(exprs) {
 		return k(atoms)
 	}
@@ -719,7 +653,7 @@ func lowerPattern(pat ast.Pattern) Pattern {
 	case ast.PUnit:
 		return PUnit{}
 	case ast.PVar:
-		return PVar{Name: p.Name}
+		return PVar{Sym: p.Sym}
 	case ast.PInt:
 		return PInt{Value: p.Value}
 	case ast.PFloat:
@@ -743,35 +677,23 @@ func lowerPattern(pat ast.Pattern) Pattern {
 		for i, sub := range p.Args {
 			args[i] = lowerPattern(sub)
 		}
-		return PCtor{Name: bareName(p.Name), Args: args}
+		return PCtor{Sym: p.Sym, Args: args}
 	case ast.PRecord:
 		fields := make([]PRecordField, len(p.Fields))
 		for i, f := range p.Fields {
 			fields[i] = PRecordField{Name: f.Name, Pat: lowerPattern(f.Pat)}
 		}
-		return PRecord{TypeName: bareName(p.TypeName), Fields: fields}
+		return PRecord{Type: p.Sym.Owner, Fields: fields}
 	default:
 		return PWild{}
 	}
 }
 
-// bareName returns a name without the module in A.Name. Types are told apart by
-// their bare name until they have an identity.
-func bareName(name string) string { return name[strings.LastIndex(name, ".")+1:] }
-
-// implTargetName extracts the type name from an impl target type syntax.
-func implTargetName(ty ast.TySyntax) string {
-	switch t := ty.(type) {
-	case ast.TyName:
-		return t.Name
-	case ast.TyApp:
-		return t.Name
-	case ast.TyList:
-		return "List"
-	case ast.TyTuple:
-		return fmt.Sprintf("Tuple%d", len(t.Elems))
-	case ast.TyUnit:
-		return "Unit"
+// recordType returns the record type of a name that the checker found, if there
+// is only one. Types do not have an identity there yet.
+func (l *lowerer) recordType(name *string) *symbol.Symbol {
+	if name != nil && len(l.records[*name]) == 1 {
+		return l.records[*name][0]
 	}
-	return fmt.Sprintf("%T", ty)
+	return nil
 }

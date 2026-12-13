@@ -2,7 +2,7 @@
 --   argument
 --   Maybe
 
-import Std:Maybe (Just, Nothing)
+import Std:Maybe (Maybe, Just, Nothing)
 
 f : Maybe -> Int
 f _ = 1

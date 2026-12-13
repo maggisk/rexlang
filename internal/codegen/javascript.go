@@ -6,47 +6,71 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ir"
-	"github.com/maggisk/rexlang/internal/typechecker"
+	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
-// EmitJS converts an IR program to JavaScript source code (browser target).
-func EmitJS(prog *ir.Program, typeEnv typechecker.TypeEnv, jsBindings []ir.JsBinding, moduleMode string, companions ...[]ir.JsCompanion) (string, error) {
-	g := newJsGen(typeEnv, jsBindings, moduleMode)
-	if len(companions) > 0 {
-		g.jsCompanions = companions[0]
+// JSCompanion is a JavaScript file that implements the externals of a module.
+type JSCompanion struct {
+	Module   *symbol.Module
+	Filename string // next to the compiled program
+	Source   string
+}
+
+// JSCompanions returns the companion files that a program needs. sourceOf returns
+// the text of the one that a module has, or "".
+func JSCompanions(prog *ir.Program, sourceOf func(*symbol.Module) string) []JSCompanion {
+	taken := map[string]bool{"main.mjs": true, "rex_prelude.mjs": true, "rex_tests.mjs": true}
+	var companions []JSCompanion
+	for _, d := range prog.Decls {
+		ext, ok := d.(ir.DExternal)
+		if !ok || jsFunctionFor(ext.Sym) != nil || slices.ContainsFunc(companions, func(c JSCompanion) bool { return c.Module == ext.Sym.Module }) {
+			continue
+		}
+		m := ext.Sym.Module
+		source := sourceOf(m)
+		if source == "" {
+			continue
+		}
+		// Files of two modules can have the same name. Some file systems do
+		// not tell uppercase from lowercase.
+		name := m.Path[strings.LastIndex(m.Path, ".")+1:]
+		if taken[strings.ToLower(name)+".mjs"] {
+			name = modulePath(m, ".", true)
+		}
+		taken[strings.ToLower(name)+".mjs"] = true
+		companions = append(companions, JSCompanion{Module: m, Filename: name + ".mjs", Source: source})
 	}
-	return g.emit(prog)
+	return companions
+}
+
+// EmitJS converts an IR program to JavaScript source code (browser target).
+func EmitJS(prog *ir.Program, companions []JSCompanion, moduleMode string) (string, error) {
+	return newJsGen(companions, moduleMode, false).emit(prog)
 }
 
 // EmitJSTests converts an IR program to an ES module that exports
 // runTests(only), the browser-target counterpart of EmitGoTests.
-func EmitJSTests(prog *ir.Program, typeEnv typechecker.TypeEnv, jsBindings []ir.JsBinding, companions []ir.JsCompanion) (string, error) {
-	g := newJsGen(typeEnv, jsBindings, "esm")
-	g.jsCompanions = companions
-	g.testMode = true
-	return g.emit(prog)
+func EmitJSTests(prog *ir.Program, companions []JSCompanion) (string, error) {
+	return newJsGen(companions, "esm", true).emit(prog)
 }
 
-func newJsGen(typeEnv typechecker.TypeEnv, jsBindings []ir.JsBinding, moduleMode string) *jsGen {
+func newJsGen(companions []JSCompanion, moduleMode string, testMode bool) *jsGen {
 	return &jsGen{
-		buf:              &strings.Builder{},
-		typeEnv:          typeEnv,
-		funcs:            make(map[string]*jsFuncInfo),
-		ctorToAdt:        make(map[string]*jsCtorInfo),
-		records:          make(map[string]*jsRecordInfo),
-		traitImpls:       make(map[string][]jsImplCase),
-		traitMethodNames: make(map[string]string),
-		implArity:        make(map[string]int),
-		usedBuiltins:     make(map[string]bool),
-		locals:           make(map[string]bool),
-		knownTypes:       map[string]bool{"Int": true, "Float": true, "String": true, "Bool": true},
-		jsBindings:       jsBindings,
-		moduleMode:       moduleMode,
-		companionHandled: make(map[string]bool),
+		buf:        &strings.Builder{},
+		namer:      newNamer(),
+		funcs:      map[*symbol.Symbol]*jsFuncInfo{},
+		ctors:      map[*symbol.Symbol]*jsCtorInfo{},
+		typeTags:   map[*symbol.Symbol]string{},
+		dispatch:   map[*symbol.Symbol]*jsDispatcher{},
+		impls:      map[jsImplKey]*jsImplCase{},
+		companions: companions,
+		moduleMode: moduleMode,
+		testMode:   testMode,
 	}
 }
 
@@ -55,75 +79,113 @@ func newJsGen(typeEnv typechecker.TypeEnv, jsBindings []ir.JsBinding, moduleMode
 // ---------------------------------------------------------------------------
 
 type jsFuncInfo struct {
-	name   string
 	arity  int
-	params []jsParamInfo
+	params []*symbol.Symbol
 	body   ir.Expr
 }
 
-type jsParamInfo struct {
-	name string
-	ty   types.Type
-}
-
 type jsCtorInfo struct {
-	name       string
-	tag        int
-	typeName   string
-	fieldTypes []types.Type
+	name   string
+	tag    string // the $type, as a string literal
+	arity  int
+	fields []string // of a record
 }
 
-type jsRecordInfo struct {
-	name       string
-	fieldNames []string
-	fieldTypes []types.Type
+// jsDispatcher finds the impl of a trait method for a value.
+type jsDispatcher struct {
+	jsName string
+	cases  []*jsImplCase
 }
 
+type jsImplKey struct {
+	method *symbol.Symbol
+	target ir.Target
+}
+
+// jsImplCase is a method of an impl.
 type jsImplCase struct {
-	typeName string
-	funcName string
+	target ir.Target
+	jsName string
+	arity  int // how many lambdas its body starts with
+}
+
+// ---------------------------------------------------------------------------
+// Externals that this file implements itself
+// ---------------------------------------------------------------------------
+
+// jsFunction is a function of the runtime below that stands for a builtin or an
+// external of the standard library.
+type jsFunction struct {
+	jsName string // or "" if it returns its argument
+	arity  int
+}
+
+var jsBuiltins = map[*symbol.Symbol]*jsFunction{
+	symbol.ShowInt:   {"$showInt", 1},
+	symbol.ShowFloat: {"$showFloat", 1},
+	symbol.Not:       {"$not", 1},
+	symbol.Error:     {"$error", 1},
+	symbol.Todo:      {"$todo", 1},
+}
+
+// jsStdlib holds the functions for externals, by module and name.
+var jsStdlib = map[string]map[string]*jsFunction{
+	"IO":     {"println": {"$println", 1}, "print": {"$print", 1}},
+	"String": {"toString": {"$display", 1}},
+	"Process": {
+		"spawn": {"$spawn", 1}, "send": {"$send", 2}, "receive": {"$receive", 1}, "call": {"$call", 2},
+	},
+	"Js": {
+		"jsGlobal": {"$jsGlobal", 1}, "jsGet": {"$jsGet", 2}, "jsSet": {"$jsSet", 3}, "jsCall": {"$jsCall", 3},
+		"jsNew": {"$jsNew", 2}, "jsCallback": {"$jsCallback", 1}, "jsNull": {"null", 0},
+		"jsFromString": {"", 1}, "jsFromInt": {"", 1}, "jsFromFloat": {"", 1}, "jsFromBool": {"", 1},
+		"jsToString": {"$jsToString", 1}, "jsToInt": {"$jsToInt", 1}, "jsToFloat": {"$jsToFloat", 1}, "jsToBool": {"$jsToBool", 1},
+	},
+}
+
+// jsFunctionFor returns the function of the runtime that stands for a symbol, or
+// nil.
+func jsFunctionFor(s *symbol.Symbol) *jsFunction {
+	if s.Kind == symbol.External && s.Module.Package == symbol.StdPackage {
+		return jsStdlib[s.Module.Path][s.Name]
+	}
+	return jsBuiltins[s]
 }
 
 // ---------------------------------------------------------------------------
 // Generator state
 // ---------------------------------------------------------------------------
 
-// jsCompanionImport tracks an ESM import statement for a companion file.
-type jsCompanionImport struct {
-	filename string   // e.g. "String.mjs"
-	names    []string // exported names to import
-}
-
 type jsGen struct {
-	buf              *strings.Builder
-	indent           int
-	typeEnv          typechecker.TypeEnv
-	funcs            map[string]*jsFuncInfo
-	ctorToAdt        map[string]*jsCtorInfo
-	records          map[string]*jsRecordInfo
-	traitImpls       map[string][]jsImplCase
-	traitMethodNames map[string]string
-	implArity        map[string]int // impl method func name → lambda-chain arity (0 = value body)
-	usedBuiltins     map[string]bool
-	locals           map[string]bool
-	tempCounter      int
+	buf         *strings.Builder
+	indent      int
+	tempCounter int
 
-	// track what features are used
-	usesConcurrency bool
-	usesJsFfi       bool             // browser: Std:Js FFI primitives
-	knownTypes      map[string]bool  // types defined in the program
-	jsBindings      []ir.JsBinding   // legacy per-function JS bindings
-	jsCompanions    []ir.JsCompanion // per-module .mjs companions
-	moduleMode      string           // module compilation mode
+	*namer
+	funcs    map[*symbol.Symbol]*jsFuncInfo
+	ctors    map[*symbol.Symbol]*jsCtorInfo // also those of records
+	typeTags map[*symbol.Symbol]string      // the $type of each type
+	dispatch map[*symbol.Symbol]*jsDispatcher
+	impls    map[jsImplKey]*jsImplCase
+	// The same in the order of the program, because maps have none
+	dispatchers []*jsDispatcher
 
-	// ESM companion output
-	companionImports  []jsCompanionImport // import statements for companions
-	companionWrappers []string            // curried wrapper declarations
-	companionHandled  map[string]bool     // mangled names handled by companions (skip builtin interception)
+	usesConcurrency bool // of Std:Process
+	usesJsFfi       bool // of Std:Js
+	companions      []JSCompanion
+	imports         []companionImport // one for each companion
+	wrappers        []string          // definitions that call companion files
+	moduleMode      string            // module compilation mode
 
 	// test mode support
 	testMode  bool
 	testFuncs []testFuncInfo
+}
+
+// companionImport says which functions of a companion file are used, and what
+// they are called in the program.
+type companionImport struct {
+	functions, names []string
 }
 
 func (g *jsGen) fresh() string {
@@ -160,148 +222,93 @@ func (g *jsGen) raw(s string) {
 // ---------------------------------------------------------------------------
 
 func (g *jsGen) emit(prog *ir.Program) (string, error) {
+	if err := checkPublicTypes(prog, "JavaScript"); err != nil {
+		return "", err
+	}
 	// Phase 1: analyze
 	g.analyze(prog)
-
-	// Phase 1b: build companion import/wrapper info for ESM output
-	g.buildCompanionImports()
+	g.useCompanions(prog)
 
 	// Phase 2: emit module body
 	body := &strings.Builder{}
-
-	// Emit runtime helpers
 	body.WriteString(g.emitRuntimeHelpers())
-
-	// Emit companion JS bindings (external FFI)
-	for _, b := range g.jsBindings {
-		fmt.Fprintf(body, "const %s = (() => {\n%s\n})();\n\n", b.MangledName, b.Source)
-	}
-
 	if g.testMode {
 		body.WriteString(g.emitMissingExternals(prog))
 	}
-
-	// Emit trait dispatch functions
-	body.WriteString(g.emitTraitDispatchers())
-
-	// Emit top-level declarations.
-	// When overlay files shadow stubs, the same name appears multiple times.
-	// Keep only the last DLet/DLetRec definition for each name (overlay wins).
 	g.buf = body
-	lastDeclIdx := make(map[string]int)
-	for i, d := range prog.Decls {
-		switch d := d.(type) {
-		case ir.DLet:
-			if d.Name != "_" {
-				lastDeclIdx[d.Name] = i
-			}
-		case ir.DLetRec:
-			for _, b := range d.Bindings {
-				lastDeclIdx[b.Name] = i
-			}
-		}
-	}
-	for i, d := range prog.Decls {
-		skip := false
-		switch d := d.(type) {
-		case ir.DLet:
-			if d.Name != "_" && lastDeclIdx[d.Name] != i {
-				skip = true
-			}
-		case ir.DLetRec:
-			// Skip if ALL bindings in this group have a later definition
-			allLater := true
-			for _, b := range d.Bindings {
-				if lastDeclIdx[b.Name] == i {
-					allLater = false
-					break
-				}
-			}
-			if allLater {
-				skip = true
-			}
-		}
-		if skip {
-			continue
-		}
+	for _, d := range prog.Decls {
 		if err := g.emitDecl(d); err != nil {
 			return "", err
 		}
 	}
-
-	// Emit trait dispatch functions (after all impls are collected)
-	g.emitAllDispatchers()
-
+	for _, d := range g.dispatchers {
+		g.emitDispatcher(d)
+	}
+	start := ""
 	if g.testMode {
 		g.emitTestRunner()
+	} else {
+		start = g.names[prog.Main] + "(null)"
 	}
 
 	// Phase 3: wrap in module format
-	return g.wrapModule(body.String()), nil
+	return g.wrapModule(body.String(), start), nil
 }
 
-// wrapModule wraps the emitted JS body in the appropriate module format.
-func (g *jsGen) wrapModule(body string) string {
-	mode := g.moduleMode
-	if mode == "" {
-		mode = "global:Rex"
+// wrapModule wraps the emitted JS body in the appropriate module format. start is
+// the expression that runs the program.
+func (g *jsGen) wrapModule(body, start string) string {
+	if len(g.wrappers) > 0 {
+		body = strings.Join(g.wrappers, "\n") + "\n\n" + body
 	}
-
-	switch {
-	case mode == "esm":
-		var sb strings.Builder
-		// Emit companion imports at the top
-		for _, ci := range g.companionImports {
-			fmt.Fprintf(&sb, "import { %s } from \"./%s\";\n", strings.Join(ci.names, ", "), ci.filename)
+	switch mode := g.moduleMode; mode {
+	case "esm":
+		var b strings.Builder
+		for i, imp := range g.imports {
+			fmt.Fprintf(&b, "import { %s } from %s;\n", imp.list(" as "), jsString("./"+g.companions[i].Filename))
 		}
-		if len(g.companionImports) > 0 {
-			sb.WriteString("\n")
+		if len(g.imports) > 0 {
+			b.WriteString("\n")
 		}
-		// Emit curried wrappers for companion externals (before body so they're available)
-		for _, cw := range g.companionWrappers {
-			sb.WriteString(cw)
-			sb.WriteString("\n")
-		}
-		if len(g.companionWrappers) > 0 {
-			sb.WriteString("\n")
-		}
-		sb.WriteString(body)
+		b.WriteString(body)
 		if !g.testMode {
-			sb.WriteString("\nexport function main() { return $main(null); }\nmain();\n")
+			fmt.Fprintf(&b, "\nexport function main() { return %s; }\nmain();\n", start)
 		}
-		return sb.String()
+		return b.String()
 
-	case mode == "cjs":
-		return "\"use strict\";\n\n" + body + "\nmodule.exports = { main: () => $main(null) };\n"
+	case "cjs":
+		return fmt.Sprintf("\"use strict\";\n\n%s%s\nmodule.exports = { main: () => %s };\n", g.inlineCompanions(), body, start)
 
 	default:
-		// global or global:Name — IIFE mode with inlined companions
+		// global or global:Name — IIFE mode
 		name := "Rex"
-		if strings.HasPrefix(mode, "global:") {
-			name = strings.TrimPrefix(mode, "global:")
+		if rest, ok := strings.CutPrefix(mode, "global:"); ok {
+			name = rest
 		}
-		var sb strings.Builder
-		fmt.Fprintf(&sb, "const %s = (() => {\n\"use strict\";\n\n", name)
-		// Inline companion .mjs source (strip "export " from declarations)
-		for _, c := range g.jsCompanions {
-			src := c.Source
-			src = strings.ReplaceAll(src, "export function ", "function ")
-			src = strings.ReplaceAll(src, "export const ", "const ")
-			sb.WriteString(src)
-			sb.WriteString("\n")
-		}
-		// Emit curried wrappers for companion externals
-		for _, cw := range g.companionWrappers {
-			sb.WriteString(cw)
-			sb.WriteString("\n")
-		}
-		if len(g.companionWrappers) > 0 {
-			sb.WriteString("\n")
-		}
-		sb.WriteString(body)
-		fmt.Fprintf(&sb, "\nreturn { main: () => $main(null) };\n})();\n%s.main();\n", name)
-		return sb.String()
+		return fmt.Sprintf("const %s = (() => {\n\"use strict\";\n\n%s%s\nreturn { main: () => %s };\n})();\n%s.main();\n",
+			name, g.inlineCompanions(), body, start, name)
 	}
+}
+
+// list returns what is between the braces of an import.
+func (imp companionImport) list(as string) string {
+	parts := make([]string, len(imp.functions))
+	for i, f := range imp.functions {
+		parts[i] = f + as + imp.names[i]
+	}
+	return strings.Join(parts, ", ")
+}
+
+// inlineCompanions returns the companion files as part of the program. Each has
+// a scope of its own, so that their names cannot clash.
+func (g *jsGen) inlineCompanions() string {
+	var b strings.Builder
+	for i, imp := range g.imports {
+		source := strings.ReplaceAll(g.companions[i].Source, "export function ", "function ")
+		source = strings.ReplaceAll(source, "export const ", "const ")
+		fmt.Fprintf(&b, "const { %s } = (() => {\n%s\nreturn { %s };\n})();\n\n", imp.list(": "), source, strings.Join(imp.functions, ", "))
+	}
+	return b.String()
 }
 
 // ---------------------------------------------------------------------------
@@ -309,83 +316,54 @@ func (g *jsGen) wrapModule(body string) string {
 // ---------------------------------------------------------------------------
 
 func (g *jsGen) analyze(prog *ir.Program) {
-	// Register Prelude trait methods as builtins
-	g.traitMethodNames["show"] = "$display"
-	g.traitMethodNames["eq"] = "$eq"
-	g.traitMethodNames["compare"] = "$compare"
-
-	// First pass: collect trait method names from DImpl declarations
-	for _, d := range prog.Decls {
-		if di, ok := d.(ir.DImpl); ok {
-			for _, m := range di.Methods {
-				dispatchName := fmt.Sprintf("dispatch_%s_%s", strings.ToLower(di.TraitName), m.Name)
-				g.traitMethodNames[m.Name] = dispatchName
-			}
-		}
-	}
-
 	for _, d := range prog.Decls {
 		switch d := d.(type) {
 		case ir.DLet:
-			fi := g.analyzeFunc(d)
-			g.funcs[d.Name] = fi
-			g.scanExpr(d.Body)
+			if d.Sym.Name != "_" {
+				g.global(d.Sym, jsDefinitionName(d.Sym))
+			}
+			g.funcs[d.Sym] = analyzeJSFunc(d.Body)
 
 		case ir.DLetRec:
 			for _, b := range d.Bindings {
-				fi := g.analyzeFuncFromBinding(b)
-				g.funcs[b.Name] = fi
-				g.scanExpr(b.Bind.(ir.CLambda).Body)
+				g.global(b.Sym, jsDefinitionName(b.Sym))
+				g.funcs[b.Sym] = analyzeJSFunc(ir.EComplex{C: b.Bind})
 			}
 
 		case ir.DType:
-			g.knownTypes[d.Name] = true
-			if len(d.Fields) > 0 {
-				// Record type
-				ri := &jsRecordInfo{name: d.Name}
-				for _, f := range d.Fields {
-					ri.fieldNames = append(ri.fieldNames, f.Name)
-					ri.fieldTypes = append(ri.fieldTypes, f.Ty)
-				}
-				g.records[d.Name] = ri
-			} else if len(d.Ctors) > 0 {
-				// ADT
-				for i, c := range d.Ctors {
-					ci := &jsCtorInfo{
-						name:     c.Name,
-						tag:      i,
-						typeName: d.Name,
-					}
-					for _, t := range c.ArgTypes {
-						ci.fieldTypes = append(ci.fieldTypes, t)
-					}
-					g.ctorToAdt[c.Name] = ci
-				}
+			tag := jsString(jsTypeTag(d))
+			g.typeTags[d.Sym] = tag
+			if d.Record != nil {
+				g.ctors[d.Record] = &jsCtorInfo{name: d.Record.Name, tag: tag, arity: len(d.Fields), fields: d.Fields}
+			}
+			for _, c := range d.Ctors {
+				g.ctors[c.Sym] = &jsCtorInfo{name: c.Sym.Name, tag: tag, arity: c.Args}
 			}
 
 		case ir.DImpl:
 			for _, m := range d.Methods {
-				key := d.TraitName + ":" + m.Name
-				funcName := fmt.Sprintf("impl_%s_%s_%s", d.TraitName, d.TargetTypeName, m.Name)
-				// Record true lambda-chain arity for static Type:member references
-				arity := 0
-				body := m.Body
-				for {
-					if ec, ok := body.(ir.EComplex); ok {
-						if lam, ok := ec.C.(ir.CLambda); ok {
-							arity++
-							body = lam.Body
-							continue
-						}
-					}
-					break
+				impl := &jsImplCase{
+					target: d.Target,
+					jsName: g.unique("$" + implName(d.Trait, d.Target, m.Sym)),
+					arity:  analyzeJSFunc(m.Body).arity,
 				}
-				g.implArity[funcName] = arity
-				g.traitImpls[key] = append(g.traitImpls[key], jsImplCase{
-					typeName: d.TargetTypeName,
-					funcName: funcName,
-				})
-				g.scanExpr(m.Body)
+				g.impls[jsImplKey{m.Sym, d.Target}] = impl
+				dispatcher := g.dispatch[m.Sym]
+				if dispatcher == nil {
+					dispatcher = &jsDispatcher{jsName: g.unique("$dispatch_" + identifier(d.Trait.Name) + "_" + identifier(m.Sym.Name))}
+					g.dispatch[m.Sym] = dispatcher
+					g.dispatchers = append(g.dispatchers, dispatcher)
+				}
+				dispatcher.cases = append(dispatcher.cases, impl)
+			}
+
+		case ir.DExternal:
+			if jsFunctionFor(d.Sym) == nil {
+				g.global(d.Sym, jsDefinitionName(d.Sym))
+			} else if d.Sym.Module.IsStd("Process") {
+				g.usesConcurrency = true
+			} else if d.Sym.Module.IsStd("Js") {
+				g.usesJsFfi = true
 			}
 
 		case ir.DTest:
@@ -394,207 +372,66 @@ func (g *jsGen) analyze(prog *ir.Program) {
 					name:     d.Name,
 					funcName: fmt.Sprintf("$test_%d", len(g.testFuncs)),
 				})
-				g.scanExpr(d.Body)
 			}
 		}
 	}
 }
 
-// hasCompanionForModule checks if a companion .mjs exists for a given module.
-func (g *jsGen) hasCompanionForModule(module string) bool {
-	for _, c := range g.jsCompanions {
-		if c.Module == module {
-			return true
-		}
-	}
-	return false
-}
-
-// buildCompanionImports creates ESM import statements and curried wrappers
-// for each companion module's externals.
-func (g *jsGen) buildCompanionImports() {
-	for _, c := range g.jsCompanions {
-		prefix := ir.ModulePrefix(c.Module)
-		var importNames []string
-		for _, extName := range c.Externals {
-			importNames = append(importNames, extName)
-
-			mangledName := prefix + extName
-			g.companionHandled[mangledName] = true
-			arity := c.Arities[extName]
-
-			if arity <= 1 {
-				// 0 or 1 arg: alias directly
-				g.companionWrappers = append(g.companionWrappers,
-					fmt.Sprintf("const %s = %s;", jsFuncName(mangledName), extName))
-			} else {
-				// Multi-arg: emit curried wrapper
-				// const Mod$name = (a0) => (a1) => name(a0, a1);
-				params := make([]string, arity)
-				for i := range arity {
-					params[i] = fmt.Sprintf("a%d", i)
-				}
-				var curried string
-				for i := 0; i < arity; i++ {
-					curried += fmt.Sprintf("(%s) => ", params[i])
-				}
-				curried += fmt.Sprintf("%s(%s)", extName, strings.Join(params, ", "))
-				g.companionWrappers = append(g.companionWrappers,
-					fmt.Sprintf("const %s = %s;", jsFuncName(mangledName), curried))
-			}
-		}
-		if len(importNames) > 0 {
-			g.companionImports = append(g.companionImports, jsCompanionImport{
-				filename: c.Filename,
-				names:    importNames,
-			})
-		}
-	}
-}
-
-func (g *jsGen) analyzeFunc(d ir.DLet) *jsFuncInfo {
-	fi := &jsFuncInfo{name: d.Name, body: d.Body}
-	// Unwrap lambda chain to find params
-	body := d.Body
-	for {
-		if ec, ok := body.(ir.EComplex); ok {
-			if lam, ok := ec.C.(ir.CLambda); ok {
-				fi.params = append(fi.params, jsParamInfo{name: lam.Param, ty: lam.Ty})
-				fi.arity++
-				body = lam.Body
-				fi.body = body
+// useCompanions makes the functions of companion files available under the names
+// of the externals. Those functions take all their arguments at once.
+func (g *jsGen) useCompanions(prog *ir.Program) {
+	for _, c := range g.companions {
+		var imp companionImport
+		for _, d := range prog.Decls {
+			ext, ok := d.(ir.DExternal)
+			if !ok || ext.Sym.Module != c.Module || jsFunctionFor(ext.Sym) != nil {
 				continue
 			}
+			name := g.names[ext.Sym]
+			host := "$" + name
+			imp.functions = append(imp.functions, ext.Sym.Name)
+			imp.names = append(imp.names, host)
+			g.wrappers = append(g.wrappers, fmt.Sprintf("const %s = %s;", name, curried(host, arityOf(ext.Ty))))
 		}
-		break
+		g.imports = append(g.imports, imp)
+	}
+}
+
+// arityOf returns how many arguments a function of a type takes.
+func arityOf(ty types.Type) int {
+	for n := 0; ; n++ {
+		_, result, ok := types.SplitFun(ty)
+		if !ok {
+			return n
+		}
+		ty = result
+	}
+}
+
+// curried returns a function that takes the arguments of another one by one.
+func curried(jsName string, arity int) string {
+	if arity <= 1 {
+		return jsName
+	}
+	params := make([]string, arity)
+	for i := range params {
+		params[i] = fmt.Sprintf("a%d", i)
+	}
+	result := fmt.Sprintf("%s(%s)", jsName, strings.Join(params, ", "))
+	for _, p := range slices.Backward(params) {
+		result = fmt.Sprintf("((%s) => %s)", p, result)
+	}
+	return result
+}
+
+// analyzeJSFunc splits a definition into its parameters and its body.
+func analyzeJSFunc(body ir.Expr) *jsFuncInfo {
+	f := analyzeGoFunc(body)
+	fi := &jsFuncInfo{arity: f.arity, body: f.body}
+	for _, p := range f.params {
+		fi.params = append(fi.params, p.sym)
 	}
 	return fi
-}
-
-func (g *jsGen) analyzeFuncFromBinding(b ir.RecBinding) *jsFuncInfo {
-	fi := &jsFuncInfo{name: b.Name}
-	lam, ok := b.Bind.(ir.CLambda)
-	if !ok {
-		fi.body = ir.EComplex{C: b.Bind}
-		return fi
-	}
-	body := ir.Expr(ir.EComplex{C: lam})
-	for {
-		if ec, ok := body.(ir.EComplex); ok {
-			if l, ok := ec.C.(ir.CLambda); ok {
-				fi.params = append(fi.params, jsParamInfo{name: l.Param, ty: l.Ty})
-				fi.arity++
-				body = l.Body
-				fi.body = body
-				continue
-			}
-		}
-		break
-	}
-	return fi
-}
-
-// scanExpr walks an expression tree to detect which features are used.
-func (g *jsGen) scanExpr(expr ir.Expr) {
-	switch e := expr.(type) {
-	case ir.EAtom:
-		g.scanAtom(e.A)
-	case ir.EComplex:
-		g.scanCExpr(e.C)
-	case ir.ELet:
-		g.scanCExpr(e.Bind)
-		g.scanExpr(e.Body)
-	case ir.ELetRec:
-		for _, b := range e.Bindings {
-			g.scanCExpr(b.Bind)
-		}
-		g.scanExpr(e.Body)
-	}
-}
-
-// jsFfiBuiltin checks if a name is a Std:Js FFI builtin (possibly module-prefixed).
-// Returns the short name (e.g. "jsGlobal") if it is, or "" if not.
-func jsFfiBuiltin(name string) string {
-	short := name
-	if strings.HasPrefix(name, "Std$Js$") {
-		short = name[len("Std$Js$"):]
-	}
-	switch short {
-	case "jsGlobal", "jsGet", "jsSet", "jsCall", "jsNew", "jsCallback",
-		"jsFromString", "jsFromInt", "jsFromFloat", "jsFromBool",
-		"jsToString", "jsToInt", "jsToFloat", "jsToBool", "jsNull":
-		return short
-	}
-	return ""
-}
-
-func (g *jsGen) scanAtom(a ir.Atom) {
-	if v, ok := a.(ir.AVar); ok {
-		short := shortName(v.Name)
-		switch short {
-		case "println", "print", "showInt", "showFloat", "not", "error", "todo", "toString":
-			g.usedBuiltins[short] = true
-		case "spawn", "send", "receive", "self", "call":
-			g.usesConcurrency = true
-		default:
-			if jsFfiBuiltin(v.Name) != "" {
-				g.usesJsFfi = true
-			}
-		}
-	}
-}
-
-func (g *jsGen) scanCExpr(c ir.CExpr) {
-	switch c := c.(type) {
-	case ir.CApp:
-		g.scanAtom(c.Func)
-		g.scanAtom(c.Arg)
-	case ir.CBinop:
-		g.scanAtom(c.Left)
-		g.scanAtom(c.Right)
-	case ir.CUnaryMinus:
-		g.scanAtom(c.Expr)
-	case ir.CIf:
-		g.scanAtom(c.Cond)
-		g.scanExpr(c.Then)
-		g.scanExpr(c.Else)
-	case ir.CMatch:
-		g.scanAtom(c.Scrutinee)
-		for _, arm := range c.Arms {
-			g.scanExpr(arm.Body)
-		}
-	case ir.CLambda:
-		g.scanExpr(c.Body)
-	case ir.CCtor:
-		for _, a := range c.Args {
-			g.scanAtom(a)
-		}
-	case ir.CRecord:
-		for _, f := range c.Fields {
-			g.scanAtom(f.Value)
-		}
-	case ir.CFieldAccess:
-		g.scanAtom(c.Record)
-	case ir.CRecordUpdate:
-		g.scanAtom(c.Record)
-		for _, u := range c.Updates {
-			g.scanAtom(u.Value)
-		}
-	case ir.CList:
-		for _, a := range c.Items {
-			g.scanAtom(a)
-		}
-	case ir.CTuple:
-		for _, a := range c.Items {
-			g.scanAtom(a)
-		}
-	case ir.CStringInterp:
-		for _, a := range c.Parts {
-			g.scanAtom(a)
-		}
-	case ir.CAssert:
-		g.scanAtom(c.Expr)
-	}
 }
 
 // ---------------------------------------------------------------------------
@@ -694,45 +531,6 @@ function $todo(msg) { throw new Error("TODO: " + (typeof msg === "string" ? msg 
 
 `, errorMsg)
 
-	// String builtins — only emit when no companion handles them
-	if !g.hasCompanionForModule("Std:String") {
-		b.WriteString(`function $stringLength(s) { return [...s].length; }
-function $toUpper(s) { return s.toUpperCase(); }
-function $toLower(s) { return s.toLowerCase(); }
-function $trim(s) { return s.trim(); }
-function $trimLeft(s) { return s.trimStart(); }
-function $trimRight(s) { return s.trimEnd(); }
-function $stringReverse(s) { return [...s].reverse().join(""); }
-function $split(sep, s) { return s.split(sep).reduceRight((t, h) => ({$tag: "Cons", head: h, tail: t}), null); }
-function $join(sep, lst) {
-  const items = [];
-  let cur = lst;
-  while (cur !== null && cur.$tag === "Cons") { items.push(cur.head); cur = cur.tail; }
-  return items.join(sep);
-}
-function $contains(sub, s) { return s.includes(sub); }
-function $startsWith(pfx, s) { return s.startsWith(pfx); }
-function $endsWith(sfx, s) { return s.endsWith(sfx); }
-function $replace(from, to, s) { return s.split(from).join(to); }
-function $substring(start, end, s) { return [...s].slice(start, end).join(""); }
-function $repeat(n, s) { return s.repeat(n); }
-function $charAt(i, s) { const chars = [...s]; return i >= 0 && i < chars.length ? {$tag: "Just", _0: chars[i], $type: "Maybe"} : {$tag: "Nothing", $type: "Maybe"}; }
-function $indexOf(sub, s) { const i = s.indexOf(sub); return i >= 0 ? {$tag: "Just", _0: i, $type: "Maybe"} : {$tag: "Nothing", $type: "Maybe"}; }
-function $padLeft(n, ch, s) { return s.padStart(n, ch); }
-function $padRight(n, ch, s) { return s.padEnd(n, ch); }
-function $words(s) { const ws = s.trim().split(/\s+/).filter(x => x); return ws.reduceRight((t, h) => ({$tag: "Cons", head: h, tail: t}), null); }
-function $lines(s) { const ls = s.split(/\r?\n/); return ls.reduceRight((t, h) => ({$tag: "Cons", head: h, tail: t}), null); }
-function $charCode(s) { return s.codePointAt(0) || 0; }
-function $fromCharCode(n) { return String.fromCodePoint(n); }
-function $stringParseInt(s) { const n = parseInt(s, 10); return isNaN(n) ? {$tag: "Nothing", $type: "Maybe"} : {$tag: "Just", _0: n, $type: "Maybe"}; }
-function $stringParseFloat(s) { const n = parseFloat(s); return isNaN(n) ? {$tag: "Nothing", $type: "Maybe"} : {$tag: "Just", _0: n, $type: "Maybe"}; }
-function $stringToList(s) { return [...s].reduceRight((t, h) => ({$tag: "Cons", head: h, tail: t}), null); }
-function $stringFromList(lst) { const chars = []; let cur = lst; while (cur !== null && cur.$tag === "Cons") { chars.push(cur.head); cur = cur.tail; } return chars.join(""); }
-function $toFloat(n) { return n; }
-
-`)
-	}
-
 	// Concurrency runtime — synchronous CPS actors
 	if g.usesConcurrency {
 		// An actor is run by whoever sends to it, so a wait outside an actor can
@@ -778,6 +576,8 @@ function $send(pid, msg) {
   }
   return null;
 }
+
+function $receive(pid) { return pid.ch.shift(); }
 
 function $receive_cps(pid, handler) {
   if (pid.ch.length > 0%[2]s) {
@@ -861,27 +661,6 @@ function $jsToBool(v) {
 `)
 	}
 
-	// (Virtual DOM runtime is now implemented in Html.browser.rex overlay)
-
-	return b.String()
-}
-
-// ---------------------------------------------------------------------------
-// Trait dispatch
-// ---------------------------------------------------------------------------
-
-func (g *jsGen) emitTraitDispatchers() string {
-	var b strings.Builder
-
-	// First emit impl functions
-	// (these are emitted in emitDecl, but we need dispatch functions here)
-	// Dispatch functions will be emitted after impl functions.
-	// Let's collect all unique dispatch names.
-	dispatchers := make(map[string]bool)
-	for key := range g.traitImpls {
-		dispatchers[key] = true
-	}
-
 	return b.String()
 }
 
@@ -894,31 +673,31 @@ func (g *jsGen) emitDecl(d ir.Decl) error {
 	case ir.DLet:
 		return g.emitDLet(d)
 	case ir.DLetRec:
-		return g.emitDLetRec(d)
-	case ir.DType:
-		// No type definitions needed in JS
-		return nil
-	case ir.DTrait:
-		return nil
+		for _, b := range d.Bindings {
+			if err := g.emitFunction(g.names[b.Sym], g.funcs[b.Sym]); err != nil {
+				return err
+			}
+		}
 	case ir.DImpl:
-		return g.emitDImpl(d)
-	case ir.DImport:
-		return nil
+		for _, m := range d.Methods {
+			if err := g.emitFunction(g.impls[jsImplKey{m.Sym, d.Target}].jsName, analyzeJSFunc(m.Body)); err != nil {
+				return err
+			}
+		}
 	case ir.DTest:
 		if g.testMode {
 			return g.emitDTest(d)
 		}
-		return nil
 	}
 	return nil
 }
 
 func (g *jsGen) emitDLet(d ir.DLet) error {
 	// _ bindings: side-effect-only, always emit as IIFE
-	if d.Name == "_" {
+	if d.Sym.Name == "_" {
 		g.wn("(() => {\n")
 		g.indent++
-		g.locals = make(map[string]bool)
+		g.startFunction()
 		if err := g.emitExprStmt(d.Body, true); err != nil {
 			return err
 		}
@@ -926,192 +705,69 @@ func (g *jsGen) emitDLet(d ir.DLet) error {
 		g.w("})();\n")
 		return nil
 	}
-
-	fi := g.funcs[d.Name]
-	if fi == nil {
-		return nil
+	fi := g.funcs[d.Sym]
+	if fi.arity > 0 {
+		return g.emitFunction(g.names[d.Sym], fi)
 	}
-
-	jsName := jsFuncName(d.Name)
-
-	if fi.arity == 0 {
-		// Top-level value (not a function) — emit as const
-		g.wn("const %s = ", jsName)
-		g.locals = make(map[string]bool)
-		if err := g.emitExprInline(fi.body); err != nil {
-			return err
-		}
-		g.buf.WriteString(";\n\n")
-		return nil
+	// Top-level value (not a function) — emit as const
+	g.wn("const %s = ", g.names[d.Sym])
+	g.startFunction()
+	if err := g.emitExprInline(fi.body); err != nil {
+		return err
 	}
+	g.buf.WriteString(";\n\n")
+	return nil
+}
 
-	// Function
-	g.wn("function %s(", jsName)
-	wildcardIdx := 0
+func (g *jsGen) emitFunction(jsName string, fi *jsFuncInfo) error {
+	g.startFunction()
+	params := make([]string, len(fi.params))
 	for i, p := range fi.params {
-		if i > 0 {
-			g.buf.WriteString(", ")
+		params[i] = g.local(p)
+		if params[i] == "_" { // two parameters cannot have one name
+			params[i] = fmt.Sprintf("_%d", i)
 		}
-		pname := p.name
-		if pname == "_" {
-			pname = fmt.Sprintf("_%d", wildcardIdx)
-			wildcardIdx++
-		}
-		g.buf.WriteString(jsVarName(pname))
 	}
-	g.buf.WriteString(") {\n")
-
+	g.w("function %s(%s) {", jsName, strings.Join(params, ", "))
 	g.indent = 1
-	g.locals = make(map[string]bool)
-	for _, p := range fi.params {
-		g.locals[p.name] = true
-	}
-
 	if err := g.emitExprStmt(fi.body, true); err != nil {
 		return err
 	}
-
-	g.buf.WriteString("}\n\n")
 	g.indent = 0
+	g.buf.WriteString("}\n\n")
 	return nil
 }
 
-func (g *jsGen) emitDLetRec(d ir.DLetRec) error {
-	for _, b := range d.Bindings {
-		fi := g.funcs[b.Name]
-		if fi == nil {
-			continue
-		}
-		jsName := jsFuncName(b.Name)
-		g.wn("function %s(", jsName)
-		wildcardIdx := 0
-		for i, p := range fi.params {
-			if i > 0 {
-				g.buf.WriteString(", ")
-			}
-			pname := p.name
-			if pname == "_" {
-				pname = fmt.Sprintf("_%d", wildcardIdx)
-				wildcardIdx++
-			}
-			g.buf.WriteString(jsVarName(pname))
-		}
-		g.buf.WriteString(") {\n")
+// ---------------------------------------------------------------------------
+// Trait dispatch
+// ---------------------------------------------------------------------------
 
-		g.indent = 1
-		g.locals = make(map[string]bool)
-		for _, p := range fi.params {
-			g.locals[p.name] = true
-		}
-
-		if err := g.emitExprStmt(fi.body, true); err != nil {
-			return err
-		}
-
-		g.buf.WriteString("}\n\n")
-		g.indent = 0
-	}
-	return nil
-}
-
-func (g *jsGen) emitDImpl(d ir.DImpl) error {
-	// Skip impls for types not in the program
-	if !g.knownTypes[d.TargetTypeName] {
-		return nil
-	}
-	for _, m := range d.Methods {
-		funcName := fmt.Sprintf("impl_%s_%s_%s", d.TraitName, d.TargetTypeName, m.Name)
-
-		// Unwrap lambda chain
-		var params []string
-		body := m.Body
-		for {
-			if ec, ok := body.(ir.EComplex); ok {
-				if lam, ok := ec.C.(ir.CLambda); ok {
-					params = append(params, lam.Param)
-					body = lam.Body
-					continue
-				}
-			}
-			break
-		}
-
-		fmt.Fprintf(g.buf, "function %s(", funcName)
-		for i, p := range params {
-			if i > 0 {
-				g.buf.WriteString(", ")
-			}
-			g.buf.WriteString(jsVarName(p))
-		}
-		g.buf.WriteString(") {\n")
-		g.indent = 1
-		g.locals = make(map[string]bool)
-		for _, p := range params {
-			g.locals[p] = true
-		}
-
-		if err := g.emitExprStmt(body, true); err != nil {
-			return err
-		}
-
-		g.buf.WriteString("}\n\n")
-		g.indent = 0
-	}
-
-	return nil
-}
-
-func (g *jsGen) emitAllDispatchers() {
-	// Collect all unique dispatch names and emit one function per method
-	emitted := make(map[string]bool)
-	for key := range g.traitImpls {
-		// key = "TraitName:methodName"
-		parts := strings.SplitN(key, ":", 2)
-		if len(parts) != 2 {
-			continue
-		}
-		methodName := parts[1]
-		dispatchName := g.traitMethodNames[methodName]
-		if dispatchName == "" || emitted[dispatchName] {
-			continue
-		}
-		emitted[dispatchName] = true
-		// Filter cases to only include types defined in the program
-		var filtered []jsImplCase
-		for _, c := range g.traitImpls[key] {
-			if g.knownTypes[c.typeName] {
-				filtered = append(filtered, c)
-			}
-		}
-		if len(filtered) > 0 {
-			g.emitDispatchFunction(dispatchName, filtered)
-		}
-	}
-}
-
-func (g *jsGen) emitDispatchFunction(name string, cases []jsImplCase) {
-	// We need to emit a curried dispatch function.
-	// The first arg is the value to dispatch on.
-	fmt.Fprintf(g.buf, "function %s(x) {\n", name)
+// emitDispatcher emits a function that calls the impl for its first argument.
+func (g *jsGen) emitDispatcher(d *jsDispatcher) {
+	g.w("function %s(x) {", d.jsName)
 	g.indent = 1
-	for _, c := range cases {
-		switch c.typeName {
-		case "Int":
-			g.w(`if (typeof x === "number" && Number.isInteger(x)) return %s(x);`, c.funcName)
-		case "Float":
-			g.w(`if (typeof x === "number" && !Number.isInteger(x)) return %s(x);`, c.funcName)
-		case "String":
-			g.w(`if (typeof x === "string") return %s(x);`, c.funcName)
-		case "Bool":
-			g.w(`if (typeof x === "boolean") return %s(x);`, c.funcName)
-		case "List":
-			g.w(`if (x === null || (typeof x === "object" && (x.$tag === "Cons" || x.$tag === "Nil"))) return %s(x);`, c.funcName)
-		case "Unit":
-			g.w(`if (x === null) return %s(x);`, c.funcName)
+	for _, c := range d.cases {
+		condition := ""
+		switch c.target.Type {
+		case symbol.Int:
+			condition = `typeof x === "number" && Number.isInteger(x)`
+		case symbol.Float:
+			condition = `typeof x === "number" && !Number.isInteger(x)`
+		case symbol.String:
+			condition = `typeof x === "string"`
+		case symbol.Bool:
+			condition = `typeof x === "boolean"`
+		case symbol.List: // an empty one looks like ()
+			condition = `x === null || typeof x === "object" && x.$tag === "Cons"`
+		case symbol.Unit:
+			condition = `x === null`
+		case symbol.Tuple:
+			condition = fmt.Sprintf("Array.isArray(x) && x.length === %d", c.target.Size)
 		default:
 			// ADT or record — check $type field
-			g.w(`if (typeof x === "object" && x !== null && x.$type === %q) return %s(x);`, c.typeName, c.funcName)
+			condition = fmt.Sprintf(`typeof x === "object" && x !== null && x.$type === %s`, g.typeTags[c.target.Type])
 		}
+		g.w("if (%s) return %s(x);", condition, c.jsName)
 	}
 	g.w(`throw new Error("No trait instance for: " + $display(x));`)
 	g.indent = 0
@@ -1142,13 +798,12 @@ func (g *jsGen) emitExprStmt(expr ir.Expr, isReturn bool) error {
 	case ir.ELet:
 		// CPS transform for receive(pid): instead of blocking, set _resume callback
 		if g.usesConcurrency && isReceiveCall(e.Bind) {
-			varName := jsVarName(e.Name)
+			varName := g.local(e.Sym)
 			// Extract the pid argument from receive(pid)
 			app := e.Bind.(ir.CApp)
 			pidArg := g.atomStr(app.Arg)
 			g.w("$receive_cps(%s, (%s) => {", pidArg, varName)
 			g.indent++
-			g.locals[e.Name] = true
 			if err := g.emitExprStmt(e.Body, true); err != nil {
 				return err
 			}
@@ -1164,27 +819,24 @@ func (g *jsGen) emitExprStmt(expr ir.Expr, isReturn bool) error {
 			return g.emitExprStmt(e.Body, isReturn)
 		}
 
-		varName := jsVarName(e.Name)
-		if e.Name == "_" {
+		if e.Sym.Name == "_" {
 			g.wn("")
 		} else {
-			g.wn("const %s = ", varName)
+			g.wn("const %s = ", g.local(e.Sym))
 		}
 		if err := g.emitCExprInline(e.Bind); err != nil {
 			return err
 		}
 		g.buf.WriteString(";\n")
-		g.locals[e.Name] = true
 		return g.emitExprStmt(e.Body, isReturn)
 
 	case ir.ELetRec:
 		// Declare variables first, then assign (for mutual recursion)
 		for _, b := range e.Bindings {
-			g.w("let %s;", jsVarName(b.Name))
-			g.locals[b.Name] = true
+			g.w("let %s;", g.local(b.Sym))
 		}
 		for _, b := range e.Bindings {
-			g.wn("%s = ", jsVarName(b.Name))
+			g.wn("%s = ", g.local(b.Sym))
 			if err := g.emitCExprInline(b.Bind); err != nil {
 				return err
 			}
@@ -1268,6 +920,10 @@ func (g *jsGen) assertStmt(c ir.CAssert) string {
 
 func (g *jsGen) emitCExprInline(c ir.CExpr) error {
 	switch c := c.(type) {
+	case ir.CAtom:
+		g.emitAtom(c.A)
+		return nil
+
 	case ir.CApp:
 		return g.emitApp(c)
 
@@ -1312,9 +968,6 @@ func (g *jsGen) emitCExprInline(c ir.CExpr) error {
 	case ir.CLambda:
 		return g.emitLambda(c)
 
-	case ir.CCtor:
-		return g.emitCtor(c)
-
 	case ir.CRecord:
 		return g.emitRecord(c)
 
@@ -1344,333 +997,38 @@ func (g *jsGen) emitCExprInline(c ir.CExpr) error {
 // Application
 // ---------------------------------------------------------------------------
 
-// emitStringBuiltin handles string/math builtins that might be shadowed by user code.
-// Returns true if the builtin was emitted, false if funcName is not a known builtin.
-func (g *jsGen) emitStringBuiltin(funcName string, c ir.CApp) bool {
-	switch funcName {
-	// 1-arg string builtins
-	case "length":
-		g.buf.WriteString("$stringLength(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-	case "toUpper":
-		g.buf.WriteString("$toUpper(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-	case "toLower":
-		g.buf.WriteString("$toLower(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-	case "trim":
-		g.buf.WriteString("$trim(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-	case "trimLeft":
-		g.buf.WriteString("$trimLeft(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-	case "trimRight":
-		g.buf.WriteString("$trimRight(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-	case "reverse":
-		g.buf.WriteString("$stringReverse(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-	case "words":
-		g.buf.WriteString("$words(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-	case "lines":
-		g.buf.WriteString("$lines(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-	case "charCode":
-		g.buf.WriteString("$charCode(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-	case "fromCharCode":
-		g.buf.WriteString("$fromCharCode(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-	case "parseInt":
-		g.buf.WriteString("$stringParseInt(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-	case "parseFloat":
-		g.buf.WriteString("$stringParseFloat(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-	case "toList":
-		g.buf.WriteString("$stringToList(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-	case "fromList":
-		g.buf.WriteString("$stringFromList(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-	case "toFloat":
-		g.buf.WriteString("$toFloat(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-	// 2-arg curried string builtins
-	case "split":
-		g.buf.WriteString("((_s) => $split(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(", _s))")
-	case "join":
-		g.buf.WriteString("((_lst) => $join(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(", _lst))")
-	case "contains":
-		g.buf.WriteString("((_s) => $contains(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(", _s))")
-	case "startsWith":
-		g.buf.WriteString("((_s) => $startsWith(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(", _s))")
-	case "endsWith":
-		g.buf.WriteString("((_s) => $endsWith(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(", _s))")
-	case "indexOf":
-		g.buf.WriteString("((_s) => $indexOf(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(", _s))")
-	case "charAt":
-		g.buf.WriteString("((_s) => $charAt(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(", _s))")
-	case "repeat":
-		g.buf.WriteString("((_s) => $repeat(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(", _s))")
-	case "substring":
-		g.buf.WriteString("((_end) => ((_s) => $substring(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(", _end, _s)))")
-	// 3-arg curried string builtins
-	case "replace":
-		g.buf.WriteString("((_to) => ((_s) => $replace(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(", _to, _s)))")
-	case "padLeft":
-		g.buf.WriteString("((_ch) => ((_s) => $padLeft(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(", _ch, _s)))")
-	case "padRight":
-		g.buf.WriteString("((_ch) => ((_s) => $padRight(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(", _ch, _s)))")
-	default:
-		return false
-	}
-	return true
-}
-
-// shortName extracts the unqualified name from a potentially module-qualified
-// IR name. "Std$IO$println" → "println", "myFunc" → "myFunc".
-func shortName(name string) string {
-	if idx := strings.LastIndex(name, "$"); idx >= 0 {
-		return name[idx+1:]
-	}
-	return name
-}
-
 func (g *jsGen) emitApp(c ir.CApp) error {
-	// Static impl method call (Type:member arg) — direct call, no dispatch
-	if ref, ok := c.Func.(ir.AImplRef); ok {
-		fn := implFuncName(ref)
-		switch arity := g.implArity[fn]; {
-		case arity == 1:
-			fmt.Fprintf(g.buf, "%s(", fn)
-			g.emitAtom(c.Arg)
-			g.buf.WriteString(")")
-		case arity > 1:
-			g.emitPartialApp(fn, arity, c.Arg)
-		default:
-			// Value-bodied member that evaluates to a function
-			fmt.Fprintf(g.buf, "$$apply(%s(), ", fn)
-			g.emitAtom(c.Arg)
-			g.buf.WriteString(")")
-		}
-		return nil
-	}
-
-	funcName := ""
-	if v, ok := c.Func.(ir.AVar); ok {
-		funcName = v.Name
-	}
-
-	// Check if name is a user-defined function or local (shadows builtins)
-	_, isUserFunc := g.funcs[funcName]
-	isLocal := g.locals[funcName]
-	isShadowed := isUserFunc || isLocal
-
-	// For builtin matching, use the short (unqualified) name so that
-	// both "println" and "Std$IO$println" map to $println.
-	short := shortName(funcName)
-
-	// Known builtins
-	switch short {
-	case "__id":
-		g.emitAtom(c.Arg)
-		return nil
-	case "println":
-		g.buf.WriteString("$println(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-		return nil
-	case "print":
-		g.buf.WriteString("$print(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-		return nil
-	case "showInt":
-		g.buf.WriteString("$showInt(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-		return nil
-	case "showFloat":
-		g.buf.WriteString("$showFloat(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-		return nil
-	case "toString":
-		g.buf.WriteString("$display(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-		return nil
-	case "not":
-		g.buf.WriteString("$not(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-		return nil
-	case "error":
-		g.buf.WriteString("$error(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-		return nil
-	case "todo":
-		g.buf.WriteString("$todo(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-		return nil
-	}
-
-	// String/math builtins — only match if not shadowed by user-defined function
-	// and not handled by a companion module
-	if !isShadowed && !g.companionHandled[funcName] {
-		if emitted := g.emitStringBuiltin(short, c); emitted {
+	switch fn := c.Func.(type) {
+	case ir.AImplRef:
+		// Static impl method call (Type:member arg) — direct call, no dispatch
+		impl := g.impls[jsImplKey{fn.Method, fn.Target}]
+		if impl.arity > 0 {
+			g.emitCall(impl.jsName, impl.arity, c.Arg)
 			return nil
 		}
-	}
-
-	// Actor builtins
-	switch short {
-	case "spawn":
-		g.buf.WriteString("$spawn(")
+		// Value-bodied member that evaluates to a function
+		fmt.Fprintf(g.buf, "$$apply(%s(), ", impl.jsName)
 		g.emitAtom(c.Arg)
 		g.buf.WriteString(")")
 		return nil
-	case "send":
-		// send is curried: send pid msg → partial app
-		g.buf.WriteString("((_msg) => $send(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(", _msg))")
-		return nil
-	case "receive":
-		// receive pid — read from pid's channel
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(".ch.shift()")
-		return nil
-	case "call":
-		// call is curried: call pid fn → partial app
-		g.buf.WriteString("((_fn) => $call(")
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(", _fn))")
-		return nil
-	}
 
-	// Std:Js FFI builtins (may be module-prefixed as Std$Js$*)
-	if short := jsFfiBuiltin(funcName); short != "" {
-		switch short {
-		case "jsGlobal":
-			g.buf.WriteString("$jsGlobal(")
-			g.emitAtom(c.Arg)
-			g.buf.WriteString(")")
-			return nil
-		case "jsGet":
-			g.buf.WriteString("((_obj) => $jsGet(")
-			g.emitAtom(c.Arg)
-			g.buf.WriteString(", _obj))")
-			return nil
-		case "jsSet":
-			g.buf.WriteString("((_obj) => ((_val) => $jsSet(")
-			g.emitAtom(c.Arg)
-			g.buf.WriteString(", _obj, _val)))")
-			return nil
-		case "jsCall":
-			g.buf.WriteString("((_args) => ((_obj) => $jsCall(")
-			g.emitAtom(c.Arg)
-			g.buf.WriteString(", _args, _obj)))")
-			return nil
-		case "jsNew":
-			g.buf.WriteString("((_args) => $jsNew(")
-			g.emitAtom(c.Arg)
-			g.buf.WriteString(", _args))")
-			return nil
-		case "jsCallback":
-			g.buf.WriteString("$jsCallback(")
-			g.emitAtom(c.Arg)
-			g.buf.WriteString(")")
-			return nil
-		case "jsFromString", "jsFromInt", "jsFromFloat", "jsFromBool":
+	case ir.AVar:
+		if f := jsFunctionFor(fn.Sym); f != nil && f.jsName == "" {
 			g.emitAtom(c.Arg)
 			return nil
-		case "jsToString":
-			g.buf.WriteString("$jsToString(")
-			g.emitAtom(c.Arg)
-			g.buf.WriteString(")")
-			return nil
-		case "jsToInt":
-			g.buf.WriteString("$jsToInt(")
-			g.emitAtom(c.Arg)
-			g.buf.WriteString(")")
-			return nil
-		case "jsToFloat":
-			g.buf.WriteString("$jsToFloat(")
-			g.emitAtom(c.Arg)
-			g.buf.WriteString(")")
-			return nil
-		case "jsToBool":
-			g.buf.WriteString("$jsToBool(")
-			g.emitAtom(c.Arg)
-			g.buf.WriteString(")")
+		} else if f != nil && f.arity > 0 {
+			g.emitCall(f.jsName, f.arity, c.Arg)
 			return nil
 		}
-	}
-
-	// Trait method dispatch
-	if dispatchName, ok := g.traitMethodNames[funcName]; ok {
-		fmt.Fprintf(g.buf, "%s(", dispatchName)
-		g.emitAtom(c.Arg)
-		g.buf.WriteString(")")
-		return nil
-	}
-
-	// Known top-level function: direct call or partial application
-	if fi, ok := g.funcs[funcName]; ok && fi.arity > 0 {
-		jsName := jsFuncName(funcName)
-		if fi.arity == 1 {
-			fmt.Fprintf(g.buf, "%s(", jsName)
-			g.emitAtom(c.Arg)
-			g.buf.WriteString(")")
-		} else {
-			g.emitPartialApp(jsName, fi.arity, c.Arg)
+		if d := g.dispatch[fn.Sym]; d != nil {
+			g.emitCall(d.jsName, 1, c.Arg)
+			return nil
 		}
-		return nil
+		// Known top-level function: direct call or partial application
+		if fi := g.funcs[fn.Sym]; fi != nil && fi.arity > 0 {
+			g.emitCall(g.names[fn.Sym], fi.arity, c.Arg)
+			return nil
+		}
 	}
 
 	// Unknown / variable function: use $$apply
@@ -1682,7 +1040,9 @@ func (g *jsGen) emitApp(c ir.CApp) error {
 	return nil
 }
 
-func (g *jsGen) emitPartialApp(jsName string, arity int, firstArg ir.Atom) {
+// emitCall calls a function that takes all its arguments at once. If it takes
+// more than one, the result is a function that collects the remaining ones.
+func (g *jsGen) emitCall(jsName string, arity int, firstArg ir.Atom) {
 	remaining := arity - 1
 	var params []string
 	for i := 0; i < remaining; i++ {
@@ -1830,14 +1190,7 @@ func (g *jsGen) emitBinop(c ir.CBinop) error {
 // ---------------------------------------------------------------------------
 
 func (g *jsGen) emitLambda(c ir.CLambda) error {
-	param := jsVarName(c.Param)
-	fmt.Fprintf(g.buf, "((%s) => {\n", param)
-	oldLocals := g.locals
-	g.locals = make(map[string]bool)
-	for k := range oldLocals {
-		g.locals[k] = true
-	}
-	g.locals[c.Param] = true
+	fmt.Fprintf(g.buf, "((%s) => {\n", g.local(c.Param))
 	g.indent++
 	if err := g.emitExprStmt(c.Body, true); err != nil {
 		return err
@@ -1847,29 +1200,6 @@ func (g *jsGen) emitLambda(c ir.CLambda) error {
 		g.buf.WriteString("  ")
 	}
 	g.buf.WriteString("})")
-	g.locals = oldLocals
-	return nil
-}
-
-// ---------------------------------------------------------------------------
-// ADT constructors
-// ---------------------------------------------------------------------------
-
-func (g *jsGen) emitCtor(c ir.CCtor) error {
-	ci, ok := g.ctorToAdt[c.Name]
-	if !ok {
-		return fmt.Errorf("unknown constructor: %s", c.Name)
-	}
-	if len(c.Args) == 0 {
-		fmt.Fprintf(g.buf, `{$tag: %q, $type: %q}`, c.Name, ci.typeName)
-		return nil
-	}
-	fmt.Fprintf(g.buf, `{$tag: %q, $type: %q`, c.Name, ci.typeName)
-	for i, a := range c.Args {
-		fmt.Fprintf(g.buf, ", _%d: ", i)
-		g.emitAtom(a)
-	}
-	g.buf.WriteString("}")
 	return nil
 }
 
@@ -2043,8 +1373,7 @@ func (g *jsGen) emitMatch(c ir.CMatch, isReturn bool) error {
 			}
 			g.indent++
 			for _, b := range bindings {
-				g.w("const %s = %s;", jsVarName(b.name), b.expr)
-				g.locals[b.name] = true
+				g.w("const %s = %s;", g.local(b.sym), b.expr)
 			}
 			if err := g.emitExprStmt(arm.Body, isReturn); err != nil {
 				return err
@@ -2063,8 +1392,7 @@ func (g *jsGen) emitMatch(c ir.CMatch, isReturn bool) error {
 		}
 		g.indent++
 		for _, b := range bindings {
-			g.w("const %s = %s;", jsVarName(b.name), b.expr)
-			g.locals[b.name] = true
+			g.w("const %s = %s;", g.local(b.sym), b.expr)
 		}
 		if err := g.emitExprStmt(arm.Body, isReturn); err != nil {
 			return err
@@ -2083,7 +1411,7 @@ func (g *jsGen) emitMatch(c ir.CMatch, isReturn bool) error {
 }
 
 type jsPatBinding struct {
-	name string
+	sym  *symbol.Symbol
 	expr string
 }
 
@@ -2093,7 +1421,7 @@ func (g *jsGen) patternCondition(scrutExpr string, pat ir.Pattern) (string, []js
 		return "true", nil
 
 	case ir.PVar:
-		return "true", []jsPatBinding{{name: p.Name, expr: scrutExpr}}
+		return "true", []jsPatBinding{{sym: p.Sym, expr: scrutExpr}}
 
 	case ir.PInt:
 		return fmt.Sprintf("$eq(%s, %d)", scrutExpr, p.Value), nil
@@ -2157,15 +1485,9 @@ func (g *jsGen) patternCondition(scrutExpr string, pat ir.Pattern) (string, []js
 		return cond, bindings
 
 	case ir.PCtor:
-		ci, ok := g.ctorToAdt[p.Name]
-		if !ok {
-			return "true", nil
-		}
-		_ = ci
-
 		var conds []string
 		var bindings []jsPatBinding
-		conds = append(conds, fmt.Sprintf("(typeof %s === \"object\" && %s !== null && %s.$tag === %q)", scrutExpr, scrutExpr, scrutExpr, p.Name))
+		conds = append(conds, fmt.Sprintf("(typeof %s === \"object\" && %s !== null && %s.$tag === %q)", scrutExpr, scrutExpr, scrutExpr, p.Sym.Name))
 
 		for i, subPat := range p.Args {
 			fieldExpr := fmt.Sprintf("%s._%d", scrutExpr, i)
@@ -2223,299 +1545,77 @@ func (g *jsGen) atomStr(a ir.Atom) string {
 		return "null"
 	case ir.AImplRef:
 		// Static impl method reference (Type:member) — no runtime dispatch.
-		funcName := implFuncName(a)
-		arity := g.implArity[funcName]
-		if arity == 0 {
+		impl := g.impls[jsImplKey{a.Method, a.Target}]
+		if impl.arity == 0 {
 			// Value-bodied member (e.g. decoder = ...) — evaluate it
-			return funcName + "()"
+			return impl.jsName + "()"
 		}
-		return g.implAsClosure(funcName, arity)
+		return curried(impl.jsName, impl.arity)
 	case ir.AVar:
-		name := a.Name
-		// Actor builtins as values
-		if g.usesConcurrency {
-			switch shortName(name) {
-			case "receive":
-				return "((pid) => pid.ch.shift())"
-			case "spawn":
-				return "((f) => $spawn(f))"
-			case "send":
-				return "((pid) => (msg) => $send(pid, msg))"
-			case "call":
-				return "((pid) => (fn) => $call(pid, fn))"
-			}
-		}
-		// Js FFI builtins as values
-		if g.usesJsFfi {
-			if short := jsFfiBuiltin(name); short != "" {
-				switch short {
-				case "jsGlobal":
-					return "((n) => $jsGlobal(n))"
-				case "jsGet":
-					return "((p) => (o) => $jsGet(p, o))"
-				case "jsSet":
-					return "((p) => (o) => (v) => $jsSet(p, o, v))"
-				case "jsCall":
-					return "((m) => (a) => (o) => $jsCall(m, a, o))"
-				case "jsNew":
-					return "((n) => (a) => $jsNew(n, a))"
-				case "jsCallback":
-					return "((f) => $jsCallback(f))"
-				case "jsFromString", "jsFromInt", "jsFromFloat", "jsFromBool":
-					return "((v) => v)"
-				case "jsToString":
-					return "((v) => $jsToString(v))"
-				case "jsToInt":
-					return "((v) => $jsToInt(v))"
-				case "jsToFloat":
-					return "((v) => $jsToFloat(v))"
-				case "jsToBool":
-					return "((v) => $jsToBool(v))"
-				case "jsNull":
-					return "null"
-				}
-			}
-		}
-		// Builtins as values (use short name for module-qualified lookups)
-		switch shortName(name) {
-		case "println":
-			return "((v) => $println(v))"
-		case "print":
-			return "((v) => $print(v))"
-		case "toString":
-			return "((v) => $display(v))"
-		case "showInt":
-			return "((v) => $showInt(v))"
-		case "showFloat":
-			return "((v) => $showFloat(v))"
-		case "not":
-			return "((v) => $not(v))"
-		case "error":
-			return "((v) => $error(v))"
-		}
-		// Check if it's a trait method
-		if dispatchName, ok := g.traitMethodNames[shortName(name)]; ok {
-			return fmt.Sprintf("((a) => %s(a))", dispatchName)
-		}
-		// Check if it's a known ADT constructor
-		if ci, ok := g.ctorToAdt[name]; ok {
-			if len(ci.fieldTypes) == 0 {
-				return fmt.Sprintf(`{$tag: %q, $type: %q}`, name, ci.typeName)
-			}
-			return g.ctorAsClosure(ci)
-		}
-		// Check if it's a known record constructor
-		if ri, ok := g.records[name]; ok {
-			return g.recordCtorAsClosure(ri)
-		}
-		// Check if it's a known top-level function
-		if fi, ok := g.funcs[name]; ok {
-			if !g.locals[name] {
-				if fi.arity > 0 {
-					return g.funcAsClosure(name, fi)
-				}
-				return jsFuncName(name)
-			}
-		}
-		// String/math builtins as values (after user-defined names)
-		// Skip when companion provides the implementation
-		if !g.companionHandled[name] {
-			switch shortName(name) {
-			case "length":
-				return "((s) => $stringLength(s))"
-			case "toUpper":
-				return "((s) => $toUpper(s))"
-			case "toLower":
-				return "((s) => $toLower(s))"
-			case "trim":
-				return "((s) => $trim(s))"
-			case "trimLeft":
-				return "((s) => $trimLeft(s))"
-			case "trimRight":
-				return "((s) => $trimRight(s))"
-			case "reverse":
-				return "((s) => $stringReverse(s))"
-			case "words":
-				return "((s) => $words(s))"
-			case "lines":
-				return "((s) => $lines(s))"
-			case "charCode":
-				return "((s) => $charCode(s))"
-			case "fromCharCode":
-				return "((n) => $fromCharCode(n))"
-			case "parseInt":
-				return "((s) => $stringParseInt(s))"
-			case "parseFloat":
-				return "((s) => $stringParseFloat(s))"
-			case "toList":
-				return "((s) => $stringToList(s))"
-			case "fromList":
-				return "((lst) => $stringFromList(lst))"
-			case "toFloat":
-				return "((n) => $toFloat(n))"
-			case "split":
-				return "((sep) => (s) => $split(sep, s))"
-			case "join":
-				return "((sep) => (lst) => $join(sep, lst))"
-			case "contains":
-				return "((sub) => (s) => $contains(sub, s))"
-			case "startsWith":
-				return "((pfx) => (s) => $startsWith(pfx, s))"
-			case "endsWith":
-				return "((sfx) => (s) => $endsWith(sfx, s))"
-			case "indexOf":
-				return "((sub) => (s) => $indexOf(sub, s))"
-			case "charAt":
-				return "((i) => (s) => $charAt(i, s))"
-			case "repeat":
-				return "((n) => (s) => $repeat(n, s))"
-			case "substring":
-				return "((start) => (end) => (s) => $substring(start, end, s))"
-			case "replace":
-				return "((from) => (to) => (s) => $replace(from, to, s))"
-			case "padLeft":
-				return "((n) => (ch) => (s) => $padLeft(n, ch, s))"
-			case "padRight":
-				return "((n) => (ch) => (s) => $padRight(n, ch, s))"
-			}
-		}
-		return jsVarName(name)
+		return g.varStr(a.Sym)
 	}
 	return "null"
 }
 
-func (g *jsGen) ctorAsClosure(ci *jsCtorInfo) string {
-	n := len(ci.fieldTypes)
-	if n == 1 {
-		return fmt.Sprintf(`((a0) => ({$tag: %q, $type: %q, _0: a0}))`, ci.name, ci.typeName)
+// varStr returns a variable, definition or constructor as a value.
+func (g *jsGen) varStr(sym *symbol.Symbol) string {
+	if f := jsFunctionFor(sym); f != nil {
+		if f.jsName == "" {
+			return "((v) => v)"
+		}
+		return curried(f.jsName, f.arity)
 	}
-	// Multi-field: curry
-	var params []string
-	for i := 0; i < n; i++ {
-		params = append(params, fmt.Sprintf("a%d", i))
+	switch sym.Kind {
+	case symbol.Local:
+		return g.local(sym)
+	case symbol.Method:
+		if d := g.dispatch[sym]; d != nil {
+			return d.jsName
+		}
+		// No type has an impl, so nothing can call it
+		return `(() => { throw new Error("No trait instance"); })`
+	case symbol.Constructor:
+		return g.ctorAsValue(g.ctors[sym])
 	}
+	if fi := g.funcs[sym]; fi != nil {
+		return curried(g.names[sym], fi.arity)
+	}
+	return g.names[sym]
+}
+
+// ctorAsValue returns a constructor as a function that takes its arguments one
+// by one, or as the value that it stands for if it has none.
+func (g *jsGen) ctorAsValue(c *jsCtorInfo) string {
 	var fields []string
-	fields = append(fields, fmt.Sprintf("$tag: %q", ci.name))
-	fields = append(fields, fmt.Sprintf("$type: %q", ci.typeName))
-	for i, p := range params {
-		fields = append(fields, fmt.Sprintf("_%d: %s", i, p))
+	if c.fields == nil {
+		fields = append(fields, fmt.Sprintf("$tag: %q", c.name))
 	}
-	result := fmt.Sprintf("({%s})", strings.Join(fields, ", "))
-	for i := n - 1; i >= 0; i-- {
-		result = fmt.Sprintf("((%s) => %s)", params[i], result)
+	fields = append(fields, "$type: "+c.tag)
+	for i := range c.arity {
+		if c.fields != nil {
+			fields = append(fields, fmt.Sprintf("%s: a%d", c.fields[i], i))
+		} else {
+			fields = append(fields, fmt.Sprintf("_%d: a%d", i, i))
+		}
 	}
-	return result
-}
-
-func (g *jsGen) recordCtorAsClosure(ri *jsRecordInfo) string {
-	n := len(ri.fieldNames)
-	if n == 0 {
-		return fmt.Sprintf("({$type: %q})", ri.name)
+	if c.arity == 0 {
+		return "{" + strings.Join(fields, ", ") + "}"
 	}
-	params := make([]string, n)
-	for i := range params {
-		params[i] = fmt.Sprintf("a%d", i)
-	}
-	fields := []string{fmt.Sprintf("$type: %q", ri.name)}
-	for i, fname := range ri.fieldNames {
-		fields = append(fields, fmt.Sprintf("%s: %s", fname, params[i]))
-	}
-	result := fmt.Sprintf("({%s})", strings.Join(fields, ", "))
-	for i := n - 1; i >= 0; i-- {
-		result = fmt.Sprintf("((%s) => %s)", params[i], result)
+	result := "({" + strings.Join(fields, ", ") + "})"
+	for i := c.arity - 1; i >= 0; i-- {
+		result = fmt.Sprintf("((a%d) => %s)", i, result)
 	}
 	return result
 }
 
-// implAsClosure wraps an impl method function as a curried first-class value.
-func (g *jsGen) implAsClosure(funcName string, arity int) string {
-	if arity == 1 {
-		return fmt.Sprintf("((a) => %s(a))", funcName)
-	}
-	var params []string
-	for i := 0; i < arity; i++ {
-		params = append(params, fmt.Sprintf("_a%d", i))
-	}
-	result := fmt.Sprintf("%s(%s)", funcName, strings.Join(params, ", "))
-	for i := arity - 1; i >= 0; i-- {
-		result = fmt.Sprintf("((%s) => %s)", params[i], result)
-	}
-	return result
-}
-
-func (g *jsGen) funcAsClosure(name string, fi *jsFuncInfo) string {
-	jsName := jsFuncName(name)
-	if fi.arity == 1 {
-		return fmt.Sprintf("((a) => %s(a))", jsName)
-	}
-	// Multi-arg: curry
-	var params []string
-	for i := 0; i < fi.arity; i++ {
-		params = append(params, fmt.Sprintf("_a%d", i))
-	}
-	result := fmt.Sprintf("%s(%s)", jsName, strings.Join(params, ", "))
-	for i := fi.arity - 1; i >= 0; i-- {
-		result = fmt.Sprintf("((%s) => %s)", params[i], result)
-	}
-	return result
-}
-
-// ---------------------------------------------------------------------------
-// Name mangling
-// ---------------------------------------------------------------------------
-
-var jsReserved = map[string]bool{
-	"break": true, "case": true, "catch": true, "class": true, "const": true,
-	"continue": true, "debugger": true, "default": true, "delete": true, "do": true,
-	"else": true, "export": true, "extends": true, "false": true, "finally": true,
-	"for": true, "function": true, "if": true, "import": true, "in": true,
-	"instanceof": true, "let": true, "new": true, "null": true, "return": true,
-	"super": true, "switch": true, "this": true, "throw": true, "true": true,
-	"try": true, "typeof": true, "undefined": true, "var": true, "void": true,
-	"while": true, "with": true, "yield": true, "await": true, "enum": true,
-	"implements": true, "interface": true, "package": true, "private": true,
-	"protected": true, "public": true, "static": true, "arguments": true,
-}
-
-func jsFuncName(name string) string {
-	// Module-prefixed names (containing $) already have their prefix from ModulePrefix
-	if strings.Contains(name, "$") {
-		return jsSanitize(name)
-	}
-	return "$" + jsSanitize(name)
-}
-
-func jsVarName(name string) string {
-	s := jsSanitize(name)
-	if jsReserved[s] {
-		return "$" + s
-	}
-	return s
-}
-
-// isReceiveCall checks if a CExpr is a call to the "receive" builtin.
+// isReceiveCall checks if a CExpr is a call of receive in Std:Process.
 func isReceiveCall(c ir.CExpr) bool {
 	if app, ok := c.(ir.CApp); ok {
 		if v, ok := app.Func.(ir.AVar); ok {
-			return shortName(v.Name) == "receive"
+			return v.Sym.IsStd("Process", "receive")
 		}
 	}
 	return false
-}
-
-func jsSanitize(name string) string {
-	var b strings.Builder
-	for _, c := range name {
-		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '_', c == '$':
-			b.WriteRune(c)
-		case c == '\'':
-			b.WriteString("$prime")
-		default:
-			fmt.Fprintf(&b, "$%d", c)
-		}
-	}
-	return b.String()
 }
 
 // EmitBrowserHTML generates a minimal HTML wrapper for a browser JS app.

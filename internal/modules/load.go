@@ -21,6 +21,9 @@ type Config struct {
 	Target string // native or browser
 	// Entries are the files that were asked for. Their tests count.
 	Entries []string
+	// Dir is the directory that relative paths start from, or "" for the current
+	// one.
+	Dir string
 	// Contents replaces what is on disk, by absolute path. An editor has files
 	// that are not saved yet.
 	Contents map[string]string
@@ -36,9 +39,10 @@ type loader struct {
 	overrides map[string]string // of the project, see manifest.Overrides
 	listings  map[string]map[string]bool
 
-	modules map[moduleKey]*Module
-	loading []*Module // from the entry to the module that is being loaded
-	order   []*Module
+	modules  map[moduleKey]*Module
+	loading  []*Module // from the entry to the module that is being loaded
+	order    []*Module
+	forTests bool
 }
 
 type moduleKey struct {
@@ -50,9 +54,12 @@ const importError = "Import error"
 
 // Load loads a program. An error is a *diag.Diagnostic.
 func Load(config Config) (*Program, error) {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return nil, diag.Of(err)
+	cwd := config.Dir
+	if cwd == "" {
+		var err error
+		if cwd, err = os.Getwd(); err != nil {
+			return nil, diag.Of(err)
+		}
 	}
 	std := &Package{Name: symbol.StdPackage}
 	l := &loader{
@@ -74,6 +81,7 @@ func Load(config Config) (*Program, error) {
 	}
 	// A test can import a module that imports the one it tests. So this comes
 	// when all entries are complete.
+	l.forTests = true
 	for _, m := range entries {
 		if err := l.imports(m, true); err != nil {
 			return nil, err
@@ -97,9 +105,9 @@ func (l *loader) entry(name string) (*Module, error) {
 	if filepath.Ext(name) != ".rex" {
 		return nil, fail(fmt.Errorf("this is not a Rex file: its name does not end with .rex"))
 	}
-	path, err := filepath.Abs(name)
-	if err != nil {
-		return nil, fail(err)
+	path := name
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(l.cwd, path)
 	}
 	if _, ok := l.Contents[path]; !ok {
 		if _, err := os.Stat(path); err != nil {
@@ -178,10 +186,11 @@ func (l *loader) load(pkg *Package, path string) (*Module, error) {
 
 func (l *loader) loadFiles(pkg *Package, path string, files []*File) (*Module, error) {
 	m := &Module{
-		ID:      &symbol.Module{Package: pkg.Name, Path: path, Own: pkg.Own},
-		Package: pkg,
-		Files:   files,
-		Imports: map[string]*Module{},
+		ID:       &symbol.Module{Package: pkg.Name, Path: path, Own: pkg.Own},
+		Package:  pkg,
+		Files:    files,
+		Imports:  map[string]*Module{},
+		ForTests: l.forTests,
 	}
 	l.modules[moduleKey{pkg, path}] = m
 	if err := m.parse(); err != nil {

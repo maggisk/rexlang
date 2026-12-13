@@ -1,25 +1,32 @@
-package ir
+package ir_test
 
 import (
 	"fmt"
 	"strings"
 	"testing"
 
-	"github.com/maggisk/rexlang/internal/parser"
+	"github.com/maggisk/rexlang/internal/ir"
+	"github.com/maggisk/rexlang/internal/programtest"
+	"github.com/maggisk/rexlang/internal/symbol"
 )
 
-func lowerCode(t *testing.T, code string) *Program {
+// lowerCode lowers a program and returns what it declares itself.
+func lowerCode(t *testing.T, code string) *ir.Program {
 	t.Helper()
-	exprs, err := parser.Parse(code)
+	p, err := programtest.Resolve("native", map[string]string{"Main": code})
 	if err != nil {
-		t.Fatalf("parse error: %v", err)
+		t.Fatal(err)
 	}
-	l := NewLowerer()
-	prog, err := l.LowerProgram(exprs)
+	prog, err := ir.Lower(p, ir.Options{})
 	if err != nil {
 		t.Fatalf("lower error: %v", err)
 	}
-	return prog
+	p.Modules = p.Modules[:len(p.Modules)-1]
+	others, err := ir.Lower(p, ir.Options{})
+	if err != nil {
+		t.Fatalf("lower error: %v", err)
+	}
+	return &ir.Program{Decls: prog.Decls[len(others.Decls):]}
 }
 
 func TestLowerLiteral(t *testing.T) {
@@ -27,7 +34,7 @@ func TestLowerLiteral(t *testing.T) {
 	if len(prog.Decls) != 1 {
 		t.Fatalf("expected 1 decl, got %d", len(prog.Decls))
 	}
-	s := DeclToString(prog.Decls[0])
+	s := ir.DeclToString(prog.Decls[0])
 	if !strings.Contains(s, "42") {
 		t.Fatalf("expected 42, got: %s", s)
 	}
@@ -35,7 +42,7 @@ func TestLowerLiteral(t *testing.T) {
 
 func TestLowerBinop(t *testing.T) {
 	prog := lowerCode(t, "x = 1 + 2\n")
-	s := ProgramToString(prog)
+	s := ir.ProgramToString(prog)
 	// ANF: x = 1 Add 2
 	if !strings.Contains(s, "1 Add 2") {
 		t.Fatalf("expected binop in ANF, got:\n%s", s)
@@ -44,7 +51,7 @@ func TestLowerBinop(t *testing.T) {
 
 func TestLowerNestedBinop(t *testing.T) {
 	prog := lowerCode(t, "x = 1 + 2 + 3\n")
-	s := ProgramToString(prog)
+	s := ir.ProgramToString(prog)
 	// Should have a let binding for the intermediate result
 	if !strings.Contains(s, "let _t") {
 		t.Fatalf("expected let binding for intermediate, got:\n%s", s)
@@ -53,7 +60,7 @@ func TestLowerNestedBinop(t *testing.T) {
 
 func TestLowerFunctionDef(t *testing.T) {
 	prog := lowerCode(t, "f x = x + 1\n")
-	s := ProgramToString(prog)
+	s := ir.ProgramToString(prog)
 	// Should contain a lambda
 	if !strings.Contains(s, "\\x ->") || !strings.Contains(s, "\\") {
 		t.Fatalf("expected lambda, got:\n%s", s)
@@ -62,7 +69,7 @@ func TestLowerFunctionDef(t *testing.T) {
 
 func TestLowerApp(t *testing.T) {
 	prog := lowerCode(t, "f x = x\ny = f 42\n")
-	s := ProgramToString(prog)
+	s := ir.ProgramToString(prog)
 	if !strings.Contains(s, "f 42") {
 		t.Fatalf("expected application f 42, got:\n%s", s)
 	}
@@ -76,7 +83,7 @@ f x =
     else
         2
 `)
-	s := ProgramToString(prog)
+	s := ir.ProgramToString(prog)
 	if !strings.Contains(s, "if") && !strings.Contains(s, "then") {
 		t.Fatalf("expected if/then, got:\n%s", s)
 	}
@@ -91,7 +98,7 @@ f x =
         when _ ->
             2
 `)
-	s := ProgramToString(prog)
+	s := ir.ProgramToString(prog)
 	if !strings.Contains(s, "match") {
 		t.Fatalf("expected match, got:\n%s", s)
 	}
@@ -102,7 +109,7 @@ f x =
 
 func TestLowerList(t *testing.T) {
 	prog := lowerCode(t, "xs = [1, 2, 3]\n")
-	s := ProgramToString(prog)
+	s := ir.ProgramToString(prog)
 	if !strings.Contains(s, "[1, 2, 3]") {
 		t.Fatalf("expected [1, 2, 3], got:\n%s", s)
 	}
@@ -110,7 +117,7 @@ func TestLowerList(t *testing.T) {
 
 func TestLowerTuple(t *testing.T) {
 	prog := lowerCode(t, "p = (1, 2)\n")
-	s := ProgramToString(prog)
+	s := ir.ProgramToString(prog)
 	if !strings.Contains(s, "(1, 2)") {
 		t.Fatalf("expected (1, 2), got:\n%s", s)
 	}
@@ -118,7 +125,7 @@ func TestLowerTuple(t *testing.T) {
 
 func TestLowerLambda(t *testing.T) {
 	prog := lowerCode(t, `f = \x -> x + 1`+"\n")
-	s := ProgramToString(prog)
+	s := ir.ProgramToString(prog)
 	if !strings.Contains(s, "\\x ->") {
 		t.Fatalf("expected lambda, got:\n%s", s)
 	}
@@ -130,7 +137,7 @@ f x =
     let y = x + 1
     in y + 2
 `)
-	s := ProgramToString(prog)
+	s := ir.ProgramToString(prog)
 	if !strings.Contains(s, "let y") {
 		t.Fatalf("expected let y binding, got:\n%s", s)
 	}
@@ -143,7 +150,7 @@ f x = x
 g x = x
 y = f (g 1)
 `)
-	s := ProgramToString(prog)
+	s := ir.ProgramToString(prog)
 	// Should have a temporary for the inner application
 	if !strings.Contains(s, "let _t") {
 		t.Fatalf("expected temp binding for nested app, got:\n%s", s)
@@ -152,17 +159,68 @@ y = f (g 1)
 
 func TestLowerTypeDecl(t *testing.T) {
 	prog := lowerCode(t, "type Color = Red | Blue\n")
-	s := ProgramToString(prog)
+	s := ir.ProgramToString(prog)
 	if !strings.Contains(s, "type Color") {
 		t.Fatalf("expected type decl, got:\n%s", s)
 	}
 }
 
-func TestLowerImport(t *testing.T) {
-	prog := lowerCode(t, `import Std:List (map, filter)`+"\n")
-	s := ProgramToString(prog)
-	if !strings.Contains(s, "import Std:List") {
-		t.Fatalf("expected import, got:\n%s", s)
+// Every variable has a symbol of its own, also if the source gives two of them
+// one name.
+func TestLowerKeepsVariablesApart(t *testing.T) {
+	prog := lowerCode(t, `
+f x =
+    let x = x + 1
+    in \x -> x
+`)
+	outer := prog.Decls[0].(ir.DLet).Body.(ir.EComplex).C.(ir.CLambda)
+	let := outer.Body.(ir.ELet)
+	inner := let.Body.(ir.EComplex).C.(ir.CLambda)
+	if used := let.Bind.(ir.CBinop).Left.(ir.AVar).Sym; used != outer.Param {
+		t.Error("the let uses another x than the parameter")
+	}
+	if result := inner.Body.(ir.EAtom).A.(ir.AVar).Sym; result != inner.Param || result == let.Sym || let.Sym == outer.Param {
+		t.Error("the inner x is not the parameter of the lambda")
+	}
+}
+
+func TestShake(t *testing.T) {
+	p, err := programtest.Resolve("native", map[string]string{
+		"Main": `
+import Lib (used)
+
+type T = T
+
+impl Show T where
+    show _ = helper
+
+helper = "T"
+
+unused = used 1
+
+_ = effect 1
+
+effect x = x
+
+a x = b x
+
+b x = a x
+
+main _ = a 0
+`,
+		"Lib": "export\nused x = x\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prog, err := ir.Lower(p, ir.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	ir.Definitions(ir.Shake(prog), func(s *symbol.Symbol, _ ir.Expr) { got = append(got, s.Name) })
+	if want := "helper effect a b main"; strings.Join(got, " ") != want {
+		t.Errorf("kept %v, want %s", got, want)
 	}
 }
 
@@ -180,7 +238,7 @@ area s =
 
 main _ = 0
 `)
-	s := ProgramToString(prog)
+	s := ir.ProgramToString(prog)
 	fmt.Println("=== IR dump ===")
 	fmt.Println(s)
 	fmt.Println("===============")

@@ -1,5 +1,5 @@
 -- rejects:
---   Parse error
+--   PARSE ERROR
 --   ')'
 
 import Std:IO (println)

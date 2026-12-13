@@ -9,14 +9,15 @@ import (
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ir"
+	"github.com/maggisk/rexlang/internal/symbol"
 )
 
 // Node represents a function in the call graph.
 type Node struct {
-	Name       string // mangled name (e.g., "Std$List$map")
-	Module     string // display module (e.g., "Std:List", "" for user)
-	Short      string // short display name (e.g., "map")
-	IsExternal bool   // Go-backed builtin
+	Name       string // unique in the graph, such as Std$List$map
+	Module     string // Std:List, or "" for the file that the graph is of
+	Short      string // map
+	IsExternal bool   // implemented in Go or JavaScript
 }
 
 // Edge represents a call/reference from one function to another.
@@ -31,95 +32,42 @@ type Graph struct {
 	Edges []Edge
 }
 
-// Build constructs a call graph from a lowered IR program.
-// It collects all top-level function definitions as nodes and all
-// variable references between them as edges.
-func Build(prog *ir.Program) *Graph {
+// Build constructs a call graph from a lowered IR program. Functions of the
+// module that the graph is of stand out from the others.
+func Build(prog *ir.Program, of *symbol.Module) *Graph {
 	g := &Graph{Nodes: make(map[string]*Node)}
 
 	// First pass: register all top-level definitions as nodes.
+	nodes := map[*symbol.Symbol]string{}
+	add := func(s *symbol.Symbol, external bool) {
+		node := &Node{Name: s.Name, Short: s.Name, IsExternal: external}
+		if s.Module != of {
+			node.Module = s.Module.String()
+			node.Name = strings.NewReplacer(":", "$", ".", "$").Replace(node.Module) + "$" + s.Name
+		}
+		g.Nodes[node.Name] = node
+		nodes[s] = node.Name
+	}
+	ir.Definitions(prog, func(s *symbol.Symbol, _ ir.Expr) { add(s, false) })
 	for _, d := range prog.Decls {
-		switch dl := d.(type) {
-		case ir.DLet:
-			if dl.Name != "_" {
-				g.addNode(dl.Name, false)
-			}
-		case ir.DLetRec:
-			for _, b := range dl.Bindings {
-				g.addNode(b.Name, false)
-			}
-		case ir.DExternal:
-			g.addNode(dl.Name, true)
+		if ext, ok := d.(ir.DExternal); ok {
+			add(ext.Sym, true)
 		}
 	}
 
 	// Second pass: collect edges from function bodies.
-	seen := make(map[[2]string]bool)
-	addEdge := func(from, to string) {
-		if from == to {
-			return // skip self-loops for cleaner graphs
-		}
-		key := [2]string{from, to}
-		if seen[key] {
-			return
-		}
-		if _, ok := g.Nodes[to]; !ok {
-			return // target not a top-level definition
-		}
-		seen[key] = true
-		g.Edges = append(g.Edges, Edge{From: from, To: to})
-	}
-
-	for _, d := range prog.Decls {
-		switch dl := d.(type) {
-		case ir.DLet:
-			if dl.Name == "_" {
-				continue
-			}
-			for _, ref := range collectRefs(dl.Body) {
-				addEdge(dl.Name, ref)
-			}
-		case ir.DLetRec:
-			for _, b := range dl.Bindings {
-				for _, ref := range collectCExprRefs(b.Bind) {
-					addEdge(b.Name, ref)
-				}
+	seen := make(map[Edge]bool)
+	ir.Definitions(prog, func(s *symbol.Symbol, body ir.Expr) {
+		for _, ref := range ir.Refs(body) {
+			to, ok := nodes[ref]
+			edge := Edge{From: nodes[s], To: to}
+			if ok && edge.From != edge.To && !seen[edge] { // without self-loops, for cleaner graphs
+				seen[edge] = true
+				g.Edges = append(g.Edges, edge)
 			}
 		}
-	}
-
+	})
 	return g
-}
-
-func (g *Graph) addNode(name string, isExternal bool) {
-	if _, ok := g.Nodes[name]; ok {
-		return
-	}
-	mod, short := splitName(name)
-	g.Nodes[name] = &Node{
-		Name:       name,
-		Module:     mod,
-		Short:      short,
-		IsExternal: isExternal,
-	}
-}
-
-// splitName extracts module and short name from a mangled IR name.
-// "Std$List$map" → ("Std:List", "map")
-// "myFunc" → ("", "myFunc")
-func splitName(name string) (module, short string) {
-	parts := strings.Split(name, "$")
-	if len(parts) == 1 {
-		return "", name
-	}
-	short = parts[len(parts)-1]
-	module = strings.Join(parts[:len(parts)-1], ":")
-	return module, short
-}
-
-// IsUserFunc returns true if the name is a user-defined function (not from stdlib/packages).
-func IsUserFunc(name string) bool {
-	return !strings.Contains(name, "$") && name != "_"
 }
 
 // WriteDot writes the call graph as a Graphviz DOT file.
@@ -191,96 +139,4 @@ func (g *Graph) WriteDot(w io.Writer) {
 // dotID wraps a name as a quoted DOT identifier.
 func dotID(name string) string {
 	return `"` + strings.ReplaceAll(name, `"`, `\"`) + `"`
-}
-
-// ---------------------------------------------------------------------------
-// IR walkers — collect all variable references in function bodies
-// ---------------------------------------------------------------------------
-
-func collectRefs(expr ir.Expr) []string {
-	var refs []string
-	walkExpr(expr, &refs)
-	return refs
-}
-
-func collectCExprRefs(c ir.CExpr) []string {
-	var refs []string
-	walkCExpr(c, &refs)
-	return refs
-}
-
-func walkExpr(expr ir.Expr, refs *[]string) {
-	switch e := expr.(type) {
-	case ir.EAtom:
-		walkAtom(e.A, refs)
-	case ir.EComplex:
-		walkCExpr(e.C, refs)
-	case ir.ELet:
-		walkCExpr(e.Bind, refs)
-		walkExpr(e.Body, refs)
-	case ir.ELetRec:
-		for _, b := range e.Bindings {
-			walkCExpr(b.Bind, refs)
-		}
-		walkExpr(e.Body, refs)
-	}
-}
-
-func walkCExpr(c ir.CExpr, refs *[]string) {
-	switch e := c.(type) {
-	case ir.CApp:
-		walkAtom(e.Func, refs)
-		walkAtom(e.Arg, refs)
-	case ir.CBinop:
-		walkAtom(e.Left, refs)
-		walkAtom(e.Right, refs)
-	case ir.CUnaryMinus:
-		walkAtom(e.Expr, refs)
-	case ir.CIf:
-		walkAtom(e.Cond, refs)
-		walkExpr(e.Then, refs)
-		walkExpr(e.Else, refs)
-	case ir.CMatch:
-		walkAtom(e.Scrutinee, refs)
-		for _, arm := range e.Arms {
-			walkExpr(arm.Body, refs)
-		}
-	case ir.CLambda:
-		walkExpr(e.Body, refs)
-	case ir.CCtor:
-		for _, a := range e.Args {
-			walkAtom(a, refs)
-		}
-	case ir.CRecord:
-		for _, f := range e.Fields {
-			walkAtom(f.Value, refs)
-		}
-	case ir.CFieldAccess:
-		walkAtom(e.Record, refs)
-	case ir.CRecordUpdate:
-		walkAtom(e.Record, refs)
-		for _, u := range e.Updates {
-			walkAtom(u.Value, refs)
-		}
-	case ir.CList:
-		for _, a := range e.Items {
-			walkAtom(a, refs)
-		}
-	case ir.CTuple:
-		for _, a := range e.Items {
-			walkAtom(a, refs)
-		}
-	case ir.CStringInterp:
-		for _, a := range e.Parts {
-			walkAtom(a, refs)
-		}
-	case ir.CAssert:
-		walkAtom(e.Expr, refs)
-	}
-}
-
-func walkAtom(a ir.Atom, refs *[]string) {
-	if v, ok := a.(ir.AVar); ok {
-		*refs = append(*refs, v.Name)
-	}
 }
