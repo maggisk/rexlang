@@ -720,6 +720,7 @@ func (g *goGen) emitDImpl(d ir.DImpl) error {
 				g.w("_ = args[%d]", i)
 			} else {
 				g.w("%s := args[%d]", g.local(p.sym), i)
+				g.w("_ = %s", g.local(p.sym))
 			}
 		}
 		if err := g.emitExprStmt(fi.body, true); err != nil {
