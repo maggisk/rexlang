@@ -60,7 +60,7 @@ f xs =
 import Std:Map (insert, empty)
 
 f : k -> v -> String
-f k v = show v ++ show (compare k k)`, 4, []string{"no Show instance for type Ordering"}},
+f k v = show v ++ show (insert k)`, 4, []string{"no Show instance for type a -> Map k a -> Map k a, because functions cannot be shown"}},
 		{"all missing constraints", `
 f : Show v => k -> v -> w -> String
 f k v w = show v ++ show w ++ (if compare k k == EQ then "" else "")`, 1,
@@ -374,7 +374,10 @@ impl Show (Block a) where
 
 example = show (Lit 1)
 
-wrong = show (Block (Run (Lit Secret)))`, 21, []string{"no Show instance for type Secret"}},
+wrong = show (Block (Run (Lit secret)))
+
+secret : Secret -> Int
+secret _ = 1`, 21, []string{"no Show instance for type Secret -> Int"}},
 		{"what a helper of an impl needs", `
 type Tree a = Leaf | Node (Tree a) a (Tree a)
 
@@ -790,7 +793,9 @@ import Describe (describe)
 trait Show a where
     show : a -> Int
 type Model = Mine
-x = describe Mine`, "no Std:Prelude.Show instance for type Model"},
+f : Model -> Int
+f _ = 1
+x = describe f`, "no Std:Prelude.Show instance for type Model -> Int"},
 		{"trait in scope", `
 trait Show a where
     show : a -> Int

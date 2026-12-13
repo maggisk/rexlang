@@ -3,35 +3,12 @@ import Std:Result (Ok, Err)
 export type Maybe a = Nothing | Just a
 
 
-impl Show (Maybe a) where
-    show x =
-        match x
-            when Nothing ->
-                "Nothing"
-            when Just v ->
-                "Just " ++ show v
-
-impl Eq (Maybe a) where
-    eq x y =
-        match (x, y)
-            when (Nothing, Nothing) ->
-                true
-            when (Just a, Just b) ->
-                eq a b
-            when _ ->
-                false
-
-impl Ord (Maybe a) where
-    compare x y =
-        match (x, y)
-            when (Nothing, Nothing) ->
-                EQ
-            when (Nothing, _) ->
-                LT
-            when (_, Nothing) ->
-                GT
-            when (Just a, Just b) ->
-                compare a b
+test "instances" =
+    assert (show [Just 1, Nothing] == "[Just 1, Nothing]")
+    assert (eq (Just 1) (Just 1))
+    assert (eq (Just 1) Nothing |> not)
+    assert (compare Nothing (Just 1) == LT)
+    assert (compare (Just 2) (Just 1) == GT)
 
 
 -- # Query

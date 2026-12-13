@@ -37,11 +37,15 @@ var errCheckAgain = errors.New("check the module again")
 // requirement says that a type must have a trait. If from is set, it says that
 // the type must have every trait that this variable turns out to need: ty is
 // what the variable stands for at one use of a definition.
+//
+// If of is set, it is what this derived impl needs for something in a value (derive.go). If that is
+// impossible, it is only an error if something uses the impl.
 type requirement struct {
 	trait *symbol.Symbol
 	from  types.Type
 	ty    types.Type
 	line  int // what caused it
+	of    *instance
 }
 
 // requirementSolver holds the state of solveRequirements.
@@ -49,23 +53,31 @@ type requirementSolver struct {
 	tc     *checker
 	needs  map[types.Type][]*symbol.Symbol // traits by variable
 	passes map[types.Type][]requirement
-	passed map[[2]any]bool
+	passed map[[3]any]bool
 	queue  []requirement
 	lacks  []requirement // types that need a trait and have no impl of it
+
+	// The derived impls that are needed, and what for. Then those of which a value contains
+	// something that lacks the trait, directly or through others
+	derived    []*instance
+	uses       map[*instance][]requirement
+	impossible map[*instance]bool
 }
 
 // solveRequirements works out what each variable needs, and the types that lack
 // a trait.
-func (tc *checker) solveRequirements() *requirementSolver {
+func (tc *checker) solveRequirements(required []requirement) *requirementSolver {
 	s := &requirementSolver{
-		tc:     tc,
-		needs:  map[types.Type][]*symbol.Symbol{},
-		passes: map[types.Type][]requirement{},
-		passed: map[[2]any]bool{},
+		tc:         tc,
+		needs:      map[types.Type][]*symbol.Symbol{},
+		passes:     map[types.Type][]requirement{},
+		passed:     map[[3]any]bool{},
+		uses:       map[*instance][]requirement{},
+		impossible: map[*instance]bool{},
 	}
-	for _, r := range tc.required {
+	for _, r := range required {
 		if r.from != nil {
-			s.pass(r.from, r.ty, r.line)
+			s.pass(r.from, r)
 		} else {
 			s.queue = append(s.queue, r)
 		}
@@ -73,6 +85,24 @@ func (tc *checker) solveRequirements() *requirementSolver {
 			next := s.queue[len(s.queue)-1]
 			s.queue = s.queue[:len(s.queue)-1]
 			s.follow(next)
+		}
+	}
+	// An impl that needs an impossible one is impossible too
+	var queue []*instance
+	mark := func(inst *instance) {
+		if inst != nil && !s.impossible[inst] {
+			s.impossible[inst] = true
+			queue = append(queue, inst)
+		}
+	}
+	for _, r := range s.lacks {
+		mark(r.of)
+	}
+	for len(queue) > 0 {
+		inst := queue[0]
+		queue = queue[1:]
+		for _, r := range s.uses[inst] {
+			mark(r.of)
 		}
 	}
 	return s
@@ -89,42 +119,67 @@ func (s *requirementSolver) follow(r requirement) {
 		}
 		s.needs[ty] = append(s.needs[ty], r.trait)
 		for _, p := range s.passes[ty] {
-			s.queue = append(s.queue, requirement{trait: r.trait, ty: p.ty, line: p.line})
+			p.trait = r.trait
+			s.queue = append(s.queue, p)
 		}
 		return
 	}
-	inst := s.tc.instances[instanceKey{r.trait, con.Target()}]
-	if inst == nil {
-		s.lacks = append(s.lacks, r)
+	if con.Sym == symbol.Never && s.tc.noValueNeeds(r.trait) {
 		return
 	}
+	inst := s.tc.instance(r.trait, con.Target())
+	if inst == nil {
+		if how := s.tc.derivation(r.trait); r.of == nil || con.Sym != symbol.Fun || how == nil || !how.SaysLittle {
+			s.lacks = append(s.lacks, r)
+		}
+		return
+	}
+	if inst.pending {
+		s.derive(inst, r)
+	}
 	for i, arg := range con.Args {
+		r.ty = arg
 		if inst.open() {
-			if i < len(inst.vars) {
-				s.pass(inst.vars[i], arg, r.line)
-			}
+			s.pass(inst.argument(i), r)
 			continue
 		}
 		for _, n := range inst.needs {
 			if n.argument == i {
-				s.queue = append(s.queue, requirement{trait: n.trait, ty: arg, line: r.line})
+				r.trait = n.trait
+				s.queue = append(s.queue, r)
 			}
 		}
 	}
 }
 
-// pass notes that ty needs whatever a variable needs.
-func (s *requirementSolver) pass(from, ty types.Type, line int) {
-	from, ty = types.Prune(from), types.Prune(ty)
-	key := [2]any{from, identity(ty)}
+// derive notes a use of a derived impl. With the first one, it adds what the impl needs for what
+// is in a value.
+func (s *requirementSolver) derive(inst *instance, use requirement) {
+	uses, known := s.uses[inst]
+	s.uses[inst] = append(uses, use)
+	if known {
+		return
+	}
+	s.derived = append(s.derived, inst)
+	for _, c := range s.tc.shape(inst).Ctors {
+		for _, arg := range c.Args {
+			s.queue = append(s.queue, requirement{trait: inst.trait.Sym, ty: arg, line: use.line, of: inst})
+		}
+	}
+}
+
+// pass notes that the type of a requirement needs whatever a variable needs.
+func (s *requirementSolver) pass(from types.Type, p requirement) {
+	from, p.from, p.ty = types.Prune(from), nil, types.Prune(p.ty)
+	key := [3]any{from, identity(p.ty), p.of}
 	if s.passed[key] {
 		return
 	}
 	s.passed[key] = true
-	p := requirement{from: from, ty: ty, line: line}
 	s.passes[from] = append(s.passes[from], p)
 	for _, trait := range s.needs[from] {
-		s.queue = append(s.queue, requirement{trait: trait, ty: ty, line: line})
+		p.trait = trait
+		s.queue = append(s.queue, p)
 	}
 }
 
@@ -157,6 +212,24 @@ func (s *requirementSolver) unmet(v types.Type, given []*symbol.Symbol) []*symbo
 	return out
 }
 
+// lacking returns an error for each type in the program that lacks a trait.
+func (s *requirementSolver) lacking() []error {
+	var problems []error
+	for _, lack := range s.lacks {
+		if lack.of == nil {
+			problems = append(problems, s.tc.lacksInstance(lack.trait, lack.ty, lack.line))
+		}
+	}
+	for _, inst := range s.derived {
+		for _, use := range s.uses[inst] {
+			if use.of == nil && s.impossible[inst] {
+				problems = append(problems, s.tc.cannotDerive(s, inst, use.ty, use.line))
+			}
+		}
+	}
+	return problems
+}
+
 // ---------------------------------------------------------------------------
 // Using the result
 // ---------------------------------------------------------------------------
@@ -164,11 +237,8 @@ func (s *requirementSolver) unmet(v types.Type, given []*symbol.Symbol) []*symbo
 // finishRequirements completes the types of definitions and the needs of impls
 // with the result, and compares it with what signatures and traits say.
 func (tc *checker) finishRequirements() error {
-	s := tc.solveRequirements()
-	var problems []error
-	for _, lack := range s.lacks {
-		problems = append(problems, tc.lacksInstance(lack.trait, lack.ty, lack.line))
-	}
+	s := tc.solveRequirements(tc.required)
+	problems := s.lacking()
 	for _, d := range tc.signed {
 		var lacks []types.Constraint
 		for i, p := range d.def.sig.scheme.Params {
@@ -199,11 +269,12 @@ func (tc *checker) finishRequirements() error {
 			}
 		}
 	}
-	open := slices.DeleteFunc(slices.Clone(tc.impls), func(inst *instance) bool { return !inst.open() })
-	for _, inst := range open { // none if this is about the tests
+	// Of those in the source there are none if this is about the tests
+	tc.solved = slices.DeleteFunc(slices.Concat(tc.impls, s.derived), func(inst *instance) bool { return !inst.open() })
+	for _, inst := range tc.solved {
 		inst.needs = nil // from the first time, if the module is checked again
-		for i, v := range inst.vars {
-			for _, trait := range s.unmet(v, nil) {
+		for i := range inst.tree.Scheme.Params {
+			for _, trait := range s.unmet(inst.argument(i), nil) {
 				inst.needs = append(inst.needs, need{trait, i})
 			}
 		}
@@ -212,10 +283,14 @@ func (tc *checker) finishRequirements() error {
 	if !tc.needsKnown && slices.ContainsFunc(tc.inferred, late) {
 		return errCheckAgain
 	}
-	for _, inst := range open {
+	for _, inst := range tc.solved {
 		scheme := &inst.tree.Scheme
 		for _, n := range inst.needs {
 			scheme.Constraints = append(scheme.Constraints, types.Constraint{Trait: n.trait, Param: scheme.Params[n.argument]})
+		}
+		if inst.pending {
+			inst.pending = false
+			tc.program.derived[instanceKey{inst.trait.Sym, inst.target}] = inst
 		}
 	}
 	tc.required, tc.inferred = nil, nil
@@ -311,5 +386,12 @@ func (tc *checker) lacksInstance(trait *symbol.Symbol, ty types.Type, line int) 
 		s := tc.print.Types(ty, types.TInt, types.TFloat)
 		return errorAt(line, "%s is not a number: %s stands for %s and %s", s[0], name, s[1], s[2])
 	}
-	return errorAt(line, "no %s instance for type %s", name, tc.print.Type(ty))
+	why := ""
+	if how := tc.derivation(trait); how != nil {
+		why = fmt.Sprintf(", because functions cannot be %s", how.Verb)
+		if !isCon(ty, symbol.Fun) {
+			why = fmt.Sprintf(", because its values come from the host language and cannot be %s", how.Verb)
+		}
+	}
+	return errorAt(line, "no %s instance for type %s%s", name, tc.print.Type(ty), why)
 }

@@ -88,9 +88,13 @@ func (tc *checker) checkExpr(expr ast.Expr, want expected) (core.Expr, error) {
 		tc.mentionsTrait(tc.source.Prelude.Show)
 		tree := &core.Interp{Node: node(types.TString, e.At), Parts: make([]core.Expr, len(e.Parts))}
 		for i, part := range e.Parts {
-			var err error
-			if tree.Parts[i], _, err = tc.infer(part); err != nil {
+			shown, ty, err := tc.infer(part)
+			if err != nil {
 				return nil, err
+			}
+			tree.Parts[i] = shown
+			if c := tc.ask(tc.source.Prelude.Show, ty, part); c != nil {
+				return nil, tc.explain(c, expected{ty: ty}, ty, part)
 			}
 		}
 		return tree, tc.expect(expr, want, types.TString)

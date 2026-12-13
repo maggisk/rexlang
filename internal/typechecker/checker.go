@@ -26,6 +26,7 @@
 //	coverage.go    missing and unreachable match arms
 //	unify.go       making types equal, and the traits types must have
 //	impls.go       impls
+//	derive.go      impls of Show, Eq and Ord that nobody wrote
 //	requirements.go which traits type variables need
 //	values.go      constants, and what working them out does
 //	finish.go      the typed tree: final types, and which impls each use needs
@@ -40,6 +41,7 @@ import (
 	"slices"
 
 	"github.com/maggisk/rexlang/internal/core"
+	"github.com/maggisk/rexlang/internal/derive"
 	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/resolve"
 	"github.com/maggisk/rexlang/internal/symbol"
@@ -72,6 +74,9 @@ func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, erro
 		known:    map[*resolve.Module]knowledge{},
 		trees:    map[*symbol.Symbol]*core.Binding{},
 		mentions: map[*core.Binding]*mentioned{},
+		derives:  derive.Traits(p.Prelude),
+		derived:  map[instanceKey]*instance{},
+		modules:  map[*symbol.Module]*core.Module{},
 	}
 	result := &Result{Program: prog.tree, bindings: prog.bindings}
 	defer func() { result.checks = prog.checks }()
@@ -118,6 +123,9 @@ type program struct {
 	checks   int                              // how often a module was checked
 	trees    map[*symbol.Symbol]*core.Binding // of definitions at top level that are complete
 	mentions map[*core.Binding]*mentioned     // see order.go
+	derives  []*derive.Trait                  // the traits of which types have impls that nobody wrote
+	derived  map[instanceKey]*instance        // those impls, as far as something needed them. See derive.go
+	modules  map[*symbol.Module]*core.Module  // those that are complete
 }
 
 // checker holds the state of checking one module.
@@ -137,6 +145,9 @@ type checker struct {
 	unfinished   []unfinishedType               // see finishTypes
 	needsKnown   bool                           // the module is checked again, see requirements.go
 	needs        map[instanceKey][]need         // what its impls need, as far as it is known before
+	heads        map[instanceKey]*instance      // derived impls of which this is not known, see derive.go
+	solved       []*instance                    // impls of which it has just become known
+	derivedHere  []*instance                    // derived impls that belong to this module
 	held         []heldBack                     // see keepOneType
 	open         map[*symbol.Symbol]bool        // constants that keep their constraints nevertheless, see advice.go
 	ownTree      *core.Module                   // see finish.go, also for the next two
@@ -177,6 +188,7 @@ type frame struct {
 	fields   []*fieldUse  // fields of records of a type that is not known yet
 	numbers  []*types.Var // what has to be a number
 	compared []comparison // what is compared with == or <
+	asked    []asked      // what operators and strings need, see ask
 	cells    *cellSource  // a name was mentioned that can create cells, see cells.go
 }
 
@@ -197,6 +209,9 @@ type local struct {
 // checked.
 func (p *program) checker(m *resolve.Module) *checker {
 	p.checks++
+	// If it was checked before, nothing of that is in the result
+	delete(p.modules, m.ID)
+	maps.DeleteFunc(p.derived, func(_ instanceKey, inst *instance) bool { return inst.home == m.ID })
 	tc := &checker{
 		program:      p,
 		module:       m,
@@ -204,6 +219,7 @@ func (p *program) checker(m *resolve.Module) *checker {
 		definitionOf: map[*symbol.Symbol]*definition{},
 		general:      map[*symbol.Symbol]*binding{},
 		needs:        map[instanceKey][]need{},
+		heads:        map[instanceKey]*instance{},
 		typesInScope: m.TypesInScope(),
 		print:        types.Printer{In: m.Names()},
 		uses:         m.Uses(),

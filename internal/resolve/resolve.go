@@ -45,13 +45,45 @@ type Program struct {
 	Source  *modules.Program
 	Modules []*Module // each after those that it imports
 	Entries []*Module
-	// Prelude holds what operators and string interpolation stand for.
+	// Prelude holds what operators and string interpolation stand for, and what derived
+	// impls are made of.
 	Prelude Prelude
 }
 
-// Prelude holds the traits that the language itself refers to.
+// Prelude holds what the language itself refers to.
 type Prelude struct {
-	Eq, Ord, Show *symbol.Symbol
+	ID            *symbol.Module
+	Eq, Ord, Show *symbol.Symbol // traits
+	EqMethod      *symbol.Symbol // eq
+	Compare       *symbol.Symbol // the method of Ord
+	LT, EQ, GT    *symbol.Symbol // what it returns
+	ShowMethod    *symbol.Symbol // show
+	JoinReversed  *symbol.Symbol // joins texts, the last one first
+}
+
+// MethodOf returns the method of one of the traits.
+func (p Prelude) MethodOf(trait *symbol.Symbol) *symbol.Symbol {
+	switch trait {
+	case p.Eq:
+		return p.EqMethod
+	case p.Ord:
+		return p.Compare
+	case p.Show:
+		return p.ShowMethod
+	}
+	return nil
+}
+
+// prelude finds these in the Prelude.
+func prelude(m *Module) Prelude {
+	values := m.all.values
+	return Prelude{
+		ID: m.ID,
+		Eq: m.all.traits["Eq"], Ord: m.all.traits["Ord"], Show: m.all.traits["Show"],
+		EqMethod: values["eq"], Compare: values["compare"], ShowMethod: values["show"],
+		LT: values["LT"], EQ: values["EQ"], GT: values["GT"],
+		JoinReversed: values["joinReversed"],
+	}
 }
 
 // Module is a module in which every name is resolved.
@@ -151,7 +183,7 @@ func Resolve(source *modules.Program) (*Program, error) {
 			for _, kind := range []symbol.Kind{symbol.Type, symbol.Trait, symbol.Value} {
 				maps.Copy(m.exports.of(kind), builtins.of(kind))
 			}
-			p.Prelude = Prelude{Eq: m.all.traits["Eq"], Ord: m.all.traits["Ord"], Show: m.all.traits["Show"]}
+			p.Prelude = prelude(m)
 		}
 		if src.Entry {
 			// What only tests import is loaded after the module itself

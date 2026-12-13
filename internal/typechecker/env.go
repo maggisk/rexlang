@@ -62,6 +62,7 @@ type TypeInfo struct {
 	Alias  types.Type // what an alias stands for, in terms of Params
 
 	Opaque bool // other modules may name the type but not look inside
+	line   int  // where it is declared
 
 	// What its values are made of, in terms of Params. See analyzeTypes.
 	holdsFunction bool

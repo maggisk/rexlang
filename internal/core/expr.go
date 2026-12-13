@@ -1,8 +1,6 @@
 package core
 
 import (
-	"slices"
-
 	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
@@ -35,6 +33,8 @@ type Expr interface {
 //     a && b, the match of let (a, b) = e in x is that let, and the first application of
 //     f x y is f x. x |> f is an App at all of it, with Pipe, and there Func comes after Arg.
 //   - A test with only imports has a () at the start of its line.
+//   - Everything in a derived impl (Impl.Derived) is at the start of the line of its type.
+//     Who looks for what is at a place in the source has to leave those out.
 //
 // The names of fields, in Field, Change, PathPart and PField, have no place. Arms have
 // that of their pattern and body. Impls and tests only have a line.
@@ -120,14 +120,16 @@ type (
 		Node
 		Op          string
 		Left, Right Expr
-		// Number proves Num for the type of the operands of Add, Sub, Mul and Div.
-		// It is nil for the others.
-		Number Evidence
+		// Evidence proves what the operator needs of the type of its operands: Num for Add,
+		// Sub, Mul and Div, Eq for Eq and Neq, and Ord for Lt, Gt, Leq and Geq. It is nil for
+		// the others. Numbers, strings and Bools are compared directly nevertheless, see
+		// ComparesDirectly.
+		Evidence Evidence
 	}
 	Negate struct {
 		Node
-		Expr   Expr
-		Number Evidence
+		Expr     Expr
+		Evidence Evidence // of Num
 	}
 
 	List struct {
@@ -158,10 +160,9 @@ type (
 	}
 
 	// Interp is a string with ${...}. Parts are the texts and the values between
-	// them, which can have any type. Shows proves Show for the type of each part, if its
-	// type tells how to show it (ShownByType), and is nil for the others: a String stands
-	// there as it is, and for the rest the runtime looks at the value. That is so until
-	// every type can have an impl of Show (plan step 4).
+	// them, which can have any type. Shows proves Show for the type of each part, which
+	// becomes text right after it was worked out. It is nil for a String, which stands there as
+	// it is.
 	Interp struct {
 		Node
 		Parts []Expr
@@ -174,26 +175,18 @@ type (
 	}
 )
 
-// ShownByType reports whether a part of an Interp is shown by the impl of Show for its type.
-// That is so for types that consist of what is built into the language, and that have an
-// impl, which tuples of any size do not.
-func ShownByType(ty types.Type, hasImpl func(types.Target) bool) bool {
-	var inside func(types.Type) bool
-	inside = func(ty types.Type) bool {
-		con, ok := ty.(types.TCon)
-		if !ok {
-			return false
-		}
-		switch con.Sym {
-		case symbol.Never:
-			return true
-		case symbol.Int, symbol.Float, symbol.String, symbol.Bool, symbol.Unit, symbol.List, symbol.Tuple:
-			return hasImpl(con.Target()) && !slices.ContainsFunc(con.Args, func(arg types.Type) bool { return !inside(arg) })
-		}
-		return false
-	}
+// ComparesDirectly reports whether an operator such as == compares values of a type itself, and
+// not with the impl of Eq or Ord for the type. The result is what the impl says, or for a NaN
+// would have to say. The impls for these types are written with the operators.
+func ComparesDirectly(op string, ty types.Type) bool {
 	con, _ := ty.(types.TCon)
-	return con.Sym != symbol.Never && con.Sym != symbol.String && inside(ty)
+	switch con.Sym {
+	case symbol.Int, symbol.Float, symbol.String:
+		return true
+	case symbol.Bool:
+		return op == "Eq" || op == "Neq"
+	}
+	return false
 }
 
 type Arm struct {

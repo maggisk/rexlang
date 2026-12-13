@@ -704,50 +704,19 @@ test "diff instants" =
 
 -- # Trait instances
 
+-- Equality and order are derived, and so is everything for Weekday.
+
 impl Show Instant where
     show instant =
         match instant
             when Instant ms ->
                 formatParts "YYYY-MM-DDTHH:mm:ss" (millisToParts ms 0)
 
-impl Eq Instant where
-    eq a b = toMillis a == toMillis b
-
-impl Ord Instant where
-    compare a b = compare (toMillis a) (toMillis b)
-
 impl Show Duration where
     show d =
         match d
             when Duration ms ->
                 "${ms}ms"
-
-impl Eq Duration where
-    eq a b = toMilliseconds a == toMilliseconds b
-
-impl Ord Duration where
-    compare a b = compare (toMilliseconds a) (toMilliseconds b)
-
-impl Show Weekday where
-    show w =
-        match w
-            when Monday ->
-                "Monday"
-            when Tuesday ->
-                "Tuesday"
-            when Wednesday ->
-                "Wednesday"
-            when Thursday ->
-                "Thursday"
-            when Friday ->
-                "Friday"
-            when Saturday ->
-                "Saturday"
-            when Sunday ->
-                "Sunday"
-
-impl Eq Weekday where
-    eq a b = show a == show b
 
 test "show instant" =
     let i = fromMillis 0
@@ -759,6 +728,11 @@ test "show duration" =
 test "show weekday" =
     assert show Monday == "Monday"
     assert show Sunday == "Sunday"
+
+test "compare" =
+    assert compare Monday Sunday == LT
+    assert compare (fromMillis 1000) (fromMillis 2000) == LT
+    assert compare (seconds 5) (milliseconds 5000) == EQ
 
 test "instant equality" =
     assert fromMillis 1000 == fromMillis 1000

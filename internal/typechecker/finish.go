@@ -45,6 +45,9 @@ type finisher struct {
 	// whose place in memory tells types apart. Showing a Box (Box (Box Int)) can need
 	// Show and Ord of what is in it, for which each needs both again
 	found map[evidenceKey]*core.ByImpl
+	// The derived impls that still need their method, and whether this is one of them
+	make      []*instance
+	inDerived bool
 	// The variables that are left in the types of top-level definitions, and the
 	// definition whose type says what the mention at hand needs. Both are for errors
 	left  map[*types.Var]*definition
@@ -105,6 +108,9 @@ func (tc *checker) finishTrees(s *requirementSolver) error {
 		f.expr(l.expr)
 	}
 	tc.traits, tc.print = traits, print
+	for i := 0; i < len(f.make); i++ { // one can need others
+		f.makeImpl(f.make[i])
+	}
 	tc.signed, tc.methods, tc.loose = nil, nil, nil
 	clear(tc.general)
 	if problems := append(f.unclear, f.problems...); len(problems) > 0 {
@@ -221,18 +227,25 @@ func (f *finisher) evidence(trait *symbol.Symbol, ty types.Type, at core.Expr) c
 		return core.Given{Constraint: types.Constraint{Trait: trait, Param: ty.(*types.Param)}}
 	}
 	if con.Sym == symbol.Never && trait != symbol.Num {
-		if !f.tc.traits[trait].takesValue() {
+		if !f.tc.noValueNeeds(trait) {
 			f.whichImpl(trait, at.(*core.Var))
 		}
 		return core.NoValue{Trait: trait}
 	}
-	inst := f.tc.instances[instanceKey{trait, con.Target()}]
+	inst := f.tc.instance(trait, con.Target())
+	if inst == nil && f.inDerived && con.Sym == symbol.Fun {
+		inst = f.tc.shownFunction()
+	}
 	if inst == nil {
 		f.problems = append(f.problems, f.tc.lacksInstance(trait, ty, int(at.Place().Line)))
 		return nil
 	}
 	if trait == symbol.Num {
 		return core.Number{Type: con.Sym}
+	}
+	if inst.how != nil && !inst.made {
+		inst.made = true
+		f.make = append(f.make, inst)
 	}
 	if len(con.Args) == 0 {
 		if inst.evidence == nil {
@@ -250,6 +263,12 @@ func (f *finisher) evidence(trait *symbol.Symbol, ty types.Type, at core.Expr) c
 	}
 	f.found[key] = by
 	return by
+}
+
+// noValueNeeds reports whether it makes no difference which impl of a trait a type without values
+// has. Types in a module that nothing decides are like that, and its tests can use them.
+func (tc *checker) noValueNeeds(trait *symbol.Symbol) bool {
+	return trait != symbol.Num && tc.traits[trait].takesValue()
 }
 
 // takesValue reports whether every method of the trait takes a value of the type
@@ -362,12 +381,12 @@ func (f *finisher) expr(expr core.Expr) {
 		f.expr(e.Right)
 		switch e.Op {
 		case "Add", "Sub", "Mul", "Div":
-			e.Number = f.evidence(symbol.Num, e.Ty, e)
+			e.Evidence = f.evidence(symbol.Num, e.Ty, e)
 		}
 	case *core.Negate:
 		e.Ty = f.typ(e.Ty)
 		f.expr(e.Expr)
-		e.Number = f.evidence(symbol.Num, e.Ty, e)
+		e.Evidence = f.evidence(symbol.Num, e.Ty, e)
 	case *core.List:
 		e.Ty = f.typ(e.Ty)
 		f.exprs(e.Items)
@@ -393,12 +412,10 @@ func (f *finisher) expr(expr core.Expr) {
 		}
 	case *core.Interp:
 		f.exprs(e.Parts)
-		show := f.tc.source.Prelude.Show
-		hasImpl := func(target types.Target) bool { return f.tc.instances[instanceKey{show, target}] != nil }
 		e.Shows = make([]core.Evidence, len(e.Parts))
 		for i, part := range e.Parts {
-			if core.ShownByType(part.Type(), hasImpl) {
-				e.Shows[i] = f.evidence(show, part.Type(), part)
+			if !isCon(part.Type(), symbol.String) {
+				e.Shows[i] = f.evidence(f.tc.source.Prelude.Show, part.Type(), part)
 			}
 		}
 	case *core.Assert:
@@ -489,6 +506,6 @@ func (tc *checker) addTree() error {
 	if tc.module.Source.Entry {
 		tc.tree.Entries = append(tc.tree.Entries, m)
 	}
-	tc.ownTree = m
+	tc.ownTree, tc.modules[m.ID] = m, m
 	return nil
 }

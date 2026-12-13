@@ -123,10 +123,6 @@ Std:Result.try | browser | 3 | no JavaScript version
 
 derive/decode-what-was-encoded | both | 4 | no derived Encode and Decode
 derive/encode-plain-constructor | both | 4 | no derived Encode
-derive/order-constructors | both | 4 | no derived Ord
-derive/show-record | both | 4 | no derived Show
-show/interpolated-record | both | 4 | prints Card in Go, leaves out the type name in JavaScript
-show/interpolation-uses-show-impl | both | 4 | interpolation ignores the impl
 stdlib/map-equality | both | 4 | compares the trees, which depend on insertion order
 traits/operators-order-tuples-and-lists | both | 4 | tuples and lists always compare as equal
 traits/operators-use-eq-and-ord-impls | both | 4 | operators ignore the impls

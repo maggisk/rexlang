@@ -282,9 +282,8 @@ type CTuple struct {
 	Ty    types.Type
 }
 
-// CStringInterp creates an interpolated string. A part that is no String is shown by
-// the runtime, which looks at the value. Parts of which the type tells how to show them are
-// Strings already (see lower.go).
+// CStringInterp creates an interpolated string. All parts are Strings: the lowering calls the
+// impls of Show for the others.
 type CStringInterp struct {
 	Parts []Atom
 }

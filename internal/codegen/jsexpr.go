@@ -547,15 +547,7 @@ func (g *jsGen) cexpr(c ir.CExpr) string {
 		if len(c.Parts) == 0 {
 			return `""`
 		}
-		parts := make([]string, len(c.Parts))
-		for i, p := range c.Parts {
-			if isType(ir.TypeOf(p), symbol.String) {
-				parts[i] = g.atom(p)
-			} else {
-				parts[i] = fmt.Sprintf("$display(%s)", g.atom(p))
-			}
-		}
-		return "(" + strings.Join(parts, " + ") + ")"
+		return "(" + strings.Join(g.atoms(c.Parts), " + ") + ")"
 	}
 	panic(fmt.Sprintf("unknown expression %T", c))
 }

@@ -81,9 +81,13 @@ func (p *program) mentionedBy(b *core.Binding) *mentioned {
 		switch e := e.(type) {
 		case *core.Interp:
 			for _, show := range e.Shows {
-				if by, ok := show.(*core.ByImpl); ok {
-					method(by.Impl.Methods[0].Sym, by)
+				if show != nil {
+					method(p.source.Prelude.ShowMethod, show)
 				}
+			}
+		case *core.Binary:
+			if s := p.source.Prelude.MethodOf(core.TraitOf(e.Evidence)); s != nil && !core.ComparesDirectly(e.Op, e.Left.Type()) {
+				method(s, e.Evidence)
 			}
 		case *core.Var:
 			if e.Sym.Kind == symbol.Method {
@@ -166,7 +170,7 @@ func (tc *checker) sortDefinitions() ([]core.Step, error) {
 		number[b] = len(nodes)
 		nodes = append(nodes, b)
 	}
-	for _, inst := range tc.impls {
+	for _, inst := range slices.Concat(tc.impls, tc.derivedHere) {
 		if left[inst] = len(inst.tree.Methods); left[inst] == 0 {
 			steps = append(steps, core.Step{Impl: inst.tree})
 		}
@@ -260,10 +264,12 @@ func within(uses [][]int, nodes []int) [][]int {
 // for it needs the constant. If only names lead back to it, checkCycles has found that.
 func (tc *checker) needsItself(constant *core.Binding, n needed) error {
 	implOf := map[*core.Binding]*core.Impl{}
-	for _, inst := range tc.instances {
-		if inst.tree != nil { // otherwise it is one of Num
-			for _, b := range inst.tree.Methods {
-				implOf[b] = inst.tree
+	for _, all := range []map[instanceKey]*instance{tc.instances, tc.program.derived} {
+		for _, inst := range all {
+			if inst.tree != nil { // otherwise it is one of Num
+				for _, b := range inst.tree.Methods {
+					implOf[b] = inst.tree
+				}
 			}
 		}
 	}

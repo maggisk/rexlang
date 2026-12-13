@@ -24,9 +24,10 @@ import (
 // checked in the IR.
 func Verify(p *Program) (err error) {
 	v := &verifier{
-		Scope: NewScope(p),
-		bound: map[*symbol.Symbol]bool{},
-		steps: map[*symbol.Symbol]int{},
+		Scope:   NewScope(p),
+		bound:   map[*symbol.Symbol]bool{},
+		steps:   map[*symbol.Symbol]int{},
+		prelude: map[string]*symbol.Symbol{},
 	}
 	defer func() { // something is missing in the tree, such as an expression
 		if r := recover(); r != nil {
@@ -37,8 +38,8 @@ func Verify(p *Program) (err error) {
 		v.Module, v.current = i, m
 		v.declarations(m)
 		for _, t := range m.Traits {
-			if t.Sym.IsStd(symbol.PreludePath, "Show") {
-				v.show = t.Sym
+			if t.Sym.Module.IsStd(symbol.PreludePath) {
+				v.prelude[t.Sym.Name] = t.Sym
 			}
 		}
 	}
@@ -95,12 +96,12 @@ func (v *verifier) result() error {
 type verifier struct {
 	*Scope
 	current *Module
-	where   string                  // the definition that is being looked at
-	bound   map[*symbol.Symbol]bool // what was defined or bound already
-	steps   map[*symbol.Symbol]int  // the number of the step that defines something
-	at      int                     // the number of this step
-	within  diag.Span               // the expression that this one is in
-	show    *symbol.Symbol          // the trait Show
+	where   string                    // the definition that is being looked at
+	bound   map[*symbol.Symbol]bool   // what was defined or bound already
+	steps   map[*symbol.Symbol]int    // the number of the step that defines something
+	at      int                       // the number of this step
+	within  diag.Span                 // the expression that this one is in
+	prelude map[string]*symbol.Symbol // the traits of the Prelude
 
 	problems []string
 }
@@ -518,25 +519,32 @@ func (v *verifier) expr(expr Expr) {
 
 	case *Binary:
 		operand := same(e.Left)
+		var needs *symbol.Symbol
 		switch e.Op {
 		case "Add", "Sub", "Mul", "Div":
 			is(operand)
-			v.check(e, v.Proves(e.Number, symbol.Num, operand))
+			needs = symbol.Num
 		case "Mod":
 			operand = types.TInt
 			is(operand)
 		case "Concat":
 			operand = types.TString
 			is(operand)
-		case "Eq", "Neq", "Lt", "Gt", "Leq", "Geq":
+		case "Eq", "Neq":
 			is(types.TBool)
+			needs = v.prelude["Eq"]
+		case "Lt", "Gt", "Leq", "Geq":
+			is(types.TBool)
+			needs = v.prelude["Ord"]
 		case "Cons":
 			is(types.TList(operand))
 		default:
 			v.fail(e, "unknown operator %s", e.Op)
 		}
-		if arithmetic := slices.Contains([]string{"Add", "Sub", "Mul", "Div"}, e.Op); !arithmetic && e.Number != nil {
-			v.fail(e, "evidence for a number that is not needed")
+		if needs != nil && (needs == symbol.Num || e.Evidence != nil) { // TODO 4a.2
+			v.check(e, v.Proves(e.Evidence, needs, operand))
+		} else if e.Evidence != nil {
+			v.fail(e, "evidence that is not needed")
 		}
 		part(e.Left, operand, "left side")
 		if e.Op == "Cons" {
@@ -545,7 +553,7 @@ func (v *verifier) expr(expr Expr) {
 		part(e.Right, operand, "right side")
 
 	case *Negate:
-		v.check(e, v.Proves(e.Number, symbol.Num, e.Ty))
+		v.check(e, v.Proves(e.Evidence, symbol.Num, e.Ty))
 		part(e.Expr, e.Ty, "operand")
 
 	case *List:
@@ -620,11 +628,10 @@ func (v *verifier) expr(expr Expr) {
 		}
 		for i, p := range e.Parts {
 			part(p, same(p), "part")
-			hasImpl := func(target types.Target) bool { return v.show != nil && v.Impl(v.show, target) != nil }
-			if shown := ShownByType(p.Type(), hasImpl); shown != (e.Shows[i] != nil) {
-				v.fail(p, "evidence for how to show it: %v", e.Shows[i])
-			} else if shown {
-				v.check(p, v.Proves(e.Shows[i], v.show, p.Type()))
+			if !Equal(p.Type(), types.TString) {
+				v.check(p, v.Proves(e.Shows[i], v.prelude["Show"], p.Type()))
+			} else if e.Shows[i] != nil {
+				v.fail(p, "evidence for how to show a String")
 			}
 		}
 	case *Assert:

@@ -36,6 +36,7 @@ func (p *program) advise(tc *checker, err error, starts bool) error {
 	// What is found out on the way must not get into the result
 	tries := *p
 	tries.tree, tries.bindings, tries.types, tries.known = &core.Program{}, maps.Clone(p.bindings), maps.Clone(p.types), maps.Clone(p.known)
+	tries.derived, tries.modules = maps.Clone(p.derived), maps.Clone(p.modules)
 	hint := tries.adviseSignature(tc, d, starts)
 	if hint == "" {
 		hint = tries.adviseDeciding(tc, d, starts)
@@ -308,7 +309,7 @@ func (p *program) check(m *resolve.Module, starts bool, open map[*symbol.Symbol]
 func (p *program) again(first *checker) *checker {
 	tc := p.checker(first.module)
 	tc.open, tc.ignoreMain, tc.needsKnown = first.open, first.ignoreMain, true
-	for _, inst := range first.impls {
+	for _, inst := range first.solved {
 		tc.needs[instanceKey{inst.trait.Sym, inst.target}] = inst.needs
 	}
 	return tc

@@ -7,6 +7,7 @@ import (
 
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/core"
+	"github.com/maggisk/rexlang/internal/derive"
 	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
@@ -28,11 +29,26 @@ type instance struct {
 
 	makesCells *cellSource // if some method can create cells. See binding
 
+	// Only for a derived impl, see derive.go
+	how     *derive.Trait
+	home    *symbol.Module // the module that it belongs to
+	pending bool           // it is not known yet what it needs
+	made    bool           // it has its method
+
 	tree     *core.Impl
 	evidence *core.ByImpl // for a type without arguments. It is the same for all uses
 }
 
-func (inst *instance) open() bool { return inst.vars != nil }
+// open reports whether needs is not complete yet.
+func (inst *instance) open() bool { return inst.vars != nil || inst.pending }
+
+// argument returns what stands for a type argument as long as that is so.
+func (inst *instance) argument(i int) types.Type {
+	if inst.vars != nil {
+		return inst.vars[i]
+	}
+	return inst.tree.Scheme.Params[i]
+}
 
 type need struct {
 	trait    *symbol.Symbol
@@ -67,6 +83,9 @@ func (tc *checker) declareImpl(d ast.ImplDecl) error {
 	target := con.Target()
 	name := target.String()
 	if own := tc.module.ID; d.Trait.Module != own && target.Type.Module != own {
+		if how := tc.derivation(d.Trait); how != nil {
+			return tc.tooLateForImpl(how, d.TraitName, con)
+		}
 		return errorAt(0, "orphan impl: 'impl %s %s' is not allowed here — the impl must be in the same module that defines either the trait or the type", d.TraitName, name)
 	}
 	key := instanceKey{d.Trait, target}
@@ -301,12 +320,7 @@ func (tc *checker) exampleOfUse(at *core.Var) string {
 
 // hasImpl reports whether a type without variables has an impl of a trait.
 func (tc *checker) hasImpl(trait *symbol.Symbol, ty types.Type) bool {
-	con, ok := ty.(types.TCon)
-	if !ok {
-		return false
-	}
-	inst := tc.instances[instanceKey{trait, con.Target()}]
-	return inst != nil && !slices.ContainsFunc(inst.needs, func(n need) bool { return !tc.hasImpl(n.trait, con.Args[n.argument]) })
+	return len(tc.solveRequirements([]requirement{{trait: trait, ty: ty}}).lacking()) == 0
 }
 
 // ---------------------------------------------------------------------------
@@ -321,14 +335,20 @@ func (tc *checker) methodOf(e ast.TypeMember) (method traitMethod, err error) {
 		return method, errorAt(e.Line, "'%s' is a type alias — use the concrete type name in '%s'", e.TypeName, form)
 	}
 	var providing, defining []*symbol.Symbol
+	written := false
 	for s, trait := range tc.traits {
 		if _, ok := trait.method(e.Member); !ok || tc.module.Hides(s) {
 			continue
 		}
 		defining = append(defining, s)
-		if tc.instances[instanceKey{s, types.Target{Type: e.Sym}}] != nil {
+		if inst := tc.instance(s, types.Target{Type: e.Sym}); inst != nil {
 			providing = append(providing, s)
+			written = written || inst.how == nil
 		}
+	}
+	if written {
+		// What somebody wrote for the type comes before what it has anyway
+		providing = slices.DeleteFunc(providing, func(s *symbol.Symbol) bool { return tc.instance(s, types.Target{Type: e.Sym}).how != nil })
 	}
 	if len(providing) > 1 {
 		// A trait that the module knows by name comes before one that it only has

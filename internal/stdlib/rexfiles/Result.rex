@@ -3,33 +3,19 @@ export type Result a e = Ok a | Err e
 export type RuntimeError = DivisionByZero | ModuloByZero
 
 
-impl Show (Result a b) where
-    show r =
-        match r
-            when Ok v ->
-                "Ok " ++ show v
-            when Err e ->
-                "Err " ++ show e
-
 test "show" =
     assert (show (Ok 42) == "Ok 42")
     assert (show (Err "oops") == "Err oops")
-
-impl Eq (Result a b) where
-    eq x y =
-        match (x, y)
-            when (Ok a, Ok b) ->
-                eq a b
-            when (Err a, Err b) ->
-                eq a b
-            when _ ->
-                false
 
 test "eq" =
     assert (eq (Ok 1) (Ok 1))
     assert (eq (Ok 1) (Ok 2) |> not)
     assert (eq (Err "a") (Err "a"))
     assert (eq (Ok 1) (Err 1) |> not)
+
+test "compare" =
+    assert (compare (Ok 2) (Ok 1) == GT)
+    assert (compare (Ok 2) (Err 1) == LT)
 
 
 -- # Recovery

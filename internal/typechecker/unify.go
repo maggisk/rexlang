@@ -3,6 +3,7 @@ package typechecker
 import (
 	"slices"
 
+	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
@@ -12,6 +13,7 @@ type clash struct {
 	kind  clashKind
 	a, b  types.Type     // the parts that differ
 	trait *symbol.Symbol // for missingInstance
+	of    *types.Var     // the same, if the type was not known when something asked for the trait
 }
 
 type clashKind int
@@ -118,6 +120,9 @@ func (tc *checker) solve(v *types.Var, ty types.Type) *clash {
 	v.Is = ty
 	for _, trait := range v.Traits {
 		if c := tc.require(trait, ty); c != nil {
+			if c.kind == missingInstance && c.of == nil {
+				c.of = v
+			}
 			return c
 		}
 	}
@@ -190,7 +195,10 @@ func (tc *checker) require(trait *symbol.Symbol, ty types.Type) *clash {
 			tc.numbers = append(tc.numbers, t)
 		}
 	case types.TCon:
-		inst := tc.instances[instanceKey{trait, t.Target()}]
+		if t.Sym == symbol.Never && tc.noValueNeeds(trait) {
+			return nil
+		}
+		inst := tc.instance(trait, t.Target())
 		if inst == nil {
 			return &clash{kind: missingInstance, trait: trait, a: t}
 		}
@@ -204,6 +212,41 @@ func (tc *checker) require(trait *symbol.Symbol, ty types.Type) *clash {
 		}
 	}
 	return nil
+}
+
+// asked is a place where an operator or a string with ${...} needs a trait. If the type only
+// becomes known later, and lacks the trait, this is the place to report.
+type asked struct {
+	trait *symbol.Symbol
+	ty    types.Type
+	line  int
+}
+
+// ask requires a trait for the type of an expression.
+func (tc *checker) ask(trait *symbol.Symbol, ty types.Type, e ast.Expr) *clash {
+	tc.at(e)
+	tc.asked = append(tc.asked, asked{trait, ty, tc.line})
+	return tc.require(trait, ty)
+}
+
+// askedAt returns the line where something asked for a trait of a variable, or 0.
+func (tc *checker) askedAt(trait *symbol.Symbol, v *types.Var) int {
+	var contains func(types.Type) bool
+	contains = func(ty types.Type) bool {
+		switch t := ty.(type) {
+		case *types.Var:
+			return t == v || t.Is != nil && contains(t.Is)
+		case types.TCon:
+			return slices.ContainsFunc(t.Args, contains)
+		}
+		return false
+	}
+	for _, a := range tc.asked {
+		if v != nil && a.trait == trait && contains(a.ty) {
+			return a.line
+		}
+	}
+	return 0
 }
 
 // instantiate returns the type of a name at one use, and what its type

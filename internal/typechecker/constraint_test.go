@@ -219,13 +219,13 @@ g = eq [(1, "a")] [(1, "a")]
 }
 
 func TestNestedConstraintUserTypeError(t *testing.T) {
-	// a user type with no Eq impl inside a list
+	// a user type that cannot have an Eq impl inside a list
 	code := `
-type Color = Red | Green
+type Color = Red | Mixed (Int -> Int)
 
-f = eq [Red] [Green]
+f = eq [Red] [Red]
 `
-	expectConstraintError(t, "eq_list_user_type", code, "no Eq instance", "Color")
+	expectConstraintError(t, "eq_list_user_type", code, "Color has no Eq", "Mixed")
 }
 
 func TestNestedConstraintUserTypeSatisfied(t *testing.T) {

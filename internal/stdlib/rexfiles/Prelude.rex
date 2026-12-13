@@ -110,25 +110,26 @@ impl Show (List a) where
                     acc
                 when [h|t] ->
                     texts (show h :: acc) t
-        in "[" ++ joinReversed (texts [] xs) ++ "]"
+        in "[" ++ joinReversed ", " (texts [] xs) ++ "]"
 
--- | Join texts with ", ", the last one first. This joins neighbours until there is only one
--- text. Adding one after the other would copy all that is there already each time.
-joinReversed texts =
+-- | Join texts with something between them, the last one first. This joins neighbours until
+-- there is only one text. Adding one after the other would copy all that is there already each
+-- time. Derived impls of Show use this too.
+joinReversed between texts =
     match texts
         when [] ->
             ""
         when [text] ->
             text
         when _ ->
-            joinInOrder (joinPairs (\later earlier -> earlier ++ ", " ++ later) [] texts)
+            joinInOrder between (joinPairs (\later earlier -> earlier ++ between ++ later) [] texts)
 
-joinInOrder texts =
+joinInOrder between texts =
     match texts
         when [text] ->
             text
         when _ ->
-            joinReversed (joinPairs (\earlier later -> earlier ++ ", " ++ later) [] texts)
+            joinReversed between (joinPairs (\earlier later -> earlier ++ between ++ later) [] texts)
 
 -- | The result is the other way round.
 joinPairs join acc texts =
@@ -165,166 +166,3 @@ impl Ord (List a) where
                         compare xrest yrest
                     when result ->
                         result
-
-
--- ## Instances for tuples, up to six values
-
-impl Show (a, b) where
-    show tuple =
-        let (a, b) = tuple
-        in "(" ++ show a ++ ", " ++ show b ++ ")"
-
-impl Eq (a, b) where
-    eq tuple1 tuple2 =
-        let
-            (a, b) = tuple1
-            (u, v) = tuple2
-        in eq a u && eq b v
-
-impl Ord (a, b) where
-    compare tuple1 tuple2 =
-        let
-            (a, b) = tuple1
-            (u, v) = tuple2
-        in
-        match compare a u
-            when EQ ->
-                compare b v
-            when result ->
-                result
-
-impl Show (a, b, c) where
-    show tuple =
-        let (a, b, c) = tuple
-        in "(" ++ show a ++ ", " ++ show b ++ ", " ++ show c ++ ")"
-
-impl Eq (a, b, c) where
-    eq tuple1 tuple2 =
-        let
-            (a, b, c) = tuple1
-            (u, v, w) = tuple2
-        in eq a u && eq b v && eq c w
-
-impl Ord (a, b, c) where
-    compare tuple1 tuple2 =
-        let
-            (a, b, c) = tuple1
-            (u, v, w) = tuple2
-        in
-        match compare a u
-            when EQ ->
-                match compare b v
-                    when EQ ->
-                        compare c w
-                    when result ->
-                        result
-            when result ->
-                result
-
-impl Show (a, b, c, d) where
-    show tuple =
-        let (a, b, c, d) = tuple
-        in "(" ++ show a ++ ", " ++ show b ++ ", " ++ show c ++ ", " ++ show d ++ ")"
-
-impl Eq (a, b, c, d) where
-    eq tuple1 tuple2 =
-        let
-            (a, b, c, d) = tuple1
-            (u, v, w, x) = tuple2
-        in eq a u && eq b v && eq c w && eq d x
-
-impl Ord (a, b, c, d) where
-    compare tuple1 tuple2 =
-        let
-            (a, b, c, d) = tuple1
-            (u, v, w, x) = tuple2
-        in
-        match compare a u
-            when EQ ->
-                match compare b v
-                    when EQ ->
-                        match compare c w
-                            when EQ ->
-                                compare d x
-                            when result ->
-                                result
-                    when result ->
-                        result
-            when result ->
-                result
-
-impl Show (a, b, c, d, e) where
-    show tuple =
-        let (a, b, c, d, e) = tuple
-        in "(" ++ show a ++ ", " ++ show b ++ ", " ++ show c ++ ", " ++ show d ++ ", " ++ show e ++ ")"
-
-impl Eq (a, b, c, d, e) where
-    eq tuple1 tuple2 =
-        let
-            (a, b, c, d, e) = tuple1
-            (u, v, w, x, y) = tuple2
-        in eq a u && eq b v && eq c w && eq d x && eq e y
-
-impl Ord (a, b, c, d, e) where
-    compare tuple1 tuple2 =
-        let
-            (a, b, c, d, e) = tuple1
-            (u, v, w, x, y) = tuple2
-        in
-        match compare a u
-            when EQ ->
-                match compare b v
-                    when EQ ->
-                        match compare c w
-                            when EQ ->
-                                match compare d x
-                                    when EQ ->
-                                        compare e y
-                                    when result ->
-                                        result
-                            when result ->
-                                result
-                    when result ->
-                        result
-            when result ->
-                result
-
-impl Show (a, b, c, d, e, f) where
-    show tuple =
-        let (a, b, c, d, e, f) = tuple
-        in "(" ++ show a ++ ", " ++ show b ++ ", " ++ show c ++ ", " ++ show d ++ ", " ++ show e ++ ", " ++ show f ++ ")"
-
-impl Eq (a, b, c, d, e, f) where
-    eq tuple1 tuple2 =
-        let
-            (a, b, c, d, e, f) = tuple1
-            (u, v, w, x, y, z) = tuple2
-        in eq a u && eq b v && eq c w && eq d x && eq e y && eq f z
-
-impl Ord (a, b, c, d, e, f) where
-    compare tuple1 tuple2 =
-        let
-            (a, b, c, d, e, f) = tuple1
-            (u, v, w, x, y, z) = tuple2
-        in
-        match compare a u
-            when EQ ->
-                match compare b v
-                    when EQ ->
-                        match compare c w
-                            when EQ ->
-                                match compare d x
-                                    when EQ ->
-                                        match compare e y
-                                            when EQ ->
-                                                compare f z
-                                            when result ->
-                                                result
-                                    when result ->
-                                        result
-                            when result ->
-                                result
-                    when result ->
-                        result
-            when result ->
-                result

@@ -58,15 +58,24 @@ func TestPlaces(t *testing.T) {
 				}
 			}
 		}
+		derived := map[core.Expr]bool{}
 		for _, step := range m.Steps {
 			if step.Group != nil {
 				for _, b := range step.Group.Bindings {
 					check(b.Sym, b.Sym.At)
 				}
+			} else if step.Impl.Derived {
+				derived[step.Impl.Methods[0].Body] = true
 			}
 		}
 		m.Each(func(body core.Expr) {
 			core.Walk(body, func(e core.Expr) bool {
+				if derived[body] { // there is nothing in the source
+					if e.Place() != body.Place() {
+						t.Errorf("%s: something in a derived impl is at %v", m.ID, e.Place())
+					}
+					return true
+				}
 				switch e := e.(type) {
 				case *core.Var:
 					check(e.Sym, e.At)

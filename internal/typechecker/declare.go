@@ -31,7 +31,7 @@ func (tc *checker) declareTypes(decls []ast.TypeDecl) error {
 				return errorAt(d.Line, "the type %s lists the variable '%s' twice", d.Name, p)
 			}
 		}
-		info := &TypeInfo{Sym: d.Sym, Params: make([]*types.Param, len(d.Params)), Opaque: d.Opaque, uses: make([]usage, len(d.Params))}
+		info := &TypeInfo{Sym: d.Sym, Params: make([]*types.Param, len(d.Params)), Opaque: d.Opaque, line: d.Line, uses: make([]usage, len(d.Params))}
 		for j, p := range d.Params {
 			info.Params[j] = &types.Param{Name: p}
 		}

@@ -269,6 +269,7 @@ type Impl struct {
 	// PerUse is set for every method that is no function.
 	Methods []*Binding
 	Line    int
+	Derived bool // the compiler made it (package derive). Then Line is where the type is
 }
 
 // Test is a test block.
@@ -315,6 +316,21 @@ func (*ByImpl) evidence() {}
 func (Given) evidence()   {}
 func (Number) evidence()  {}
 func (NoValue) evidence() {}
+
+// TraitOf returns the trait that evidence is about.
+func TraitOf(e Evidence) *symbol.Symbol {
+	switch e := e.(type) {
+	case *ByImpl:
+		return e.Impl.Trait
+	case Given:
+		return e.Trait
+	case Number:
+		return symbol.Num
+	case NoValue:
+		return e.Trait
+	}
+	return nil
+}
 
 // TakesValue reports whether every method of the trait takes a value of the type
 // as its first argument.

@@ -7,10 +7,10 @@
 --   [1, 2]
 --   2 100 0 100
 --   stream list
---   Cons 1 Nil
---   Nil
+--   1.
+--   .
 --   [1, 2]
---   [Cons 1 Nil, Nil]
+--   [1., .]
 --   true false
 
 import Std:IO (println)

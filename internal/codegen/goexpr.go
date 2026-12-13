@@ -636,11 +636,7 @@ func (g *goGen) interp(c ir.CStringInterp) string {
 	}
 	parts := make([]string, len(c.Parts))
 	for i, p := range c.Parts {
-		if isType(ir.TypeOf(p), symbol.String) {
-			parts[i] = g.as(p, "string")
-		} else {
-			parts[i] = fmt.Sprintf("rex_display(%s)", g.atom(p))
-		}
+		parts[i] = g.as(p, "string")
 	}
 	return "(" + strings.Join(parts, " + ") + ")"
 }

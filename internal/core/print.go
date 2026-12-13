@@ -193,13 +193,13 @@ func (p *Printer) expr(expr Expr) string {
 		}
 		return out
 	case *Binary:
-		number := ""
-		if e.Number != nil {
-			number = p.Evidence([]Evidence{e.Number})
+		evidence := ""
+		if e.Evidence != nil {
+			evidence = p.Evidence([]Evidence{e.Evidence})
 		}
-		return fmt.Sprintf("%s %s%s %s", p.atom(e.Left), ast.BinopSym[e.Op], number, p.atom(e.Right))
+		return fmt.Sprintf("%s %s%s %s", p.atom(e.Left), ast.BinopSym[e.Op], evidence, p.atom(e.Right))
 	case *Negate:
-		return "-" + p.Evidence([]Evidence{e.Number}) + p.atom(e.Expr)
+		return "-" + p.Evidence([]Evidence{e.Evidence}) + p.atom(e.Expr)
 	case *List:
 		return "[" + p.exprs(e.Items) + "]"
 	case *Tuple:
@@ -222,7 +222,13 @@ func (p *Printer) expr(expr Expr) string {
 		}
 		return fmt.Sprintf("{ %s | %s }", p.expr(e.Record), strings.Join(parts, ", "))
 	case *Interp:
-		return "interp(" + p.exprs(e.Parts) + ")"
+		parts := make([]string, len(e.Parts))
+		for i, part := range e.Parts {
+			if parts[i] = p.expr(part); e.Shows[i] != nil {
+				parts[i] += " " + p.Evidence(e.Shows[i:i+1])
+			}
+		}
+		return "interp(" + strings.Join(parts, ", ") + ")"
 	case *Assert:
 		return "assert " + p.atom(e.Expr)
 	}

@@ -76,7 +76,11 @@ func (b because) result() because {
 func (tc *checker) explain(c *clash, want expected, found types.Type, e ast.Expr) error {
 	switch c.kind {
 	case missingInstance:
-		return tc.lacksInstance(c.trait, c.a, ast.LineOf(e))
+		line := tc.askedAt(c.trait, c.of)
+		if line == 0 {
+			line = ast.LineOf(e)
+		}
+		return tc.lacksInstance(c.trait, c.a, line)
 	case infinite:
 		s := tc.print.Types(c.a, c.b)
 		return errorAt(ast.LineOf(e), "infinite type: this code needs a type %s that is the same as %s, which contains it", s[0], s[1])

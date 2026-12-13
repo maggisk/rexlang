@@ -1,9 +1,9 @@
 -- What Show (Block a) needs of a goes through two other impls. It may not matter
 -- that Show (Expr Int) is used first.
 -- rejects:
---   no Show instance for type Secret
+--   no Show instance for type Int -> Secret
 -- shows:
---   show (Block (Run (Lit Secret)))
+--   show (Block (Run (Lit secret)))
 
 import Std:IO (println)
 
@@ -12,6 +12,9 @@ type Expr a = Lit a | One (Stmt a) | Do (Block a)
 type Stmt a = Run (Expr a)
 
 type Block a = Block (Stmt a)
+
+secret : Int -> Secret
+secret _ = Secret
 
 type Secret = Secret
 
@@ -41,5 +44,5 @@ example = show (Lit 1)
 
 export
 main _ =
-    let _ = println (show (Block (Run (Lit Secret))))
+    let _ = println (show (Block (Run (Lit secret))))
     in 0

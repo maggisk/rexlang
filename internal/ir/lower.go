@@ -520,14 +520,17 @@ func (l *lowerer) expr(expr core.Expr) Expr {
 		})
 
 	case *core.Binary:
+		if slices.Contains(comparisons, e.Op) && e.Evidence != nil && !core.ComparesDirectly(e.Op, e.Left.Type()) {
+			return l.expr(l.comparison(e))
+		}
 		return l.atom(e.Left, func(left Atom) Expr {
 			return l.atom(e.Right, func(right Atom) Expr {
-				return EComplex{C: CBinop{Op: e.Op, Left: left, Right: right, Ty: e.Ty, Num: l.number(e.Number)}}
+				return EComplex{C: CBinop{Op: e.Op, Left: left, Right: right, Ty: e.Ty, Num: l.number(e.Evidence)}}
 			})
 		})
 	case *core.Negate:
 		return l.atom(e.Expr, func(a Atom) Expr {
-			return EComplex{C: CUnaryMinus{Expr: a, Ty: e.Ty, Num: l.number(e.Number)}}
+			return EComplex{C: CUnaryMinus{Expr: a, Ty: e.Ty, Num: l.number(e.Evidence)}}
 		})
 
 	case *core.List:
@@ -535,7 +538,7 @@ func (l *lowerer) expr(expr core.Expr) Expr {
 	case *core.Tuple:
 		return l.atoms(e.Items, func(items []Atom) Expr { return EComplex{C: CTuple{Items: items, Ty: e.Ty}} })
 	case *core.Interp:
-		return l.atoms(e.Parts, func(parts []Atom) Expr { return l.shown(e, parts, 0) })
+		return l.atoms(l.shown(e), func(parts []Atom) Expr { return EComplex{C: CStringInterp{Parts: parts}} })
 	case *core.Record:
 		values := make([]core.Expr, len(e.Fields))
 		for i, f := range e.Fields {
@@ -577,23 +580,60 @@ func (l *lowerer) expr(expr core.Expr) Expr {
 	panic(fmt.Sprintf("unknown expression %T", expr))
 }
 
-// shown lowers a string of which the parts have been evaluated. Those from a certain number
-// on still have to be shown by the impls for their types.
-func (l *lowerer) shown(e *core.Interp, parts []Atom, from int) Expr {
-	for i := from; i < len(parts); i++ {
-		if e.Shows[i] == nil {
-			continue
-		}
-		ty := e.Parts[i].Type()
-		show := e.Shows[i].(*core.ByImpl).Impl.Methods[0].Sym
-		callee, _ := l.callee(&core.Var{Sym: show, Types: []types.Type{ty}, Evidence: e.Shows[i : i+1]})
-		text := l.fresh("t")
-		call := CCall{Callee: callee, Args: []Atom{parts[i]}, Ty: types.TString}
-		parts = slices.Clone(parts)
-		parts[i] = AVar{Sym: text, Ty: types.TString}
-		return ELet{Sym: text, Scheme: types.Scheme{Ty: types.TString}, Bind: call, Body: l.shown(e, parts, i+1)}
+// methodFor returns the only method of a trait, for the type that evidence proves it for.
+func (l *lowerer) methodFor(evidence core.Evidence, ty types.Type, at diag.Span) core.Expr {
+	method := l.tree.TraitOf(core.TraitOf(evidence)).Methods[0]
+	self := []types.Type{ty}
+	return &core.Var{
+		Node: core.Node{Ty: types.Substitute(method.Scheme.Ty, method.Scheme.Params, self), At: at},
+		Sym:  method.Sym, Types: self, Evidence: []core.Evidence{evidence},
 	}
-	return EComplex{C: CStringInterp{Parts: parts}}
+}
+
+// applied applies a function to arguments.
+func applied(f core.Expr, args ...core.Expr) core.Expr {
+	for _, arg := range args {
+		_, result, _ := types.SplitFun(f.Type())
+		f = &core.App{Node: core.Node{Ty: result, At: f.Place().To(arg.Place())}, Func: f, Arg: arg}
+	}
+	return f
+}
+
+// shown returns the parts of a string as texts: show x for each x that is no String.
+func (l *lowerer) shown(e *core.Interp) []core.Expr {
+	parts := slices.Clone(e.Parts)
+	for i, part := range parts {
+		if e.Shows[i] != nil {
+			parts[i] = applied(l.methodFor(e.Shows[i], part.Type(), part.Place()), part)
+		}
+	}
+	return parts
+}
+
+var comparisons = []string{"Eq", "Neq", "Lt", "Gt", "Leq", "Geq"}
+
+// comparison returns what an operator means that uses an impl: x == y is eq x y, and x < y is
+// true if compare x y is LT.
+func (l *lowerer) comparison(e *core.Binary) core.Expr {
+	result := applied(l.methodFor(e.Evidence, e.Left.Type(), e.Left.Place()), e.Left, e.Right)
+	boolean := core.Node{Ty: types.TBool, At: e.At}
+	switch e.Op {
+	case "Eq":
+		return result
+	case "Neq":
+		return applied(&core.Var{Node: core.Node{Ty: types.TFun(types.TBool, types.TBool), At: e.At}, Sym: symbol.Not}, result)
+	}
+	// One ordering gives one answer, and the other two the other
+	ctors := l.tree.TypeOf(recordOf(result.Type())).Ctors // LT, EQ, GT
+	ctor, is := ctors[0], e.Op == "Lt"
+	if e.Op == "Gt" || e.Op == "Leq" {
+		ctor, is = ctors[2], e.Op == "Gt"
+	}
+	ordering := core.Node{Ty: result.Type(), At: e.At}
+	return &core.Match{Node: boolean, Scrutinee: result, Arms: []core.Arm{
+		{Pat: &core.PCtor{Node: ordering, Sym: ctor.Sym}, Body: &core.Bool{Node: boolean, Value: is}},
+		{Pat: &core.PWild{Node: ordering}, Body: &core.Bool{Node: boolean, Value: !is}},
+	}}
 }
 
 // recordOf returns the record type that the type of a record is.

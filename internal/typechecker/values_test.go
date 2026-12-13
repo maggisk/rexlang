@@ -255,7 +255,7 @@ id x = x
 		{"one through another", "a = id sorted\n\nb = id a\n\nc = b [1]", map[string]string{"a": "[Int] -> [Int]", "b": "[Int] -> [Int]"}, ""},
 		{"a signature", "a : Ord a => [a]\na = sorted []\n\nb = (1 :: a, \"\" :: a)", map[string]string{"a": "Ord a => [a]"}, ""},
 		{"a signature that lacks it", "a : [a]\na = sorted []", nil, "a : Ord a => [a]"},
-		{"a type without the impl", "type T = T\n\na = sorted []\n\nb = T :: a", nil, "no Ord instance for type T"},
+		{"a type without the impl", "type T = T (Int -> Int)\n\na = sorted []\n\nb = T id :: a", nil, "T has no Ord, because the argument of its constructor T is a function"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			own := box + start + tt.code + "\n"

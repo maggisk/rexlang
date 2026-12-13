@@ -469,15 +469,25 @@ func (v *verifier) takes(e *core.Var) (int, bool) {
 // externals, constructors, and methods, whether it is known which impl they are from or not.
 func (v *verifier) mentions(tree core.Expr, inIR func(refs)) {
 	known := map[*symbol.Symbol]bool{}
+	methods := func(evidence core.Evidence) { // an operator or a part of a string uses it
+		if trait, _ := v.Trait(core.TraitOf(evidence)); trait != nil {
+			known[trait.Methods[0].Sym] = true
+		}
+	}
 	core.Walk(tree, func(e core.Expr) bool {
 		switch e := e.(type) {
 		case *core.Var:
 			known[e.Sym] = true
 		case *core.Interp:
 			for _, show := range e.Shows {
-				if by, ok := show.(*core.ByImpl); ok {
-					known[by.Impl.Methods[0].Sym] = true
+				if show != nil {
+					methods(show)
 				}
+			}
+		case *core.Binary:
+			if e.Evidence != nil && !core.ComparesDirectly(e.Op, e.Left.Type()) {
+				methods(e.Evidence)
+				known[symbol.Not] = known[symbol.Not] || e.Op == "Neq"
 			}
 		}
 		return true
@@ -1128,7 +1138,7 @@ func (v *verifier) cexpr(c CExpr, last bool) types.Type {
 		return c.Ty
 	case CStringInterp:
 		for _, part := range c.Parts {
-			v.atom(part)
+			v.same("a part of a string", types.TString, v.atom(part))
 		}
 		return types.TString
 	case CAssert:
