@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -17,7 +18,8 @@ type folders struct {
 	dir string
 }
 
-// newFolders writes files. In those called rex.toml, $DIR is the directory of all
+// newFolders writes files, or makes a directory for a name with / at its end. In
+// files called rex.toml, $DIR is the directory of all
 // the folders.
 func newFolders(t *testing.T, files map[string]string) folders {
 	t.Helper()
@@ -37,6 +39,12 @@ func (f folders) write(name, text string) {
 	f.t.Helper()
 	if strings.HasSuffix(name, ".toml") {
 		text = strings.ReplaceAll(text, "$DIR", f.dir)
+	}
+	if strings.HasSuffix(name, "/") {
+		if err := os.MkdirAll(f.path(name), 0755); err != nil {
+			f.t.Fatal(err)
+		}
+		return
 	}
 	if err := os.MkdirAll(filepath.Dir(f.path(name)), 0755); err != nil {
 		f.t.Fatal(err)
@@ -168,6 +176,45 @@ func TestInstallGitDepChecksItsTarget(t *testing.T) {
 	}
 }
 
+// rex_modules can be a link in a project that somebody else made. Then installing
+// would replace directories where it points to.
+func TestInstallThroughLinkedModules(t *testing.T) {
+	for what, link := range map[string]string{"parent": "..", "absolute": "$DIR/precious", "inside": "src", "nowhere": "missing"} {
+		f := newFolders(t, map[string]string{
+			"taxes/2025.txt":          "mine",
+			"precious/taxes/2025.txt": "mine",
+			"lib/src/Page.rex":        "export\npage = \"hi\"\n",
+			"app/rex.toml":            rexToml("app", gitDep("taxes", "lib", "v1")),
+			"app/src/taxes/2025.txt":  "mine",
+		})
+		f.commit("lib", "v1")
+		if err := os.Symlink(strings.ReplaceAll(link, "$DIR", f.dir), f.path("app/rex_modules")); err != nil {
+			t.Fatal(err)
+		}
+		r := rex(t, f.path("app"), "install")
+		if r.exit != 1 || !strings.Contains(r.stderr, "rex_modules is a link to "+strings.ReplaceAll(link, "$DIR", f.dir)) {
+			t.Errorf("%s: %+v", what, r)
+		}
+		if err := replaceWithClone(f.path("app/rex_modules"), f.path("app/rex_modules/taxes"), f.path("lib"), "v1"); err == nil {
+			t.Errorf("%s: replaceWithClone does not check by itself", what)
+		}
+		for _, file := range []string{"taxes/2025.txt", "precious/taxes/2025.txt", "app/src/taxes/2025.txt"} {
+			if f.read(file) != "mine" {
+				t.Errorf("%s: %s is gone", what, file)
+			}
+		}
+		if _, err := os.Stat(f.path("app/missing")); err == nil {
+			t.Errorf("%s: something was created where the link points to", what)
+		}
+	}
+	// A file is not a directory either
+	f := newFolders(t, map[string]string{"lib/src/Page.rex": "x = 1\n", "app/rex.toml": rexToml("app", gitDep("lib", "lib", "v1")), "app/rex_modules": "mine"})
+	f.commit("lib", "v1")
+	if r := rex(t, f.path("app"), "install"); r.exit != 1 || !strings.Contains(r.stderr, "rex_modules is a file") || f.read("app/rex_modules") != "mine" {
+		t.Errorf("%+v", r)
+	}
+}
+
 // Git reads what starts with - as an option, and some of those run programs.
 func TestInstallHasNoOptionsForGit(t *testing.T) {
 	for _, dep := range []string{
@@ -191,6 +238,96 @@ func TestInstallHasNoOptionsForGit(t *testing.T) {
 		}
 		if _, err := os.Stat(f.path("owned")); err == nil {
 			t.Errorf("%s ran a program", dep)
+		}
+	}
+}
+
+// A package can be a link, as for somebody who works on it. The link is replaced,
+// and not what it points to.
+func TestInstallReplacesLinkedPackage(t *testing.T) {
+	f := newFolders(t, map[string]string{
+		"mine/novel.txt":   "mine",
+		"lib/src/Page.rex": "export\npage = \"hi\"\n",
+		"app/rex.toml":     rexToml("app", gitDep("lib", "lib", "v1")),
+		"app/rex_modules/": "",
+	})
+	f.commit("lib", "v1")
+	if err := os.Symlink(f.path("mine"), f.path("app/rex_modules/lib")); err != nil {
+		t.Fatal(err)
+	}
+	if r := rex(t, f.path("app"), "install"); r.exit != 0 || f.read("app/rex_modules/lib/src/Page.rex") != "export\npage = \"hi\"\n" {
+		t.Errorf("%+v", r)
+	}
+	if f.read("mine/novel.txt") != "mine" || f.modules() != "lib" {
+		t.Errorf("rex_modules has: %s", f.modules())
+	}
+}
+
+// If the new version cannot take its place and the old one cannot go back, the old
+// one is still somewhere.
+func TestReplaceDir(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		fails  []int // which of the moves do not work
+		exists bool  // there is an old version
+		err    string
+		dest   string // what is there in the end
+		old    string
+	}{
+		{"works", nil, true, "", "new", "old"},
+		{"first time", nil, false, "", "new", ""},
+		{"old one cannot move", []int{1}, true, "move 1", "old", ""},
+		{"new one cannot move", []int{2}, true, "move 2", "old", ""},
+		{"nothing can move any more", []int{2, 3}, true, "The version that was in DEST is now in OLD", "", "old"},
+		{"nothing was there", []int{2, 3}, false, "move 2", "", ""},
+	} {
+		f := newFolders(t, map[string]string{"fresh/text": "new"})
+		if tt.exists {
+			f.write("dest/text", "old")
+		}
+		moves := 0
+		err := replaceDir(f.path("dest"), f.path("fresh"), f.path("old"), func(from, to string) error {
+			moves++
+			if slices.Contains(tt.fails, moves) {
+				return fmt.Errorf("move %d", moves)
+			}
+			return os.Rename(from, to)
+		})
+		want := strings.NewReplacer("DEST", f.path("dest"), "OLD", f.path("old")).Replace(tt.err)
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: want %q, got %v", tt.name, want, err)
+		}
+		for folder, text := range map[string]string{"dest": tt.dest, "old": tt.old} {
+			if got := f.read(folder + "/text"); got != text && (text != "" || !strings.Contains(got, "no such file")) {
+				t.Errorf("%s: %s has %q, want %q", tt.name, folder, got, text)
+			}
+		}
+	}
+}
+
+// Another repository can have the same tag.
+func TestInstallFromAnotherRepository(t *testing.T) {
+	f := newFolders(t, map[string]string{
+		"one/src/Page.rex": "export\npage = \"one\"\n",
+		"two/src/Page.rex": "export\npage = \"two\"\n",
+		"app/src/Main.rex": mainPrintingPage,
+	})
+	f.commit("one", "v1")
+	f.commit("two", "v1")
+	for _, step := range []struct{ git, says, prints string }{
+		{"$DIR/one", "ok", "one\n"},
+		{"$DIR/one", "(up to date)", "one\n"},
+		{"../one", "(up to date)", "one\n"},
+		{"$DIR/two", "ok", "two\n"},
+		{"file://$DIR/two", "ok", "two\n"},
+		{"file://$DIR/two", "(up to date)", "two\n"},
+	} {
+		f.write("app/rex.toml", rexToml("app", `lib = { git = "`+step.git+`", ref = "v1" }`))
+		if r := rex(t, f.path("app"), "install"); r.exit != 0 || !strings.Contains(r.stdout, step.says) {
+			t.Errorf("%s: %+v", step.git, r)
+		}
+		if r := rex(t, f.path("app"), "src/Main.rex"); r.stdout != step.prints {
+			t.Errorf("%s: %+v", step.git, r)
 		}
 	}
 }
@@ -273,7 +410,7 @@ func TestPathInGitPackageStaysInside(t *testing.T) {
 			f.write("lib/rex.toml", rexToml("lib", tt.dep))
 			f.write("lib/src/Page.rex", strings.Replace(files["lib/src/Page.rex"], "a:A", tt.importing, 1))
 			if err := os.Symlink(f.path("secret"), f.path("lib/link")); err != nil {
-				t.Skip(err)
+				t.Fatal(err)
 			}
 			f.commit("lib", "v1")
 			r := rex(t, f.path("app"), "install")

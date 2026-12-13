@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -229,7 +228,10 @@ func installGitDep(projectRoot, name, url, ref string) error {
 		return fmt.Errorf("the package '%s' would not be in %s", name, modules)
 	}
 
-	if hasVersion(dest, ref) {
+	if err := checkModulesDir(modules); err != nil {
+		return err
+	}
+	if hasVersion(dest, url, ref) {
 		fmt.Printf("  %s@%s (up to date)\n", name, ref)
 		return nil
 	}
@@ -242,13 +244,18 @@ func installGitDep(projectRoot, name, url, ref string) error {
 	return nil
 }
 
-// hasVersion reports whether a directory is a repository at a tag or commit.
-func hasVersion(dir, ref string) bool {
+// hasVersion reports whether a directory is the copy of a repository at a tag or
+// commit.
+func hasVersion(dir, url, ref string) bool {
 	// Without this, git would look at the repository of the project
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		return false
 	}
-	out, err := exec.Command("git", "-C", dir, "tag", "--points-at", "HEAD").Output()
+	out, err := exec.Command("git", "-C", dir, "config", "--get", "remote.origin.url").Output()
+	if origin := strings.TrimSpace(string(out)); err != nil || origin != url && !sameDir(origin, url) {
+		return false
+	}
+	out, err = exec.Command("git", "-C", dir, "tag", "--points-at", "HEAD").Output()
 	for _, tag := range strings.Fields(string(out)) {
 		if err == nil && tag == ref {
 			return true
@@ -258,9 +265,41 @@ func hasVersion(dir, ref string) bool {
 	return err == nil && len(ref) >= 7 && strings.HasPrefix(string(out), ref)
 }
 
+// sameDir reports whether two addresses are one directory. Git writes down the
+// whole path.
+func sameDir(a, b string) bool {
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
+}
+
+// checkModulesDir makes sure that rex_modules is a directory of the project or
+// not there yet. As a link it would lead to directories that are none of rex's
+// business, and packages would replace those of the same name.
+func checkModulesDir(modules string) error {
+	info, err := os.Lstat(modules)
+	switch {
+	case os.IsNotExist(err):
+		return nil
+	case err != nil:
+		return err
+	case info.Mode()&os.ModeSymlink != 0:
+		target, _ := os.Readlink(modules)
+		return fmt.Errorf("%s is a link to %s, and installing would replace directories there. Remove the link, then rex install makes a directory", modules, target)
+	case info.Mode().IsRegular():
+		return fmt.Errorf("%s is a file, but has to be a directory. Give it another name", modules)
+	case !info.IsDir():
+		return fmt.Errorf("%s has to be a directory", modules)
+	}
+	return nil
+}
+
 // replaceWithClone puts a version of a repository in dest, which is in modules.
 // If that does not work, dest stays as it is.
 func replaceWithClone(modules, dest, url, ref string) error {
+	if err := checkModulesDir(modules); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(modules, 0755); err != nil {
 		return err
 	}
@@ -269,18 +308,45 @@ func replaceWithClone(modules, dest, url, ref string) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmp)
 	fresh, old := filepath.Join(tmp, "new"), filepath.Join(tmp, "old")
-	if err := clone(url, ref, fresh); err != nil {
+	err = clone(url, ref, fresh)
+	if err == nil {
+		// Getting it can take a while, so look again
+		err = checkModulesDir(modules)
+	}
+	if err == nil {
+		err = replaceDir(dest, fresh, old, os.Rename)
+	}
+	if _, lost := err.(oldCopyMoved); !lost {
+		os.RemoveAll(tmp)
+	}
+	return err
+}
+
+// oldCopyMoved says that a directory could neither be replaced nor put back.
+type oldCopyMoved struct {
+	dest, old string
+	err       error
+}
+
+func (e oldCopyMoved) Error() string {
+	return fmt.Sprintf("%v\nThe version that was in %s is now in %s", e.err, e.dest, e.old)
+}
+
+// replaceDir moves the directory fresh to dest. What is in dest moves to old, and
+// back if something goes wrong.
+func replaceDir(dest, fresh, old string, rename func(from, to string) error) error {
+	moved := true
+	if err := rename(dest, old); os.IsNotExist(err) {
+		moved = false
+	} else if err != nil {
 		return err
 	}
-	if err := os.Rename(dest, old); err != nil && !os.IsNotExist(err) {
-		return err
+	err := rename(fresh, dest)
+	if err != nil && moved && rename(old, dest) != nil {
+		return oldCopyMoved{dest, old, err}
 	}
-	if err := os.Rename(fresh, dest); err != nil {
-		return errors.Join(err, os.Rename(old, dest))
-	}
-	return nil
+	return err
 }
 
 // clone copies a version of a Git repository, which is a tag or a commit, to a
