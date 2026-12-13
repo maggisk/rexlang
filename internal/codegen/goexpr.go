@@ -1,9 +1,11 @@
 package codegen
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/core"
@@ -68,12 +70,87 @@ func bare(code string) string {
 // is passed on to a parameter that nothing reads. So there is a mark after each declaration, and once
 // the code of a definition is complete, a statement that reads the variable takes the place of the
 // marks that are needed.
+//
+// What comes out of an any can go into one again, for example from one list to another. For most
+// types, Go allocates memory each time that a value goes into an any. So there is a variable for the any
+// too, and what needs an any gets that. Which of the two exist is also decided at the end.
 
-const unusedMark = "\x00"
+const mark = "\x00"
+
+// goMark is a place in the code where something depends on which variables are read.
+type goMark struct {
+	indent int
+	name   string
+	// Only for a variable that is declared here, with a value that comes out of an any: the value, the type, what
+	// comes before and after the name, and the variable for the any. That is the value itself if it
+	// is a parameter, which exists already
+	value             goValue
+	ty, before, after string
+	inAny             string
+}
+
+func (g *goGen) mark(m goMark) {
+	m.indent = g.indent
+	g.marks = append(g.marks, m)
+	fmt.Fprintf(g.buf, "%s%d\n", mark, len(g.marks)-1)
+}
 
 // declared marks the place after the declaration of a variable.
-func (g *goGen) declared(name string) {
-	g.buf.WriteString(unusedMark + strings.Repeat("\t", g.indent) + name + "\n")
+func (g *goGen) declared(name string) { g.mark(goMark{name: name}) }
+
+// define declares a variable of a type, whose value can be in an any. The code has := or a type.
+func (g *goGen) define(s *symbol.Symbol, value goValue, ty string, withType bool) {
+	name := g.local(s)
+	g.variables[s] = ty
+	before, after := "", " := "
+	if withType {
+		before, after = "var ", " "+ty+" = "
+	}
+	inAny := name + "_any"
+	if value.ty != goAny || ty == goAny || value.code != inAny && !g.isBoxed(ty) {
+		g.w("%s%s%s%s", before, name, after, bare(value.as(ty)))
+		g.declared(name)
+		return
+	}
+	g.inAny[s] = inAny
+	g.mark(goMark{name: name, value: value, ty: ty, before: before, after: after, inAny: inAny})
+}
+
+// resolve returns code without the marks in it.
+func (g *goGen) resolve(code string) string {
+	var b strings.Builder
+	for {
+		before, after, found := strings.Cut(code, mark)
+		b.WriteString(before)
+		if !found {
+			return b.String()
+		}
+		number, rest, _ := strings.Cut(after, "\n")
+		code = rest
+		i, _ := strconv.Atoi(number)
+		m := g.marks[i]
+		w := func(format string, args ...any) { fmt.Fprintf(&b, strings.Repeat("\t", m.indent)+format+"\n", args...) }
+		value := goValue{g.resolve(m.value.code), goAny}
+		switch {
+		case m.inAny == "":
+		case value.code == m.inAny:
+			if g.isRead[m.name] {
+				w("%s%s%s%s", m.before, m.name, m.after, value.as(m.ty))
+			}
+			continue
+		case g.isRead[m.inAny]:
+			w("%s := %s", m.inAny, value.code)
+			if g.isRead[m.name] {
+				w("%s%s%s%s", m.before, m.name, m.after, goValue{m.inAny, goAny}.as(m.ty))
+			}
+			continue
+		default:
+			w("%s%s%s%s", m.before, m.name, m.after, value.as(m.ty))
+		}
+		if !g.isRead[m.name] {
+			w("_ = %s", m.name)
+		}
+	}
 }
 
 // read returns the name of a local variable for an expression that reads it.
@@ -89,21 +166,11 @@ func (g *goGen) definition(emit func()) {
 	g.buf = &strings.Builder{}
 	g.startFunction()
 	clear(g.isRead)
+	g.marks = nil
 	emit()
-	text := g.buf.String()
+	text := g.resolve(g.buf.String())
 	g.buf = outer
-	for {
-		before, after, found := strings.Cut(text, unusedMark)
-		g.buf.WriteString(before)
-		if !found {
-			return
-		}
-		var line string
-		line, text, _ = strings.Cut(after, "\n")
-		if name := strings.TrimLeft(line, "\t"); !g.isRead[name] {
-			fmt.Fprintf(g.buf, "%s_ = %s\n", line[:len(line)-len(name)], name)
-		}
-	}
+	g.buf.WriteString(text)
 }
 
 // ---------------------------------------------------------------------------
@@ -460,7 +527,7 @@ func (g *goGen) emitJump(e ir.EJump) {
 			return g.dict(e.Dicts[i])
 		}
 		i -= len(e.Dicts)
-		return g.value(e.Args[i]).as(s.params[i])
+		return g.as(e.Args[i], s.params[i])
 	})
 	if !ok {
 		panic("a jump to " + e.Sym.Name + ", which is in no loop")
@@ -486,7 +553,11 @@ func (g *goGen) emitNewDict(d ir.DictDef) {
 func (g *goGen) emitExpr(expr ir.Expr, to goDest) {
 	switch e := expr.(type) {
 	case ir.EAtom:
-		g.result(g.value(e.A), to)
+		if ty := cmp.Or(to.ty, goAny); to == (goDest{}) {
+			g.result(g.value(e.A), to)
+		} else {
+			g.result(goValue{g.as(e.A, ty), ty}, to)
+		}
 	case ir.EComplex:
 		g.emitCExpr(e.C, to)
 	case ir.ELet:
@@ -526,15 +597,14 @@ func (g *goGen) emitLet(e ir.ELet) {
 		}
 	}
 	name, ty := g.local(e.Sym), g.goType(e.Scheme.Ty)
-	g.variables[e.Sym] = ty
 	if takesStatements(e.Bind) {
+		g.variables[e.Sym] = ty
 		g.w("var %s %s", name, ty)
 		g.declared(name)
 		g.emitCExpr(e.Bind, assignTo(name, ty))
 		return
 	}
-	g.w("var %s %s = %s", name, ty, bare(g.cexpr(e.Bind).as(ty)))
-	g.declared(name)
+	g.define(e.Sym, g.cexpr(e.Bind), ty, true)
 }
 
 // inlined is the value of a variable that the generated code does not have, and the variables that it
@@ -808,12 +878,11 @@ func (g *goGen) lambdaFrom(c ir.CLambda, i int) string {
 	g.variables[p.Sym] = ty
 	param := name
 	if ty != goAny && name != "_" {
-		param = name + "_any"
+		param = name + "_any" // as define calls it
 	}
 	return fmt.Sprintf("func(%s any) any {\n", param) + g.indented(func() {
 		if param != name {
-			g.w("%s := %s", name, goValue{param, goAny}.as(ty))
-			g.declared(name)
+			g.define(p.Sym, goValue{param, goAny}, ty, false)
 		}
 		if i < len(c.Params)-1 {
 			g.w("return %s", g.lambdaFrom(c, i+1))
@@ -1030,8 +1099,14 @@ func (g *goGen) updateField(record string, u ir.FieldUpdate) {
 
 var goUnit = goValue{"nil", goAny}
 
-// as returns an atom as a value of a certain Go type.
-func (g *goGen) as(a ir.Atom, ty string) string { return g.value(a).as(ty) }
+// as returns an atom as a value of a certain Go type. If it came out of an any, it goes into others as that.
+func (g *goGen) as(a ir.Atom, ty string) string {
+	if v, ok := a.(ir.AVar); ok && ty == goAny && g.inAny[v.Sym] != "" {
+		g.isRead[g.inAny[v.Sym]] = true
+		return g.inAny[v.Sym]
+	}
+	return g.value(a).as(ty)
+}
 
 // operand returns an atom as an expression that has exactly a certain Go type, and that a field or a
 // method can follow. What as returns can also be something that Go would convert.

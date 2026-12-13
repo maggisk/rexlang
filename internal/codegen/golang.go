@@ -166,6 +166,7 @@ func newGoGen(testMode bool) *goGen {
 		inlined:    map[*symbol.Symbol]inlined{},
 		constDicts: map[*symbol.Symbol]string{},
 		isRead:     map[string]bool{},
+		inAny:      map[*symbol.Symbol]string{},
 	}
 }
 
@@ -209,6 +210,8 @@ type goGen struct {
 	mentions   map[*symbol.Symbol]int         // how often expressions of the program mention something
 	inlined    map[*symbol.Symbol]inlined     // local variables that do not exist, see isInlined
 	isRead     map[string]bool                // local variables of the definition that is being emitted, see declared
+	marks      []goMark                       // in its code
+	inAny      map[*symbol.Symbol]string      // the variable that has the same value in an any, see define
 
 	// test mode support
 	testMode  bool

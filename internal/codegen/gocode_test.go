@@ -52,6 +52,77 @@ func rex_Main__total(xs_1 *RexList) int64 {
 	}
 }
 `},
+		{"values that go from one any to another", `
+import Std:Maybe (Maybe, Just, Nothing)
+
+type Place = { name : String, at : (Int, Int) }
+
+move : [(String, Int)] -> [String] -> [Place] -> [(String, Int)] -> [(String, Int)]
+move pairs names places acc =
+    match (pairs, names, places)
+        when ([(key, n)|more], [name|rest], [p|others]) ->
+            let first = orElse name (Just key)
+            in
+            if key == name then
+                move more rest others ((name, n + 1) :: acc)
+            else
+                move more rest others ((first, n) :: (p.name, 1) :: acc)
+        when _ ->
+            acc
+
+orElse : a -> Maybe a -> a
+orElse other x =
+    match x
+        when Just value ->
+            value
+        when Nothing ->
+            other
+
+main _ =
+    match move [("a", 1)] ["b"] [Place "c" (1, 2)] []
+        when [(_, n)|_] ->
+            n
+        when _ ->
+            0
+`, "func rex_Main__move", `
+func rex_Main__move(pairs_1_next *RexList, names_2_next *RexList, places_3_next *RexList, acc_4_next *RexList) *RexList {
+	for {
+		pairs_1 := pairs_1_next
+		names_2 := names_2_next
+		places_3 := places_3_next
+		acc_4 := acc_4_next
+		var part2 Tuple3 = Tuple3{pairs_1, names_2, places_3}
+		if part3 := rexList(part2.F0); part3 != nil {
+			part4 := part3.Head.(Tuple2)
+			if part5 := rexList(part2.F1); part5 != nil {
+				if part6 := rexList(part2.F2); part6 != nil {
+					key_5_any := part4.F0
+					key_5 := key_5_any.(string)
+					n_6_any := part4.F1
+					n_6 := n_6_any.(int64)
+					more_7 := part3.Tail
+					name_8_any := part5.Head
+					name_8 := name_8_any.(string)
+					rest_9 := part5.Tail
+					p_10 := part6.Head.(*Rex_Main__Place)
+					others_11 := part6.Tail
+					first_12_any := rex_Main__orElse(name_8_any, Rex_Maybe_Just{F0: key_5_any})
+					if key_5 == name_8 {
+						var _t_13 *RexList = &RexList{Head: Tuple2{name_8_any, (n_6 + int64(1))}, Tail: acc_4}
+						pairs_1_next, names_2_next, places_3_next, acc_4_next = more_7, rest_9, others_11, _t_13
+						continue
+					}
+					var _t_14 *RexList = &RexList{Head: Tuple2{p_10.name_0, int64(1)}, Tail: acc_4}
+					var _t_15 *RexList = &RexList{Head: Tuple2{first_12_any, n_6_any}, Tail: _t_14}
+					pairs_1_next, names_2_next, places_3_next, acc_4_next = more_7, rest_9, others_11, _t_15
+					continue
+				}
+			}
+		}
+		return acc_4
+	}
+}
+`},
 		{"a function for any type", `
 least : Ord a => a -> [a] -> a
 least x xs =
@@ -111,13 +182,13 @@ main _ = match values 3 when (a, b, f) -> f a b
 `, "func rex_Main__values", `
 func rex_Main__values(n_1 int64) Tuple3 {
 	var _t_2 func(any) any = func(a0 any) any { return rex_Main__add(n_1, a0.(int64)) }
-	var _t_3 int64 = rex_Main__twice(_t_2, int64(1)).(int64)
+	_t_3_any := rex_Main__twice(_t_2, int64(1))
 	var _t_4 func(any) any = func(x_5_any any) any {
 		x_5 := x_5_any.(int64)
 		return x_5 * n_1
 	}
-	var _t_6 int64 = rex_Main__twice(_t_4, int64(2)).(int64)
-	return Tuple3{_t_3, _t_6, func(a0 any) any { return func(a1 any) any { return rex_Main__add(a0.(int64), a1.(int64)) } }}
+	_t_6_any := rex_Main__twice(_t_4, int64(2))
+	return Tuple3{_t_3_any, _t_6_any, func(a0 any) any { return func(a1 any) any { return rex_Main__add(a0.(int64), a1.(int64)) } }}
 }
 `},
 		{"a function in a record", `

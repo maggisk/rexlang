@@ -54,6 +54,10 @@ import (
 //     a value (partial), in lambdas, and where a function value is applied,
 //   - in the methods of dictionaries,
 //   - for what is in lists, tuples and types that companion files know.
+//
+// Putting a value into an any can take as long as everything else that a function does: Go allocates
+// memory for it, except for pointers, functions and small numbers. So what came out of an any goes into
+// another one as that same any, and not as the value that was taken out (goGen.define).
 
 const (
 	goAny      = "any"
@@ -102,11 +106,13 @@ type goField struct {
 type goTypes struct {
 	of    map[*symbol.Symbol]*goType
 	ctors map[*symbol.Symbol]*goCtor // also those of records
+	// numbers has the names of the types that are numbers
+	numbers map[string]bool
 }
 
 // newGoTypes decides the form of types. names says what to call them.
 func newGoTypes(declared []ir.DType, names map[*symbol.Symbol]goTypeNames) *goTypes {
-	g := &goTypes{of: map[*symbol.Symbol]*goType{}, ctors: map[*symbol.Symbol]*goCtor{}}
+	g := &goTypes{of: map[*symbol.Symbol]*goType{}, ctors: map[*symbol.Symbol]*goCtor{}, numbers: map[string]bool{}}
 	for _, d := range declared {
 		t := &goType{name: names[d.Sym].name, kind: goInterface}
 		switch {
@@ -116,6 +122,7 @@ func newGoTypes(declared []ir.DType, names map[*symbol.Symbol]goTypeNames) *goTy
 			t.kind = goPointer
 		case !d.Public && len(d.Ctors) > 0 && !slices.ContainsFunc(d.Ctors, func(c ir.CtorDef) bool { return c.Args > 0 }):
 			t.kind = goNumber
+			g.numbers[t.name] = true
 		}
 		for i, c := range d.Decl.Ctors {
 			ctor := &goCtor{of: t, number: i, name: t.name, fields: make([]goField, len(c.Args))}
@@ -191,6 +198,12 @@ func (t *goType) ty() string {
 		return goAny
 	}
 	return t.name
+}
+
+// isBoxed reports whether it takes time to put a value of a Go type into an any, or to take it out: Go
+// allocates memory, or has to look for the methods of an interface.
+func (g *goTypes) isBoxed(ty string) bool {
+	return ty != "bool" && ty != goAny && ty != goFunction && ty[0] != '*' && !g.numbers[ty]
 }
 
 // field returns a field of a record.

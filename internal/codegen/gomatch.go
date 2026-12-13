@@ -118,6 +118,7 @@ type goLevel struct {
 type goBinding struct {
 	sym   *symbol.Symbol
 	value goValue
+	ty    string // of the variable
 }
 
 func (p *goPlan) init(format string, args ...any) {
@@ -243,10 +244,7 @@ func (g *goGen) emitRow(row goRow, p *goPlan, to goDest, end string) {
 // emitFit emits the body of a row that fits, with its variables.
 func (g *goGen) emitFit(row goRow, p *goPlan, to goDest) {
 	for _, b := range p.binds {
-		name := g.local(b.sym)
-		g.w("%s := %s", name, b.value.code)
-		g.variables[b.sym] = b.value.ty
-		g.declared(name)
+		g.define(b.sym, b.value, b.ty, false)
 	}
 	g.emitExpr(row.body, to)
 }
@@ -273,8 +271,7 @@ func (g *goGen) look(p *goPlan, part goPart, test bool) {
 	}
 	switch pat := part.pat.(type) {
 	case ir.PVar:
-		ty := g.goType(pat.Ty)
-		p.binds = append(p.binds, goBinding{pat.Sym, goValue{value.as(ty), ty}})
+		p.binds = append(p.binds, goBinding{pat.Sym, value, g.goType(pat.Ty)})
 	case ir.PInt:
 		p.condition("%s == %d", value.as("int64"), pat.Value)
 	case ir.PFloat:
