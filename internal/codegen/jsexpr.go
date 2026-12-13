@@ -78,6 +78,10 @@ func (g *jsGen) emitImpl(impl *ir.Impl) {
 	}
 	for i, m := range g.traits[impl.Decl.Trait].Methods {
 		params, f := jsParams(m), g.funcs[impl.Methods[i]]
+		if len(needs) == 0 && len(f.Params) == m.Params { // a call takes less stack without one in between
+			g.w("  %s = %s;", jsMethodName(m.Sym), g.names[f.Sym])
+			continue
+		}
 		more := make([]string, len(f.Params)-m.Params)
 		for j := range more {
 			more[j] = fmt.Sprintf("more%d", j)

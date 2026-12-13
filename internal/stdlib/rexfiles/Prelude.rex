@@ -131,7 +131,7 @@ impl Show (List a) where
                     acc
                 when [h|t] ->
                     texts (show h :: acc) t
-        in "[" ++ joinReversed ", " (texts [] xs) ++ "]"
+        in "[${joinReversed ", " (texts [] xs)}]"
 
 -- | Join texts with something between them, the last one first. This joins neighbours until
 -- there is only one text. Adding one after the other would copy all that is there already each
@@ -164,26 +164,37 @@ joinPairs join acc texts =
 
 impl Eq (List a) where
     eq xs ys =
-        match (xs, ys)
-            when ([], []) ->
-                true
-            when ([x|xrest], [y|yrest]) ->
-                eq x y && eq xrest yrest
-            when _ ->
-                false
+        match xs
+            when [] ->
+                match ys
+                    when [] ->
+                        true
+                    when _ ->
+                        false
+            when [x|xrest] ->
+                match ys
+                    when [y|yrest] ->
+                        x == y && eq xrest yrest
+                    when [] ->
+                        false
 
+-- | The first difference decides, and a list comes before longer ones that start like it.
 impl Ord (List a) where
     compare xs ys =
-        match (xs, ys)
-            when ([], []) ->
-                EQ
-            when ([], _) ->
-                LT
-            when (_, []) ->
-                GT
-            when ([x|xrest], [y|yrest]) ->
-                match compare x y
-                    when EQ ->
-                        compare xrest yrest
-                    when result ->
-                        result
+        match xs
+            when [] ->
+                match ys
+                    when [] ->
+                        EQ
+                    when _ ->
+                        LT
+            when [x|xrest] ->
+                match ys
+                    when [y|yrest] ->
+                        match compare x y
+                            when EQ ->
+                                compare xrest yrest
+                            when result ->
+                                result
+                    when [] ->
+                        GT

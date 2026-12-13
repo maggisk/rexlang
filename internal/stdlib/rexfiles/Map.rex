@@ -545,7 +545,7 @@ test "findMin and findMax" =
 
 impl Show (Map k v) where
     show m =
-        "Map " ++ show (toList m)
+        "Map ${toList m}"
 
 impl Eq (Map k v) where
     eq m1 m2 =
