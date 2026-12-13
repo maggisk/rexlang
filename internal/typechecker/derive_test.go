@@ -287,6 +287,12 @@ func TestNoImpl(t *testing.T) {
 			"in impl Show T, 'show' uses 'println' for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: then T gets one that does that", 6},
 		{"the method itself", "type T = A Int | B\n\nimpl Eq T where\n    eq a b = if 1 == 2 then false else eq a b",
 			"in impl Eq T, 'eq' uses 'eq' for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: then T gets one that does that", 4},
+		{"== after &&", "type T = A Int | B\n\nimpl Eq T where\n    eq a b = 1 < 2 && a == b",
+			"in impl Eq T, 'eq' uses (==) for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: then T gets one that does that", 4},
+		{"toString in a record", "import Std:String (toString)\n\ntype T = A Int | B\n\ntype Named = { name : String, short : Bool }\n\nimpl Show T where\n    show x =\n        let named = Named { name = toString x, short = true }\n        in named.name",
+			"in impl Show T, 'show' uses 'toString' for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: then T gets one that does that", 8},
+		{"toString in an update", "import Std:String (toString)\n\ntype T = A Int | B\n\ntype Named = { name : String, short : Bool }\n\nnone = Named \"\" true\n\nimpl Show T where\n    show x =\n        let named = { none | name = toString x }\n        in named.name",
+			"in impl Show T, 'show' uses 'toString' for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: then T gets one that does that", 10},
 		// Without this impl, these types would have none
 		{"an impl that is ==, for a type with a function", "type Handler = { name : String, run : Int -> Int }\n\nimpl Eq Handler where\n    eq a b = a == b",
 			"in impl Eq Handler, 'eq' uses (==) for the values that it gets, and that is this impl again, so it would never end. Use what is in the values", 4},
@@ -323,6 +329,7 @@ func TestImplsThatUseOperators(t *testing.T) {
 	for _, code := range []string{
 		"impl Eq T where\n    eq a b = compare a b == EQ",
 		"impl Ord T where\n    compare a b = if a == b then EQ else LT",
+		"isEnd x =\n    match x\n        when End -> true\n        when _ -> false\n\nimpl Eq T where\n    eq a b = isEnd a && isEnd b || isEnd b && b == a",
 		"impl Eq T where\n    eq a b =\n        match (a, b)\n            when (End, End) -> true\n            when (T _ _, End) -> false\n            when (End, _) -> b == a\n            when (T m x, T n y) -> m == n && x == y",
 		"impl Show T where\n    show x =\n        let later = \\_ -> \"${x}\"\n        in if eq x x then \"\" else later ()",
 		"impl Show T where\n    show x = \n        match x\n            when T n rest -> \"${n} ${rest}\"\n            when End -> \"\"",

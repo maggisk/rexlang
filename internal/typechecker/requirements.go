@@ -422,7 +422,8 @@ func (tc *checker) lacksInstance(trait *symbol.Symbol, ty types.Type, line int) 
 		s := tc.print.Types(ty, types.TInt, types.TFloat)
 		return errorAt(line, "%s is not a number: %s stands for %s and %s", s[0], name, s[1], s[2])
 	}
-	why, how, con := "", tc.derivation(trait), ty.(types.TCon)
+	why, how := "", tc.derivation(trait)
+	con, _ := ty.(types.TCon)
 	if info := tc.types[con.Sym]; how != nil && con.Sym == symbol.Fun {
 		why = fmt.Sprintf(", because functions cannot be %s", how.Verb)
 	} else if how != nil && info != nil && info.Kind == externalType {

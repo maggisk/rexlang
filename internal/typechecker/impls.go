@@ -313,12 +313,11 @@ func (tc *checker) usesItself(inst *instance, body core.Expr) string {
 			if tc.traitOfOperator(e.Op) == trait && same(always, e.Left, e.Right) {
 				return "(" + ast.BinopSym[e.Op] + ")"
 			}
-			return first(always, e.Left, e.Right)
+			return cmp.Or(find(e.Left, always), find(e.Right, always && e.Op != "And" && e.Op != "Or"))
 		case *core.Interp:
 			if trait == prelude.Show && slices.ContainsFunc(e.Parts, func(part core.Expr) bool { return same(always, part) }) {
 				return "${...}"
 			}
-			return first(always, e.Parts...)
 		case *core.App:
 			head, args := core.Expr(e), []core.Expr(nil)
 			for app, ok := head.(*core.App); ok; app, ok = head.(*core.App) {
@@ -339,6 +338,7 @@ func (tc *checker) usesItself(inst *instance, body core.Expr) string {
 					return found
 				}
 			}
+			return ""
 		case *core.Let:
 			for _, b := range e.Group.Bindings {
 				if found := find(b.Body, always); found != "" {
@@ -346,12 +346,17 @@ func (tc *checker) usesItself(inst *instance, body core.Expr) string {
 				}
 			}
 			return find(e.Body, always)
-		case *core.Tuple:
-			return first(always, e.Items...)
-		case *core.List:
-			return first(always, e.Items...)
+		case *core.Lambda:
+			return ""
 		}
-		return ""
+		found := "" // in the parts of anything else, which are all worked out
+		core.Walk(expr, func(e core.Expr) bool {
+			if e != expr && found == "" {
+				found = find(e, always)
+			}
+			return e == expr
+		})
+		return found
 	}
 	return find(body, true)
 }
