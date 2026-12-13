@@ -1,6 +1,7 @@
 package typechecker
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -137,9 +138,9 @@ func (tc *checker) runsImpl(trait string) {
 }
 
 // findCellMakers works out which names and traits of the module can create cells
-// by following what each definition and impl mentions. The impls that are known
-// decide, so a test that imports more of them has to do it again.
-func (tc *checker) findCellMakers() {
+// by following what each definition and impl mentions. more holds impls that a
+// test is going to import.
+func (tc *checker) findCellMakers(more ...*instance) {
 	own := map[string]bool{}
 	for _, d := range tc.top.definitions {
 		own[d.name] = true
@@ -180,7 +181,7 @@ func (tc *checker) findCellMakers() {
 	for _, impl := range tc.top.impls {
 		mentions(traitPrefix+impl.TraitName, namesUsedByImpl(impl))
 	}
-	for _, inst := range tc.instances {
+	for _, inst := range slices.AppendSeq(more, maps.Values(tc.instances)) {
 		if inst.makesCells {
 			mark(traitPrefix + inst.trait.Name)
 		}

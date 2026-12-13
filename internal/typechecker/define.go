@@ -2,6 +2,7 @@ package typechecker
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -341,7 +342,19 @@ func (tc *checker) definePattern(e ast.LetPat) error {
 
 // checkTest checks a test block. Its definitions and imports are its own.
 func (tc *checker) checkTest(test ast.TestDecl) error {
-	if slices.ContainsFunc(test.Body, func(e ast.Expr) bool { _, ok := e.(ast.Import); return ok }) {
+	var imported []*instance
+	for _, expr := range test.Body {
+		if e, ok := expr.(ast.Import); ok {
+			m, err := CheckModule(e.Module, tc.srcRoot)
+			if err != nil {
+				return atLine(err, e.Line)
+			}
+			imported = slices.AppendSeq(imported, maps.Values(m.instances))
+		}
+	}
+	if imported != nil {
+		// Their impls also decide about what comes before the import
+		tc.findCellMakers(imported...)
 		outer := tc.declarations
 		tc.declarations = outer.clone()
 		defer func() {
@@ -367,14 +380,7 @@ func (tc *checker) checkTest(test ast.TestDecl) error {
 func (tc *checker) checkTestStep(expr ast.Expr) error {
 	switch e := expr.(type) {
 	case ast.Import:
-		known := len(tc.instances)
-		if err := tc.importModule(e, tc.scope.bind); err != nil {
-			return err
-		}
-		if len(tc.instances) > known {
-			tc.findCellMakers()
-		}
-		return nil
+		return tc.importModule(e, tc.scope.bind)
 	case ast.Let:
 		if e.InExpr == nil {
 			return tc.defineLet(e)

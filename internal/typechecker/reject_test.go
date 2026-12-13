@@ -873,6 +873,34 @@ test "t" =
     let _ = put actor 1
     let _ = put actor "text"
     assert true`, 9, []string{"Int", "String"}},
+		{"a local function before the import of the impl", `
+import Traits (renew)
+
+type Box a = Box a
+
+impl Renew (Box a) where
+    renew b =
+        match b
+            when Box x ->
+                Box (renew x)
+
+unbox b =
+    match b
+        when Box x ->
+            x
+
+test "t" =
+    let local = \x -> unbox (renew (Box x))
+    import Maker (None, put)
+    let actor = local None
+    let _ = put actor 1
+    let _ = put actor "text"
+    assert true`, 21, []string{"Int", "String"}},
+		{"a name before its import", `
+test "t" =
+    let _ = put None 1
+    import Maker (None, put)
+    assert true`, 2, []string{"put"}},
 		{"an impl that a test imports for another type of the same name", `
 type Box a = Box a
 
