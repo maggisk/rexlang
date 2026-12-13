@@ -14,21 +14,25 @@ import (
 	"github.com/maggisk/rexlang/internal/symbol"
 )
 
-// checkGoFunctions makes sure that the externals which the program uses have a
-// function in Go, and not the same one. Otherwise go build would complain about
-// code that nobody has written.
-func (r *Result) checkGoFunctions(prog *ir.Program) error {
+// goCompanions returns the modules whose Go files the program needs. It makes sure
+// that the externals which the program uses have a function there, and not the
+// same one. Otherwise go build would complain about code that nobody has written.
+func (r *Result) goCompanions(prog *ir.Program) ([]*modules.Module, error) {
 	const kind = "Missing Go function"
 	used := codegen.CompanionModules(prog)
 	first := map[string]*symbol.Symbol{}
+	var needed []*modules.Module
 	for _, m := range r.Program.Modules {
 		if !slices.Contains(used, m.ID) {
 			continue
 		}
+		if m.Source.Companion != nil {
+			needed = append(needed, m.Source)
+		}
 		for _, e := range m.Externals {
 			name := codegen.CompanionName(e.Sym)
 			if other := first[name]; other != nil {
-				return m.Source.Report(diag.Errorf("Name error", e.Line,
+				return nil, m.Source.Report(diag.Errorf("Name error", e.Line,
 					"the externals %s and %s are both the function %s in Go, where a name cannot have dots. Rename one of them, or its module",
 					other.Qualified(), e.Sym.Qualified(), name))
 			}
@@ -36,33 +40,45 @@ func (r *Result) checkGoFunctions(prog *ir.Program) error {
 		}
 	}
 
-	defined := map[*modules.File]map[string]bool{}
+	parsed := map[*modules.File]map[string]bool{}
+	defines := func(file *modules.File, name string) bool {
+		if file == nil || definesInGo(file.Text, name) {
+			return file != nil
+		}
+		if parsed[file] == nil {
+			parsed[file] = goDefinitions(file.Text)
+		}
+		return parsed[file][name]
+	}
 	for _, d := range prog.Decls {
 		ext, ok := d.(ir.DExternal)
 		if !ok {
 			continue
 		}
 		m, name := r.sourceOf(ext.Sym.Module), codegen.CompanionName(ext.Sym)
-		signature := codegen.GoSignature(ext)
-		switch file := m.Companion; {
-		case file == nil && m.CompanionName == "":
-			return m.Report(diag.Errorf(kind, ext.Sym.Line,
-				"an external is a function in a Go file next to the module. Only modules in the src directory of a project can have one, and %s is not in one", ext.Sym.Module))
-		case file == nil:
-			return m.Report(diag.Errorf(kind, ext.Sym.Line,
-				"the external '%s' is a function in Go, but there is no file %s. Write it there:\n\n%s\n\n%s", ext.Sym.Name, m.CompanionName, codegen.GoPackageClause(ext.Sym.Module), signature))
-		case definesInGo(file.Text, name):
-		default:
-			if defined[file] == nil {
-				defined[file] = goDefinitions(file.Text)
-			}
-			if !defined[file][name] {
-				return m.Report(diag.Errorf(kind, ext.Sym.Line,
-					"the external '%s' is a function in Go, but %s does not have it:\n\n%s", ext.Sym.Name, file.Name, signature))
-			}
+		if defines(m.Companion, name) {
+			continue
 		}
+		// All Go files are one package, so it can be in another one
+		if i := slices.IndexFunc(r.Source.Modules, func(m *modules.Module) bool { return defines(m.Companion, name) }); i >= 0 {
+			if other := r.Source.Modules[i]; !slices.Contains(needed, other) {
+				needed = append(needed, other)
+			}
+			continue
+		}
+		signature := codegen.GoSignature(ext)
+		switch {
+		case m.CompanionName == "":
+			return nil, m.Report(diag.Errorf(kind, ext.Sym.Line,
+				"an external is a function in a Go file next to the module. Only modules in the src directory of a project can have one, and %s is not in one", ext.Sym.Module))
+		case m.Companion == nil:
+			return nil, m.Report(diag.Errorf(kind, ext.Sym.Line,
+				"the external '%s' is a function in Go, but there is no file %s. Write it there:\n\n%s\n\n%s", ext.Sym.Name, m.CompanionName, codegen.GoPackageClause(ext.Sym.Module), signature))
+		}
+		return nil, m.Report(diag.Errorf(kind, ext.Sym.Line,
+			"the external '%s' is a function in Go, but %s does not have it:\n\n%s", ext.Sym.Name, m.Companion.Name, signature))
 	}
-	return nil
+	return needed, nil
 }
 
 // sourceOf returns the module with an identity.

@@ -1,6 +1,8 @@
 package compile
 
 import (
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,6 +97,40 @@ export external version : String
 				}
 			}
 		})
+	}
+}
+
+// All Go files of a program are one package, so a function can be in the file of
+// another module.
+func TestExternalsInOtherFiles(t *testing.T) {
+	const external = "export external %s : Int -> Int\n"
+	function := func(module, name, body string) string {
+		return fmt.Sprintf("\nfunc app_%s_%s(n int64) int64 { return %s }\n", module, name, body)
+	}
+	base := map[string]string{
+		"rex.toml":  "[package]\nname = \"app\"\n",
+		"src/A.rex": fmt.Sprintf(external, "f"),
+		"src/B.rex": fmt.Sprintf(external, "g"),
+		"src/B.go":  "package app\n" + function("B", "g", "n * 2") + function("A", "f", "n + 1"),
+	}
+	for _, tt := range []struct{ name, main, aGo string }{
+		{"both used, A has no file", "import A (f)\nimport B (g)\n\nexport\nmain _ = g (f 2) - 6\n", ""},
+		{"both used, A has another file", "import A (f)\nimport B (g)\n\nexport\nmain _ = g (f 2) - 6\n", "package app\n\nvar unrelated = 1\n"},
+		{"only A is used", "import A (f)\nimport B as B\n\nexport\nmain _ = f 2 - 3\n", ""},
+	} {
+		files := maps.Clone(base)
+		files["src/Main.rex"] = tt.main
+		if tt.aGo != "" {
+			files["src/A.go"] = tt.aGo
+		}
+		if _, err := build(t, project(t, files), "src/Main.rex"); err != nil {
+			t.Errorf("%s: %v", tt.name, err)
+		}
+	}
+	files := maps.Clone(base)
+	files["src/Main.rex"] = "import A (f)\n\nexport\nmain _ = f 2\n"
+	if _, err := build(t, project(t, files), "src/Main.rex"); err == nil || !strings.Contains(err.Error(), "there is no file src/A.go") {
+		t.Errorf("B is not part of the program: %v", err)
 	}
 }
 

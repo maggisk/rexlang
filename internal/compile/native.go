@@ -30,7 +30,8 @@ func (r *Result) Go() (Files, error) {
 		return nil, err
 	}
 	defer r.phase("Go code")()
-	if err := r.checkGoFunctions(prog); err != nil {
+	companions, err := r.goCompanions(prog)
+	if err != nil {
 		return nil, err
 	}
 	emit := codegen.EmitGo
@@ -46,15 +47,14 @@ func (r *Result) Go() (Files, error) {
 		"runtime.go": codegen.RuntimeSource(),
 		"go.mod":     goMod("rex_program", r.goRequires()),
 	}
-	for _, m := range codegen.CompanionModules(prog) {
-		file := r.sourceOf(m).Companion
+	for _, m := range companions {
 		// Go gives names such as x_test.go and x_windows.go a meaning, so they end
 		// with something else. Some file systems ignore case
-		name := strings.ToLower(notInNames.ReplaceAllString(strings.TrimPrefix(m.Package+"_"+m.Path, "_"), "_"))
+		name := strings.ToLower(notInNames.ReplaceAllString(strings.TrimPrefix(m.ID.Package+"_"+m.ID.Path, "_"), "_"))
 		for files[name+"_rex.go"] != "" {
 			name += "_"
 		}
-		files[name+"_rex.go"] = goPackageMain(file.Text)
+		files[name+"_rex.go"] = goPackageMain(m.Companion.Text)
 	}
 	return files, nil
 }
