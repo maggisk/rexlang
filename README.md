@@ -258,7 +258,7 @@ version = 1
 "Expr: ${1 + 2 + 3}"                   -- "Expr: 6"
 ```
 
-Everything that has a `Show` impl can stand inside `${...}`, which is everything but functions. A string is inserted as it is, and other values as `show` gives them, see [Traits](#traits-typeclasses). Strings without `${` are unchanged. Use `\$` to produce a literal `$`.
+Everything that has a `Show` impl can stand inside `${...}`. Only functions have none, and so neither do `[f]` and `Just f`. A string is inserted as it is, and other values as `show` gives them, see [Traits](#traits-typeclasses). Strings without `${` are unchanged. Use `\$` to produce a literal `$`.
 
 ### Multi-line strings
 
