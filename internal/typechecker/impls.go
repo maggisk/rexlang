@@ -313,7 +313,6 @@ func (tc *checker) usesItself(inst *instance, body core.Expr) string {
 			if tc.traitOfOperator(e.Op) == trait && same(always, e.Left, e.Right) {
 				return "(" + ast.BinopSym[e.Op] + ")"
 			}
-			return cmp.Or(find(e.Left, always), find(e.Right, always && e.Op != "And" && e.Op != "Or"))
 		case *core.Interp:
 			if trait == prelude.Show && slices.ContainsFunc(e.Parts, func(part core.Expr) bool { return same(always, part) }) {
 				return "${...}"
