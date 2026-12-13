@@ -690,6 +690,10 @@ external newBox : a -> Box a
 box = newBox []
 boxes : (Box [Int], Box [String])
 boxes = (box, box)`, 6, []string{"Box [Int]", "Box [String]"}},
+		{"comparing a type that grows and contains functions", `
+type Grow a = End | Grow a (Grow (a -> a))
+same : Grow Int -> Bool
+same g = g == g`, 3, []string{"Grow Int", "functions"}},
 		{"an external that passes a list of cells to a function", `
 external type Cell a
 external withCells : a -> ([Cell a] -> b) -> b

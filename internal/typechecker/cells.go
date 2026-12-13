@@ -85,73 +85,24 @@ import (
 // As long as nobody has chosen it, it belongs to an enclosing function and not to
 // e, or there is no value of that type to find an impl with.
 
-// givesAccess reports whether an external with a type can hand out something
-// that accepts values of a type variable.
+// givesAccess reports whether a function without visible code can hand out
+// something that accepts values of a type variable. It has all the arguments that
+// its type shows.
 func (tc *checker) givesAccess(ty types.Type) bool {
-	visited := map[string]bool{}
 	for {
 		param, result, ok := types.SplitFun(ty)
 		if !ok {
-			return tc.hasAccess(ty, false, visited)
+			return len(tc.accepted(ty)) > 0
 		}
-		if tc.hasAccess(param, true, visited) {
+		found := false
+		tc.visitUsage(param, gives, func(_ types.Type, u usage) {
+			found = found || u&takesTaker != 0
+		})
+		if found {
 			return true
 		}
 		ty = result
 	}
-}
-
-// hasAccess looks for such a thing in a value that the host receives, or else
-// hands out.
-func (tc *checker) hasAccess(ty types.Type, received bool, visited map[string]bool) bool {
-	if !received && len(tc.accepted(ty)) > 0 {
-		return true
-	}
-	con, ok := types.Prune(ty).(types.TCon)
-	if !ok {
-		return false
-	}
-	if con.Name == "Fun" {
-		// Whoever calls a function hands out the argument and receives the result
-		return tc.hasAccess(con.Args[0], !received, visited) || tc.hasAccess(con.Args[1], received, visited)
-	}
-	info := tc.types[con.Name]
-	if info == nil || info.Kind == externalType {
-		for _, arg := range con.Args {
-			// The host can put something into an external type and take something
-			// out of it. A tuple only contains it
-			if tc.hasAccess(arg, received, visited) || con.Name != "Tuple" && tc.hasAccess(arg, !received, visited) {
-				return true
-			}
-		}
-		return false
-	}
-	// A type can contain itself
-	key := types.TypeToString(con)
-	if received {
-		key += " received"
-	}
-	if visited[key] {
-		return false
-	}
-	if len(visited) > 1000 {
-		return true // it contains itself with ever larger arguments: assume the worst
-	}
-	visited[key] = true
-	for _, arg := range con.Args {
-		if tc.hasAccess(arg, received, visited) {
-			return true
-		}
-	}
-	values := info.substitution(con.Args)
-	for _, ctor := range info.Ctors {
-		for _, arg := range ctor.Args {
-			if tc.hasAccess(substituteNames(arg, values), received, visited) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // canMakeCells reports whether mentioning a name can create cells.

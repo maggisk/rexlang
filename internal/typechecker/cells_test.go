@@ -239,6 +239,11 @@ func TestExternalsThatGiveAccess(t *testing.T) {
 		{"Use a b -> b", true},
 		{"((b -> Cell a) -> b) -> b", true},
 		{"Cell (a -> Int) -> Int", true}, // it can put a function into the cell
+		{"Cell (Cell a) -> Int", true},
+		{"(Ref (a -> Int) -> b) -> b", true},
+		{"Grow (Cell a -> b) -> b", true},
+		{"Give a b -> b", true},
+		{"Int -> Perfect (Cell a)", true},
 
 		{"Cell a -> a", false},
 		{"Cell a -> a -> ()", false},
@@ -251,6 +256,11 @@ func TestExternalsThatGiveAccess(t *testing.T) {
 		{"[a -> Int] -> [a] -> Int", false},
 		{"Use Int b -> b", false},
 		{"Tree a -> [a]", false},
+		{"(((a -> Int) -> Int) -> Int) -> Int", false},
+		{"Grow a -> Int", false},
+		{"Perfect a -> Perfect a", false},
+		{"Perfect (a -> Int) -> Int", false},
+		{"This a -> That a -> Int", false},
 	}
 	for _, tt := range tests {
 		exprs, err := parser.Parse(`
@@ -258,6 +268,12 @@ external type Cell a
 type Ref a = Ref Int
 type Use a b = Use (Cell a -> b)
 type Tree a = Leaf | Node (Tree a) a (Tree a)
+type Perfect a = Zero a | Succ (Perfect (a, a))
+type Grow a = Grow a (Grow [a]) (Grow (a, a)) | End
+type This a = This (That a) (This [a]) | NoThis
+type That a = That (This (a, a)) (That (That a)) | NoThat a
+type Give a b = Give (Got a -> b)
+type Got a = Got (Cell a)
 external f : ` + tt.ty)
 		if err != nil {
 			t.Fatal(err)

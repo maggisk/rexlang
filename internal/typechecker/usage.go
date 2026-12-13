@@ -7,19 +7,42 @@ import "github.com/maggisk/rexlang/internal/types"
 type usage uint8
 
 const (
-	gives usage = 1 << iota // a value can hand out something of the argument type
-	takes                   // a value can accept something of the argument type
-	holds                   // a value contains something of the argument type
+	gives      usage = 1 << iota // a value can hand out something of the argument type
+	takes                        // a value can accept something of the argument type
+	takesTaker                   // a value can accept something that takes something of it
+	holds                        // a value contains something of the argument type
+
+	// The bits that say how to get from a value to something of the argument type
+	passes = gives | takes | takesTaker
 )
 
 // flipped is the usage seen from the other side of an arrow.
 func (u usage) flipped() usage {
-	out := u &^ (gives | takes)
+	out := u &^ passes
 	if u&gives != 0 {
 		out |= takes
 	}
 	if u&takes != 0 {
-		out |= gives
+		out |= gives | takesTaker
+	}
+	return out
+}
+
+// through is the usage of something that values of a type depend on as inner
+// says, when the type itself is used as u says.
+func (u usage) through(inner usage) usage {
+	out := usage(0)
+	if inner&gives != 0 {
+		out |= u & passes
+	}
+	if inner&takes != 0 {
+		out |= u.flipped() & passes
+	}
+	if inner&takesTaker != 0 {
+		out |= u.flipped().flipped() & passes
+	}
+	if inner&holds != 0 {
+		out |= u & holds
 	}
 	return out
 }
@@ -82,7 +105,7 @@ func (tc *checker) visitUsage(ty types.Type, u usage, visit func(types.Type, usa
 	}
 	function := false
 	argument := func(arg types.Type, u usage) {
-		if u&(gives|takes) != 0 && tc.visitUsage(arg, u, visit) && u&holds != 0 {
+		if u&passes != 0 && tc.visitUsage(arg, u, visit) && u&holds != 0 {
 			function = true
 		}
 	}
@@ -99,9 +122,9 @@ func (tc *checker) visitUsage(ty types.Type, u usage, visit func(types.Type, usa
 	}
 	info := tc.types[con.Name]
 	if info == nil || info.Kind == externalType {
-		// The host language can do anything with it
+		// The host language can put something into it and take it out again
 		for _, arg := range con.Args {
-			argument(arg, gives|takes)
+			argument(arg, u.through(gives|takes))
 		}
 		return false
 	}
@@ -109,17 +132,7 @@ func (tc *checker) visitUsage(ty types.Type, u usage, visit func(types.Type, usa
 		if i >= len(info.uses) {
 			break
 		}
-		through := usage(0)
-		if info.uses[i]&gives != 0 {
-			through |= u & (gives | takes)
-		}
-		if info.uses[i]&takes != 0 {
-			through |= u.flipped() & (gives | takes)
-		}
-		if info.uses[i]&holds != 0 {
-			through |= u & holds
-		}
-		argument(arg, through)
+		argument(arg, u.through(info.uses[i]))
 	}
 	return function || info.holdsFunction
 }
