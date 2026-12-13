@@ -11,24 +11,38 @@ import (
 )
 
 // Verify checks that a program makes sense: that types fit together, that names are
-// defined where they are used, and that evidence proves what it has to. It does for
-// the IR what core.Verify does for the typed tree, and finds what went wrong between
-// the two. It returns the first problem of each definition.
+// defined where they are used, that evidence proves what it has to and only refers to
+// impls of the program, and that every definition has the type that it has in the typed
+// tree and comes after those that it mentions. It does for the IR what core.Verify does
+// for the typed tree, and finds what went wrong between the two. It returns the first
+// problem of each definition.
+//
+// It does not compare what definitions do. The conformance suite finds it if they do
+// something else, or in another order.
 func Verify(p *Program) error {
-	v := &verifier{Scope: core.NewScope(p.Tree), defined: map[*symbol.Symbol]bool{}, impls: map[*core.Impl]bool{}, bound: map[*symbol.Symbol]bool{}}
+	v := &verifier{
+		Scope:    core.NewScope(p.Tree),
+		defined:  map[*symbol.Symbol]int{},
+		types:    map[*symbol.Symbol]bool{},
+		impls:    map[*core.Impl]bool{},
+		evidence: map[*core.ByImpl]bool{},
+		bindings: map[*symbol.Symbol]*core.Binding{},
+		bound:    map[*symbol.Symbol]bool{},
+	}
 	v.Module = len(p.Tree.Modules) // the modules are one program now
-	Definitions(p, func(s *symbol.Symbol, _ Expr) { v.defined[s] = true })
-	for _, d := range p.Decls {
-		switch d := d.(type) {
-		case DExternal:
-			v.defined[d.Sym] = true
-		case DImpl:
-			v.impls[d.Impl] = true
-		case DType:
-			for _, c := range d.Decl.Ctors {
-				v.defined[c.Sym] = true
+	for _, m := range p.Tree.Modules {
+		local := func(e core.Expr) bool {
+			if let, ok := e.(*core.Let); ok {
+				v.binds(let.Group)
+			}
+			return true
+		}
+		for _, step := range m.Steps {
+			if step.Group != nil {
+				v.binds(step.Group)
 			}
 		}
+		m.Each(func(body core.Expr) { core.Walk(body, local) })
 	}
 	var problems []error
 	check := func(name string, what func()) {
@@ -43,15 +57,54 @@ func Verify(p *Program) error {
 		}()
 		what()
 	}
-	for _, d := range p.Decls {
+	for i, d := range p.Decls {
+		define := func(s *symbol.Symbol) {
+			check(s.Qualified(), func() {
+				if _, twice := v.defined[s]; twice {
+					fail("it is defined twice")
+				}
+				v.defined[s] = i
+			})
+		}
+		switch d := d.(type) {
+		case DLet:
+			if d.Sym.Name != "_" {
+				define(d.Sym)
+			}
+		case DLetRec:
+			for _, b := range d.Bindings {
+				define(b.Sym)
+			}
+		case DExternal:
+			define(d.Sym)
+		case DType:
+			v.types[d.Sym] = true
+			for _, c := range d.Decl.Ctors {
+				define(c.Sym)
+			}
+		case DImpl:
+			if v.impls[d.Impl] {
+				check(fmt.Sprintf("impl %s %s", d.Trait.Name, d.Target), func() { fail("it is there twice") })
+			}
+			v.impls[d.Impl] = true
+		}
+	}
+	for i, d := range p.Decls {
+		v.at = i
 		switch d := d.(type) {
 		case DLet:
 			check(d.Sym.Qualified(), func() {
+				_, isFunction := d.Body.(EComplex)
+				if isFunction {
+					_, isFunction = d.Body.(EComplex).C.(CLambda)
+				}
+				v.definition(d.Sym, d.Scheme, d.PerUse, isFunction, true)
 				v.general(d.Scheme, func() types.Type { return v.expr(d.Body) })
 			})
 		case DLetRec:
 			for _, b := range d.Bindings {
 				check(b.Sym.Qualified(), func() {
+					v.definition(b.Sym, b.Scheme, false, true, true)
 					v.general(b.Scheme, func() types.Type { return v.cexpr(b.Bind) })
 				})
 			}
@@ -63,9 +116,7 @@ func Verify(p *Program) error {
 					fail("it is not what evidence refers to")
 				}
 				for i, m := range d.Methods {
-					if m.Sym != d.Impl.Methods[i].Sym {
-						fail("%s stands where %s should be", m.Sym.Name, d.Impl.Methods[i].Sym.Name)
-					}
+					v.like(d.Impl.Methods[i], m.Sym, m.Scheme, m.PerUse)
 					v.general(m.Scheme, func() types.Type { return v.expr(m.Body) })
 				}
 			})
@@ -73,7 +124,11 @@ func Verify(p *Program) error {
 			check("test "+d.Name, func() { v.expr(d.Body) })
 		}
 	}
+	if p.Main != p.Start.Sym {
+		problems = append(problems, errors.New("the program starts with something else than its main"))
+	}
 	if p.Main != nil {
+		v.at = len(p.Decls)
 		check("start", func() {
 			v.same("main", types.TFun(types.TList(types.TString), types.TInt), v.atom(p.Start))
 		})
@@ -84,10 +139,20 @@ func Verify(p *Program) error {
 // verifier stops at the first mistake in a definition, with a panic.
 type verifier struct {
 	*core.Scope
-	defined map[*symbol.Symbol]bool // at top level of the program
-	impls   map[*core.Impl]bool     // of the program
-	bound   map[*symbol.Symbol]bool // local variables that had a value already
-	inScope []*symbol.Symbol        // local variables that have one here
+	at       int                              // the number of the declaration
+	defined  map[*symbol.Symbol]int           // at top level of the program, by the number of the declaration
+	types    map[*symbol.Symbol]bool          // of the program
+	impls    map[*core.Impl]bool              // of the program
+	evidence map[*core.ByImpl]bool            // that only refers to those
+	bindings map[*symbol.Symbol]*core.Binding // all that the typed tree has, also local ones
+	bound    map[*symbol.Symbol]bool          // local variables that had a value already
+	inScope  []*symbol.Symbol                 // local variables that have one here
+}
+
+func (v *verifier) binds(g *core.Group) {
+	for _, b := range g.Bindings {
+		v.bindings[b.Sym] = b
+	}
 }
 
 type mistake struct{ error }
@@ -107,6 +172,47 @@ func (v *verifier) same(what string, want, got types.Type) {
 	if !core.Equal(want, got) {
 		s := types.Printer{}.Types(want, got)
 		fail("%s should be %s, but is %s", what, s[0], s[1])
+	}
+}
+
+// like requires that a definition has the name and the type of one in the typed tree.
+func (v *verifier) like(b *core.Binding, s *symbol.Symbol, scheme types.Scheme, perUse bool) {
+	if s != b.Sym {
+		fail("%s stands where %s should be", s.Name, b.Sym.Name)
+	}
+	if !slices.Equal(scheme.Params, b.Scheme.Params) || !slices.Equal(scheme.Constraints, b.Scheme.Constraints) || !core.Equal(scheme.Ty, b.Scheme.Ty) {
+		fail("the type of %s, or the order of its type parameters and constraints, is not that of the typed tree", s.Name)
+	}
+	if perUse != b.PerUse {
+		fail("PerUse of %s is %v, and in the typed tree %v", s.Name, perUse, b.PerUse)
+	}
+}
+
+// definition does that for a definition. The lowering can add local ones, for values
+// that have no name in the source.
+func (v *verifier) definition(s *symbol.Symbol, scheme types.Scheme, perUse, isFunction, top bool) {
+	if b := v.bindings[s]; b != nil {
+		v.like(b, s, scheme, perUse)
+	} else if top {
+		fail("the typed tree has no %s", s.Name)
+	} else if len(scheme.Constraints) > 0 || perUse {
+		fail("%s needs evidence, but nothing in the typed tree says which", s.Name)
+	}
+	if perUse && isFunction {
+		fail("%s is a function, so nothing is worked out for each use", s.Name)
+	}
+}
+
+// proofs requires that the program has all impls that evidence refers to.
+func (v *verifier) proofs(evidence []core.Evidence) {
+	for _, e := range evidence {
+		if by, ok := e.(*core.ByImpl); ok && !v.evidence[by] {
+			if !v.impls[by.Impl] {
+				fail("the program has no impl %s %s, which evidence refers to", by.Impl.Trait.Name, by.Impl.Target)
+			}
+			v.evidence[by] = true
+			v.proofs(by.Needs)
+		}
 	}
 }
 
@@ -144,11 +250,16 @@ func (v *verifier) atom(a Atom) types.Type {
 	mention := func(s *symbol.Symbol, ty types.Type, args []types.Type, evidence []core.Evidence) {
 		scheme, err := v.Lookup(s)
 		v.must(err)
-		if s.Kind != symbol.Local && s.Kind != symbol.Method && s.Kind != symbol.Builtin && !v.defined[s] {
-			fail("%s is not part of the program", s.Qualified())
+		if s.Kind != symbol.Local && s.Kind != symbol.Method && s.Kind != symbol.Builtin {
+			if at, ok := v.defined[s]; !ok {
+				fail("%s is not part of the program", s.Qualified())
+			} else if at > v.at {
+				fail("%s comes later", s.Qualified())
+			}
 		}
 		used, err := v.Use(scheme, args, evidence)
 		v.must(err)
+		v.proofs(evidence)
 		v.same(s.Name, used, ty)
 	}
 	switch a := a.(type) {
@@ -174,6 +285,8 @@ func (v *verifier) expr(expr Expr) types.Type {
 	case EComplex:
 		return v.cexpr(e.C)
 	case ELet:
+		_, isFunction := e.Bind.(CLambda)
+		v.definition(e.Sym, e.Scheme, e.PerUse, isFunction, false)
 		v.general(e.Scheme, func() types.Type { return v.cexpr(e.Bind) })
 		v.bind(e.Sym, e.Scheme)
 		return v.expr(e.Body)
@@ -185,6 +298,7 @@ func (v *verifier) expr(expr Expr) types.Type {
 			if _, ok := b.Bind.(CLambda); !ok {
 				fail("%s uses itself, but is no function", b.Sym.Name)
 			}
+			v.definition(b.Sym, b.Scheme, false, true, false)
 			v.general(b.Scheme, func() types.Type { return v.cexpr(b.Bind) })
 		}
 		return v.expr(e.Body)
@@ -237,6 +351,9 @@ func (v *verifier) cexpr(c CExpr) types.Type {
 		return c.Ty
 	case CMatch:
 		scrutinee := v.atom(c.Scrutinee)
+		if len(c.Arms) == 0 {
+			fail("a match without arms")
+		}
 		for _, arm := range c.Arms {
 			leave := v.scope()
 			v.pattern(arm.Pat, scrutinee)
@@ -259,7 +376,10 @@ func (v *verifier) cexpr(c CExpr) types.Type {
 		if len(c.Fields) != len(info.Ctors[0].Fields) {
 			fail("%d fields for %s", len(c.Fields), info.Sym.Name)
 		}
-		for _, f := range c.Fields {
+		for i, f := range c.Fields {
+			if slices.ContainsFunc(c.Fields[:i], func(other FieldInit) bool { return other.Name == f.Name }) {
+				fail("field %s is there twice", f.Name)
+			}
 			v.same("field "+f.Name, info.Field(f.Name, args), v.atom(f.Value))
 		}
 		return c.Ty
@@ -311,8 +431,8 @@ func (v *verifier) cexpr(c CExpr) types.Type {
 func (v *verifier) record(ty types.Type, want *symbol.Symbol) (*core.Type, []types.Type) {
 	con, _ := ty.(types.TCon)
 	info := v.Type(con.Sym)
-	if info == nil || !info.Record || con.Sym != want {
-		fail("%s is not the record type %s", types.TypeToString(ty), want.Name)
+	if info == nil || !info.Record || con.Sym != want || !v.types[want] {
+		fail("%s is not the record type %s of the program", types.TypeToString(ty), want.Name)
 	}
 	return info, con.Args
 }
@@ -357,7 +477,7 @@ func (v *verifier) pattern(pat Pattern, ty types.Type) {
 			fail("a pattern for a constructor and a value of type %s", types.TypeToString(ty))
 		}
 		i := slices.IndexFunc(info.Ctors, func(c *core.Ctor) bool { return c.Sym == p.Sym })
-		if i < 0 || len(info.Ctors[i].Args) != len(p.Args) {
+		if i < 0 || len(info.Ctors[i].Args) != len(p.Args) || !v.types[info.Sym] {
 			fail("%s is no constructor of %s", p.Sym.Name, info.Sym.Name)
 		}
 		for j, arg := range p.Args {
@@ -365,7 +485,10 @@ func (v *verifier) pattern(pat Pattern, ty types.Type) {
 		}
 	case PRecord:
 		info, args := v.record(ty, p.Type)
-		for _, f := range p.Fields {
+		for i, f := range p.Fields {
+			if slices.ContainsFunc(p.Fields[:i], func(other PRecordField) bool { return other.Name == f.Name }) {
+				fail("field %s is there twice", f.Name)
+			}
 			v.pattern(f.Pat, info.Field(f.Name, args))
 		}
 	default:

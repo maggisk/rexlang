@@ -96,6 +96,17 @@ least = []
 
 tag texts values = "${texts}${values}"
 
+four = 4
+
+five = four + 1
+
+-- definitions that take several steps, and are general
+blocks x =
+    let
+        empty = [[], []]
+        describe = ping 1 [least, []]
+    in (describe x, describe 1, [1] :: empty, [""] :: empty)
+
 local x =
     let
         twice f y = f (f y)
@@ -179,9 +190,10 @@ func visitNodes(m *core.Module, visit func(reflect.Value)) {
 
 // TestVerifyCatchesEveryChange changes one thing at a time in a tree that is
 // right, everywhere, and requires that the result is rejected: every type, every
-// name, every piece of evidence, every part that can be missing. What makes no
+// name, every piece of evidence, every expression and every pattern. What makes no
 // difference is left out: the type of an external that nothing uses, what a test
-// results in, and the name of something that nothing mentions.
+// results in, and the name of something that nothing mentions. Verify does not notice
+// another literal, a match arm that is gone (see core.Match) or a lost ByType either.
 func TestVerifyCatchesEveryChange(t *testing.T) {
 	p := treeOf(t, everything)
 	main := p.Entries[0]
@@ -425,6 +437,61 @@ func TestVerifyCatchesMistakes(t *testing.T) {
 				}
 			}
 		}, "there is another one"},
+		"a constant before one that it mentions": {func(p *core.Program) {
+			step := func(name string) int {
+				return slices.IndexFunc(p.Entries[0].Steps, func(s core.Step) bool { return s.Group != nil && s.Group.Bindings[0].Sym.Name == name })
+			}
+			s, i, j := p.Entries[0].Steps, step("four"), step("five")
+			s[i], s[j] = s[j], s[i]
+		}, "five: four comes later"},
+		"an impl before a definition that it mentions": {func(p *core.Program) {
+			s := p.Entries[0].Steps
+			i := slices.IndexFunc(s, func(s core.Step) bool {
+				return s.Impl != nil && s.Impl.Trait.Name == "Pretty" && s.Impl.Target.Type.Name == "Tree"
+			})
+			impl := s[i]
+			copy(s[1:], s[:i])
+			s[0] = impl
+		}, "first comes later"},
+		"a group of functions that do not use each other": {func(p *core.Program) {
+			s := p.Entries[0].Steps
+			i := slices.IndexFunc(s, func(s core.Step) bool { return s.Group != nil && s.Group.Bindings[0].Sym.Name == "double" })
+			s[i].Group = &core.Group{Recursive: true, Bindings: []*core.Binding{find(p, "double"), find(p, "unit")}}
+			j := slices.IndexFunc(s, func(s core.Step) bool { return s.Group != nil && s.Group.Bindings[0].Sym.Name == "unit" })
+			p.Entries[0].Steps = slices.Delete(s, j, j+1)
+		}, "a recursive group with parts that do not use each other"},
+		"a name that cannot be mentioned": {func(p *core.Program) {
+			find(p, "double").Body.(*core.Lambda).Param.Name = "_"
+		}, "nothing can mention _"},
+		"a field twice in a pattern": {func(p *core.Program) {
+			core.Walk(find(p, "parts").Body, func(e core.Expr) bool {
+				if m, ok := e.(*core.Match); ok {
+					pat := m.Arms[0].Pat.(*core.PRecord)
+					pat.Fields = append(pat.Fields, core.PField{Name: "name", Pat: &core.PWild{Node: core.Node{Ty: types.TString, At: pat.At}}})
+				}
+				return true
+			})
+		}, "field name is there twice"},
+		"Type:member for something else": {func(p *core.Program) {
+			use(find(p, "five"), "four").ByType = true
+		}, "four is no method"},
+		"an entry that is no module of the program": {func(p *core.Program) {
+			p.Entries = append(p.Entries, &core.Module{ID: &symbol.Module{Path: "Other"}})
+		}, "this one is not in the program"},
+		"tests in a module that is no entry": {func(p *core.Program) {
+			p.Modules[0].Tests = p.Entries[0].Tests
+		}, "it has tests, but is no entry module"},
+		"a part that is not in the whole": {func(p *core.Program) {
+			use(find(p, "five"), "four").At = find(p, "double").Body.Place()
+		}, "which is not in what it is a part of"},
+		"a pattern that ends before it starts": {func(p *core.Program) {
+			core.Walk(find(p, "parts").Body, func(e core.Expr) bool {
+				if m, ok := e.(*core.Match); ok {
+					m.Arms[0].Pat.(*core.PRecord).At.EndLine = 1
+				}
+				return true
+			})
+		}, "has no place in the source"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := treeOf(t, everything)
@@ -433,5 +500,29 @@ func TestVerifyCatchesMistakes(t *testing.T) {
 				t.Errorf("want %q, got %v", tt.want, err)
 			}
 		})
+	}
+}
+
+// The methods of an impl are in the order of the declaration that TraitOf returns.
+func TestTraitOf(t *testing.T) {
+	p := treeOf(t, everything)
+	for _, m := range p.Modules {
+		for _, step := range m.Steps {
+			if step.Impl == nil {
+				continue
+			}
+			trait := p.TraitOf(step.Impl.Trait)
+			if trait == nil || trait.Sym != step.Impl.Trait || len(trait.Methods) != len(step.Impl.Methods) {
+				t.Fatalf("%s: got %v", step.Impl.Trait.Name, trait)
+			}
+			for i, b := range step.Impl.Methods {
+				if trait.Methods[i].Sym != b.Sym {
+					t.Errorf("%s: %s is not method %d of it", trait.Sym.Name, b.Sym.Name, i)
+				}
+			}
+		}
+	}
+	if p.TraitOf(symbol.Num) != nil {
+		t.Error("Num is not declared anywhere")
 	}
 }

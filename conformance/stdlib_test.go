@@ -199,7 +199,8 @@ func programUsing(module string, exports []export) string {
 			fmt.Fprintf(&uses, "        _ = same%d\n", i)
 		}
 		if e.use != "" {
-			fmt.Fprintf(&uses, "        _ = %s\n", e.use)
+			// As an argument, since a value with a constraint that nothing uses is left out
+			fmt.Fprintf(&uses, "        _ = ignore (%s)\n", e.use)
 		}
 	}
 	return fmt.Sprintf("import Std:%s (%s)\n\nignore _ = ()\n%s\nexport\nmain _ =\n    let\n%s    in 0\n", module, &names, &annotations, &uses)

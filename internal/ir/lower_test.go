@@ -77,7 +77,7 @@ func TestLowerFunctionDef(t *testing.T) {
 func TestLowerApp(t *testing.T) {
 	prog := lowerCode(t, "f x = x\ny = f 42\n")
 	s := ir.ProgramToString(prog)
-	if !strings.Contains(s, "f 42") {
+	if !strings.Contains(s, "f[Int] 42") {
 		t.Fatalf("expected application f 42, got:\n%s", s)
 	}
 }
@@ -225,26 +225,99 @@ main _ = a 0
 	}
 }
 
-func TestLowerDump(t *testing.T) {
-	// Visual check — not a real assertion, just prints the IR
+// The text of IR shows everything that decides which impl runs.
+func TestPrint(t *testing.T) {
 	prog := lowerCode(t, `
-type Shape = Circle Float | Rect Float Float
+trait Parse a where
+    parse : String -> a
 
-area s =
-    match s
-        when Circle r ->
-            3.14 * r * r
-        when Rect w h ->
-            w * h
+impl Parse Int where
+    parse _ = 1
+
+impl Parse [a] where
+    parse s = [parse s]
+
+label : (Ord a, Show b) => a -> b -> String
+label a b = if compare a a == EQ then show b else ""
+
+least : Ord a => [a]
+least = []
+
+blocks x =
+    let
+        pairs = [[], []]
+        describe = label [least, []]
+        unused = label [x]
+    in (pairs, describe x ++ describe 1, parse "" + 1, x + x)
 
 main _ = 0
 `)
-	s := ir.ProgramToString(prog)
-	fmt.Println("=== IR dump ===")
-	fmt.Println(s)
-	fmt.Println("===============")
-	// Just verify it doesn't crash and produces output
-	if len(s) == 0 {
-		t.Fatal("expected non-empty IR dump")
+	want := strings.TrimSpace(`
+impl Parse Int
+  parse = \_ -> 1
+
+impl Parse List [a] (Parse a)
+  parse = \s -> let _t = parse[a]{Parse a} s
+in [_t]
+
+label [a, b] (Ord a, Show b) = \a -> \b -> let _t = compare[a]{Ord a} a
+in let _t = _t a
+in let _t = _t Eq EQ
+in if _t then
+    show[b]{Show b} b
+else
+    ""
+
+least [a] (Ord a) per use = []
+
+blocks [a, b] (Num a, Ord a, Show a) = \x -> let pairs [d] = { let _t = []
+in let _t = []
+in [_t, _t] }
+in let describe [c] (Show c) per use = { let _t = []
+in let _t = [least[_]{Ord _}, _t]
+in label[[[_]], c]{Ord List[[_]]{Ord List[_]{Ord _}}, Show c} _t }
+in let _t = describe[a]{Show a} x
+in let _t = describe[Int]{Show Int} 1
+in let _t = _t Concat _t
+in let _t = Int:parse[Int]{Parse Int} ""
+in let _t = _t Add 1
+in let _t = x Add{Num a} x
+in (pairs[b], _t, _t, _t)
+`)
+	if got := ir.ProgramToString(prog); !strings.Contains(got, want) {
+		t.Errorf("got\n%s", got)
+	}
+}
+
+// A general local definition keeps its steps to itself. One that needs evidence is left
+// out if nothing uses it: nothing would say which.
+func TestLowerLocalDefinitions(t *testing.T) {
+	prog := lowerCode(t, `
+label : (Ord a, Show b) => a -> b -> String
+label a b = if compare a a == EQ then show b else ""
+
+blocks x =
+    let
+        pairs = [[], []]
+        describe = label [[x], []]
+        unused = label [x]
+        dropped = show
+    in (pairs, describe x ++ describe 1)
+
+main _ = 0
+`)
+	body := prog.Decls[1].(ir.DLet).Body.(ir.EComplex).C.(ir.CLambda).Body
+	var got []string
+	for {
+		let, ok := body.(ir.ELet)
+		if !ok {
+			break
+		}
+		_, isBlock := let.Bind.(ir.CBlock)
+		got = append(got, fmt.Sprintf("%s per use: %v, block: %v", let.Sym.Name, let.PerUse, isBlock))
+		body = let.Body
+	}
+	if want := "pairs per use: false, block: true\ndescribe per use: true, block: true"; !strings.HasPrefix(strings.Join(got, "\n"), want) || strings.Contains(strings.Join(got, " "), "unused") {
+		t.Errorf("got\n%s", strings.Join(got, "\n"))
 	}
 }

@@ -17,12 +17,12 @@ func show(tys ...types.Type) []string { return types.Printer{}.Types(tys...) }
 //
 //	nested [a] (Show a) : Int -> a -> String =
 //	    \n -> \x -> ... nested[List a]{Show List[a]{Show a}} ...
-func (b *Binding) String() string { return newPrinter().binding(b, "") }
+func (b *Binding) String() string { return NewPrinter().binding(b, "") }
 
 // String returns an impl as text, in the same way.
 func (i *Impl) String() string {
-	p := newPrinter()
-	out := fmt.Sprintf("impl %s %s%s", i.Trait.Name, i.Target, p.scheme(i.Scheme))
+	p := NewPrinter()
+	out := fmt.Sprintf("impl %s %s%s", i.Trait.Name, i.Target, p.Scheme(i.Scheme))
 	for _, m := range i.Methods {
 		out += "\n" + indent(p.binding(m, ""))
 	}
@@ -30,19 +30,19 @@ func (i *Impl) String() string {
 }
 
 // String returns a test as text.
-func (t *Test) String() string { return newPrinter().expr(t.Body) }
+func (t *Test) String() string { return NewPrinter().expr(t.Body) }
 
-// printer gives type parameters names that stay the same in a whole text.
-type printer struct {
+// Printer gives type parameters names that stay the same in a whole text.
+type Printer struct {
 	names map[*types.Param]*types.Param
 	taken map[string]bool
 }
 
-func newPrinter() *printer {
-	return &printer{names: map[*types.Param]*types.Param{}, taken: map[string]bool{}}
+func NewPrinter() *Printer {
+	return &Printer{names: map[*types.Param]*types.Param{}, taken: map[string]bool{}}
 }
 
-func (p *printer) param(param *types.Param) *types.Param {
+func (p *Printer) param(param *types.Param) *types.Param {
 	if named := p.names[param]; named != nil {
 		return named
 	}
@@ -56,7 +56,7 @@ func (p *printer) param(param *types.Param) *types.Param {
 	return named
 }
 
-func (p *printer) typ(ty types.Type) string {
+func (p *Printer) typ(ty types.Type) string {
 	return show(types.Map(ty, func(leaf types.Type) types.Type {
 		if param, ok := leaf.(*types.Param); ok {
 			return p.param(param)
@@ -65,7 +65,8 @@ func (p *printer) typ(ty types.Type) string {
 	}))[0]
 }
 
-func (p *printer) types(tys []types.Type) string {
+// Types returns types as they stand after a name, such as [Int, List a], or "".
+func (p *Printer) Types(tys []types.Type) string {
 	if len(tys) == 0 {
 		return ""
 	}
@@ -76,7 +77,8 @@ func (p *printer) types(tys []types.Type) string {
 	return "[" + strings.Join(parts, ", ") + "]"
 }
 
-func (p *printer) evidence(evidence []Evidence) string {
+// Evidence returns evidence as it stands after that, such as {Show Int}, or "".
+func (p *Printer) Evidence(evidence []Evidence) string {
 	if len(evidence) == 0 {
 		return ""
 	}
@@ -84,7 +86,7 @@ func (p *printer) evidence(evidence []Evidence) string {
 	for i, e := range evidence {
 		switch e := e.(type) {
 		case *ByImpl:
-			parts[i] = fmt.Sprintf("%s %s%s%s", e.Impl.Trait.Name, e.Impl.Target, p.types(e.Types), p.evidence(e.Needs))
+			parts[i] = fmt.Sprintf("%s %s%s%s", e.Impl.Trait.Name, e.Impl.Target, p.Types(e.Types), p.Evidence(e.Needs))
 		case Given:
 			parts[i] = e.Trait.Name + " " + p.param(e.Param).Name
 		case Number:
@@ -98,7 +100,8 @@ func (p *printer) evidence(evidence []Evidence) string {
 	return "{" + strings.Join(parts, ", ") + "}"
 }
 
-func (p *printer) scheme(s types.Scheme) string {
+// Scheme returns the parameters and constraints of a type, such as [a] (Show a), or "".
+func (p *Printer) Scheme(s types.Scheme) string {
 	out := ""
 	if len(s.Params) > 0 {
 		names := make([]string, len(s.Params))
@@ -117,17 +120,17 @@ func (p *printer) scheme(s types.Scheme) string {
 	return out
 }
 
-func (p *printer) binding(b *Binding, prefix string) string {
+func (p *Printer) binding(b *Binding, prefix string) string {
 	perUse := ""
 	if b.PerUse {
 		perUse = " per use"
 	}
-	return fmt.Sprintf("%s%s%s : %s =%s\n%s", prefix, b.Sym.Name, p.scheme(b.Scheme), p.typ(b.Scheme.Ty), perUse, indent(p.expr(b.Body)))
+	return fmt.Sprintf("%s%s%s : %s =%s\n%s", prefix, b.Sym.Name, p.Scheme(b.Scheme), p.typ(b.Scheme.Ty), perUse, indent(p.expr(b.Body)))
 }
 
 func indent(text string) string { return "    " + strings.ReplaceAll(text, "\n", "\n    ") }
 
-func (p *printer) exprs(exprs []Expr) string {
+func (p *Printer) exprs(exprs []Expr) string {
 	parts := make([]string, len(exprs))
 	for i, e := range exprs {
 		parts[i] = p.expr(e)
@@ -136,7 +139,7 @@ func (p *printer) exprs(exprs []Expr) string {
 }
 
 // atom returns an expression as a part of another one.
-func (p *printer) atom(expr Expr) string {
+func (p *Printer) atom(expr Expr) string {
 	switch expr.(type) {
 	case *App, *Lambda, *Let, *If, *Match, *Binary, *Negate, *Assert:
 		return "(" + p.expr(expr) + ")"
@@ -144,7 +147,7 @@ func (p *printer) atom(expr Expr) string {
 	return p.expr(expr)
 }
 
-func (p *printer) expr(expr Expr) string {
+func (p *Printer) expr(expr Expr) string {
 	switch e := expr.(type) {
 	case *Int:
 		return fmt.Sprint(e.Value)
@@ -157,7 +160,7 @@ func (p *printer) expr(expr Expr) string {
 	case *Unit:
 		return "()"
 	case *Var:
-		return e.Sym.Name + p.types(e.Types) + p.evidence(e.Evidence)
+		return e.Sym.Name + p.Types(e.Types) + p.Evidence(e.Evidence)
 	case *Lambda:
 		return "\\" + e.Param.Name + " -> " + p.expr(e.Body)
 	case *App:
@@ -189,11 +192,11 @@ func (p *printer) expr(expr Expr) string {
 	case *Binary:
 		number := ""
 		if e.Number != nil {
-			number = p.evidence([]Evidence{e.Number})
+			number = p.Evidence([]Evidence{e.Number})
 		}
 		return fmt.Sprintf("%s %s%s %s", p.atom(e.Left), ast.BinopSym[e.Op], number, p.atom(e.Right))
 	case *Negate:
-		return "-" + p.evidence([]Evidence{e.Number}) + p.atom(e.Expr)
+		return "-" + p.Evidence([]Evidence{e.Number}) + p.atom(e.Expr)
 	case *List:
 		return "[" + p.exprs(e.Items) + "]"
 	case *Tuple:
@@ -223,7 +226,7 @@ func (p *printer) expr(expr Expr) string {
 	return fmt.Sprintf("<%T>", expr)
 }
 
-func (p *printer) pattern(pat Pattern) string {
+func (p *Printer) pattern(pat Pattern) string {
 	all := func(pats []Pattern) []string {
 		parts := make([]string, len(pats))
 		for i, sub := range pats {
@@ -278,7 +281,7 @@ func (g *Group) String() string {
 		if i > 0 {
 			keyword = "\nand "
 		}
-		out += newPrinter().binding(b, keyword)
+		out += NewPrinter().binding(b, keyword)
 	}
 	return out
 }

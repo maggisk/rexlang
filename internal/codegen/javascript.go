@@ -1108,20 +1108,6 @@ func (g *jsGen) emitBinop(c ir.CBinop) error {
 		g.emitAtom(c.Right)
 		g.buf.WriteString(") >= 0)")
 		return nil
-	case "And":
-		g.buf.WriteString("(")
-		g.emitAtom(c.Left)
-		g.buf.WriteString(" && ")
-		g.emitAtom(c.Right)
-		g.buf.WriteString(")")
-		return nil
-	case "Or":
-		g.buf.WriteString("(")
-		g.emitAtom(c.Left)
-		g.buf.WriteString(" || ")
-		g.emitAtom(c.Right)
-		g.buf.WriteString(")")
-		return nil
 	case "Concat":
 		g.buf.WriteString("(")
 		g.emitAtom(c.Left)

@@ -11,8 +11,8 @@ import (
 	"github.com/maggisk/rexlang/internal/types"
 )
 
-// Lower turns a typed program into IR. Everything comes after what it uses, as far
-// as possible. With tests, the result has the tests of the entry module. Otherwise it
+// Lower turns a typed program into IR. Every definition and impl comes after the
+// definitions that it mentions, see core.Module. With tests, the result has the tests of the entry module. Otherwise it
 // starts with its main, if the type checker was asked for that.
 func Lower(p *core.Program, tests bool) *Program {
 	entry := p.Entries[0]
@@ -271,7 +271,8 @@ func (l *lowerer) variable(e *core.Var) Atom {
 }
 
 // let lowers a local definition. A value that nothing mentions is worked out
-// anyway, since that can do something, but a function is left out.
+// anyway, since that can do something. A function is left out, and so is a value with a
+// constraint: that does nothing (see core.Binding), and no use says which impl it needs.
 func (l *lowerer) let(e *core.Let) Expr {
 	rest := l.expr(e.Body) // first, because it can turn out that this mentions less
 	if e.Group.Recursive {
@@ -280,7 +281,7 @@ func (l *lowerer) let(e *core.Let) Expr {
 	b := e.Group.Bindings[0]
 	let := ELet{Sym: b.Sym, Scheme: b.Scheme, PerUse: b.PerUse, Body: rest}
 	if l.mentions[b.Sym] == 0 {
-		if _, isFunction := b.Body.(*core.Lambda); isFunction {
+		if _, isFunction := b.Body.(*core.Lambda); isFunction || b.PerUse {
 			l.count(b.Body, -1)
 			return rest
 		}

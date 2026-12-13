@@ -62,7 +62,7 @@ type (
 	// the function.
 	Lambda struct {
 		Node
-		Param *symbol.Symbol // its name is _ if the body does not use it
+		Param *symbol.Symbol // if its name is _, nothing mentions it
 		Body  Expr
 	}
 	App struct {
@@ -78,7 +78,8 @@ type (
 		Node
 		Cond, Then, Else Expr
 	}
-	// Match has at least one arm, and one of them matches.
+	// Match has at least one arm. The checker only accepts a program if one of them
+	// matches whatever the value is, which Verify does not look at.
 	Match struct {
 		Node
 		Scrutinee Expr

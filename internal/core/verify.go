@@ -24,6 +24,7 @@ func Verify(p *Program) (err error) {
 	v := &verifier{
 		Scope: NewScope(p),
 		bound: map[*symbol.Symbol]bool{},
+		steps: map[*symbol.Symbol]int{},
 	}
 	defer func() { // something is missing in the tree, such as an expression
 		if r := recover(); r != nil {
@@ -39,7 +40,8 @@ func Verify(p *Program) (err error) {
 	}
 	for i, m := range p.Modules {
 		v.Module, v.current = i, m
-		for _, step := range m.Steps {
+		for j, step := range m.Steps {
+			v.at = j
 			v.step(step)
 		}
 	}
@@ -47,11 +49,22 @@ func Verify(p *Program) (err error) {
 		v.Module, v.current = len(p.Modules), m // a test can import later modules
 		for _, t := range m.Tests {
 			v.where = fmt.Sprintf("test %q", t.Name)
+			v.at = len(m.Steps)
 			v.expr(t.Body)
+		}
+		if len(m.Tests) > 0 && !slices.Contains(p.Entries, m) {
+			v.fail(nil, "it has tests, but is no entry module")
+		}
+	}
+	for _, m := range p.Entries {
+		if !slices.Contains(p.Modules, m) {
+			v.where, v.current = "entry modules", m
+			v.fail(nil, "this one is not in the program")
 		}
 	}
 	if p.Start != nil {
 		v.where, v.current = "start", p.Entries[0]
+		v.at = len(v.current.Steps)
 		if p.Start.Sym.Kind != symbol.Value || p.Start.Sym.Module != v.current.ID {
 			v.fail(p.Start, "the program starts in another module")
 		}
@@ -77,6 +90,9 @@ type verifier struct {
 	current *Module
 	where   string                  // the definition that is being looked at
 	bound   map[*symbol.Symbol]bool // what was defined or bound already
+	steps   map[*symbol.Symbol]int  // the number of the step that defines something
+	at      int                     // the number of this step
+	within  diag.Span               // the expression that this one is in
 
 	problems []string
 }
@@ -155,7 +171,7 @@ func (v *verifier) declarations(m *Module) {
 		v.defines(e.Sym, symbol.External)
 		v.scheme(e.Scheme)()
 	}
-	for _, step := range m.Steps {
+	for i, step := range m.Steps {
 		if (step.Group == nil) == (step.Impl == nil) {
 			v.fail(nil, "a step is neither a group nor an impl")
 		}
@@ -163,6 +179,7 @@ func (v *verifier) declarations(m *Module) {
 			for _, b := range step.Group.Bindings {
 				v.where = b.Sym.Name
 				v.defines(b.Sym, symbol.Value)
+				v.steps[b.Sym] = i
 			}
 		}
 	}
@@ -306,23 +323,69 @@ func (v *verifier) group(g *Group, top bool) (leave func()) {
 		if b.PerUse != (len(b.Scheme.Constraints) > 0 && !isFunction) {
 			v.fail(b.Body, "PerUse is %v", b.PerUse)
 		}
-		if len(g.Bindings) == 1 {
-			itself := false
-			Walk(b.Body, func(e Expr) bool {
-				mentioned, ok := e.(*Var)
-				itself = itself || ok && mentioned.Sym == b.Sym
-				return true
-			})
-			if itself != g.Recursive {
-				v.fail(b.Body, "it mentions itself: %v, but Recursive is %v", itself, g.Recursive)
-			}
-		}
 		v.where = outer
+	}
+	if !usesItself(g) && g.Recursive {
+		v.fail(nil, "a recursive group with parts that do not use each other")
+	} else if usesItself(g) && !g.Recursive {
+		v.fail(nil, "it mentions itself, but is not recursive")
 	}
 	if !top && !g.Recursive {
 		leave = enter()
 	}
 	return leave
+}
+
+// usesItself reports whether every binding of a group uses every other one, and itself,
+// directly or through others.
+func usesItself(g *Group) bool {
+	index := make(map[*symbol.Symbol]int, len(g.Bindings))
+	for i, b := range g.Bindings {
+		index[b.Sym] = i
+	}
+	uses, usedBy := make([][]int, len(g.Bindings)), make([][]int, len(g.Bindings))
+	for i, b := range g.Bindings {
+		Walk(b.Body, func(e Expr) bool {
+			if mentioned, ok := e.(*Var); ok {
+				if j, ok := index[mentioned.Sym]; ok {
+					uses[i] = append(uses[i], j)
+					usedBy[j] = append(usedBy[j], i)
+				}
+			}
+			return true
+		})
+	}
+	// Everything leads to the first one, and that to everything
+	for _, next := range [][][]int{uses, usedBy} {
+		reached, queue := make(map[int]bool, len(next)), slices.Clone(next[0])
+		for len(queue) > 0 {
+			i := queue[len(queue)-1]
+			if queue = queue[:len(queue)-1]; !reached[i] {
+				reached[i] = true
+				queue = append(queue, next[i]...)
+			}
+		}
+		if len(reached) < len(g.Bindings) {
+			return false
+		}
+	}
+	return true
+}
+
+// place checks where something is in the source: in the expression that it is a part
+// of. The result makes it the place that its own parts are in, until it is called.
+func (v *verifier) place(of interface{ Place() diag.Span }) (leave func()) {
+	at, outer := of.Place(), v.within
+	before := func(line, col, otherLine, otherCol int32) bool {
+		return line < otherLine || line == otherLine && col < otherCol
+	}
+	if at.Line < 1 || at.Col < 1 || !before(at.Line, at.Col, at.EndLine, at.EndCol) {
+		v.fail(of, "%T has no place in the source: %v", of, at)
+	} else if outer != (diag.Span{}) && (before(at.Line, at.Col, outer.Line, outer.Col) || before(outer.EndLine, outer.EndCol, at.EndLine, at.EndCol)) {
+		v.fail(of, "%T is at %v, which is not in what it is a part of, at %v", of, at, outer)
+	}
+	v.within = at
+	return func() { v.within = outer }
 }
 
 // bind notes that a local name gets its value. Each does so at one place.
@@ -348,9 +411,7 @@ func (v *verifier) binding(b *Binding) {
 // ---------------------------------------------------------------------------
 
 func (v *verifier) expr(expr Expr) {
-	if at := expr.Place(); at.Line < 1 || at.Col < 1 || at.EndLine < at.Line || at.EndLine == at.Line && at.EndCol <= at.Col {
-		v.fail(expr, "%T has no place in the source: %v", expr, at)
-	}
+	defer v.place(expr)()
 	if expr.Type() == nil {
 		v.fail(expr, "%T has no type", expr)
 		return
@@ -394,6 +455,15 @@ func (v *verifier) expr(expr Expr) {
 			return
 		}
 		v.equal(e, e.Sym.Name, ty, e.Ty)
+		if e.Sym.Name == "_" {
+			v.fail(e, "nothing can mention _")
+		}
+		if e.ByType && e.Sym.Kind != symbol.Method {
+			v.fail(e, "%s is no method, so it cannot be Type:%s", e.Sym.Name, e.Sym.Name)
+		}
+		if step, ok := v.steps[e.Sym]; ok && e.Sym.Module == v.current.ID && step > v.at {
+			v.fail(e, "%s comes later", e.Sym.Name)
+		}
 
 	case *Lambda:
 		param, result, ok := types.SplitFun(e.Ty)
@@ -570,9 +640,7 @@ func (v *verifier) pattern(pat Pattern, ty types.Type, names *[]*symbol.Symbol) 
 		v.fail(pat, "a pattern without a type")
 		return
 	}
-	if at := pat.Place(); at.Line < 1 || at.Col < 1 {
-		v.fail(pat, "%T has no place in the source", pat)
-	}
+	defer v.place(pat)()
 	v.equal(pat, "pattern", ty, pat.Type())
 	is := func(ty types.Type) {
 		v.equal(pat, strings.TrimPrefix(fmt.Sprintf("%T", pat), "*core."), ty, pat.Type())
@@ -626,6 +694,11 @@ func (v *verifier) pattern(pat Pattern, ty types.Type, names *[]*symbol.Symbol) 
 			v.pattern(arg, types.Substitute(info.Ctors[i].Args[j], info.Params, con.Args), names)
 		}
 	case *PRecord:
+		for i, f := range p.Fields {
+			if slices.ContainsFunc(p.Fields[:i], func(other PField) bool { return other.Name == f.Name }) {
+				v.fail(p, "field %s is there twice", f.Name)
+			}
+		}
 		info := v.Type(con.Sym)
 		if info == nil || !info.Record {
 			v.fail(pat, "a pattern for a record and a value of type %s", show(ty)[0])

@@ -1129,20 +1129,6 @@ func (g *goGen) emitBinop(c ir.CBinop) error {
 		g.emitAtom(c.Right)
 		g.buf.WriteString(") >= 0)")
 		return nil
-	case "And":
-		g.buf.WriteString("(")
-		g.emitAtomAsBool(c.Left)
-		g.buf.WriteString(" && ")
-		g.emitAtomAsBool(c.Right)
-		g.buf.WriteString(")")
-		return nil
-	case "Or":
-		g.buf.WriteString("(")
-		g.emitAtomAsBool(c.Left)
-		g.buf.WriteString(" || ")
-		g.emitAtomAsBool(c.Right)
-		g.buf.WriteString(")")
-		return nil
 	case "Concat":
 		g.buf.WriteString("(")
 		g.emitAtomAsString(c.Left)
@@ -1651,15 +1637,6 @@ func (g *goGen) emitAtomAsFloat(a ir.Atom) {
 	}
 	g.buf.WriteString(g.atomStr(a))
 	g.buf.WriteString(".(float64)")
-}
-
-func (g *goGen) emitAtomAsBool(a ir.Atom) {
-	if _, ok := a.(ir.ABool); ok {
-		g.emitAtom(a)
-		return
-	}
-	g.buf.WriteString(g.atomStr(a))
-	g.buf.WriteString(".(bool)")
 }
 
 func (g *goGen) emitAtomAsString(a ir.Atom) {

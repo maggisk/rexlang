@@ -67,18 +67,22 @@ type Program struct {
 	// What the modules declare, once somebody asked for it. It has indexed modules
 	schemes map[*symbol.Symbol]types.Scheme
 	types   map[*symbol.Symbol]*Type
+	traits  map[*symbol.Symbol]*Trait
 	indexed int
 }
 
 func (p *Program) index() {
 	if p.schemes == nil {
-		p.schemes, p.types = map[*symbol.Symbol]types.Scheme{}, map[*symbol.Symbol]*Type{}
+		p.schemes, p.types, p.traits = map[*symbol.Symbol]types.Scheme{}, map[*symbol.Symbol]*Type{}, map[*symbol.Symbol]*Trait{}
 	}
 	for ; p.indexed < len(p.Modules); p.indexed++ {
 		m := p.Modules[p.indexed]
 		m.declared(func(s *symbol.Symbol, scheme types.Scheme) { p.schemes[s] = scheme })
 		for _, t := range m.Types {
 			p.types[t.Sym] = t
+		}
+		for _, t := range m.Traits {
+			p.traits[t.Sym] = t
 		}
 	}
 }
@@ -99,6 +103,13 @@ func (p *Program) TypeOf(s *symbol.Symbol) *Type {
 	return p.types[s]
 }
 
+// TraitOf returns the declaration of a trait, or nil for Num. Every impl of it has the
+// methods in the same order.
+func (p *Program) TraitOf(s *symbol.Symbol) *Trait {
+	p.index()
+	return p.traits[s]
+}
+
 // Module is a module of the program.
 type Module struct {
 	ID     *symbol.Module
@@ -107,8 +118,10 @@ type Module struct {
 	Types     []*Type
 	Traits    []*Trait
 	Externals []*External
-	// Steps are the definitions and impls, each after what it uses, as far as that
-	// is possible: the order in which constants can be evaluated.
+	// Steps are the definitions and impls, each after the definitions that it mentions.
+	// So a constant comes after those that it needs to be evaluated, with one exception
+	// that nothing here takes care of: an impl that its evidence refers to can come
+	// later, and mention constants that do too.
 	Steps []Step
 	Tests []*Test // only of an entry module
 }
@@ -224,7 +237,7 @@ type Group struct {
 // then have constraints on the same types. Nevertheless each has type parameters of
 // its own, and mentions the others like anybody else, with types and evidence.
 type Binding struct {
-	Sym    *symbol.Symbol // its name is _ if nothing can mention it
+	Sym    *symbol.Symbol // if its name is _, nothing mentions it
 	Scheme types.Scheme
 	Body   Expr
 	// PerUse says that there is no one value to keep: Body is evaluated for each
@@ -272,6 +285,9 @@ type Test struct {
 // trait and a type, so there is no choice involved. Nothing changes evidence after
 // it was made, and the same piece can be in several places. Whatever walks through it
 // should look at each *ByImpl once: written out, some evidence would be enormous.
+//
+// Evidence that says the same is often the same pointer, but not always. Whoever keeps
+// something for each piece should not count on it, or compare what is in it.
 type Evidence interface{ evidence() }
 
 // ByImpl is an impl. Types is what its type parameters stand for, and Needs has
