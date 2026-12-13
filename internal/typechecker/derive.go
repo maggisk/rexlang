@@ -141,14 +141,11 @@ func (tc *checker) shape(inst *instance) derive.Shape {
 func (f *finisher) makeImpl(inst *instance) {
 	tc := f.tc
 	method := inst.trait.Methods[0]
-	// Evidence is known by types, and in memory these can be the same as others. But here it can
-	// be for a function
-	outer := f.found
-	f.found, f.inDerived = map[evidenceKey]*core.ByImpl{}, true
+	f.inDerived = true
 	body := inst.how.Method(tc.shape(inst), tc.source.Prelude, func(trait *symbol.Symbol, ty types.Type) core.Evidence {
 		return f.evidence(trait, ty, nil)
 	})
-	f.found, f.inDerived = outer, false
+	f.inDerived = false
 	tree := &core.Binding{Sym: method.sym, Body: body}
 	tree.Scheme.Ty = types.Substitute(method.scheme.Ty, method.scheme.Params, []types.Type{inst.tree.Scheme.Ty})
 	_, isFunction := body.(*core.Lambda)
