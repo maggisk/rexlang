@@ -122,7 +122,8 @@ var BinopSym = map[string]string{
 // Line is the source line that an error about the node belongs to, starting at 1.
 // Zero means unknown. At is all that the node covers, without parentheses around
 // it. Nodes that the parser adds have the place of what they are made from, and
-// the text in a string with "${...}" that of the string.
+// the text in a string with "${...}" that of the string. The typed tree keeps these
+// places, and the comment in core/expr.go has all the details.
 
 type IntLit struct {
 	Value int

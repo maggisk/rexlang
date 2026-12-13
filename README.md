@@ -372,12 +372,24 @@ show (parse "12")       -- Error: cannot tell which impl of Parse 'parse' needs 
 
 Passing such a choice on to callers, as in `two s = [parse s, parse s]` without a type, is accepted by the type checker but cannot be compiled yet.
 
-A definition without parameters has one value and one type, which its uses decide. With a signature it can work for every type that has an impl. Then it is worked out for each use:
+That can also matter for a method that takes a value. `show []` is fine: whatever is in the list, there is none to show. But if a trait has both `encode : a -> String` and `decode : String -> a`, an impl for lists can need an impl for what is in them even if they are empty. So `encode []` is an error, until something says what kind of list it is.
+
+A definition without parameters has one value, so its uses have to agree about the type. It can still be used with every type if nothing has to be worked out for it, or if no trait is involved:
 
 ```
-shower : Show a => a -> String
-shower = show
+shower = show                        -- a function for every type that has an impl
+label = prefixed "a"                 -- so is this, if prefixed has another parameter
+line = parse (readLine "? ")         -- one value: reads one line
 ```
+
+A signature with a constraint asks for something else. Then the definition is worked out for each use, with everything that it does, and can have another type each time:
+
+```
+empty : Ord k => M.Map k v
+empty = M.fromList []                -- import Std:Map as M
+```
+
+(The type checker knows this difference, but the generated code does not yet: it works out such a definition once.)
 
 Calling a constrained function with a type that lacks the required instance is a compile-time error:
 

@@ -9,11 +9,33 @@ import (
 // Expr is an expression: a pointer to one of the structs below.
 type Expr interface {
 	Type() types.Type
-	// Place is what the expression covers in the source. An expression that the
-	// source does not have is where it comes from.
+	// Place is what the expression covers in the source. See below.
 	Place() diag.Span
 	expr()
 }
+
+// # Places
+//
+// Every expression and pattern has a place, and it is inside of the place of what it
+// is a part of (Verify). Apart from that:
+//
+//   - Parentheses do not belong to what is in them: the place of (x + 1) is x + 1. Those
+//     of a tuple do. A larger expression that starts or ends with parentheses has them.
+//   - f x y is the Lambda from x to the end and in it the Lambda from y to the end. The
+//     name of a definition is at Binding.Sym.At, that of a parameter at Param.At.
+//   - A let goes from the word let to the end of what comes after in. In a let-block it
+//     starts at what is bound instead. A step of a test is a let from there to the end of
+//     the test.
+//   - The texts between ${...} have the place of the whole string, since escapes make
+//     them differ from the source. What is in ${...} has its own place. In a tagged
+//     template, that is so for the tag too, and for the lists that it is applied to.
+//   - What the source does not have is where it comes from: the ifs of a && b are at
+//     a && b, the match of let (a, b) = e in x is that let, and the first application of
+//     f x y is f x. x |> f is an App at all of it, so there Func comes after Arg.
+//   - A test with only imports has a () at the start of its line.
+//
+// The names of fields, in Field, Change, PathPart and PField, have no place. Arms have
+// that of their pattern and body. Impls and tests only have a line.
 
 // Node is what all expressions and patterns have.
 type Node struct {
