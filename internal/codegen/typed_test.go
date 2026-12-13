@@ -1290,7 +1290,11 @@ func (g *programGen) match(t *rty, sc rscope, depth, indent int) string {
 		}
 		return code
 	}
-	for range 1 + g.Intn(4) {
+	arms := 1 + g.Intn(4)
+	if of.decl != nil && len(of.decl.ctors) > 2 || slices.Contains([]string{"Int", "String"}, of.of) {
+		arms += g.Intn(6) // so that it can become a switch
+	}
+	for range arms {
 		pat, vars := g.pattern(of, 3)
 		arm(pat, vars)
 		if pat == "_" || len(vars) == 1 && pat == vars[0].name {
