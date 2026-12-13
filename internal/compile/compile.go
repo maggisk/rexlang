@@ -4,6 +4,7 @@
 //	modules.Load       files → parsed modules
 //	resolve.Resolve    names → symbols
 //	typechecker        types; the typed program (package core)
+//	core.Specialize    local definitions for the types that they are used with
 //	ir.Lower, Shake    one program in A-normal form
 //	codegen            Go or JavaScript (native.go, browser.go)
 package compile
@@ -138,6 +139,12 @@ func (r *Result) IR() (*ir.Program, error) {
 		return r.ir, nil
 	}
 	defer r.phase("Lowering")()
+	core.Specialize(r.Types.Program)
+	if verifies() {
+		if err := core.Verify(r.Types.Program); err != nil {
+			return nil, internalError(err)
+		}
+	}
 	prog := ir.Lower(r.Types.Program, r.For == Tests)
 	if r.For == Tests || r.For == Program {
 		prog = ir.Shake(prog)

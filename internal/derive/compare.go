@@ -39,28 +39,28 @@ func (m *maker) eq(s Shape) core.Expr {
 	if len(s.Ctors) <= fewCtors {
 		arms := make([]core.Arm, len(s.Ctors))
 		for i, c := range s.Ctors {
-			arms[i] = m.bothArguments(s, c, y, m.allEqual, m.bool(false))
+			arms[i] = m.bothArguments(s, c, y, m.allEqual, m.no)
 		}
 		return m.lambda(x, m.lambda(y, m.match(x, arms...)))
 	}
-	same := m.sameArguments(s, x, y, m.allEqual, m.bool(true))
+	same := m.sameArguments(s, x, y, m.allEqual, m.yes)
 	return m.lambda(x, m.lambda(y, m.ifElse(m.sameCtor(x, y), same, m.bool(false))))
 }
 
 // bothArguments returns an arm for the values of a constructor that compares their arguments with
 // those of y. If y has another constructor, the result is other.
-func (m *maker) bothArguments(s Shape, c Ctor, y variable, compare func(s Shape, as, bs []variable) core.Expr, other core.Expr) core.Arm {
+func (m *maker) bothArguments(s Shape, c Ctor, y variable, compare func(s Shape, as, bs []variable) core.Expr, other func() core.Expr) core.Arm {
 	as, bs := m.arguments("a", c), m.arguments("b", c)
 	arms := []core.Arm{{Pat: m.pattern(s, c, bs), Body: compare(s, as, bs)}}
 	if len(s.Ctors) > 1 {
-		arms = append(arms, m.otherwise(s.Ty, other))
+		arms = append(arms, m.otherwise(s.Ty, other()))
 	}
 	return core.Arm{Pat: m.pattern(s, c, as), Body: m.match(y, arms...)}
 }
 
 // sameArguments compares the arguments of two values that have the same constructor. If it has none,
 // the result is none.
-func (m *maker) sameArguments(s Shape, x, y variable, compare func(s Shape, as, bs []variable) core.Expr, none core.Expr) core.Expr {
+func (m *maker) sameArguments(s Shape, x, y variable, compare func(s Shape, as, bs []variable) core.Expr, none func() core.Expr) core.Expr {
 	var arms []core.Arm
 	for _, c := range s.Ctors {
 		if len(c.Args) > 0 {
@@ -68,10 +68,10 @@ func (m *maker) sameArguments(s Shape, x, y variable, compare func(s Shape, as, 
 		}
 	}
 	if len(arms) == 0 {
-		return none
+		return none()
 	}
 	if len(arms) < len(s.Ctors) {
-		arms = append(arms, m.otherwise(s.Ty, none))
+		arms = append(arms, m.otherwise(s.Ty, none()))
 	}
 	return m.match(x, arms...)
 }
@@ -135,16 +135,16 @@ func (m *maker) compare(s Shape) core.Expr {
 	}
 	x, y := m.variable("x", s.Ty), m.variable("y", s.Ty)
 	if len(s.Ctors) <= 2 {
-		arms := []core.Arm{m.bothArguments(s, s.Ctors[0], y, m.inOrder, m.order(m.prelude.LT))}
+		arms := []core.Arm{m.bothArguments(s, s.Ctors[0], y, m.inOrder, m.less)}
 		if len(s.Ctors) == 2 {
-			arms = append(arms, m.bothArguments(s, s.Ctors[1], y, m.inOrder, m.order(m.prelude.GT)))
+			arms = append(arms, m.bothArguments(s, s.Ctors[1], y, m.inOrder, m.greater))
 		}
 		return m.lambda(x, m.lambda(y, m.match(x, arms...)))
 	}
 	i, j := m.variable("i", types.TInt), m.variable("j", types.TInt)
 	result := m.let(i, m.position(x), m.let(j, m.position(y), m.compared(i, j), false), false)
 	if slices.ContainsFunc(s.Ctors, func(c Ctor) bool { return len(c.Args) > 0 }) {
-		result = m.ifElse(m.sameCtor(x, y), m.sameArguments(s, x, y, m.inOrder, m.order(m.prelude.EQ)), result)
+		result = m.ifElse(m.sameCtor(x, y), m.sameArguments(s, x, y, m.inOrder, m.same), result)
 	}
 	return m.lambda(x, m.lambda(y, result))
 }
@@ -185,3 +185,10 @@ func (m *maker) compared(a, b variable) core.Expr {
 func (m *maker) order(ctor *symbol.Symbol) core.Expr {
 	return &core.Var{Node: m.node(types.TCon{Sym: ctor.Owner}), Sym: ctor}
 }
+
+// The answers, each time a new expression.
+func (m *maker) yes() core.Expr     { return m.bool(true) }
+func (m *maker) no() core.Expr      { return m.bool(false) }
+func (m *maker) less() core.Expr    { return m.order(m.prelude.LT) }
+func (m *maker) same() core.Expr    { return m.order(m.prelude.EQ) }
+func (m *maker) greater() core.Expr { return m.order(m.prelude.GT) }

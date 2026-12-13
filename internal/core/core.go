@@ -48,6 +48,7 @@
 //	verify.go    checks that a tree makes sense, in tests
 //	scope.go     what verify.go knows at one place: names, types, evidence
 //	print.go     a text of a tree, for tests and for debugging
+//	specialize.go  makes local definitions as specific as their uses
 package core
 
 import (
