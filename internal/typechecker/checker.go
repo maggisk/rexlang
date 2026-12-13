@@ -126,6 +126,8 @@ type program struct {
 	derives  []*derive.Trait                  // the traits of which types have impls that nobody wrote
 	derived  map[instanceKey]*instance        // those impls, as far as something needed them. See derive.go
 	modules  map[*symbol.Module]*core.Module  // those that are complete
+
+	forFunctions *instance // see shownFunction
 }
 
 // checker holds the state of checking one module.

@@ -19,7 +19,7 @@ import (
 // come into being in three steps, each only if something needs it:
 //
 //  1. Types depend on the heads of impls alone. So the first time that something asks for an impl
-//     of a type that has none, derive makes a head for it.
+//     of a type that has none, instance makes a head for it.
 //  2. What an impl needs of the type arguments follows from what is in a value: showing a
 //     Box a shows an a. That is one requirement for each argument of each constructor, and
 //     requirements.go finds out what they lead to, together with the bodies of those impls that
@@ -73,11 +73,13 @@ func (tc *checker) instance(trait *symbol.Symbol, target types.Target) *instance
 	case info.Kind == externalType && !how.SaysLittle:
 		return nil
 	}
-	return tc.derive(key, how)
+	inst := tc.head(key, how)
+	tc.heads[key] = inst
+	return inst
 }
 
-// derive makes the head of an impl.
-func (tc *checker) derive(key instanceKey, how *derive.Trait) *instance {
+// head makes the head of a derived impl.
+func (tc *checker) head(key instanceKey, how *derive.Trait) *instance {
 	inst := &instance{trait: tc.traits[key.trait], target: key.target, how: how, pending: true, needs: tc.needs[key]}
 	line, names := key.trait.Line, make([]string, key.target.Size)
 	for i := range names {
@@ -97,20 +99,19 @@ func (tc *checker) derive(key instanceKey, how *derive.Trait) *instance {
 	}
 	scheme.Ty = types.TCon{Sym: key.target.Type, Args: args}
 	inst.tree = &core.Impl{Trait: key.trait, Target: key.target, Scheme: scheme, Line: line, Derived: true}
-	tc.heads[key] = inst
 	return inst
 }
 
-// shownFunction returns the impl that shows a function in a value as <function>.
+// shownFunction returns the impl that shows a function in a value as <function>. It is not among
+// the others, so that instance does not find it, whatever was derived before.
 func (tc *checker) shownFunction() *instance {
-	key := instanceKey{tc.source.Prelude.Show, types.Target{Type: symbol.Fun}}
-	if inst := tc.program.derived[key]; inst != nil {
-		return inst
+	if tc.program.forFunctions == nil {
+		trait := tc.source.Prelude.Show
+		inst := tc.head(instanceKey{trait, types.Target{Type: symbol.Fun}}, tc.derivation(trait))
+		inst.pending = false // it needs nothing
+		tc.program.forFunctions = inst
 	}
-	inst := tc.derive(key, tc.derivation(key.trait))
-	inst.pending = false
-	tc.program.derived[key] = inst
-	return inst
+	return tc.program.forFunctions
 }
 
 // shape returns what the values of the type of a derived impl look like.

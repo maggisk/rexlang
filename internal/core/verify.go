@@ -254,6 +254,11 @@ func (v *verifier) step(step Step) {
 	if v.Impl(impl.Trait, impl.Target) != impl {
 		v.fail(nil, "there is another one")
 	}
+	if homes := homesOf(impl); !slices.Contains(homes, v.current.ID) {
+		v.fail(nil, "it belongs to %s", homes[0])
+	}
+	v.InDerived = impl.Derived
+	defer func() { v.InDerived = false }()
 	if con, ok := impl.Scheme.Ty.(types.TCon); !ok || con.Target() != impl.Target || !slices.EqualFunc(con.Args, impl.Scheme.Params, func(t types.Type, p *types.Param) bool { return t == types.Type(p) }) {
 		v.fail(nil, "its type is %s", show(impl.Scheme.Ty)[0])
 	}
@@ -292,6 +297,20 @@ func (v *verifier) step(step Step) {
 			v.fail(nil, "PerUse is %v", b.PerUse)
 		}
 	}
+}
+
+// homesOf returns the modules that an impl can be in. That is the one of its type, or if somebody
+// wrote it, also the one of its trait. Tuples and functions belong to no module, so their impls are
+// always with the trait.
+func homesOf(impl *Impl) []*symbol.Module {
+	ofType, ofTrait := impl.Target.Type.Module, impl.Trait.Module
+	switch {
+	case ofType == nil:
+		return []*symbol.Module{ofTrait}
+	case impl.Derived:
+		return []*symbol.Module{ofType}
+	}
+	return []*symbol.Module{ofType, ofTrait}
 }
 
 // group checks definitions. Local ones are in scope until the result is called.

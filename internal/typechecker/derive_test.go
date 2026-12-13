@@ -616,3 +616,26 @@ func (g *randomTypes) declarations() []string {
 	}
 	return decls
 }
+
+// A derived impl shows a function that is in a value. That must not make it possible to show a
+// function anywhere else: in a module that is checked later, or in a test.
+func TestNoImplForFunctionsAfterOneWasShown(t *testing.T) {
+	const want = "no Show instance for type Int -> Int, because functions cannot be shown"
+	library := map[string]string{
+		"A": "export type H = H (Int -> Int)\n\nexport\na = show (H (\\x -> x))\n",
+		"B": "export\nb = show (\\x -> x + 1)\n",
+	}
+	for _, imports := range []string{"import A (a)\nimport B (b)\n", "import B (b)\nimport A (a)\n"} {
+		if _, err := checkWith(library, imports+"\nc = a ++ b\n"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v", imports, err)
+		}
+	}
+	for _, shown := range []string{"", "text = show (H inc)\n\n"} {
+		for _, use := range []string{"show inc", "show [inc]", "\"${inc}\"", "show (H inc) ++ show (1, inc)"} {
+			code := "type H = H (Int -> Int)\n\ninc x = x + 1\n\n" + shown + "test \"a function\" =\n    assert (" + use + " == \"\")\n"
+			if _, err := checkWith(nil, code); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("got %v\n%s", err, code)
+			}
+		}
+	}
+}

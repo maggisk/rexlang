@@ -16,6 +16,9 @@ type Scope struct {
 	// Module is the number of the module that this is in. It can use what is
 	// declared there and in the modules before.
 	Module int
+	// InDerived says that this is in a derived impl. Only there evidence can refer to the impl
+	// that shows a function.
+	InDerived bool
 
 	declared map[*symbol.Symbol]int // values, types and traits, by the number of the module
 	schemes  map[*symbol.Symbol]types.Scheme
@@ -255,6 +258,9 @@ func (s *Scope) Proves(evidence Evidence, trait *symbol.Symbol, ty types.Type) e
 		}
 		if s.implAt[e.Impl] > s.Module {
 			return claim("the impl is in a module after this one")
+		}
+		if e.Impl.Target.Type == symbol.Fun && !s.InDerived {
+			return claim("the impl for functions is only there for derived impls")
 		}
 		known := proof{by: e, trait: trait}
 		if con, ok := ty.(types.TCon); ok && len(con.Args) > 0 {

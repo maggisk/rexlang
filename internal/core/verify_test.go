@@ -53,6 +53,12 @@ first t =
         when Leaf ->
             plain
 
+type Step = Step (Int -> Int)
+
+step = show (Step (\x -> x)) ++ show (1, "a")
+
+one = show 1
+
 external shout : Show a => a -> String
 
 loud = shout 1
@@ -295,6 +301,10 @@ func TestVerifyCatchesEveryChange(t *testing.T) {
 					}
 				}
 			case *symbol.Symbol:
+				_, isLambda := v.Interface().(core.Lambda)
+				if isLambda && x.Name == "_" { // nothing mentions it
+					continue
+				}
 				if v.Type() == reflect.TypeFor[core.NoValue]() || x != nil {
 					try(v, "symbol", field, stranger)
 				}
@@ -488,6 +498,29 @@ func TestVerifyCatchesMistakes(t *testing.T) {
 		"a part that is not in the whole": {func(p *core.Program) {
 			use(find(p, "five"), "four").At = find(p, "double").Body.Place()
 		}, "which is not in what it is a part of"},
+		"an impl in the module that needs it": {func(p *core.Program) {
+			for _, m := range p.Modules {
+				for i, step := range m.Steps {
+					if step.Impl != nil && step.Impl.Derived && step.Impl.Target.Type == symbol.Tuple {
+						m.Steps = slices.Delete(m.Steps, i, i+1)
+						p.Entries[0].Steps = slices.Insert(p.Entries[0].Steps, 0, step)
+						return
+					}
+				}
+			}
+			t.Error("there is no derived impl")
+		}, "it belongs to Std:Prelude"},
+		"an impl for functions": {func(p *core.Program) {
+			for _, m := range p.Modules {
+				for _, step := range m.Steps {
+					if step.Impl != nil && step.Impl.Target.Type == symbol.Fun {
+						use(find(p, "one"), "show").Evidence[0] = &core.ByImpl{Impl: step.Impl, Types: []types.Type{types.TInt, types.TInt}}
+						return
+					}
+				}
+			}
+			t.Error("no function was shown")
+		}, "the impl for functions is only there for derived impls"},
 		"a pattern that ends before it starts": {func(p *core.Program) {
 			core.Walk(find(p, "parts").Body, func(e core.Expr) bool {
 				if m, ok := e.(*core.Match); ok {
