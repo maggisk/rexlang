@@ -381,6 +381,7 @@ export trait Shape a where
 		{"importing what does not exist", "import Lib (sise)\n", 1, []string{"'sise' is not exported by module 'Lib'", "Did you mean 'size'?"}},
 		{"importing a constructor of an opaque type", "import Lib (MkId)\n", 1, []string{"'MkId' is not exported by module 'Lib'", "constructor of Id, which is opaque"}},
 		{"in a test", "\ntest \"t\" =\n    import Lib (sise)\n    assert true\n", 3, []string{"'sise' is not exported"}},
+		{"exporting a constructor of an opaque type", "export opaque type Id = MkId Int\nexport MkId\n", 2, []string{"exports 'MkId'", "constructor of Id, which is opaque"}},
 		{"exporting what does not exist", "x = 1\nexport x, y\n", 2, []string{"exports 'y'", "nothing of that name"}},
 
 		{"two definitions", "x = 1\n\nx = 2\n", 3, []string{"duplicate top-level definition 'x'", "line 1"}},

@@ -142,6 +142,29 @@ make s = Email s
 	}
 }
 
+// An export list names a type and its constructor at once when they are called
+// the same. That does not open the type.
+func TestOpaqueTypeInExportList(t *testing.T) {
+	library := map[string]string{
+		"Email":   "export Email, make\n\nexport opaque type Email = Email String\n\nmake s = Email s\n",
+		"Token":   "export Token\n\nexport opaque type Token = { value : String }\n",
+		"Forward": "import Email (Email)\n\nexport Email\n",
+	}
+	if _, err := checkWith(library, "import Forward (Email)\nimport Email (make)\n\nx : Email\nx = make \"a@b.c\"\n"); err != nil {
+		t.Errorf("expected OK, got: %v", err)
+	}
+	for _, code := range []string{
+		"import Email (Email)\n\nx = Email \"a@b.c\"\n",
+		"import Email as E\n\nx = E.Email \"a@b.c\"\n",
+		"import Forward (Email)\n\nf e =\n    match e\n        when Email s ->\n            s\n",
+		"import Token (Token)\n\nx = Token { value = \"a\" }\n",
+	} {
+		if _, err := checkWith(library, code); err == nil || !strings.Contains(err.Error(), "opaque") {
+			t.Errorf("expected an error about an opaque type, got: %v\n%s", err, code)
+		}
+	}
+}
+
 func TestOpaqueRecordBlocksFieldAccess(t *testing.T) {
 	library := map[string]string{
 		"Token": `

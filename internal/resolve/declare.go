@@ -287,12 +287,14 @@ func (r *resolver) declare(d *declarations) error {
 // export works out what others can import.
 func (r *resolver) export(lists []ast.Export) error {
 	add := func(s *symbol.Symbol) { r.exports.of(s.Kind)[s.Name] = s }
+	opaque := map[*symbol.Symbol]bool{}
 	for _, t := range r.Types {
 		if !t.Exported {
 			continue
 		}
 		add(t.Sym)
 		if t.Opaque {
+			opaque[t.Sym] = true
 			continue
 		}
 		for _, c := range t.Ctors {
@@ -327,6 +329,12 @@ func (r *resolver) export(lists []ast.Export) error {
 				s := r.find(kind, name)
 				if s == nil {
 					continue
+				}
+				if s.Kind == symbol.Constructor && opaque[s.Owner] {
+					if found {
+						continue // the name is meant for the type
+					}
+					return errorAt(list.Line, "this exports '%s', but that is a constructor of %s, which is opaque", name, s.Owner.Name)
 				}
 				found = true
 				r.exports.of(kind)[name] = s
