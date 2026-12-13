@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/lexer"
@@ -127,99 +128,10 @@ func (p *parser) parseAtom() (ast.Expr, error) {
 	case lexer.TokIdent:
 		p.advance()
 		name := tok.Value.(string)
-		// Uppercase ident + '{' = record construction
-		if isUppercase(name) && p.peek().Kind == lexer.TokLBrace {
-			p.advance() // consume '{'
-			var fields []ast.RecordFieldExpr
-			for p.peek().Kind != lexer.TokRBrace {
-				fname, err := p.expectIdent()
-				if err != nil {
-					return nil, err
-				}
-				if err := p.expect(lexer.TokEq); err != nil {
-					return nil, err
-				}
-				val, err := p.parseExpr()
-				if err != nil {
-					return nil, err
-				}
-				fields = append(fields, ast.RecordFieldExpr{Name: fname, Value: val})
-				if p.peek().Kind == lexer.TokComma {
-					p.advance()
-				}
-			}
-			if err := p.expect(lexer.TokRBrace); err != nil {
-				return nil, err
-			}
-			return ast.RecordCreate{TypeName: name, Fields: fields, Line: tok.Line}, nil
+		if isUppercase(name) {
+			return p.parseUppercase(tok)
 		}
-		// Type member access: Type:member (e.g. Card:decode) — uppercase ident
-		// immediately followed (no whitespace, same line) by ':' and a
-		// lowercase ident. Spaced ':' (annotations) and import paths
-		// (Std:List — uppercase after ':') are unaffected.
-		if isUppercase(name) && p.peek().Kind == lexer.TokColon {
-			colon := p.peek()
-			if colon.Line == tok.Line && colon.Col == tok.Col+len(name) && p.pos+1 < len(p.tokens) {
-				next := p.tokens[p.pos+1]
-				if next.Kind == lexer.TokIdent && next.Line == colon.Line && next.Col == colon.Col+1 {
-					if member, ok := next.Value.(string); ok && !isUppercase(member) {
-						p.advance() // consume ':'
-						p.advance() // consume member
-						return ast.TypeMember{TypeName: name, Member: member, Line: tok.Line}, nil
-					}
-				}
-			}
-		}
-		if p.peek().Kind == lexer.TokDot {
-			if isUppercase(name) {
-				// Module access: M.foo or M.Type { ... } (qualified record create)
-				p.advance()
-				field, err := p.expectIdent()
-				if err != nil {
-					return nil, err
-				}
-				// Qualified record create: M.RecordType { field = val, ... }
-				if isUppercase(field) && p.peek().Kind == lexer.TokLBrace {
-					p.advance() // consume '{'
-					var fields []ast.RecordFieldExpr
-					for p.peek().Kind != lexer.TokRBrace {
-						fname, err := p.expectIdent()
-						if err != nil {
-							return nil, err
-						}
-						if err := p.expect(lexer.TokEq); err != nil {
-							return nil, err
-						}
-						val, err := p.parseExpr()
-						if err != nil {
-							return nil, err
-						}
-						fields = append(fields, ast.RecordFieldExpr{Name: fname, Value: val})
-						if p.peek().Kind == lexer.TokComma {
-							p.advance()
-						}
-					}
-					if err := p.expect(lexer.TokRBrace); err != nil {
-						return nil, err
-					}
-					return ast.RecordCreate{TypeName: field, Fields: fields, Line: tok.Line}, nil
-				}
-				return ast.DotAccess{ModuleName: name, FieldName: field, Line: tok.Line}, nil
-			}
-			// Record field access: expr.field (with chaining: expr.field.field2)
-			var result ast.Expr = ast.Var{Name: name, Line: tok.Line}
-			for p.peek().Kind == lexer.TokDot {
-				p.advance()
-				field, err := p.expectIdent()
-				if err != nil {
-					return nil, err
-				}
-				rtn := new(string)
-				result = ast.FieldAccess{Record: result, Field: field, Line: tok.Line, RecordTypeName: rtn}
-			}
-			return result, nil
-		}
-		return ast.Var{Name: name, Line: tok.Line}, nil
+		return p.parseFields(ast.Var{Name: name, Line: tok.Line})
 	case lexer.TokLBrace:
 		// Record update: { expr | field = val, ... }
 		p.advance() // consume '{'
@@ -328,6 +240,92 @@ func (p *parser) parseAtom() (ast.Expr, error) {
 			Col:  tok.Col,
 		}
 	}
+}
+
+// parseUppercase parses what starts with an uppercase name, which has been
+// consumed: a constructor, A.name for what a module exports, a record
+// Type { field = ... } or a method of an impl, Type:member.
+func (p *parser) parseUppercase(tok lexer.Token) (ast.Expr, error) {
+	name := tok.Value.(string)
+	module, last := "", tok
+	if p.peek().Kind == lexer.TokDot {
+		p.advance()
+		last = p.peek()
+		member, err := p.expectIdent()
+		if err != nil {
+			return nil, err
+		}
+		if !isUppercase(member) {
+			return p.parseFields(ast.DotAccess{ModuleName: name, FieldName: member, Line: tok.Line})
+		}
+		module, name = name, member
+	}
+	qualified := name
+	if module != "" {
+		qualified = module + "." + name
+	}
+	if p.peek().Kind == lexer.TokLBrace {
+		return p.parseRecordCreate(qualified, tok.Line)
+	}
+	// Type:member has no space on either side. x : Int and Std:List in an import
+	// are something else.
+	if colon := p.peek(); colon.Kind == lexer.TokColon && isRightAfter(colon, last) && p.pos+1 < len(p.tokens) {
+		if next := p.tokens[p.pos+1]; next.Kind == lexer.TokIdent && next.Line == colon.Line && next.Col == colon.Col+1 && !isUppercase(next.Value.(string)) {
+			p.advance() // consume ':'
+			p.advance() // consume member
+			return ast.TypeMember{TypeName: qualified, Member: next.Value.(string), Line: tok.Line}, nil
+		}
+	}
+	if module != "" {
+		return ast.DotAccess{ModuleName: module, FieldName: name, Line: tok.Line}, nil
+	}
+	return ast.Var{Name: name, Line: tok.Line}, nil
+}
+
+// isRightAfter reports whether a token follows a name without a space.
+func isRightAfter(tok, name lexer.Token) bool {
+	return tok.Line == name.Line && tok.Col == name.Col+utf8.RuneCountInString(name.Value.(string))
+}
+
+// parseFields parses .field, any number of times, after an expression.
+func (p *parser) parseFields(record ast.Expr) (ast.Expr, error) {
+	line := ast.LineOf(record)
+	for p.peek().Kind == lexer.TokDot {
+		p.advance()
+		field, err := p.expectIdent()
+		if err != nil {
+			return nil, err
+		}
+		record = ast.FieldAccess{Record: record, Field: field, Line: line, RecordTypeName: new(string)}
+	}
+	return record, nil
+}
+
+// parseRecordCreate parses { field = value, ... } after the name of a type.
+func (p *parser) parseRecordCreate(typeName string, line int) (ast.Expr, error) {
+	p.advance() // consume '{'
+	var fields []ast.RecordFieldExpr
+	for p.peek().Kind != lexer.TokRBrace {
+		name, err := p.expectIdent()
+		if err != nil {
+			return nil, err
+		}
+		if err := p.expect(lexer.TokEq); err != nil {
+			return nil, err
+		}
+		value, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		fields = append(fields, ast.RecordFieldExpr{Name: name, Value: value})
+		if p.peek().Kind == lexer.TokComma {
+			p.advance()
+		}
+	}
+	if err := p.expect(lexer.TokRBrace); err != nil {
+		return nil, err
+	}
+	return ast.RecordCreate{TypeName: typeName, Fields: fields, Line: line}, nil
 }
 
 // parseInterpolated parses what stands between "${" and "}" in a string, which
@@ -943,8 +941,7 @@ func (p *parser) parseAtomPattern() (ast.Pattern, error) {
 		// Uppercase ident as atom pattern — nullary constructor (no args).
 		// This allows constructors like Nothing to appear as arguments
 		// to other constructors (e.g. Just Nothing) and inside tuples.
-		p.advance()
-		return ast.PCtor{Name: name, Args: nil}, nil
+		return ast.PCtor{Name: p.parseTypeName(), Args: nil}, nil
 	}
 	switch tok.Kind {
 	case lexer.TokInt:
@@ -1047,8 +1044,7 @@ func isPatternAtomStart(kind string) bool {
 func (p *parser) parsePattern() (ast.Pattern, error) {
 	tok := p.peek()
 	if tok.Kind == lexer.TokIdent && isUppercase(tok.Value.(string)) {
-		p.advance()
-		name := tok.Value.(string)
+		name := p.parseTypeName()
 		// Record pattern: Person { name = n, age = a }
 		if p.peek().Kind == lexer.TokLBrace {
 			p.advance() // consume '{'
@@ -1319,9 +1315,17 @@ func (p *parser) parseImport() (ast.Expr, error) {
 	}
 	if p.peek().Kind == lexer.TokAs {
 		p.advance()
+		aliasTok := p.peek()
 		alias, err := p.expectIdent()
 		if err != nil {
 			return nil, err
+		}
+		if !isUppercase(alias) {
+			return nil, &ParseError{
+				Msg:  fmt.Sprintf("the name for a module has to start with an uppercase letter, got '%s' at line %d, col %d: %s.name would read a field", alias, aliasTok.Line, aliasTok.Col+1, alias),
+				Line: aliasTok.Line,
+				Col:  aliasTok.Col,
+			}
 		}
 		return ast.Import{Module: module, Names: nil, Alias: alias, Line: line}, nil
 	}
@@ -1569,11 +1573,10 @@ func (p *parser) tryParseOneConstraint() (string, string, bool) {
 	if tok.Kind != lexer.TokIdent {
 		return "", "", false
 	}
-	name, ok := tok.Value.(string)
-	if !ok || !isUppercase(name) {
+	if name, ok := tok.Value.(string); !ok || !isUppercase(name) {
 		return "", "", false
 	}
-	p.advance()
+	name := p.parseTypeName()
 	tok2 := p.peek()
 	if tok2.Kind != lexer.TokIdent {
 		return "", "", false
@@ -1610,7 +1613,8 @@ func (p *parser) parseTypeArg() (ast.TySyntax, error) {
 	return p.parseTypeSigAtom()
 }
 
-// parseTypeName consumes a name in a type: a, Int or Alias.Int.
+// parseTypeName consumes the name of a type, trait or constructor, which can be
+// one of a module: a, Int or Alias.Int.
 func (p *parser) parseTypeName() string {
 	name := p.peek().Value.(string)
 	p.advance()
@@ -1771,10 +1775,11 @@ func (p *parser) parseTraitDecl() (ast.Expr, error) {
 func (p *parser) parseImpl() (ast.Expr, error) {
 	line := p.peek().Line
 	p.advance() // consume 'impl'
-	traitName, err := p.expectIdent()
-	if err != nil {
+	if tok := p.peek(); tok.Kind != lexer.TokIdent {
+		_, err := p.expectIdent()
 		return nil, err
 	}
+	traitName := p.parseTypeName()
 	targetType, err := p.parseImplTarget()
 	if err != nil {
 		return nil, err
@@ -1829,11 +1834,11 @@ func (p *parser) parseImplTarget() (ast.TySyntax, error) {
 		return p.parseTypeSigAtom()
 	}
 	// Simple ident: Int, String, etc.
-	name, err := p.expectIdent()
-	if err != nil {
+	if tok.Kind != lexer.TokIdent {
+		_, err := p.expectIdent()
 		return nil, err
 	}
-	return ast.TyName{Name: name}, nil
+	return ast.TyName{Name: p.parseTypeName()}, nil
 }
 
 // ---------------------------------------------------------------------------

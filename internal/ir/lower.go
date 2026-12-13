@@ -3,6 +3,7 @@ package ir
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/types"
@@ -655,7 +656,7 @@ func (l *Lowerer) normalizeRecordCreate(e ast.RecordCreate) (Expr, error) {
 		for i, f := range e.Fields {
 			fields = append(fields, FieldInit{Name: f.Name, Value: atoms[i]})
 		}
-		return EComplex{C: CRecord{TypeName: e.TypeName, Fields: fields}}, nil
+		return EComplex{C: CRecord{TypeName: bareName(e.TypeName), Fields: fields}}, nil
 	})
 }
 
@@ -742,17 +743,21 @@ func lowerPattern(pat ast.Pattern) Pattern {
 		for i, sub := range p.Args {
 			args[i] = lowerPattern(sub)
 		}
-		return PCtor{Name: p.Name, Args: args}
+		return PCtor{Name: bareName(p.Name), Args: args}
 	case ast.PRecord:
 		fields := make([]PRecordField, len(p.Fields))
 		for i, f := range p.Fields {
 			fields[i] = PRecordField{Name: f.Name, Pat: lowerPattern(f.Pat)}
 		}
-		return PRecord{TypeName: p.TypeName, Fields: fields}
+		return PRecord{TypeName: bareName(p.TypeName), Fields: fields}
 	default:
 		return PWild{}
 	}
 }
+
+// bareName returns a name without the module in A.Name. Types are told apart by
+// their bare name until they have an identity.
+func bareName(name string) string { return name[strings.LastIndex(name, ".")+1:] }
 
 // implTargetName extracts the type name from an impl target type syntax.
 func implTargetName(ty ast.TySyntax) string {

@@ -77,6 +77,9 @@ func (tc *checker) pattern(pat ast.Pattern, ty types.Type, vars *[]patternVariab
 
 	case ast.PCtor:
 		b := tc.lookup(p.Name)
+		if alias, name, ok := strings.Cut(p.Name, "."); ok && tc.modules[alias] != nil {
+			b = tc.modules[alias].exports[name]
+		}
 		if b == nil || b.ctor == nil {
 			return shape{}, errorAt(0, "unknown constructor: %s", p.Name)
 		}

@@ -256,7 +256,7 @@ func (tc *checker) checkRecordUpdate(e ast.RecordUpdate, want expected) error {
 // namedRecord finds the type in Name { field = ... }, in an expression or a
 // pattern.
 func (tc *checker) namedRecord(name string) (*TypeInfo, error) {
-	info := tc.types[name]
+	info, _ := tc.findType(name)
 	switch {
 	case info == nil:
 		var known []string
