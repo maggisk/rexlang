@@ -1,63 +1,58 @@
-# Auto-Derive Spec — Show / Eq / Encode / Decode
+# Auto-Derive Spec — Show, Eq, Ord, Encode, Decode
 
-Status: **accepted — phases 1–2 implemented** (nested constraint propagation;
-`Type:member` grammar, static resolution, return-position rule, Go/JS codegen)
-Supersedes the April 2026 design memo (deviations listed in §12).
+Status: **accepted**. Show, Eq and Ord are step 4a of `revival-plan.md`, Encode and
+Decode step 4b. Parts that are only about those two are marked *(step 4b)*. They were
+written before the owner decided that impls are chosen from types (plan, section 6), so
+step 4b updates them first.
 
 ## 1. Summary
 
-The compiler derives four capabilities for every eligible type, with no opt-in
-and no `deriving` keyword:
+The compiler derives impls of five traits for every type that can have them, with no
+opt-in and no `deriving` keyword:
 
-| Capability | Access | Dispatch |
+| Trait | Method | Derived for |
 |---|---|---|
-| `show`   | bare trait function (exists today) | runtime, on the argument |
-| `eq`     | bare trait function (exists today) | runtime, on the argument |
-| `encode` | bare trait function (new `Encode` trait) | runtime, on the argument |
-| `decode` | `Type:decode` / `Type:decoder` only | **static** — resolved at compile time |
+| `Show` | `show : a -> String` | every type that is declared, and tuples |
+| `Eq` | `eq : a -> a -> Bool` | the same, unless a value can contain a function or something from the host language |
+| `Ord` | `compare : a -> a -> Ordering` | as `Eq` |
+| `Encode` *(step 4b)* | `encode : a -> Json` | as `Eq` |
+| `Decode` *(step 4b)* | `decoder : Decoder a` | as `Eq`, see also §4.7 |
 
-The split is forced by how Rex traits dispatch: impls are selected at runtime
-from the value's tag (`RuntimeTypeName`). `show`/`eq`/`encode` always have an
-argument value to inspect; `decode` is selected by its *return* type, for which
-no value exists. Deriving `decode` therefore uses a new statically-resolved
-syntax, `Type:member`, instead of trait dispatch — no return-type inference, no
-ambiguity errors, no dictionary passing.
+A derived impl is an impl like any other. Which one a use has follows from the types when
+the program is compiled, and nothing looks at values to find out. Operators, `"${...}"`,
+`print` and `println` use the impls too (§4.9), so a program shows and compares a type in
+one way only.
 
-Users never write impls to get this. Hand-written `impl` blocks override the
-derived behavior using existing syntax (§4.6).
+Users never write impls to get this. A hand-written `impl` takes the place of the derived
+one (§4.6).
 
 ## 2. Goals and non-goals
 
 Goals:
 
-- Kill JSON boilerplate: no hand-written `repoToJson`, no hand-rolled
-  `JObj`-matching decoders in application code.
-- `"${anyValue}"` works — string interpolation's `Show` dispatch covers all
-  user types.
-- Round-trip guarantee: for every eligible type `T` and value `x : T`,
-  `Type:decode (encodeString x) == Ok x`.
-- Identical wire format across Go and JS backends.
+- `"${anyValue}"`, `==`, `<` and `sort` work for types of one's own, the same on both
+  targets.
+- *(step 4b)* No hand-written `repoToJson`, and no decoders that match on `JObj` in
+  application code. For every type `T` that can be encoded and value `x : T`,
+  `Type:decode (encodeString x) == Ok x`. The JSON is the same on both targets.
 
 Non-goals:
 
-- User-defined derivation or metaprogramming. The derived set is fixed at four.
-- Return-type-directed inference for bare `decode` (see §13 for a possible
-  future sugar; it is explicitly out of scope for v1).
+- User-defined derivation or metaprogramming. The derived set is fixed at five.
 - Schema evolution/migration tooling beyond the lenient decode rules in §5.
 
-## 3. Prerequisite
+## 3. What an impl needs
 
-**Nested constraint propagation** (already `[NOW]` on the roadmap): `impl Eq
-(List a)` must require `Eq a`, etc. Derived impls for parametric types lean on
-this — deriving `Encode` for `type Foo = { cards : List Card }` is exactly an
-"instance for `List a` requires instance for `a`" dependency. Implement this
-first.
+A derived impl needs of the type parameters what its body uses: `Show (Box a)` needs
+`Show a` for `type Box a = Box a`, and nothing for `type Tag a = Tag Int`. That is worked
+out like for hand-written impls, also for types that use each other, and for a parameter
+that is used at another type (`type Nested a = Flat a | Nest (Nested [a])`).
 
 ## 4. Surface design
 
-### 4.1 New traits
+### 4.1 Traits
 
-In `Std:Json`:
+`Show`, `Eq` and `Ord` are in the Prelude. *(step 4b)* In `Std:Json`:
 
 ```rex
 export trait Encode a where
@@ -76,43 +71,40 @@ export trait Decode a where
     decoder : Decoder a
 ```
 
-`Show` and `Eq` stay in the Prelude as today. The compiler derives impls of all
-four traits for every eligible type (§4.8). Existing hand-written stdlib impls
-(`Show (List a)`, `Eq (Maybe a)`, …) are kept; derivation skips any
-(trait, type) pair that already has an impl.
+Written by hand are only the impls of Show, Eq and Ord for numbers, `String`, `Bool`, `()`,
+lists and `Map`, which are about what is in a map and not about its tree, and `Show` for
+`Instant` and `Duration`. All others are derived, also those for tuples of any size,
+`Ordering`, `Maybe`, `Result` and `Weekday`.
 
-### 4.2 Bare trait functions
+### 4.2 Trait methods
 
-`show x`, `eq x y`, `encode x` work on every eligible type via the existing
-runtime dispatch — derived impls register in `__instances__` exactly like
-hand-written ones.
+`show x`, `eq x y`, `compare x y` and `encode x` work on every type that has an impl,
+derived or not. A function that calls them for a type that its callers choose has a
+constraint: `describe : Show a => a -> String`.
 
-> Superseded (plan section 6, decision 1; done in step 2b): bare `decoder` is
-> fine wherever something decides the type, such as a signature or how the result
-> is used. The impl follows from the types, and not from a value at run time. If
-> nothing decides it, the error asks for a signature or `Card:decoder`. A function
-> that leaves the choice to its callers (`Decode a => ...`) compiles once impls are
-> passed along (plan step 3).
+*(step 4b)* A bare `decoder` is fine wherever something decides the type, such as a
+signature or how the result is used. If nothing decides it, the error asks for a
+signature or `Card:decoder`.
 
 ### 4.3 `Type:member` — static member access
 
-New expression form: `PascalCaseIdent ':' lowercaseIdent`, written without
-whitespace.
+An expression: `PascalCaseIdent ':' lowercaseIdent`, written without whitespace.
 
 ```rex
+Card:show card                   -- Card -> String
+Card:encode card                 -- Card -> Json                (step 4b)
 Card:decode body                 -- String -> Result Card DecodeError
 Card:decoder                     -- Decoder Card
-Card:encode card                 -- Card -> Json  (static, no dispatch)
-Card:show card                   -- Card -> String
 ```
 
 Resolution: `T:m` resolves to the impl of method `m` for type `T` — derived or
 hand-written — selected **at compile time**. `T` must be a type name in scope.
 If two traits in scope both define a method `m` with an impl for `T`, it is a
 compile error naming both traits (expected to be rare; no disambiguation
-syntax in v1).
+syntax in v1). A hand-written impl comes before a derived one, so a trait of one's own can
+have a method called `show` too.
 
-Special member: `T:decode` is generated sugar for
+*(step 4b)* Special member: `T:decode` is generated sugar for
 `Std:Json.Decode.decodeString T:decoder`, with type
 `String -> Result T DecodeError`.
 
@@ -125,7 +117,7 @@ Grammar disambiguation (all existing uses of `:` survive unchanged):
 |---|---|---|
 | `lower:Pascal` | import position | package:Module (`tearex:Html`) |
 | `Pascal:Pascal` | import position | namespace:Module (`Std:List`) |
-| `Pascal:lower` | expression position | **type member (new)** |
+| `Pascal:lower` | expression position | type member |
 | `lower : Type` | declaration, spaced | type annotation |
 
 Annotation heads are lowercase and `:` is spaced (enforced at parse time), so
@@ -138,7 +130,7 @@ Line}`.
 `Card` and a type `Card` coexist: `Card.helper` is the module function,
 `Card:decode` is the type member.
 
-### 4.4 Generated decode signatures
+### 4.4 Generated decode signatures *(step 4b)*
 
 For a monomorphic type `T`:
 
@@ -153,7 +145,7 @@ the compiler propagate these type defs as if `Std:Json.Decode` were imported;
 the user imports `Std:Json.Decode` explicitly only when referencing the types
 by name, e.g. in annotations.)
 
-### 4.5 Parametric types
+### 4.5 Parametric types *(step 4b)*
 
 Generated members of parametric types take the element functions explicitly —
 this is deliberate, visible dictionary passing and the entire library-author
@@ -177,38 +169,42 @@ For uniformity, primitives also get members, aliasing the existing
 combinators: `Int:decoder = int`, `String:decoder = string`, `Bool:decoder =
 bool`, `Float:decoder = float`, and corresponding `Int:encode` etc.
 
-The bare trait functions on parametric types keep working via the existing
-runtime element dispatch (`show (Just 1)` works today and continues to).
-
 Tuples are supported *inside* derived structures (the generator emits internal
 anonymous coders) but have no standalone `Type:` form in v1 — use
 `Json.Decode` combinators for a top-level tuple.
 
 ### 4.6 Overriding
 
-A hand-written impl suppresses derivation for that (trait, type) pair, using
-syntax that exists today:
+A hand-written impl takes the place of the derived one:
 
 ```rex
-impl Encode Card where
-    encode c = JObj [("id", JNum (toFloat c.id))]   -- custom shape
+impl Show Card where
+    show c = "#" ++ show c.id
 
-impl Decode Card where
-    decoder = field "id" int |> map mkCard          -- custom + validating
+impl Encode Card where                            -- (step 4b)
+    encode c = JObj [("id", JNum (toFloat c.id))]
 ```
 
-`Card:encode` / `Card:decoder` then resolve to the hand-written impl — the
-`Type:` form is "the impl for this type", not "the derived code".
+`Card:show`, `"${card}"` and the derived impls of types that contain a `Card` then use it.
+
+An impl of one of these traits for a type can only be in the module of the type. Anywhere
+else it is an error that says where to write it: the code in that module could already use
+the derived one, and then one program would show a type in two ways. An impl of
+`Show`, `Eq` or `Ord` for a built-in type or a tuple is an error for the same reason.
+Impls of other traits can also be in the module of the trait.
+
+In an impl of `Eq` for a type, `==` on two values of that type is the impl itself, so it has
+to compare what is in them.
 
 ### 4.7 Opaque types
 
 For `export opaque type T = ...`:
 
-- **`Show` / `Eq` / `Encode`**: derived and usable everywhere, including by
+- **`Show` / `Eq` / `Ord` / `Encode`**: derived and usable everywhere, including by
   importers. Yes, `show`/`encode` reveal the internal representation — same
-  tradeoff as structural `==` today and Elm's `Debug.toString`. A module that
-  must hide internals writes an override impl (§4.6).
-- **`Decode`**: the derived impl is usable only **within the defining module**
+  tradeoff as Elm's `Debug.toString`. A module that must hide internals writes an
+  impl (§4.6).
+- **`Decode`** *(step 4b)*: the derived impl is usable only **within the defining module**
   (directly or as part of a containing type's derived decoder). Outside it,
   any type embedding `T` is not decodable, and `T:decoder` is an error:
 
@@ -224,32 +220,69 @@ For `export opaque type T = ...`:
 Rationale: decoding *constructs* values, so an exported derived decoder would
 break every invariant smart constructors protect. Encode/show only read.
 
-### 4.8 Eligibility
+### 4.8 Which types have an impl
 
-| Type contains | Show | Eq | Encode | Decode |
-|---|---|---|---|---|
-| only data (incl. recursive) | ✓ | ✓ | ✓ | ✓ |
-| a function type | ✓ (renders `<function>`) | ✗ | ✗ | ✗ |
-| `Pid a` | ✓ (renders `<pid>`) | ✗ | ✗ | ✗ |
-| `JsRef`, `Conn`, `Listener` (host handles) | ✓ (renders `<jsref>` etc.) | ✗ | ✗ | ✗ |
-| an opaque type (outside its module) | ✓ | ✓ | ✓ | ✗ (§4.7) |
+| A value contains | Show | Eq, Ord | Encode, Decode *(step 4b)* |
+|---|---|---|---|
+| only data (incl. recursive) | ✓ | ✓ | ✓ |
+| a function | ✓ (`<function>`) | ✗ | ✗ |
+| something of an external type (`Pid`, `JsRef`, `Conn`, own ones) | ✓ (`<Pid>`: the name of the type) | ✗ | ✗ |
 
-"✗" means no impl is derived; using the capability is a compile error that
-names the offending field and reason:
+What counts is the impls, so a type that contains another one with a hand-written impl is
+fine, whatever that contains.
+
+**Functions.** A function has no `Show` impl, so `show f`, `show [f]` and `"${f}"` are
+errors. In the derived `Show` of a type, a field that is or contains a function shows as
+`<function>`: `Just <function>`, `[<function>, <function>]`. If a function only
+gets into a value as a type argument, as in `show (Box f)` with `type Box a = Box a`, it
+is an error like `show f`.
+
+**External types** have an impl of `Show`, so `show pid` is fine, and a module can write
+impls for its own ones.
+
+A use of an impl that a type does not have is a compile error. It names the field and the
+reason, shows the way if that is deeper, and says what to do:
 
 ```
-no Encode impl for Config: field `onClick` has a function type, which
-cannot be serialized
+Config has no Eq, because its field onClick is a function. Write an impl of Eq for
+Config, or compare something else
+
+App has no Eq, because its field config contains a function: App -> Config -> onClick. ...
 ```
 
-Ineligibility is viral: a type containing an ineligible type is itself
-ineligible for that capability.
+`Std:DateTime` ships hand-written impls of `Encode` and `Decode` for `Instant` and
+`Duration` (milliseconds as a JSON number) so timestamps in records are serializable
+despite being opaque. *(step 4b)*
 
-`Std:DateTime` ships hand-written impls for `Instant` and `Duration`
-(milliseconds as a JSON number) so timestamps in records are serializable
-despite being opaque.
+### 4.9 What the impls do, and what uses them
 
-## 5. Wire format
+**Show.** `Card { id = 1, title = x }`. A constructor with its arguments: `Rgb 1 2 3`,
+`Just Card { id = 1 }`, without parentheses around arguments. Tuples as `(1, x)`. Strings
+stand there without quotes.
+
+**Eq.** The same constructor with equal arguments.
+
+**Ord.** Constructors in the order in which they are declared, then their arguments from
+left to right. Records field by field, in the order in which they are declared. Tuples from
+left to right.
+
+**Operators.** `==` and `!=` need `Eq`, and `<`, `>`, `<=` and `>=` need `Ord`, for the type
+of the operands. They always mean the traits of the Prelude, also in a module that has a
+trait called `Eq` itself. `x < y` is true if `compare x y` is `LT`, `x <= y` if it is not
+`GT`, and so on. Numbers and strings (and for `==` and `!=`, `Bool`) are compared directly,
+with the same result, except that NaN is neither smaller nor larger than a number nor
+equal to one, not even to itself. `compare` has to put it somewhere, see `impl Ord Float`.
+
+**Interpolation.** `"${x}"` inserts a `String` as it is, and anything else as `show x`.
+
+**`print` and `println`** have the type `Show a => a -> a`. They write `show x` and return `x`.
+
+A long value must not need more stack than it has to. In `type L = End | More Int L`, the
+last argument of a constructor has the type itself. Then `eq`, `compare` and `show` are
+loops, and `show` takes time that grows with the length of the text, for every shape of a
+value that contains its own type directly.
+
+## 5. Wire format *(step 4b)*
 
 Settled here and frozen — both backends must produce byte-identical
 `encodeString` output for the same value.
@@ -291,84 +324,50 @@ Rules:
   exactly only within ±2^53. Decoding a fractional number into `Int` is a
   `DecodeError`. Document the limit; do not silently truncate.
 
-## 6. Typechecking and elaboration
+## 6. In the compiler
 
-- **Derivation point**: after parse, before typecheck, the compiler
-  synthesizes impl ASTs for every `TypeDecl` in each module (skipping pairs
-  with hand-written impls and ineligible capabilities). Synthesized impls flow
-  through the existing machinery: `__instances__`, `__ctor_types__`,
-  cross-module propagation, constraint tracking. Whole-program compilation
-  plus `ir/shake.go` tree-shaking keeps unused derived code out of output.
-- **`Type:member` elaboration**: resolved during typecheck to a direct
-  reference to the impl's method function (the same target static trait
-  dispatch already uses in codegen). No runtime registry lookup.
-- **Return-position rule** (§4.2): superseded, see there.
-- **Defaulting guard**: the free-TVar-defaults-to-`Int` rule must never apply
-  to a type variable carrying a trait constraint. (Should be unreachable for
-  `Decode` given the static form, but assert it — a derived parametric impl
-  still introduces constrained vars.)
-- **Recursive types**: `T:decoder` for a recursive `T` self-references inside
-  the `Decoder` wrapper's lambda — generate with `let rec`; no laziness issue
-  since `Decoder` delays evaluation behind a function.
+- The types of a program only depend on which impls there are, and every type has
+  one or cannot have one. So the checker finds the derived impl of a type when something
+  asks for it. What it needs of the type arguments, and whether a part of the type lacks
+  the trait, is worked out at the end of the module together with the needs of
+  hand-written impls.
+- The body of a derived impl is made when evidence in the typed program refers to it, in
+  the module of the type. It is an ordinary `core.Impl`: the order of constants, the
+  rule about actors, dictionaries, loops, the verifiers and both backends treat it like one
+  that was written. What nothing uses costs nothing, and is not in the output.
+- Tuples belong to no module. Their impls are in the Prelude, one for each size that is used.
+- `Type:member` is a direct reference to the method of the impl.
+- *(step 4b)* `T:decoder` for a recursive `T` refers to itself inside the `Decoder`
+  wrapper's lambda, so evaluation is delayed behind a function.
+- Values do not say which type they have at run time: records carry no `$type` in JavaScript.
 
-## 7. Codegen notes
+## 7. Implementation phases
 
-- Derived impls compile exactly like user impls; no new codegen paths for Go.
-- **JS backend gap — records have no runtime tag.** Records compile to plain
-  JS objects, so runtime trait dispatch (bare `show x` where `x` is
-  polymorphic and flows a record) cannot identify the impl. Fix: emit
-  `$type: "Card"` on JS record creation. Required follow-ups:
-  - record update (spread) preserves `$type` automatically;
-  - structural `==` / derived `eq` in JS must skip the `$type` key;
-  - `encode` must not emit `$type`;
-  - record *pattern matching* must not be affected (it matches on fields).
-  Write the failing test first: `xs |> map show` over a `List Card` compiled
-  with `--target=browser`.
-- Go structural equality on records is a type switch — unaffected.
+1. Nested constraint propagation, `Type:member` grammar: done before the revival.
+2. Show, Eq and Ord, operators, interpolation, `print` and `println`: step 4a.
+3. `Encode` and `Decode`: traits, impls for the built-in types, `Instant` and `Duration`,
+   deriving, the visibility of `Decode` for opaque types: step 4b.
+4. Adoption: rex-website's kanban (`Pages/Kanban.rex` has hand-rolled decoding) and
+   diamond-viewer's stubbed JSON parsing: step 4b.
 
-## 8. Implementation phases
+## 8. Testing
 
-1. **Prereq**: nested constraint propagation (`Eq (List a)` requires `Eq a`).
-2. **Grammar**: `TypeMember` lexing/parsing + return-position rejection rule.
-   Tests: parse, annotation non-ambiguity, module-vs-type coexistence.
-3. **Stdlib**: `Encode` trait + `encodeString` in `Std:Json`; `Decode` trait
-   in `Std:Json.Decode`; primitive member aliases; DateTime impls.
-4. **Derivation engine**: synthesize Show/Eq/Encode impls; eligibility checks
-   and error messages; wire format per §5 including Maybe-field rules.
-5. **Decode generation**: `T:decoder` (and parametric forms), `T:decode`
-   sugar, opaque-type visibility rule.
-6. **JS backend**: `$type` on records + the §7 follow-ups; cross-backend
-   golden tests (identical `encodeString` output).
-7. **Adoption**: migrate rex-website kanban (`Pages/Kanban.rex` hand-rolled
-   decoding) and diamond-viewer's stubbed JSON parsing; new
-   `examples/derive.rex`; README + CLAUDE.md sections.
-
-## 9. Testing
-
-- Round-trip property per shape: enums, positional payloads, records, nested
+- Show, Eq and Ord: random types and values of which the test knows how they compare and what
+  they look like, in compiled programs on both targets.
+- Cases for each rule of §4.6 to §4.9, errors included.
+- *(step 4b)* Round-trip property per shape: enums, positional payloads, records, nested
   records, recursive ADTs, parametric containers, Maybe-field
   presence/absence/null, Map with non-String keys.
-- Golden wire-format files shared by Go and JS backend tests.
-- Error cases: function field, opaque decode outside module, unknown `$tag`,
+- *(step 4b)* Golden wire-format files shared by Go and JS backend tests.
+- *(step 4b)* Errors: function field, opaque decode outside module, unknown `$tag`,
   missing field path in `DecodeError`, fractional-to-Int, bare `decoder` call.
-- Override precedence: hand-written impl beats derived; `T:member` resolves to
-  the override.
-- Interpolation: `"${card}"` uses derived Show.
 
-## 10. Deviations from the April 2026 memo
+## 9. Deviations from the April 2026 memo
 
 | Memo | This spec | Why |
 |---|---|---|
-| `Type.encode` member syntax | bare trait fns + `Type:member` | `.` collides with module access; runtime dispatch already solves three of four cases |
+| `Type.encode` member syntax | bare trait fns + `Type:member` | `.` collides with module access; types decide about the rest |
 | records encode with `$tag` | bare objects | decoder knows the type statically; clean interop; `$tag` only where genuinely needed (ADT variants) |
 | "values always an object" | scalars encode as JSON scalars | round-trip is type-directed; wrapping adds noise without information |
 | encode returns `String` | `encode : a -> Json`, `encodeString` for text | composes with `Std:Json` values and future pretty-printing |
 | no stance on Maybe fields | omitted-key rule (§5) | this *is* the backward-compat story the memo wanted |
-
-## 11. Future (non-normative)
-
-Bare `decode body` as sugar: elaborate to `T:decode` when inference pins the
-call site to a concrete `T`; error otherwise. Strictly additive on top of this
-spec. Blocked on having expression/let-level type annotations, which Rex
-currently lacks — without them the "ambiguous, add an annotation" error has no
-good fix. Revisit after v1 ships.
