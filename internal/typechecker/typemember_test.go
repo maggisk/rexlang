@@ -289,7 +289,7 @@ unbox b =
 	}
 }
 
-func TestReturnPositionQualifiedForm(t *testing.T) {
+func TestReturnPositionQualifiedFormAllowed(t *testing.T) {
 	code := `
 trait Default a where
     def : a
@@ -302,7 +302,7 @@ x = Int:def
 	expectOK(t, "qualified def", code)
 }
 
-func TestReturnPositionArgDispatch(t *testing.T) {
+func TestReturnPositionArgDispatchStillAllowed(t *testing.T) {
 	// Methods with the trait var in argument position keep working bare.
 	code := `
 f = show 42
