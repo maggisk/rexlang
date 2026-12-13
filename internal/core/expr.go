@@ -31,7 +31,7 @@ type Expr interface {
 //     template, that is so for the tag too, and for the lists that it is applied to.
 //   - What the source does not have is where it comes from: the ifs of a && b are at
 //     a && b, the match of let (a, b) = e in x is that let, and the first application of
-//     f x y is f x. x |> f is an App at all of it, so there Func comes after Arg.
+//     f x y is f x. x |> f is an App at all of it, with Pipe, and there Func comes after Arg.
 //   - A test with only imports has a () at the start of its line.
 //
 // The names of fields, in Field, Change, PathPart and PField, have no place. Arms have
@@ -87,9 +87,12 @@ type (
 		Param *symbol.Symbol // if its name is _, nothing mentions it
 		Body  Expr
 	}
+	// App evaluates Func, then Arg, and then applies one to the other. With Pipe, the
+	// source has Arg |> Func, and Arg comes first.
 	App struct {
 		Node
 		Func, Arg Expr
+		Pipe      bool
 	}
 	Let struct {
 		Node
@@ -302,8 +305,13 @@ func Walk(expr Expr, visit func(Expr) bool) {
 	case *Lambda:
 		Walk(e.Body, visit)
 	case *App:
-		Walk(e.Func, visit)
-		Walk(e.Arg, visit)
+		if e.Pipe {
+			Walk(e.Arg, visit)
+			Walk(e.Func, visit)
+		} else {
+			Walk(e.Func, visit)
+			Walk(e.Arg, visit)
+		}
 	case *Let:
 		for _, b := range e.Group.Bindings {
 			Walk(b.Body, visit)

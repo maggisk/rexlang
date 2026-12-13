@@ -164,7 +164,10 @@ func (p *Printer) expr(expr Expr) string {
 	case *Lambda:
 		return "\\" + e.Param.Name + " -> " + p.expr(e.Body)
 	case *App:
-		if _, curried := e.Func.(*App); curried {
+		if e.Pipe {
+			return p.atom(e.Arg) + " |> " + p.atom(e.Func)
+		}
+		if f, ok := e.Func.(*App); ok && !f.Pipe {
 			return p.expr(e.Func) + " " + p.atom(e.Arg)
 		}
 		return p.atom(e.Func) + " " + p.atom(e.Arg)

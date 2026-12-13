@@ -206,7 +206,7 @@ let first [a] : [a] -> a =
         when _ -> error[a] ""
 impl Parse List [a] (Parse a)
     parse : String -> [a] =
-        \s -> [parse[a]{Parse a} s, if (parse[Int]{Parse Int} s) == 1 then (parse[a]{Parse a} s) else (first[a] (parse[[a]]{Parse List[a]{Parse a}} s))]
+        \s -> [parse[a]{Parse a} s, if (parse[Int]{Parse Int} s) == 1 then (parse[a]{Parse a} s) else ((parse[[a]]{Parse List[a]{Parse a}} s) |> first[a])]
 impl Parse Pair [a, b] (Parse a, Parse b)
     parse : String -> Pair a b =
         \s -> Pair a b { one = parse[a]{Parse a} s, two = parse[b]{Parse b} s }

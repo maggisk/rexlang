@@ -21,6 +21,24 @@
 --   2
 --   add
 --   3
+--   pipe
+--   1
+--   2
+--   add
+--   3
+--   pipe into a value
+--   1
+--   function
+--   2
+--   add
+--   3
+--   pipes
+--   1
+--   2
+--   add
+--   3
+--   add
+--   6
 --   constructor
 --   1
 --   2
@@ -92,6 +110,12 @@ main _ =
         _ = println (showInt ((say "function" add) (num 1) (num 2)))
         _ = println "known function"
         _ = println (showInt (add (num 1) (num 2)))
+        _ = println "pipe"
+        _ = println (showInt (num 1 |> add (num 2)))
+        _ = println "pipe into a value"
+        _ = println (showInt (num 1 |> (say "function" add) (num 2)))
+        _ = println "pipes"
+        _ = println (num 1 |> add (num 2) |> add (num 3) |> showInt)
         _ = println "constructor"
         _ = println (pair (Pair (num 1) (num 2)))
         _ = println "list"

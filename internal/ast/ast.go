@@ -205,6 +205,7 @@ type Fun struct {
 type App struct {
 	Func Expr
 	Arg  Expr
+	Pipe bool // written as Arg |> Func
 	Line int
 	At   diag.Span
 }

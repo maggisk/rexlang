@@ -590,7 +590,7 @@ func (p *parser) parseLogicOr() (ast.Expr, error) {
 }
 
 // ---------------------------------------------------------------------------
-// Pipe: x |> f => App(f, x)
+// Pipe: x |> f => App(f, x), except that x is evaluated first
 // ---------------------------------------------------------------------------
 
 func (p *parser) parsePipe() (ast.Expr, error) {
@@ -606,7 +606,7 @@ func (p *parser) parsePipe() (ast.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		lhs = ast.App{Func: rhs, Arg: lhs, Line: line, At: p.since(start)}
+		lhs = ast.App{Func: rhs, Arg: lhs, Pipe: true, Line: line, At: p.since(start)}
 	}
 	return lhs, nil
 }

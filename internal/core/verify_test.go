@@ -104,7 +104,7 @@ five = four + 1
 blocks x =
     let
         empty = [[], []]
-        describe = ping 1 [least, []]
+        describe = [least, []] |> ping 1
     in (describe x, describe 1, [1] :: empty, [""] :: empty)
 
 local x =
@@ -301,7 +301,7 @@ func TestVerifyCatchesEveryChange(t *testing.T) {
 				try(v, "pattern", field, nil)
 				try(v, "pattern", field, &core.PVar{Node: core.Node{Ty: types.TList(types.TList(types.TFloat)), At: p.Start.At}, Sym: stranger})
 			case bool:
-				if name == "PerUse" || name == "Recursive" || name == "Record" {
+				if name == "PerUse" || name == "Recursive" || name == "Pipe" || name == "Record" {
 					try(v, name, field, !x)
 				}
 			case []types.Constraint:

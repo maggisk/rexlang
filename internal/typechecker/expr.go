@@ -314,7 +314,7 @@ func (tc *checker) checkApp(expr ast.Expr, want expected) (core.Expr, error) {
 			return nil, err
 		}
 		ty = rest
-		tree = &core.App{Node: node(rest, app.At), Func: tree, Arg: arg}
+		tree = &core.App{Node: node(rest, app.At), Func: tree, Arg: arg, Pipe: app.Pipe}
 	}
 	if mismatch != nil {
 		return nil, tc.explain(mismatch, want, result, e)

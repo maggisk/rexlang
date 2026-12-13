@@ -105,7 +105,7 @@ func TestPlacesOfParts(t *testing.T) {
 		"f x = g`a ${x}`":  "Lambda x = g`a ${x}`, App g`a ${x}`, App g`a ${x}`, Var g`a ${x}`, List g`a ${x}`, String g`a ${x}`, String g`a ${x}`, List g`a ${x}`, Var x",
 		"f x = x && true":  "Lambda x = x && true, If x && true, Var x, Bool true, Bool x && true",
 		"f x = g x x":      "Lambda x = g x x, App g x x, App g x, Var g, Var x, Var x",
-		"f x = x |> g 1":   "Lambda x = x |> g 1, App x |> g 1, App g 1, Var g, Int 1, Var x",
+		"f x = x |> g 1":   "Lambda x = x |> g 1, App x |> g 1, Var x, App g 1, Var g, Int 1",
 		"test \"t\" =\n    let a = 1\n    assert (a == 1)": "Let let a = 1/    assert (a == 1), Int 1, Assert assert (a == 1), Binary a == 1, Var a, Int 1",
 		"test \"t\" =\n    import Std:List (map)":          "Unit t",
 	} {

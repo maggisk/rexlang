@@ -478,6 +478,10 @@ func (v *verifier) expr(expr Expr) {
 		delete(v.Locals, e.Param)
 
 	case *App:
+		fn, arg := e.Func.Place(), e.Arg.Place()
+		if e.Pipe != (arg.Line < fn.Line || arg.Line == fn.Line && arg.Col < fn.Col) {
+			v.fail(e, "Pipe is %v, but the function and the argument stand the other way round", e.Pipe)
+		}
 		part(e.Arg, same(e.Arg), "argument")
 		part(e.Func, types.TFun(e.Arg.Type(), e.Ty), "function")
 

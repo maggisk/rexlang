@@ -162,6 +162,11 @@ func (l *lowerer) expr(expr core.Expr) Expr {
 	case *core.Lambda:
 		return EComplex{C: CLambda{Param: e.Param, Body: l.expr(e.Body), Ty: e.Ty}}
 	case *core.App:
+		if e.Pipe {
+			return l.atom(e.Arg, func(arg Atom) Expr {
+				return l.atom(e.Func, func(fn Atom) Expr { return EComplex{C: CApp{Func: fn, Arg: arg, Ty: e.Ty}} })
+			})
+		}
 		return l.atom(e.Func, func(fn Atom) Expr {
 			return l.atom(e.Arg, func(arg Atom) Expr {
 				return EComplex{C: CApp{Func: fn, Arg: arg, Ty: e.Ty}}
