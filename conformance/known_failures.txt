@@ -28,6 +28,7 @@ data/match-on-unit | native | 3 | Go build error: the value that is matched is n
 data/print-does-not-end-the-line | browser | 3 | print ends the line
 data/println-returns-its-argument | browser | 3 | println returns ()
 data/record-equality | browser | 3 | a record from the constructor function carries an extra $type field
+data/unit-at-top-level | native | 3 | Go build error: () is an untyped nil
 data/unused-names | native | 3 | Go build error
 numbers/divide-by-zero | browser | 3 | gives Infinity
 numbers/float-division | browser | 3 | division drops the fraction unless the type is written next to it
@@ -44,8 +45,8 @@ recursion/tail-call-in-match-and-let | both | 3 | stack overflow: tail calls are
 show/four-tuple | native | 3 | prints {1 2 3 4}
 show/interpolated-record | both | 3 | prints Card in Go, leaves out the type name in JavaScript
 show/interpolation-uses-show-impl | both | 3 | interpolation ignores the impl
-show/list-of-floats | browser | 3 | no instance for lists and tuples
-show/lists-and-tuples | browser | 3 | no instance for lists, tuples and unit
+show/list-of-floats | browser | 3 | a Float without decimals is taken for an Int
+show/lists-and-tuples | browser | 3 | () is shown as [], because both are null
 stdlib/bitwise | browser | 3 | no JavaScript version
 stdlib/datetime | browser | 3 | the same, and now has no JavaScript version
 stdlib/datetime-leap-day | browser | 3 | shows 2024-03-00: DateTime.rex:122 divides by 1461 instead of 1460
@@ -57,7 +58,7 @@ stdlib/list-sum-of-floats | both | 3 | sum and product only take Ints
 stdlib/list-with-many-elements | browser | 3 | stack overflow: tail calls are ordinary calls
 stdlib/map | browser | 3 | compare and eq lose their second argument
 stdlib/map-equality | both | 3 | compares the trees, which depend on insertion order
-stdlib/map-with-tuple-keys | browser | 3 | no instance for tuples, and compare loses its second argument
+stdlib/map-with-tuple-keys | browser | 3 | compare and eq lose their second argument
 stdlib/math | browser | 3 | 2.0 shows as 2
 stdlib/parse-numbers | browser | 3 | parses the start of "4x"
 stdlib/random-from-a-seed | browser | 3 | no JavaScript version
@@ -65,11 +66,15 @@ stdlib/random-system | browser | 3 | no JavaScript version
 stdlib/result-try | browser | 3 | no JavaScript version
 stdlib/result-try-modulo | both | 3 | reported as DivisionByZero in Go; no JavaScript version
 stdlib/round-half-away-from-zero | browser | 3 | rounds -2.5 to -2
-traits/called-from-a-polymorphic-function | browser | 3 | no instance for lists, tuples and unit
+traits/called-from-a-polymorphic-function | browser | 3 | compare and eq lose their second argument
 traits/compare-and-eq | browser | 3 | compare and eq lose their second argument
+traits/constant-of-a-module-that-uses-an-impl | native | 3 | Go build error: an initialization cycle, because a method refers to all its impls
 traits/dispatch-on-second-argument | both | 3 | the impl is looked up from the first argument at run time
 traits/float-that-looks-like-an-int | browser | 3 | 2.0 is taken for an Int
-traits/instances-for-containers | browser | 3 | no instance for lists, tuples and unit
+traits/impl-for-a-record | browser | 3 | no instance for a record that was made with braces, because it has no $type
+traits/impl-without-a-lambda | both | 3 | the method returns a function: its impl is taken for one without arguments
+traits/impls-and-constants-that-need-each-other | both | 3 | Go build error: an initialization cycle. In JavaScript a constant is used before it has a value
+traits/instances-for-containers | browser | 3 | a Float without decimals is taken for an Int
 traits/operators-order-tuples-and-lists | both | 3 | tuples and lists always compare as equal
 traits/operators-use-eq-and-ord-impls | both | 3 | operators ignore the impls
 traits/result-decides-the-impl | both | 3 | a compile error that asks for the form Type:parse
@@ -93,17 +98,17 @@ examples/traits.rex: built-in Eq | browser | 3 | compare and eq lose their secon
 examples/traits.rex: built-in Ord | browser | 3 | compare and eq lose their second argument
 examples/traits.rex: compare with concrete Ord type | browser | 3 | compare and eq lose their second argument
 examples/traits.rex: constraint propagation through sort | browser | 3 | no JavaScript version
-examples/traits.rex: eq list | browser | 3 | no instance for lists, tuples and unit
+examples/traits.rex: eq list | browser | 3 | compare and eq lose their second argument
 examples/traits.rex: eq Maybe | browser | 3 | compare and eq lose their second argument
 examples/traits.rex: eq Result | browser | 3 | compare and eq lose their second argument
-examples/traits.rex: eq tuple | browser | 3 | no instance for lists, tuples and unit
+examples/traits.rex: eq tuple | browser | 3 | compare and eq lose their second argument
 examples/traits.rex: maximum and minimum carry Ord | browser | 3 | compare and eq lose their second argument
 examples/traits.rex: multiple constraints | browser | 3 | compare and eq lose their second argument
-examples/traits.rex: ord list | browser | 3 | no instance for lists, tuples and unit
+examples/traits.rex: ord list | browser | 3 | compare and eq lose their second argument
 examples/traits.rex: ord Maybe | browser | 3 | compare and eq lose their second argument
-examples/traits.rex: ord tuple | browser | 3 | no instance for lists, tuples and unit
+examples/traits.rex: ord tuple | browser | 3 | compare and eq lose their second argument
 examples/traits.rex: ordering pattern match | browser | 3 | compare and eq lose their second argument
-examples/traits.rex: show unit | browser | 3 | no instance for lists, tuples and unit
+examples/traits.rex: show unit | browser | 3 | () is shown as [], because both are null
 examples/traits.rex: sort with concrete Ord type | browser | 3 | no JavaScript version
 examples/traits.rex: sortBy with derived key | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/Bitwise.rex: bitAnd | browser | 3 | no JavaScript version
