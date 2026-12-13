@@ -25,6 +25,7 @@ func TestNames(t *testing.T) {
 		{value(std, "serve"), "rex_Std__Http__Server__serve", "Std_Http_Server_serve", "Std$Http$Server$serve"},
 		{value(app, "view"), "rex_my_app__Pages__Home__view", "my_app_Pages_Home_view", "Pages$Home$view"},
 		{value(script, "größe"), "rex_two_words__größe", "two_words_größe", "two_words$größe"},
+		{value(module("", "01_intro", true), "x"), "rex__01_intro__x", "_01_intro_x", "_01_intro$x"},
 	} {
 		if got := goDefinitionName(tt.symbol); got != tt.goName {
 			t.Errorf("Go: %s, want %s", got, tt.goName)

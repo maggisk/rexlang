@@ -796,8 +796,8 @@ func (g *goGen) emitCExprStmt(c ir.CExpr, isReturn bool) error {
 	default:
 		if isReturn {
 			g.wn("return ")
-		} else {
-			g.wn("")
+		} else { // Go rejects most values that nothing uses
+			g.wn("var _ any = ")
 		}
 		if err := g.emitCExprInline(c); err != nil {
 			return err

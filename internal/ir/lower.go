@@ -165,7 +165,7 @@ func recursive(body Expr) CExpr {
 	return CLambda{Param: symbol.NewLocal("_", 0), Body: body}
 }
 
-// lowerExprList lowers a sequence of expressions, threading them as
+// lowerExprList lowers the steps of a test, threading them as
 // let _ = e1 in let _ = e2 in ... en
 func (l *lowerer) lowerExprList(exprs []ast.Expr) (Expr, error) {
 	exprs = slices.DeleteFunc(slices.Clone(exprs), func(e ast.Expr) bool { _, ok := e.(ast.Import); return ok })
@@ -177,7 +177,9 @@ func (l *lowerer) lowerSteps(exprs []ast.Expr) (Expr, error) {
 		return EAtom{A: AUnit{}}, nil
 	}
 	if len(exprs) == 1 {
-		return l.lowerExpr(exprs[0])
+		if last, ok := withoutName(exprs[0]); ok {
+			return l.lowerExpr(last)
+		}
 	}
 	// If the first expression is a let/let-rec/let-pat without `in`, thread the
 	// rest of the list as its continuation so names are preserved.
@@ -247,6 +249,27 @@ func (l *lowerer) lowerSteps(exprs []ast.Expr) (Expr, error) {
 		tmp := l.fresh("seq")
 		return l.wrapExpr(lowered, tmp, rest), nil
 	}
+}
+
+// withoutName returns the last step of a test as an expression. If it is a
+// definition, nothing uses the name, so all that counts is working out the value.
+// It returns false for definitions that use themselves.
+func withoutName(step ast.Expr) (ast.Expr, bool) {
+	switch e := step.(type) {
+	case ast.Let:
+		if e.InExpr == nil {
+			usesItself := false
+			resolve.Mentions(e.Body, func(s *symbol.Symbol) { usesItself = usesItself || s == e.Sym })
+			return e.Body, !usesItself
+		}
+	case ast.LetPat:
+		if e.InExpr == nil {
+			return e.Body, true
+		}
+	case ast.LetRec:
+		return e, e.InExpr != nil
+	}
+	return step, true
 }
 
 // lowerExpr converts an AST expression to an IR expression in ANF.

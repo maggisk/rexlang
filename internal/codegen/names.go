@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/maggisk/rexlang/internal/ir"
 	"github.com/maggisk/rexlang/internal/symbol"
@@ -98,7 +99,8 @@ func identifier(name string) string {
 }
 
 // modulePath returns the parts that a module is named after in the generated
-// code, joined by a separator.
+// code, joined by a separator. The result can start a name: a file can be called
+// 01_intro.rex, but no name starts with a digit.
 func modulePath(m *symbol.Module, separator string, withPackage bool) string {
 	parts := strings.Split(m.Path, ".")
 	if m.Package != "" && withPackage {
@@ -107,7 +109,11 @@ func modulePath(m *symbol.Module, separator string, withPackage bool) string {
 	for i, p := range parts {
 		parts[i] = identifier(p)
 	}
-	return strings.Join(parts, separator)
+	path := strings.Join(parts, separator)
+	if first, _ := utf8.DecodeRuneInString(path); unicode.IsDigit(first) {
+		path = "_" + path
+	}
+	return path
 }
 
 // companionName returns the name of the Go function that implements an external.

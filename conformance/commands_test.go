@@ -223,6 +223,94 @@ test "helper" =
 	}
 }
 
+// TestTestThatEndsWithDefinition runs tests of which the last line defines
+// something. What that line does still counts.
+func TestTestThatEndsWithDefinition(t *testing.T) {
+	files := map[string]string{"a.rex": `import Std:IO (println)
+
+check x =
+    let _ = assert (x == 1)
+    in ()
+
+test "value" =
+    let x = println "value"
+
+test "ignored" =
+    assert true
+    let _ = check 1
+
+test "fails" =
+    let _ = check 2
+
+test "pattern" =
+    let (a, b) = (1, println "pattern")
+
+test "function" =
+    let twice n = n * 2
+
+test "recursive function" =
+    let rec down n = if n == 0 then 0 else down (n - 1)
+
+test "expression" =
+    (1, 2)
+`}
+
+	for _, target := range targets {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			problem := ""
+			_, r := command(t, files, "--test", "--target="+target, "a.rex")
+			if r.exit != 1 || r.stdout != "value\npattern\n6 passed, 1 failed\n" || !strings.Contains(r.stderr, "FAIL: fails") {
+				problem = r.String()
+			}
+			check(t, "commands/test-that-ends-with-definition", target, problem)
+		})
+	}
+}
+
+// TestFileNames runs programs in files with all kinds of names. Those end up in
+// the names of the generated code and of the files around it.
+func TestFileNames(t *testing.T) {
+	source := `import Std:IO (println)
+
+type Shape = Circle | Square
+
+impl Show Shape where
+    show s =
+        match s
+            when Circle ->
+                "circle"
+            when Square ->
+                "square"
+
+three = 3
+
+double x = x * 2
+
+export
+main _ =
+    let _ = println "${double three} ${show Circle}"
+    in 0
+`
+	for _, name := range []string{"01_intro", "2", "new", "old", "main_test", "x_windows", "two words", "größe", "class", "a-b", "Std"} {
+		for _, target := range targets {
+			t.Run(name+"/"+target, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				writeFile(t, filepath.Join(dir, name+".rex"), source)
+				compiled, program := compile(t, dir, target, name+".rex")
+				problem := ""
+				if compiled.exit != 0 {
+					problem = "does not compile: " + compiled.String()
+				} else if r := run(t, dir, runTimeout, program[0], program[1:]...); r.exit != 0 || r.stdout != "6 circle\n" {
+					problem = r.String()
+				}
+				check(t, "commands/file-names", target, problem)
+			})
+		}
+	}
+}
+
 // packageWithCompanions is a project whose dependency implements an external
 // in Go and in JavaScript.
 var packageWithCompanions = map[string]string{
