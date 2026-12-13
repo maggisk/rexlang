@@ -115,6 +115,8 @@ Every language feature and every fixed defect gets a conformance case. Expected 
 
 **The compiler checks its own work in tests**: with `REX_VERIFY=1` in the environment, `core.Verify` looks at the typed program of everything that is compiled, and `ir.Verify` at the IR. They know the rules and nothing about how the checker and the lowering work. A `Compiler error` means that one of those made something inconsistent. `ir.ProgramToString` prints IR. `make test`, the conformance suite and Go tests that use `programtest` set it; it is off in normal use, because it takes longer than checking. Anything new in the tree needs a rule there, and `verify_test.go` changes every part of a tree to see that it is noticed.
 
+**Random programs** compare the two targets, or a target with what the test knows: `codegen/typed_test.go` (values of all types in all places, for conversions in the Go code; `REX_SEEDS=1000-1500` tries other programs), `evidence_test.go` (traits), `loops_test.go`, `derive_test.go`. A new kind of value or expression belongs into the first one.
+
 `rex --test --target=browser` compiles `test` blocks to JavaScript and runs them under Node.js, with the same output, `--only` support and exit codes as the native runner. A builtin without a JavaScript version, a wait for a message that cannot come and a module that does not load are all reported as failures. Files that need a DOM are out of scope. Naming an overlay file (`Foo.browser.rex`) selects its target.
 
 ## Architecture notes
