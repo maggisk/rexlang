@@ -32,6 +32,10 @@ import (
 // Specialize removes type parameters of local definitions that always stand for the same type. The
 // constraints about them go away too: what had evidence from the mentions has that evidence itself. It
 // changes the tree. The result makes as much sense as before (see Verify), and does the same.
+//
+// Nothing else that an expression can do with a value of any type is different once the type is known.
+// Arithmetic is the same operation, == says what eq says, also for NaN, and "${x}" is show x, which
+// changes nothing about a String. Only < and the like are not what compare says, see Binary.NaNLast.
 func Specialize(p *Program) {
 	for _, m := range p.Modules {
 		for _, step := range m.Steps {
@@ -229,6 +233,10 @@ func (s *specializer) change(expr Expr) {
 				s.pattern(arm.Pat)
 			}
 		case *Binary:
+			// The operands are changed after this
+			if _, ok := e.Left.Type().(*types.Param); ok && Orders(e.Op) && Equal(s.typ(e.Left.Type()), types.TFloat) {
+				e.NaNLast = true
+			}
 			e.Ty, e.Evidence = s.typ(e.Ty), s.proof(e.Evidence)
 		case *Negate:
 			e.Ty, e.Evidence = s.typ(e.Ty), s.proof(e.Evidence)

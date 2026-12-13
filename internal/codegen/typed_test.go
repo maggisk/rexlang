@@ -209,6 +209,8 @@ compose f g x = f (g x)
 flip : (a -> b -> c) -> b -> a -> c
 flip f x y = f y x
 
+nan = 0.0 / 0.0
+
 swap pair =
     match pair
         when (a, b) ->
@@ -1024,7 +1026,7 @@ func (g *programGen) made(t *rty, sc rscope, depth int) string {
 		case 4:
 			return "-" + sub(rFloat)
 		}
-		return pickOne(g, []string{"0.5", "1.0", "2.25", "0.1", "0.3", "10.0", "0.0"})
+		return pickOne(g, []string{"0.5", "1.0", "2.25", "0.1", "0.3", "10.0", "0.0", "nan"})
 	case "String":
 		switch kind {
 		case 1:

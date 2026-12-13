@@ -197,6 +197,9 @@ func (p *Printer) expr(expr Expr) string {
 		if e.Evidence != nil {
 			evidence = p.Evidence([]Evidence{e.Evidence})
 		}
+		if e.NaNLast {
+			evidence += "{NaN last}"
+		}
 		return fmt.Sprintf("%s %s%s %s", p.atom(e.Left), ast.BinopSym[e.Op], evidence, p.atom(e.Right))
 	case *Negate:
 		return "-" + p.Evidence([]Evidence{e.Evidence}) + p.atom(e.Expr)

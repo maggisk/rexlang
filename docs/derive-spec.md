@@ -277,7 +277,8 @@ trait called `Eq` itself. `x < y` is true if `compare x y` is `LT`, `x <= y` if 
 with the same result, except that a `Float` that is NaN is neither smaller nor larger than
 another one nor equal to it, not even to itself. `compare` has to put it somewhere: it is equal
 to itself and comes last. So that is what `<` says about two lists with NaN in them, or in a
-function for any type with `Ord`.
+function for any type with `Ord`. This goes by the type that the function has, also for a local one:
+in `let less a b = a < b` it does not matter which types `less` is used with.
 
 **Interpolation.** `"${x}"` inserts a `String` as it is, and anything else as `show x`.
 

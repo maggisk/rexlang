@@ -126,6 +126,10 @@ type (
 		// the others. Numbers, strings and Bools are compared directly nevertheless, see
 		// ComparesDirectly.
 		Evidence Evidence
+		// NaNLast says that Lt, Gt, Leq or Geq is true for two Floats if that is what compare says. A
+		// NaN is equal to itself then and comes after all other numbers. It is set where the type was
+		// a type parameter in the source, see Specialize.
+		NaNLast bool
 	}
 	Negate struct {
 		Node
@@ -190,8 +194,8 @@ type (
 )
 
 // ComparesDirectly reports whether an operator such as == compares values of a type itself, and
-// not with the impl of Eq or Ord for the type. The result is what the impl says, or for a NaN
-// would have to say. The impls for these types are written with the operators.
+// not with the impl of Eq or Ord for the type. The result is what the impl says, but not for a NaN (see
+// Binary.NaNLast). The impls for these types are written with the operators.
 func ComparesDirectly(op string, ty types.Type) bool {
 	con, _ := ty.(types.TCon)
 	switch con.Sym {
@@ -202,6 +206,9 @@ func ComparesDirectly(op string, ty types.Type) bool {
 	}
 	return false
 }
+
+// Orders reports whether an operator says which of two values comes first: Lt, Gt, Leq or Geq.
+func Orders(op string) bool { return op == "Lt" || op == "Gt" || op == "Leq" || op == "Geq" }
 
 type Arm struct {
 	Pat  Pattern

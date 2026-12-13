@@ -546,6 +546,14 @@ func TestVerifyCatchesMistakes(t *testing.T) {
 				return true
 			})
 		}, "the values of type Place have no constructors"},
+		"NaN in an operator for another type": {func(p *core.Program) {
+			core.Walk(find(p, "sooner").Body, func(e core.Expr) bool {
+				if b, ok := e.(*core.Binary); ok {
+					b.NaNLast = true
+				}
+				return true
+			})
+		}, "NaNLast for Lt of "},
 		"a constructor that is not for a derived impl": {func(p *core.Program) {
 			derived(t, p, "Eq", "Day").Derived = false
 		}, "only a derived impl asks for the constructor of a value"},

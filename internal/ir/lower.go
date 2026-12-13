@@ -507,7 +507,7 @@ func (l *lowerer) expr(expr core.Expr) Expr {
 	case *core.Let:
 		return l.let(e)
 	case *core.If:
-		if c, ok := e.Cond.(*core.Binary); ok && slices.Contains(comparisons[2:], c.Op) && !core.ComparesDirectly(c.Op, c.Left.Type()) {
+		if c, ok := e.Cond.(*core.Binary); ok && core.Orders(c.Op) && !core.ComparesDirectly(c.Op, c.Left.Type()) {
 			return l.expr(l.ordering(c, e.Node, e.Then, e.Else))
 		}
 		return l.atom(e.Cond, func(cond Atom) Expr {
@@ -528,6 +528,9 @@ func (l *lowerer) expr(expr core.Expr) Expr {
 		}
 		return l.atom(e.Left, func(left Atom) Expr {
 			return l.atom(e.Right, func(right Atom) Expr {
+				if e.NaNLast {
+					return l.nanLast(e.Op, left, right)
+				}
 				return EComplex{C: CBinop{Op: e.Op, Left: left, Right: right, Ty: e.Ty, Num: l.number(e.Evidence)}}
 			})
 		})
@@ -653,6 +656,32 @@ func (l *lowerer) ordering(e *core.Binary, result core.Node, yes, no core.Expr) 
 		{Pat: &core.PCtor{Node: ordering, Sym: ctor.Sym}, Body: is},
 		{Pat: &core.PWild{Node: ordering}, Body: isNot},
 	}}
+}
+
+// nanLast returns what an operator says about two Floats if it goes by compare (see
+// core.Binary.NaNLast). If the numbers are none, the second question decides: one of them is NaN then.
+//
+//	x < y    if x >= y then false else x == x
+//	x <= y   if x <= y then true else y != y
+func (l *lowerer) nanLast(op string, x, y Atom) Expr {
+	compared := func(op string, x, y Atom) CExpr { return CBinop{Op: op, Left: x, Right: y, Ty: types.TBool} }
+	c, otherwise := CExpr(nil), CExpr(nil)
+	switch op {
+	case "Lt":
+		c, otherwise = compared("Geq", x, y), compared("Eq", x, x)
+	case "Gt":
+		c, otherwise = compared("Leq", x, y), compared("Eq", y, y)
+	case "Leq":
+		c, otherwise = compared("Leq", x, y), compared("Neq", y, y)
+	case "Geq":
+		c, otherwise = compared("Geq", x, y), compared("Neq", x, x)
+	}
+	tmp := l.fresh("t")
+	return ELet{Sym: tmp, Scheme: types.Scheme{Ty: types.TBool}, Bind: c, Body: EComplex{C: CIf{
+		Cond: AVar{Sym: tmp, Ty: types.TBool},
+		Then: EAtom{A: ABool{Value: op == "Leq" || op == "Geq"}},
+		Else: EComplex{C: otherwise}, Ty: types.TBool,
+	}}}
 }
 
 // recordOf returns the record type that the type of a record is.

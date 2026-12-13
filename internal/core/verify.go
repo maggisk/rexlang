@@ -565,6 +565,9 @@ func (v *verifier) expr(expr Expr) {
 		} else if e.Evidence != nil {
 			v.fail(e, "evidence that is not needed")
 		}
+		if e.NaNLast && !(Orders(e.Op) && Equal(operand, types.TFloat)) {
+			v.fail(e, "NaNLast for %s of %s", e.Op, show(operand)[0])
+		}
 		part(e.Left, operand, "left side")
 		if e.Op == "Cons" {
 			operand = e.Ty

@@ -153,6 +153,26 @@ let x : Int -> Ordering =
         least[b]{Ord b}
     in all[Int]{Ord Int} [n +{Num Int} 1]
 `},
+		{"what an operator says about NaN", `
+x n =
+    let
+        less a b = a < b
+        least a b = if a <= b && a == a then a else b
+        smaller a b = a < b
+        known a = a + 0.5 > n
+    in less 1.5 n && least n 1.5 < n && smaller 1 2 && known 1.0
+`, `
+let x : Float -> Bool =
+    \n -> let less : Float -> Float -> Bool =
+        \a -> \b -> a <{Ord Float}{NaN last} b
+    in let least : Float -> Float -> Float =
+        \a -> \b -> if if a <={Ord Float}{NaN last} b then (a =={Eq Float} a) else false then a else b
+    in let smaller : Int -> Int -> Bool =
+        \a -> \b -> a <{Ord Int} b
+    in let known : Float -> Bool =
+        \a -> (a +{Num Float} 0.5:Float) >{Ord Float} n
+    in if if if less 1.5:Float n then ((least n 1.5:Float) <{Ord Float} n) else false then (smaller 1 2) else false then (known 1:Float) else false
+`},
 		{"a second name", `
 x n =
     let
