@@ -258,7 +258,7 @@ version = 1
 "Expr: ${1 + 2 + 3}"                   -- "Expr: 6"
 ```
 
-Expressions inside `${...}` are converted to strings. `Show` impls of your own are not used for that yet. Strings without `${` are unchanged. Use `\$` to produce a literal `$`.
+A value of any type can stand inside `${...}`. A string is inserted as it is, and everything else as `show` gives it, see [Traits](#traits-typeclasses). Strings without `${` are unchanged. Use `\$` to produce a literal `$`.
 
 ### Multi-line strings
 
@@ -339,18 +339,47 @@ impl Describable Int where
     describe n = "the number " ++ show n
 ```
 
-The prelude provides `Eq`, `Ord`, `Show`, and `Ordering` with instances for `Int`, `Float`, `String`, `Bool`, `()`, lists, tuples of up to six values, `Maybe`, `Result` and `Map`.
+Every type has impls of `Show`, `Eq` and `Ord` from the start:
 
-Trait constraints are tracked at compile time. When a function uses a trait method on a polymorphic value, the constraint is inferred automatically and propagated to callers:
+```
+type Column = Todo | Doing Int | Done
+type Card = { title : String, column : Column }
+
+"${Card "Docs" (Doing 1)}"              -- "Card { title = Docs, column = Doing 1 }"
+Card "Docs" Todo == Card "Docs" Todo    -- true
+Todo < Doing 1 && Doing 1 < Doing 2     -- true: as declared, then by what is in them
+sort [Done, Todo]                       -- [Todo, Done]
+```
+
+`==` and `!=` use `Eq`, `<`, `>`, `<=` and `>=` use `Ord`, and `"${...}"`, `print` and `println` use `Show`. A function in a value shows as `<function>`, and a value from the host language as its type, such as `<Pid>`. Neither can be compared, so a type that contains one has no `Eq` and no `Ord`, and the error names the field.
+
+An impl of your own takes the place of the derived one, also where the type is in another one. It has to be in the module of the type. In an impl of `Eq` for a type, `==` between two values of that type is the impl itself, so compare what is in them.
+
+```
+type Money = Cents Int
+
+impl Show Money where
+    show money =
+        match money
+            when Cents n ->
+                "${n} cents"
+
+"${[Cents 5]}"                          -- "[5 cents]"
+```
+
+Trait constraints are tracked at compile time. When a function uses a trait method, `==`, `<` or `${...}` on a polymorphic value, the constraint is inferred automatically and propagated to callers:
 
 ```
 -- inferred as: Ord a => [a] -> [a]
 mySort lst = sort lst
 
+-- inferred as: Eq a => a -> a -> Bool
+same x y = x == y
+
 -- in an annotation, constraints have to be written (one or several)
 showMin : (Ord a, Show a) => a -> a -> String
 showMin x y =
-    if compare x y == LT then
+    if x < y then
         show x
     else
         show y
@@ -392,7 +421,7 @@ empty = M.fromList []                -- import Std:Map as M
 Calling a constrained function with a type that lacks the required instance is a compile-time error:
 
 ```
-sort [(\x -> x)]    -- Error: no Ord instance for type a -> a
+sort [(\x -> x)]    -- Error: no Ord instance for type a -> a, because functions cannot be compared
 ```
 
 ### Imports and modules
@@ -638,7 +667,6 @@ match try (\_ -> 10 / 0)
 
 - **Deep recursion** — a function that calls itself at its end is a loop and needs no stack, and neither do functions that call each other there. Other recursion uses the stack: some millions of calls are fine in a native binary, some thousands in JavaScript. That includes calls for which the compiler does not know the function: a trait method for a type parameter, as in `step x` with `x : a`, and a value, as in `let next = count (n - 1) in next acc`.
 - **Full mailboxes** — in a native binary an actor's mailbox holds 1024 messages. After that `send` waits until the actor reads one.
-- **`==` in a polymorphic function** — `same x y = x == y` accepts functions, because `==` does not ask for `Eq` yet. Trait methods and what uses them, such as `sort`, do ask: `sort [(\x -> x)]` is a compile error.
 - **Reading another actor's mailbox** — `receive pid` always reads the mailbox of the actor that calls it, whatever `pid` is. Only pass it your own.
 
 IO operations like `readFile` and `getEnv` don't crash — they return `Result` or `Maybe`.
@@ -681,6 +709,7 @@ IO operations like `readFile` and `getEnv` don't crash — they return `Result` 
 | `examples/list.rex` | List stdlib |
 | `examples/tuple.rex` | Tuples and destructuring |
 | `examples/mutual_recursion.rex` | Mutual recursion (auto-detected) |
+| `examples/derive.rex` | Showing, comparing and ordering types without writing impls |
 | `examples/traits.rex` | Traits, parameterized instances, and compile-time constraint tracking |
 | `examples/map.rex` | `Std:Map` sorted map |
 | `examples/interpolation.rex` | String interpolation with `${expr}` |
@@ -726,6 +755,7 @@ make test                                        # everything; needs Node.js
 - [x] String interpolation — `"hello ${name}"` with `Show` trait dispatch
 - [x] Multi-line strings — `"""..."""` triple-quoted strings
 - [x] Type aliases — `type alias Name = String`
+- [x] `Show`, `Eq` and `Ord` for every type, without writing impls
 - [x] Traits v2 — parameterized instances (`impl Show (List a)`), compile-time constraint tracking (`Ord a => ...`)
 - [x] Exhaustiveness checking — reject non-exhaustive `match` at compile time, with examples of what is missing; refutable `let` patterns rejected; warnings for unreachable arms
 - [x] `Num` — arithmetic for `Int` and `Float` in one function
