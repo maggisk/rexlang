@@ -275,3 +275,13 @@ func (l *loader) hasManifest(dir string) bool {
 	_, err := os.Stat(filepath.Join(dir, "rex.toml"))
 	return err == nil
 }
+
+// DependsOn reports whether the rex.toml of a package lists another one.
+func DependsOn(p, other *Package) bool {
+	for _, dep := range p.deps {
+		if dep.Source() == other.source {
+			return true
+		}
+	}
+	return false
+}

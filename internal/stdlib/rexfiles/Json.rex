@@ -1,6 +1,7 @@
 import Std:String (replace, toString)
-import Std:Maybe (Just, Nothing)
+import Std:Maybe (Maybe, Just, Nothing)
 import Std:List (intersperse, map, foldl)
+import Std:Result (Result)
 
 
 -- # Builtins

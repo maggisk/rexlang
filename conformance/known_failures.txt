@@ -30,6 +30,7 @@ modules/types-with-one-name-stay-apart | both | 2 | types are known by their bar
 names/import-used-in-an-impl | native | 2 | names in impl bodies are not resolved; Go build error
 names/let-hides-let | both | 2 | both become one variable in the generated code
 names/local-hides-import | both | 2 | the import replaces the local name
+names/own-result-type | both | 2 | types are known by their bare name only
 names/same-as-runtime-functions | both | 2 | clashes with functions of the generated runtime
 names/top-level-hides-prelude | both | 2 | 'error' is also a function of the generated runtime
 names/trait-method-named-like-an-import | both | 2 | the import runs instead of the trait method

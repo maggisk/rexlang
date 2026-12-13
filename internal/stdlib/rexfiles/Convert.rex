@@ -1,5 +1,5 @@
-import Std:Maybe (Just, Nothing)
-import Std:Result (Ok, Err)
+import Std:Maybe (Maybe, Just, Nothing)
+import Std:Result (Result, Ok, Err)
 
 
 -- | Convert Maybe to Result with an error for Nothing.

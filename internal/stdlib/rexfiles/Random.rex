@@ -1,6 +1,6 @@
 import Std:Math (toFloat)
 import Std:Bitwise (bitXor, bitAnd, shiftLeft, shiftRight)
-import Std:Process (spawn, send, receive, call)
+import Std:Process (Pid, spawn, send, receive, call)
 import Std:List (map, length, take, drop, concat, reverse)
 
 

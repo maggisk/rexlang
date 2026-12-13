@@ -1,5 +1,5 @@
 import Std:List (map, filter, foldl)
-import Std:Maybe (Just, Nothing)
+import Std:Maybe (Maybe, Just, Nothing)
 
 
 -- # Builtins

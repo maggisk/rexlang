@@ -1,4 +1,4 @@
-import Std:Result (Ok, Err)
+import Std:Result (Result, Ok, Err)
 import Std:Maybe (Just, Nothing)
 import Std:String (padLeft, substring, parseInt, length)
 

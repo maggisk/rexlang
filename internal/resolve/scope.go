@@ -1,0 +1,282 @@
+package resolve
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/maggisk/rexlang/internal/diag"
+	"github.com/maggisk/rexlang/internal/modules"
+	"github.com/maggisk/rexlang/internal/symbol"
+)
+
+// table holds symbols by name.
+type table struct {
+	values, types, traits map[string]*symbol.Symbol
+}
+
+func newTable() table {
+	return table{map[string]*symbol.Symbol{}, map[string]*symbol.Symbol{}, map[string]*symbol.Symbol{}}
+}
+
+// of returns the part of a table where symbols of a kind are.
+func (t table) of(kind symbol.Kind) map[string]*symbol.Symbol {
+	switch kind {
+	case symbol.Type:
+		return t.types
+	case symbol.Trait:
+		return t.traits
+	}
+	return t.values
+}
+
+// named returns everything with a name.
+func (t table) named(name string) []*symbol.Symbol {
+	var found []*symbol.Symbol
+	for _, part := range []map[string]*symbol.Symbol{t.types, t.traits, t.values} {
+		if s := part[name]; s != nil {
+			found = append(found, s)
+		}
+	}
+	return found
+}
+
+func (t table) names() []string {
+	var names []string
+	for _, part := range []map[string]*symbol.Symbol{t.types, t.traits, t.values} {
+		for name := range part {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// builtins holds what exists without any declaration.
+var builtins = func() table {
+	t := newTable()
+	for _, s := range []*symbol.Symbol{
+		symbol.Int, symbol.Float, symbol.String, symbol.Bool, symbol.Unit, symbol.List, symbol.Num,
+		symbol.Not, symbol.Error, symbol.Todo, symbol.ShowInt, symbol.ShowFloat,
+	} {
+		t.of(s.Kind)[s.Name] = s
+	}
+	return t
+}()
+
+// resolver holds the state of resolving a program, and the module that it is at.
+type resolver struct {
+	program *Program
+	modules map[*modules.Module]*Module
+	prelude *Module                                      // nil while it is being resolved itself
+	methods map[*symbol.Symbol]map[string]*symbol.Symbol // of each trait
+
+	*Module
+	top    moduleScope
+	locals scope
+}
+
+// moduleScope is what a module can use at its top level.
+type moduleScope struct {
+	names   table
+	origins map[*symbol.Symbol]origin
+	aliases map[string]*Module
+	// What the module imports by name, for hints
+	imports []importedNames
+}
+
+// origin says where a module has a name from.
+type origin struct {
+	from *Module // or nil if it defines it itself
+	line int
+}
+
+type importedNames struct {
+	module string // as written
+	of     *Module
+	names  []string
+	alias  string
+}
+
+func (r *resolver) enter(m *Module) {
+	r.Module = m
+	r.top = moduleScope{names: newTable(), origins: map[*symbol.Symbol]origin{}, aliases: map[string]*Module{}}
+	r.locals = scope{}
+}
+
+const nameError = "Name error"
+
+func errorAt(line int, format string, args ...any) error {
+	return diag.Errorf(nameError, line, format, args...)
+}
+
+// find returns what a name stands for at the top level of the module, or nil.
+func (r *resolver) find(kind symbol.Kind, name string) *symbol.Symbol {
+	if s := r.top.names.of(kind)[name]; s != nil {
+		return s
+	}
+	if r.prelude != nil {
+		if s := r.prelude.exports.of(kind)[name]; s != nil {
+			return s
+		}
+	}
+	return builtins.of(kind)[name]
+}
+
+// value returns what a name stands for in an expression: name or Alias.name.
+func (r *resolver) value(name string, line int) (*symbol.Symbol, error) {
+	if alias, member, ok := strings.Cut(name, "."); ok {
+		return r.qualified(symbol.Value, alias, member, line)
+	}
+	if s := r.locals.names[name]; s != nil {
+		return s, nil
+	}
+	if name == "_" {
+		return nil, errorAt(line, "_ stands for a value that is not used, so it cannot be read. Give the value a name")
+	}
+	if s := r.find(symbol.Value, name); s != nil {
+		return s, nil
+	}
+	return nil, errorAt(line, "unbound variable: %s%s", name, r.hint(symbol.Value, name))
+}
+
+// constructor returns the constructor with a name, in a pattern or in front of
+// { field = ... }. what says what is missing if there is none.
+func (r *resolver) constructor(name string, line int, what string) (*symbol.Symbol, error) {
+	if alias, member, ok := strings.Cut(name, "."); ok {
+		s, err := r.qualified(symbol.Constructor, alias, member, line)
+		return s, err
+	}
+	if s := r.find(symbol.Constructor, name); s != nil && s.Kind == symbol.Constructor {
+		return s, nil
+	}
+	if s := r.find(symbol.Type, name); s != nil && r.isOpaque(s) {
+		return nil, r.opaque(s, line)
+	}
+	if r.find(symbol.Type, name) != nil && what == unknownRecord {
+		return nil, errorAt(line, "%s is not a record type, so it cannot be written with braces", name)
+	}
+	return nil, errorAt(line, "%s: %s%s", what, name, r.hint(symbol.Constructor, name))
+}
+
+const (
+	unknownConstructor = "unknown constructor"
+	unknownRecord      = "unknown record type"
+)
+
+// typeOrTrait returns the type or trait with a name.
+func (r *resolver) typeOrTrait(kind symbol.Kind, name string, line int) (*symbol.Symbol, error) {
+	if alias, member, ok := strings.Cut(name, "."); ok {
+		return r.qualified(kind, alias, member, line)
+	}
+	if s := r.find(kind, name); s != nil {
+		return s, nil
+	}
+	return nil, errorAt(line, "unknown %s '%s'%s", kindName(kind), name, r.hint(kind, name))
+}
+
+func kindName(kind symbol.Kind) string {
+	switch kind {
+	case symbol.Type:
+		return "type"
+	case symbol.Trait:
+		return "trait"
+	}
+	return "name"
+}
+
+// qualified returns what Alias.member stands for.
+func (r *resolver) qualified(kind symbol.Kind, alias, member string, line int) (*symbol.Symbol, error) {
+	name := alias + "." + member
+	m := r.top.aliases[alias]
+	if m == nil {
+		hint := ""
+		for _, imp := range r.top.imports {
+			if strings.HasSuffix("."+strings.ReplaceAll(imp.module, ":", "."), "."+alias) {
+				hint = fmt.Sprintf(". For names like this, write: import %s as %s", imp.module, alias)
+			}
+		}
+		if hint == "" {
+			hint = diag.DidYouMean(alias, keys(r.top.aliases))
+		}
+		if kind == symbol.Type || kind == symbol.Trait {
+			return nil, errorAt(line, "unknown %s '%s': no module is imported as %s%s", kindName(kind), name, alias, hint)
+		}
+		return nil, errorAt(line, "unknown name '%s': no module is imported as %s%s", name, alias, hint)
+	}
+	s := m.exports.of(kind)[member]
+	if s != nil && (kind != symbol.Constructor || s.Kind == symbol.Constructor) {
+		return s, nil
+	}
+	if t := m.exports.types[member]; t != nil && r.isOpaque(t) && kind != symbol.Trait {
+		return nil, r.opaque(t, line)
+	}
+	return nil, errorAt(line, "%s", r.notExported(m, kind, member))
+}
+
+func keys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
+// isOpaque reports whether this module may not look inside a type.
+func (r *resolver) isOpaque(t *symbol.Symbol) bool {
+	if t.Module == nil || t.Module == r.ID {
+		return false
+	}
+	for _, m := range r.program.Modules {
+		if m.ID == t.Module {
+			for _, d := range m.Types {
+				if d.Sym == t {
+					return d.Opaque
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (r *resolver) opaque(t *symbol.Symbol, line int) error {
+	return errorAt(line, "the type %s is opaque: only the module that defines it, %s, can look inside or create values", t.Name, t.Module)
+}
+
+// ---------------------------------------------------------------------------
+// Local names
+// ---------------------------------------------------------------------------
+
+// scope holds the local names that are visible. Binding a name hides an outer
+// one until the scope is reset to a mark taken before.
+type scope struct {
+	names  map[string]*symbol.Symbol
+	hidden []hiddenName
+}
+
+type hiddenName struct {
+	name string
+	old  *symbol.Symbol
+}
+
+func (s *scope) mark() int { return len(s.hidden) }
+
+func (s *scope) bind(name string, sym *symbol.Symbol) {
+	if name == "_" {
+		return
+	}
+	if s.names == nil {
+		s.names = map[string]*symbol.Symbol{}
+	}
+	s.hidden = append(s.hidden, hiddenName{name, s.names[name]})
+	s.names[name] = sym
+}
+
+func (s *scope) reset(mark int) {
+	for i := len(s.hidden) - 1; i >= mark; i-- {
+		if h := s.hidden[i]; h.old == nil {
+			delete(s.names, h.name)
+		} else {
+			s.names[h.name] = h.old
+		}
+	}
+	s.hidden = s.hidden[:mark]
+}

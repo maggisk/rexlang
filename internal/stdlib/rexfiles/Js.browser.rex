@@ -5,7 +5,7 @@
 -- The `error` bodies are placeholders — the JS codegen replaces all calls
 -- with inline JS.
 
-import Std:Result (Ok, Err)
+import Std:Result (Result, Ok, Err)
 
 
 -- # JsRef type

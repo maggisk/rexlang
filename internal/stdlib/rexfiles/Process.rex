@@ -1,4 +1,4 @@
-import Std:Maybe (Just, Nothing)
+import Std:Maybe (Maybe, Just, Nothing)
 
 -- | The address of an actor that takes messages of type a.
 export external type Pid a

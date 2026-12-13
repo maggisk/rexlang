@@ -1,0 +1,360 @@
+package resolve
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/symbol"
+)
+
+// declarations holds the declarations of a module, sorted by kind.
+type declarations struct {
+	imports    []ast.Import
+	exports    []ast.Export
+	types      []ast.TypeDecl
+	traits     []ast.TraitDecl
+	externals  []ast.ExternalDecl
+	signatures []ast.TypeAnnotation
+	impls      []ast.ImplDecl
+	lets       []ast.Let
+	tests      []ast.TestDecl
+}
+
+// collect sorts the declarations of the module by kind.
+func (r *resolver) collect() (*declarations, error) {
+	d := &declarations{}
+	for _, decl := range r.Source.Decls {
+		switch e := decl.(type) {
+		case ast.Import:
+			d.imports = append(d.imports, e)
+		case ast.Export:
+			d.exports = append(d.exports, e)
+		case ast.TypeDecl:
+			d.types = append(d.types, e)
+		case ast.TraitDecl:
+			d.traits = append(d.traits, e)
+		case ast.ExternalDecl:
+			d.externals = append(d.externals, e)
+		case ast.TypeAnnotation:
+			d.signatures = append(d.signatures, e)
+		case ast.ImplDecl:
+			d.impls = append(d.impls, e)
+		case ast.TestDecl:
+			d.tests = append(d.tests, e)
+		case ast.Let:
+			if e.InExpr != nil {
+				return nil, errorAt(e.Line, "a top-level definition has no 'in': '%s' can be used everywhere in the module", e.Name)
+			}
+			d.lets = append(d.lets, e)
+		case ast.LetRec:
+			if e.InExpr != nil {
+				return nil, errorAt(e.Line, "a top-level definition has no 'in': '%s' can be used everywhere in the module", e.Bindings[0].Name)
+			}
+			for _, b := range e.Bindings {
+				d.lets = append(d.lets, ast.Let{Name: b.Name, Recursive: true, Exported: b.Exported, Body: b.Body, Line: b.Line})
+			}
+		default:
+			return nil, errorAt(ast.LineOf(decl), "only declarations can stand at the top level of a module")
+		}
+	}
+	return d, nil
+}
+
+// ---------------------------------------------------------------------------
+// Imports
+// ---------------------------------------------------------------------------
+
+// imports brings in what the module imports at its top.
+func (r *resolver) imports(imports []ast.Import) error {
+	if r.prelude != nil {
+		r.Imports = append(r.Imports, r.prelude)
+	}
+	for _, imp := range imports {
+		m, err := r.importModule(imp, func(s *symbol.Symbol, name string, line int) error {
+			return r.add(s, name, origin{r.modules[r.Source.Imports[imp.Module]], line})
+		})
+		if err != nil {
+			return err
+		}
+		r.Imports = appendNew(r.Imports, m)
+	}
+	return nil
+}
+
+func appendNew(list []*Module, m *Module) []*Module {
+	for _, other := range list {
+		if other == m {
+			return list
+		}
+	}
+	return append(list, m)
+}
+
+// importModule finds what an import statement brings in. bind adds one name.
+func (r *resolver) importModule(imp ast.Import, bind func(s *symbol.Symbol, name string, line int) error) (*Module, error) {
+	m := r.modules[r.Source.Imports[imp.Module]]
+	r.top.imports = append(r.top.imports, importedNames{module: imp.Module, of: m, names: imp.Names, alias: imp.Alias})
+	if imp.Alias != "" {
+		if other := r.top.aliases[imp.Alias]; other != nil && other != m {
+			return nil, errorAt(imp.Line, "two modules are imported as %s: %s and %s", imp.Alias, other.ID, m.ID)
+		}
+		r.top.aliases[imp.Alias] = m
+		return m, nil
+	}
+	for _, name := range imp.Names {
+		symbols := m.exports.named(name)
+		if len(symbols) == 0 {
+			return nil, errorAt(imp.Line, "%s", r.notExported(m, symbol.Value, name))
+		}
+		for _, s := range symbols {
+			if err := bind(s, name, imp.Line); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return m, nil
+}
+
+// ---------------------------------------------------------------------------
+// The names of a module
+// ---------------------------------------------------------------------------
+
+// add makes a name visible in the whole module. It is an error if that name
+// already stands for something else.
+func (r *resolver) add(s *symbol.Symbol, name string, from origin) error {
+	names := r.top.names.of(s.Kind)
+	if other := names[name]; other != nil && other != s {
+		return r.clash(name, other, r.top.origins[other], s, from)
+	}
+	names[name] = s
+	if _, seen := r.top.origins[s]; !seen {
+		r.top.origins[s] = from
+	}
+	return nil
+}
+
+// define adds something that the module itself declares. Something called _ can
+// be defined any number of times, since nothing can refer to it.
+func (r *resolver) define(kind symbol.Kind, name string, owner *symbol.Symbol, line int) (*symbol.Symbol, error) {
+	s := &symbol.Symbol{Name: name, Kind: kind, Module: r.ID, Owner: owner, Line: line}
+	if name == "_" {
+		return s, nil
+	}
+	r.all.of(kind)[name] = s
+	return s, r.add(s, name, origin{nil, line})
+}
+
+// clash explains that two things of a module have the same name.
+func (r *resolver) clash(name string, first *symbol.Symbol, a origin, second *symbol.Symbol, b origin) error {
+	at := r.Source.LineFrom(b.line, a.line)
+	if a.from != nil && b.from != nil {
+		return errorAt(b.line, "'%s' is imported from %s (%s) and from %s, and they are not the same. Give one of the modules a name, as in: import %s as %s. Then write %s.%s",
+			name, a.from.ID, at, b.from.ID, r.spelling(b.from), aliasFor(b.from), aliasFor(b.from), name)
+	}
+	if a.from != nil {
+		return errorAt(b.line, "'%s' is imported from %s (%s), so %s needs another name. Or give the module a name, as in: import %s as %s. Then %s.%s is the imported one",
+			name, a.from.ID, at, whatIs(second), r.spelling(a.from), aliasFor(a.from), aliasFor(a.from), name)
+	}
+	switch {
+	case first.Kind == symbol.Type && second.Kind == symbol.Type:
+		return errorAt(b.line, "duplicate type '%s' (first defined at %s)", name, at)
+	case first.Kind == symbol.Trait && second.Kind == symbol.Trait:
+		return errorAt(b.line, "duplicate trait '%s' (first defined at %s)", name, at)
+	case first.Kind == symbol.Constructor && second.Kind == symbol.Constructor && first.Owner == second.Owner:
+		return errorAt(b.line, "the type %s has two constructors called '%s'", first.Owner.Name, name)
+	case first.Kind == symbol.Constructor && second.Kind == symbol.Constructor:
+		return errorAt(b.line, "the types %s and %s both have a constructor called '%s'", first.Owner.Name, second.Owner.Name, name)
+	case first.Kind == symbol.Method && second.Kind == symbol.Method && first.Owner == second.Owner:
+		return errorAt(b.line, "the trait %s has two methods called '%s'", first.Owner.Name, name)
+	case first.Kind == symbol.Method && second.Kind == symbol.Method:
+		return errorAt(b.line, "the traits %s and %s both have a method called '%s', so one of them needs another name (the first is at %s)", first.Owner.Name, second.Owner.Name, name, at)
+	case first.Kind == symbol.Method:
+		return errorAt(b.line, "'%s' is already a method of the trait %s (%s), so this definition needs another name", name, first.Owner.Name, at)
+	}
+	return errorAt(b.line, "duplicate top-level definition '%s' (first defined at %s)", name, at)
+}
+
+func whatIs(s *symbol.Symbol) string {
+	switch s.Kind {
+	case symbol.Type:
+		return "this type"
+	case symbol.Trait:
+		return "this trait"
+	case symbol.Constructor:
+		return "this constructor of the type " + s.Owner.Name
+	case symbol.Method:
+		return "this method of the trait " + s.Owner.Name
+	}
+	return "this definition"
+}
+
+// spelling returns what this module writes to import another one.
+func (r *resolver) spelling(m *Module) string {
+	for _, imp := range r.top.imports {
+		if imp.of == m {
+			return imp.module
+		}
+	}
+	return m.ID.String()
+}
+
+// aliasFor suggests a name for a module: List for Std:List.
+func aliasFor(m *Module) string {
+	return m.ID.Path[strings.LastIndex(m.ID.Path, ".")+1:]
+}
+
+// declare gives everything that the module declares a symbol. The names inside of
+// the declarations are resolved later, because they can refer to each other.
+func (r *resolver) declare(d *declarations) error {
+	var err error
+	for _, t := range d.types {
+		if t.Sym, err = r.define(symbol.Type, t.Name, nil, t.Line); err != nil {
+			return err
+		}
+		ctors := make([]ast.CtorDef, len(t.Ctors))
+		for i, c := range t.Ctors {
+			if c.Sym, err = r.define(symbol.Constructor, c.Name, t.Sym, t.Line); err != nil {
+				return err
+			}
+			ctors[i] = c
+		}
+		t.Ctors = ctors
+		if t.RecordFields != nil {
+			if t.RecordCtor, err = r.define(symbol.Constructor, t.Name, t.Sym, t.Line); err != nil {
+				return err
+			}
+		}
+		r.Types = append(r.Types, t)
+	}
+	for _, t := range d.traits {
+		if t.Sym, err = r.define(symbol.Trait, t.Name, nil, t.Line); err != nil {
+			return err
+		}
+		methods := make([]ast.TraitMethod, len(t.Methods))
+		r.methods[t.Sym] = map[string]*symbol.Symbol{}
+		for i, m := range t.Methods {
+			if m.Sym, err = r.define(symbol.Method, m.Name, t.Sym, m.Line); err != nil {
+				return err
+			}
+			r.methods[t.Sym][m.Name] = m.Sym
+			methods[i] = m
+		}
+		t.Methods = methods
+		r.Traits = append(r.Traits, t)
+	}
+	for _, e := range d.externals {
+		if e.Sym, err = r.define(symbol.External, e.Name, nil, e.Line); err != nil {
+			return err
+		}
+		r.Externals = append(r.Externals, e)
+	}
+	byName := map[string]*Definition{}
+	for _, l := range d.lets {
+		s, err := r.define(symbol.Value, l.Name, nil, l.Line)
+		if err != nil {
+			return err
+		}
+		def := &Definition{Sym: s, Pattern: l.Pattern, Body: l.Body, Exported: l.Exported, Line: l.Line}
+		r.Definitions = append(r.Definitions, def)
+		byName[l.Name] = def
+	}
+	delete(byName, "_")
+	for _, s := range d.signatures {
+		def := byName[s.Name]
+		if def == nil {
+			return errorAt(s.Line, "there is a signature for '%s', but no definition%s", s.Name, didYouMean(s.Name, keys(byName)))
+		}
+		if def.Signature != nil {
+			return errorAt(s.Line, "'%s' has two signatures (the first one is at %s)", s.Name, r.Source.LineFrom(s.Line, def.Signature.Line))
+		}
+		def.Signature = &s
+	}
+	r.Impls = d.impls
+	tests := map[string]int{}
+	for _, t := range d.tests {
+		if line, ok := tests[t.Name]; ok {
+			return errorAt(t.Line, "duplicate test name '%s' (first defined at %s)", t.Name, r.Source.LineFrom(t.Line, line))
+		}
+		tests[t.Name] = t.Line
+		if r.Source.Entry {
+			r.Tests = append(r.Tests, &Test{Name: t.Name, Line: t.Line, Body: t.Body})
+		}
+	}
+	return nil
+}
+
+// export works out what others can import.
+func (r *resolver) export(lists []ast.Export) error {
+	add := func(s *symbol.Symbol) { r.exports.of(s.Kind)[s.Name] = s }
+	for _, t := range r.Types {
+		if !t.Exported {
+			continue
+		}
+		add(t.Sym)
+		if t.Opaque {
+			continue
+		}
+		for _, c := range t.Ctors {
+			add(c.Sym)
+		}
+		if t.RecordCtor != nil {
+			add(t.RecordCtor)
+		}
+	}
+	for _, t := range r.Traits {
+		if t.Exported {
+			add(t.Sym)
+			for _, m := range t.Methods {
+				add(m.Sym)
+			}
+		}
+	}
+	for _, e := range r.Externals {
+		if e.Exported {
+			add(e.Sym)
+		}
+	}
+	for _, d := range r.Definitions {
+		if d.Exported && d.Sym.Name != "_" {
+			add(d.Sym)
+		}
+	}
+	for _, list := range lists {
+		for _, name := range list.Names {
+			found := false
+			for _, kind := range []symbol.Kind{symbol.Type, symbol.Trait, symbol.Value} {
+				s := r.find(kind, name)
+				if s == nil {
+					continue
+				}
+				found = true
+				r.exports.of(kind)[name] = s
+				for _, d := range r.Definitions {
+					if d.Sym == s {
+						d.Exported = true
+					}
+				}
+			}
+			if !found {
+				return errorAt(list.Line, "this exports '%s', but the module has nothing of that name%s", name, didYouMean(name, r.all.names()))
+			}
+		}
+	}
+	return nil
+}
+
+// notExported explains why a module has nothing to import under a name.
+func (r *resolver) notExported(m *Module, kind symbol.Kind, name string) string {
+	message := fmt.Sprintf("'%s' is not exported by module '%s'", name, m.ID)
+	if len(m.exports.named(name)) > 0 {
+		return message + fmt.Sprintf(" as a %s", kindName(kind))
+	}
+	if own := m.all.named(name); len(own) > 0 {
+		if s := own[0]; s.Kind == symbol.Constructor && m.exports.types[s.Owner.Name] == s.Owner {
+			return message + fmt.Sprintf(": it is a constructor of %s, which is opaque", s.Owner.Name)
+		}
+		return message + ". It exists there, but has no 'export'"
+	}
+	return message + didYouMean(name, m.exports.names())
+}

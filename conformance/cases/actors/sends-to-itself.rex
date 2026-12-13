@@ -4,7 +4,7 @@
 --   from myself
 
 import Std:IO (println)
-import Std:Process (spawn, send, receive, call)
+import Std:Process (Pid, spawn, send, receive, call)
 
 type Msg = Note String | Ask (Pid String)
 

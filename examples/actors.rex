@@ -7,7 +7,7 @@
 
 import Std:IO (println)
 import Std:String (toString)
-import Std:Process (spawn, send, receive, call)
+import Std:Process (Pid, spawn, send, receive, call)
 
 type Msg = Inc | Get (Pid Int) | Stop
 

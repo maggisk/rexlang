@@ -5,7 +5,8 @@
 
 import Std:List (map, filter, foldl)
 import Std:String (split, indexOf, substring, length)
-import Std:Maybe (Just, Nothing)
+import Std:Maybe (Maybe, Just, Nothing)
+import Std:Result (Result)
 
 
 -- # Types

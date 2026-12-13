@@ -1,4 +1,4 @@
-import Std:Result (Ok, Err)
+import Std:Result (Result, Ok, Err)
 import Std:IO (println)
 
 -- | A socket that waits for connections.

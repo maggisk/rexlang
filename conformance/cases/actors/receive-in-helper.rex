@@ -2,7 +2,7 @@
 --   3
 
 import Std:IO (println)
-import Std:Process (spawn, send, receive, call)
+import Std:Process (Pid, spawn, send, receive, call)
 
 type Msg = Number Int | Get (Pid Int)
 

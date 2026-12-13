@@ -1,6 +1,6 @@
-import Std:Json (JNull, JBool, JStr, JNum, JArr, JObj, parse, getField)
-import Std:Result (Ok, Err)
-import Std:Maybe (Just, Nothing)
+import Std:Json (Json, JNull, JBool, JStr, JNum, JArr, JObj, parse, getField)
+import Std:Result (Result, Ok, Err)
+import Std:Maybe (Maybe, Just, Nothing)
 import Std:Math (round, toFloat)
 import Std:Map as Map
 import Std:String (join)
@@ -338,7 +338,7 @@ test "list path tracking" =
 
 -- | Decode a JSON object into a Map String a.
 export
-dict : Decoder a -> Decoder (Map String a)
+dict : Decoder a -> Decoder (Map.Map String a)
 dict decoder =
     let rec decodeEntries pairs =
         match pairs

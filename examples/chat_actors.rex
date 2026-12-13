@@ -1,6 +1,6 @@
 -- Actor-based chat room: demonstrates spawn, send, receive, call
 
-import Std:Process (spawn, send, receive, call)
+import Std:Process (Pid, spawn, send, receive, call)
 import Std:List (map, foldl, reverse)
 
 -- Room actor manages a list of messages

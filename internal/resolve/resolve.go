@@ -1,0 +1,163 @@
+// Package resolve finds out what the names in a program mean.
+//
+// It takes the modules that package modules has loaded and returns them with a
+// symbol next to every name, sorted by kind of declaration. After that, no part
+// of the compiler looks up a name any more. Names that mean nothing, or more than
+// one thing, are errors here.
+//
+// # Scopes
+//
+// From the outside to the inside:
+//
+//   - what is built into the language, and the Prelude
+//   - the module: what it imports and what it defines at top level. These belong
+//     together, so two different things with one name are an error
+//   - a test, which can have imports of its own
+//   - parameters, patterns and local definitions
+//
+// An inner name hides an outer one. Values (with constructors and trait methods),
+// types and traits are three separate worlds: a record type and its constructor
+// have the same name. An import by name brings in whatever has that name.
+//
+// Impls have no name and are not imported. They apply everywhere.
+//
+// Files:
+//
+//	resolve.go     the result, and how a program is resolved from start to end
+//	scope.go       what is visible where, and how names are looked up
+//	declare.go     imports, top-level names and exports
+//	expr.go        expressions, patterns and types
+//	suggest.go     hints for names that were not found
+//	order.go       which definitions depend on which
+package resolve
+
+import (
+	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/modules"
+	"github.com/maggisk/rexlang/internal/symbol"
+)
+
+// Program is a program in which every name is resolved.
+type Program struct {
+	Source  *modules.Program
+	Modules []*Module // each after those that it imports
+	Entries []*Module
+	// Prelude holds what operators and string interpolation stand for.
+	Prelude Prelude
+}
+
+// Prelude holds the traits that the language itself refers to.
+type Prelude struct {
+	Eq, Ord, Show *symbol.Symbol
+}
+
+// Module is a module in which every name is resolved.
+type Module struct {
+	ID     *symbol.Module
+	Source *modules.Module
+	// Imports are the modules it names in an import statement outside of tests,
+	// and the Prelude.
+	Imports []*Module
+
+	Types       []ast.TypeDecl
+	Traits      []ast.TraitDecl
+	Externals   []ast.ExternalDecl
+	Impls       []ast.ImplDecl
+	Definitions []*Definition
+	Tests       []*Test // only of an entry module
+
+	exports table // what others can import
+	all     table // what it defines, exported or not
+}
+
+// Definition is one name = body at top level.
+type Definition struct {
+	Sym       *symbol.Symbol // its name is _ if nothing can refer to it
+	Pattern   string         // if it is the value of a pattern: what that looks like
+	Body      ast.Expr
+	Signature *ast.TypeAnnotation // or nil
+	Exported  bool
+	Line      int
+}
+
+// Label returns what to call a definition in an error message.
+func (d *Definition) Label() string {
+	if d.Pattern != "" {
+		return d.Pattern
+	}
+	return d.Sym.Name
+}
+
+// Test is a test block.
+type Test struct {
+	Name    string
+	Line    int
+	Body    []ast.Expr
+	Imports []*Module
+}
+
+// Main returns what main stands for in a module, or nil. Programs start there.
+func (m *Module) Main() *symbol.Symbol { return m.all.values["main"] }
+
+// Exports returns what other modules can import under a name: values, types and
+// traits.
+func (m *Module) Exports(name string) []*symbol.Symbol { return m.exports.named(name) }
+
+// Resolve resolves the names in a program. An error is a *diag.Diagnostic.
+func Resolve(source *modules.Program) (*Program, error) {
+	p := &Program{Source: source}
+	r := &resolver{program: p, modules: map[*modules.Module]*Module{}, methods: map[*symbol.Symbol]map[string]*symbol.Symbol{}}
+	tests := make([]func() error, 0, len(source.Entries))
+	for _, src := range source.Modules {
+		m := &Module{ID: src.ID, Source: src, exports: newTable(), all: newTable()}
+		r.modules[src] = m
+		p.Modules = append(p.Modules, m)
+		r.enter(m)
+		if err := r.module(); err != nil {
+			return nil, src.Report(err)
+		}
+		if src == source.Prelude {
+			r.prelude = m
+			p.Prelude = Prelude{Eq: m.all.traits["Eq"], Ord: m.all.traits["Ord"], Show: m.all.traits["Show"]}
+		}
+		if src.Entry {
+			// What only tests import is loaded after the module itself
+			scope := r.top
+			tests = append(tests, func() error {
+				r.enter(m)
+				r.top = scope
+				if err := r.tests(); err != nil {
+					return src.Report(err)
+				}
+				return nil
+			})
+		}
+	}
+	for _, resolveTests := range tests {
+		if err := resolveTests(); err != nil {
+			return nil, err
+		}
+	}
+	for _, src := range source.Entries {
+		p.Entries = append(p.Entries, r.modules[src])
+	}
+	return p, nil
+}
+
+// module resolves everything in a module but its tests.
+func (r *resolver) module() error {
+	decls, err := r.collect()
+	if err != nil {
+		return err
+	}
+	if err := r.imports(decls.imports); err != nil {
+		return err
+	}
+	if err := r.declare(decls); err != nil {
+		return err
+	}
+	if err := r.export(decls.exports); err != nil {
+		return err
+	}
+	return r.bodies()
+}

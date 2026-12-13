@@ -1,5 +1,12 @@
 // Package ast defines the AST node types for RexLang.
+//
+// The parser only fills in names. Package resolve finds out what they mean: it
+// returns the same tree with a symbol next to every name. Names keep what the
+// source says, such as A.Click for something of another module, because error
+// messages use them.
 package ast
+
+import "github.com/maggisk/rexlang/internal/symbol"
 
 // ---------------------------------------------------------------------------
 // Interfaces
@@ -18,9 +25,12 @@ type TySyntax interface{ tySyntaxNode() }
 // Patterns
 // ---------------------------------------------------------------------------
 
-type PWild struct{}                     // _
-type PUnit struct{}                     // ()
-type PVar struct{ Name string }         // x
+type PWild struct{} // _
+type PUnit struct{} // ()
+type PVar struct {  // x
+	Name string
+	Sym  *symbol.Symbol
+}
 type PInt struct{ Value int }           // 42
 type PFloat struct{ Value float64 }     // 3.14
 type PString struct{ Value string }     // "hello"
@@ -30,10 +40,12 @@ type PCons struct{ Head, Tail Pattern } // [h|t]
 type PTuple struct{ Pats []Pattern }    // (a, b)
 type PCtor struct {
 	Name string
+	Sym  *symbol.Symbol // the constructor
 	Args []Pattern
 }
 type PRecord struct {
 	TypeName string
+	Sym      *symbol.Symbol // the constructor, which has the name of the type
 	Fields   []PRecordField
 }
 type PRecordField struct {
@@ -102,6 +114,7 @@ type UnitLit struct{ Line int }
 type Var struct {
 	Name string
 	Line int
+	Sym  *symbol.Symbol
 }
 
 type UnaryMinus struct {
@@ -126,6 +139,7 @@ type If struct {
 
 type Let struct {
 	Name      string
+	Sym       *symbol.Symbol
 	Pattern   string // when it is the value of a top-level pattern: what that looks like
 	Recursive bool
 	Exported  bool
@@ -137,6 +151,7 @@ type Let struct {
 
 type Fun struct {
 	Param string
+	Sym   *symbol.Symbol // the parameter
 	Body  Expr
 	Line  int
 }
@@ -165,11 +180,13 @@ type MatchArm struct {
 
 type TypeDecl struct {
 	Name         string
+	Sym          *symbol.Symbol
 	Exported     bool
 	Opaque       bool
 	Params       []string
 	Ctors        []CtorDef
 	RecordFields []RecordFieldDef // non-nil for record types (mutually exclusive with Ctors)
+	RecordCtor   *symbol.Symbol   // the constructor of a record type, which has the same name
 	AliasType    TySyntax         // non-nil for type aliases (mutually exclusive with Ctors/RecordFields)
 	External     bool             // external type Name: values come from the host language
 	Line         int
@@ -182,6 +199,7 @@ type RecordFieldDef struct {
 
 type RecordCreate struct {
 	TypeName string
+	Sym      *symbol.Symbol // the constructor, which has the name of the type
 	Fields   []RecordFieldExpr
 	Line     int
 }
@@ -212,6 +230,7 @@ type RecordFieldUpdate struct {
 
 type CtorDef struct {
 	Name     string
+	Sym      *symbol.Symbol
 	ArgTypes []TySyntax
 }
 
@@ -222,6 +241,7 @@ type StringInterp struct {
 
 type TaggedTemplate struct {
 	Tag     string
+	Sym     *symbol.Symbol
 	Strings []string // literal string fragments (len = len(Values) + 1)
 	Values  []Expr   // interpolated expressions
 	Line    int
@@ -254,6 +274,7 @@ type LetRec struct {
 
 type LetRecBinding struct {
 	Name     string
+	Sym      *symbol.Symbol
 	Exported bool
 	Body     Expr
 	Line     int
@@ -266,6 +287,8 @@ type Import struct {
 	Line   int
 }
 
+// DotAccess is a value of another module. Package resolve turns it into a Var
+// with a name such as A.update.
 type DotAccess struct {
 	ModuleName string
 	FieldName  string
@@ -276,6 +299,7 @@ type DotAccess struct {
 // Written without whitespace: PascalCaseIdent ':' lowercaseIdent.
 type TypeMember struct {
 	TypeName string
+	Sym      *symbol.Symbol // the type
 	Member   string
 	Line     int
 }
@@ -289,6 +313,7 @@ type Export struct {
 
 type TraitDecl struct {
 	Name     string
+	Sym      *symbol.Symbol
 	Exported bool
 	Param    string
 	Methods  []TraitMethod
@@ -297,12 +322,14 @@ type TraitDecl struct {
 
 type TraitMethod struct {
 	Name string
+	Sym  *symbol.Symbol
 	Type TySyntax
 	Line int
 }
 
 type ImplDecl struct {
 	TraitName  string
+	Trait      *symbol.Symbol
 	TargetType TySyntax
 	Methods    []ImplMethod
 	Line       int
@@ -310,6 +337,7 @@ type ImplDecl struct {
 
 type ImplMethod struct {
 	Name string
+	Sym  *symbol.Symbol // the method of the trait, or nil if it has none of that name
 	Body Expr
 	Line int
 }
@@ -339,6 +367,7 @@ type TypeAnnotation struct {
 // The type is checked, but no Rex body exists.
 type ExternalDecl struct {
 	Name     string
+	Sym      *symbol.Symbol
 	Type     TySyntax
 	Exported bool
 	Line     int
@@ -383,9 +412,14 @@ func (RecordUpdate) exprNode()   {}
 // Type syntax nodes
 // ---------------------------------------------------------------------------
 
-type TyName struct{ Name string }
+// TyName is a type without arguments, or a type variable.
+type TyName struct {
+	Name string
+	Sym  *symbol.Symbol // nil for a variable
+}
 type TyApp struct {
 	Name string
+	Sym  *symbol.Symbol
 	Args []TySyntax
 }
 type TyFun struct {
@@ -405,6 +439,7 @@ type TyRecordField struct {
 
 type TyConstraint struct {
 	Trait string
+	Sym   *symbol.Symbol // the trait
 	Var   string
 }
 

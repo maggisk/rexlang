@@ -3,12 +3,12 @@
 
 -- ## Ordering type
 
-type Ordering = LT | EQ | GT
+export type Ordering = LT | EQ | GT
 
 
 -- ## Eq trait
 
-trait Eq a where
+export trait Eq a where
     eq : a -> a -> Bool
 
 impl Eq Int where
@@ -26,7 +26,7 @@ impl Eq Bool where
 
 -- ## Ord trait
 
-trait Ord a where
+export trait Ord a where
     compare : a -> a -> Ordering
 
 impl Ord Int where
@@ -68,7 +68,7 @@ impl Ord Bool where
 
 -- ## Show trait
 
-trait Show a where
+export trait Show a where
     show : a -> String
 
 impl Show Int where

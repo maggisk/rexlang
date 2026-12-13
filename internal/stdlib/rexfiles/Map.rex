@@ -1,4 +1,4 @@
-import Std:Maybe (Just, Nothing)
+import Std:Maybe (Maybe, Just, Nothing)
 
 export type Map k v = Empty | Node Int (Map k v) k v (Map k v)
 

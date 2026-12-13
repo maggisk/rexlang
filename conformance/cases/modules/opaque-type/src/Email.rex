@@ -1,4 +1,4 @@
-import Std:Result (Ok, Err)
+import Std:Result (Result, Ok, Err)
 import Std:String (contains)
 
 export opaque type Email = Email String

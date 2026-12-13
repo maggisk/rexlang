@@ -5,7 +5,7 @@
 import Std:IO (println)
 import Std:List (map)
 import Std:Parallel (pmap)
-import Std:Process (spawn, send, receive, call)
+import Std:Process (Pid, spawn, send, receive, call)
 
 type Job = Job Int (Pid Int)
 
