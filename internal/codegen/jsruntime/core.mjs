@@ -43,7 +43,7 @@ let $ended = false; // in a browser the page is still there then
 
 // $report says that main has failed, and with it the program.
 function $report(failed) {
-  console.error(failed);
+  $complain(failed);
   $ended = true;
   return 1;
 }
@@ -56,14 +56,66 @@ function $exit(code) {
   process.stdout.write("", () => process.stderr.write("", () => process.exit(code)));
 }
 
-function $write(text) { console.log(text); }
-function $writeLine(text) { console.log(text); }
+// ---- print and println. A console has only lines, so there the start of one waits for its end. If the program has nothing to do
+// any more, it is shown as it is. $first is the next task of a program with actors.
+
+const $stdout = typeof process === "undefined" ? undefined : process.stdout;
+let $line = ""; // what waits
+let $showsSoon = false;
+function $write(text) {
+  if ($stdout?.write) return $stdout.write(text);
+  const end = text.lastIndexOf("\n");
+  if (end >= 0) $writeLine(text.slice(0, end));
+  $line += text.slice(end + 1);
+  if (!$showsSoon) setTimeout($showWhenIdle, 0);
+  $showsSoon = true;
+}
+function $writeLine(text) {
+  console.log($line + text);
+  $line = "";
+}
+function $showWhenIdle() {
+  $showsSoon = $first !== null;
+  if ($showsSoon) setTimeout($showWhenIdle, 0); else $showLine();
+}
+function $showLine() {
+  if ($line !== "") $writeLine("");
+}
+
+// $complain prints a line about something that has failed.
+function $complain(line) {
+  $showLine();
+  console.error(line);
+}
+
 function $showInt(v) { return String(v); }
 function $showFloat(v) {
   if (Object.is(v, -0)) return "-0.0";
   return Number.isInteger(v) && Math.abs(v) < 1e21 ? v + ".0" : String(v);
 }
 function $not(v) { return !v; }
+
+// $less compares two strings by their code points, as everywhere in Rex. JavaScript compares units, and what is above U+FFFF has two that
+// are smaller than those from U+E000 on. That only matters if both strings have a unit from U+D800 on. Looking for one takes far less
+// time than a loop over all units. Sorting and Std:Map often compare the same string several times, so this keeps the last answer.
+const $upper = /[\ud800-\uffff]/;
+let $asked = "";
+let $hasUpper = false;
+function $less(a, b) {
+  if (a !== $asked) {
+    $hasUpper = $upper.test(a);
+    $asked = a;
+  }
+  return $hasUpper ? $lessByPoints(a, b) : a < b;
+}
+function $lessByPoints(a, b) {
+  const n = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < n && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+  if (i === n) return a.length < b.length;
+  const x = a.charCodeAt(i), y = b.charCodeAt(i), isHalf = (c) => c >= 0xd800 && c < 0xe000;
+  return isHalf(x) === isHalf(y) ? x < y : isHalf(y);
+}
 function $div(a, b) { return b === 0 ? $fail("error: division by zero", "DivisionByZero") : Math.trunc(a / b); }
 function $mod(a, b) { return b === 0 ? $fail("error: modulo by zero", "ModuloByZero") : a % b; }
 
@@ -135,7 +187,7 @@ function $jsCallback(f) {
   return (value) => {
     if ($ended) return;
     try { return f(value === undefined ? null : value); } catch (e) {
-      if (!$isCalled) return console.error("in an event handler: " + $describe(e));
+      if (!$isCalled) return $complain("in an event handler: " + $describe(e));
       $thrown = e;
       throw e;
     }
@@ -170,7 +222,7 @@ function $listen() {
   for (const type of ["error", "unhandledrejection"]) addEventListener(type, (event) => {
     const e = event.error ?? event.reason;
     if (!e?.isRexFailure) return; // the browser shows it
-    console.error("in an event handler: " + $describe(e));
+    $complain("in an event handler: " + $describe(e));
     event.preventDefault();
   });
 }
@@ -180,7 +232,7 @@ function $listen() {
 // If somebody else listens, they have got it already.
 const $rejections = [];
 function $rejected(e) {
-  if (e?.isRexFailure) return console.error("in an event handler: " + $describe(e));
+  if (e?.isRexFailure) return $complain("in an event handler: " + $describe(e));
   if (process.listenerCount("unhandledRejection") > 1 || $rejections.push(e) > 1) return;
   process.nextTick(() => {
     process.off("unhandledRejection", $rejected);

@@ -456,3 +456,81 @@ in an actor: error: boom
 		})
 	}
 }
+
+// TestPrintInAPage checks what print does where the host has only lines, as the console of a browser: the start of a line waits for its end,
+// and is shown as it is when the program has nothing to do any more. A failure comes after what was printed before it.
+func TestPrintInAPage(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ name, main, want string }{
+		{"lines", `let
+        _ = print "a"
+        _ = print 1
+        _ = println "b"
+        _ = print "c\nd\ne"
+        _ = print "\n"
+        _ = print ""
+    in 0`, "[a1b] [c\nd] [e] [main has returned]"},
+		{"the start of a line", `let
+        _ = println ""
+        _ = print "a"
+        _ = print "b"
+    in 0`, "[] [main has returned] [ab]"},
+		{"a failure", `let _ = print "half"
+    in 1 / zero`, "[half] [! error: division by zero] [main has returned]"},
+		{"while actors go on", `let
+        _ = spawn \_ -> work 400000
+        _ = print "first"
+    in 0`, "[main has returned] [first, after the work] [later]"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeFile(t, filepath.Join(dir, "main.rex"), `import Std:IO (print, println)
+import Std:Process (spawn, send, receive, receiveTimeout)
+
+zero = 0
+
+-- takes many turns, and more than one time slice
+work n =
+    let
+        me = spawn \me ->
+            let rec loop left =
+                if left == 0 then
+                    let
+                        _ = print ", after the work"
+                        _ = spawn \other -> let _ = receiveTimeout other 100 in print "later"
+                    in ()
+                else
+                    let _ = receive me
+                    in loop (left - 1)
+            in loop n
+        sender = spawn \_ ->
+            let rec loop left =
+                if left == 0 then
+                    ()
+                else
+                    let _ = send me ()
+                    in loop (left - 1)
+            in loop n
+    in ""
+
+export
+main _ =
+    `+tt.main+"\n")
+			if r := run(t, dir, compileTimeout, rexBinary(t), "--compile", "--target=browser", "--module=global", "main.rex"); r.exit != 0 {
+				t.Fatal(r)
+			}
+			writeFile(t, filepath.Join(dir, "page.mjs"), `import { readFileSync } from "node:fs";
+import vm from "node:vm";
+const shown = [];
+const console = { log: (line) => shown.push("[" + line + "]"), error: (line) => shown.push("[! " + line + "]") };
+vm.runInNewContext(readFileSync("dist/Main.mjs", "utf8"), { console, setTimeout, clearTimeout });
+console.log("main has returned");
+process.on("exit", () => process.stdout.write(shown.join(" ")));
+`)
+			if r := run(t, dir, runTimeout, "node", "page.mjs"); r.exit != 0 || r.stdout != tt.want {
+				t.Errorf("want %s: %s", tt.want, r)
+			}
+		})
+	}
+}

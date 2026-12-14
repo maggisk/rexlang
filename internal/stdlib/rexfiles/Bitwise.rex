@@ -1,4 +1,7 @@
 -- Std:Bitwise — bitwise operations on integers
+--
+-- All of them compute with 64 bits, also in JavaScript. There the result is the nearest number that JavaScript has, so it is exact as long as
+-- all numbers are between -2^53 and 2^53.
 
 export external bitAnd : Int -> Int -> Int
 
@@ -28,6 +31,7 @@ test "bitNot" =
     assert bitAnd (bitNot 0x0F) 0xFF == 0xF0
 
 
+-- | Move all bits to the left by a number of places. Below 0 and above 63 nothing is left: shiftLeft 1 64 is 0.
 export external shiftLeft : Int -> Int -> Int
 
 test "shiftLeft" =
@@ -35,6 +39,8 @@ test "shiftLeft" =
     assert shiftLeft 0b0001 3 == 0b1000
 
 
+-- | Move all bits to the right, and keep the sign: shiftRight (-8) 1 is -4. With a number below 0 or above 63 only the sign is left,
+-- so the result is 0 or -1.
 export external shiftRight : Int -> Int -> Int
 
 test "shiftRight" =

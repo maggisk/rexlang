@@ -10,22 +10,14 @@
 
 # Step 3: backends on the typed program
 
-data/print-does-not-end-the-line | browser | 3 | print ends the line
 stdlib/datetime | browser | 3 | the same, and now has no JavaScript version
 stdlib/datetime-leap-day | browser | 3 | shows 2024-03-00: DateTime.rex:122 divides by 1461 instead of 1460
 stdlib/datetime-leap-day | native | 3 | as in the browser
 stdlib/json | native | 3 | sorts the keys
-stdlib/parse-numbers | browser | 3 | parses the start of "4x"
-stdlib/round-half-away-from-zero | browser | 3 | rounds -2.5 to -2
 
 # Step 3: backends on the typed program (test blocks)
 
 internal/stdlib/rexfiles/Json/Decode.rex: decodeString with invalid JSON | browser | 3 | expects the wording of Go's JSON parser
-internal/stdlib/rexfiles/String.rex: dedent ignores blank lines | browser | 3 | lines adds an empty line after a final line break
-internal/stdlib/rexfiles/String.rex: dedent preserves relative indentation | browser | 3 | lines adds an empty line after a final line break
-internal/stdlib/rexfiles/String.rex: dedent removes common indentation | browser | 3 | lines adds an empty line after a final line break
-internal/stdlib/rexfiles/String.rex: padLeft | browser | 3 | pads with the whole text instead of its first character
-internal/stdlib/rexfiles/String.rex: padRight | browser | 3 | pads with the whole text instead of its first character
 
 # Step 3: backends on the typed program (stdlib exports)
 

@@ -5,6 +5,7 @@ package main
 import (
 	rexstrconv "strconv"
 	rexstrings "strings"
+	rexunicode "unicode"
 	rexutf8 "unicode/utf8"
 )
 
@@ -12,11 +13,14 @@ func Std_String_length(s string) int64 {
 	return int64(rexutf8.RuneCountInString(s))
 }
 
-func Std_String_toUpper(s string) string   { return rexstrings.ToUpper(s) }
-func Std_String_toLower(s string) string   { return rexstrings.ToLower(s) }
+// Each code point becomes at most one other, without what depends on the language or on the letters around it.
+func Std_String_toUpper(s string) string { return rexstrings.ToUpper(s) }
+func Std_String_toLower(s string) string { return rexstrings.ToLower(s) }
+
+// IsSpace is what Unicode calls White_Space.
 func Std_String_trim(s string) string      { return rexstrings.TrimSpace(s) }
-func Std_String_trimLeft(s string) string  { return rexstrings.TrimLeft(s, " \t\n\r") }
-func Std_String_trimRight(s string) string { return rexstrings.TrimRight(s, " \t\n\r") }
+func Std_String_trimLeft(s string) string  { return rexstrings.TrimLeftFunc(s, rexunicode.IsSpace) }
+func Std_String_trimRight(s string) string { return rexstrings.TrimRightFunc(s, rexunicode.IsSpace) }
 
 func Std_String_split(sep, s string) *RexList {
 	parts := rexstrings.Split(s, sep)
@@ -39,33 +43,36 @@ func Std_String_contains(sub, s string) bool   { return rexstrings.Contains(s, s
 func Std_String_startsWith(pfx, s string) bool { return rexstrings.HasPrefix(s, pfx) }
 func Std_String_endsWith(sfx, s string) bool   { return rexstrings.HasSuffix(s, sfx) }
 
-func Std_String_charAt(idx int64, s string) *string {
-	runes := []rune(s)
-	i := int(idx)
-	if i >= 0 && i < len(runes) {
-		result := string(runes[i])
-		return &result
+// rexPlace returns where the code point with a number starts. Below 0 that is the start, and beyond the last one the end.
+func rexPlace(s string, number int64) int {
+	if number <= 0 {
+		return 0
 	}
-	return nil
+	for i := range s {
+		if number == 0 {
+			return i
+		}
+		number--
+	}
+	return len(s)
+}
+
+func Std_String_charAt(number int64, s string) *string {
+	i := rexPlace(s, number)
+	if number < 0 || i == len(s) {
+		return nil
+	}
+	_, size := rexutf8.DecodeRuneInString(s[i:])
+	result := s[i : i+size]
+	return &result
 }
 
 func Std_String_substring(start, end int64, s string) string {
-	runes := []rune(s)
-	n := len(runes)
-	sc, ec := int(start), int(end)
-	if sc < 0 {
-		sc = 0
+	if start < 0 {
+		start = 0
 	}
-	if sc > n {
-		sc = n
-	}
-	if ec < 0 {
-		ec = 0
-	}
-	if ec > n {
-		ec = n
-	}
-	return string(runes[sc:ec])
+	s = s[rexPlace(s, start):]
+	return s[:rexPlace(s, end-start)]
 }
 
 func Std_String_indexOf(needle, haystack string) *int64 {
@@ -81,63 +88,24 @@ func Std_String_replace(find, repl, s string) string {
 	return rexstrings.ReplaceAll(s, find, repl)
 }
 
-func Std_String_take(n int64, s string) string {
-	runes := []rune(s)
-	end := int(n)
-	if end < 0 {
-		end = 0
-	}
-	if end > len(runes) {
-		end = len(runes)
-	}
-	return string(runes[:end])
-}
-
-func Std_String_drop(n int64, s string) string {
-	runes := []rune(s)
-	start := int(n)
-	if start < 0 {
-		start = 0
-	}
-	if start > len(runes) {
-		start = len(runes)
-	}
-	return string(runes[start:])
-}
+func Std_String_take(n int64, s string) string { return s[:rexPlace(s, n)] }
+func Std_String_drop(n int64, s string) string { return s[rexPlace(s, n):] }
 
 func Std_String_repeat(n int64, s string) string {
-	count := int(n)
-	if count < 0 {
-		count = 0
+	if n <= 0 {
+		return ""
 	}
-	return rexstrings.Repeat(s, count)
+	return rexstrings.Repeat(s, int(n))
 }
 
-func Std_String_padLeft(width int64, pad, s string) string {
-	padRunes := []rune(pad)
-	if len(padRunes) == 0 {
-		return s
-	}
-	runes := []rune(s)
-	w := int(width)
-	for len(runes) < w {
-		runes = append([]rune{padRunes[0]}, runes...)
-	}
-	return string(runes)
+// rexPadding returns what a text needs to have a width.
+func rexPadding(width int64, pad, s string) string {
+	_, size := rexutf8.DecodeRuneInString(pad)
+	return Std_String_repeat(width-Std_String_length(s), pad[:size])
 }
 
-func Std_String_padRight(width int64, pad, s string) string {
-	padRunes := []rune(pad)
-	if len(padRunes) == 0 {
-		return s
-	}
-	runes := []rune(s)
-	w := int(width)
-	for len(runes) < w {
-		runes = append(runes, padRunes[0])
-	}
-	return string(runes)
-}
+func Std_String_padLeft(width int64, pad, s string) string  { return rexPadding(width, pad, s) + s }
+func Std_String_padRight(width int64, pad, s string) string { return s + rexPadding(width, pad, s) }
 
 func Std_String_words(s string) *RexList {
 	parts := rexstrings.Fields(s)
@@ -174,7 +142,7 @@ func Std_String_charCode(s string) *int64 {
 }
 
 func Std_String_fromCharCode(code int64) *string {
-	if code < 0 || code > 0x10FFFF {
+	if code < 0 || code > rexutf8.MaxRune || !rexutf8.ValidRune(rune(code)) {
 		return nil
 	}
 	s := string(rune(code))
@@ -182,18 +150,23 @@ func Std_String_fromCharCode(code int64) *string {
 }
 
 func Std_String_parseInt(s string) *int64 {
-	str := rexstrings.TrimSpace(s)
-	i, err := rexstrconv.Atoi(str)
+	n, err := rexstrconv.ParseInt(rexstrings.TrimSpace(s), 10, 64)
 	if err != nil {
 		return nil
 	}
-	v := int64(i)
-	return &v
+	return &n
 }
 
 func Std_String_parseFloat(s string) *float64 {
-	str := rexstrings.TrimSpace(s)
-	f, err := rexstrconv.ParseFloat(str, 64)
+	s = rexstrings.TrimSpace(s)
+	for i := 0; i < len(s); i++ { // Go knows more: NaN, inf, 0x1p-2 and 1_000
+		switch c := s[i]; {
+		case '0' <= c && c <= '9', c == '.', c == '+', c == '-', c == 'e', c == 'E':
+		default:
+			return nil
+		}
+	}
+	f, err := rexstrconv.ParseFloat(s, 64)
 	if err != nil {
 		return nil
 	}

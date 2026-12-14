@@ -1,3 +1,4 @@
+-- | How many processors there are to run actors at the same time. In JavaScript that is 1, because it does one thing at a time.
 export external numCPU : Int
 
 test "numCPU is positive" =

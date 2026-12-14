@@ -2,6 +2,15 @@ import Std:List (map, filter, foldl)
 import Std:Maybe (Maybe, Just, Nothing)
 
 
+-- A String is a list of code points, the characters of Unicode, on both targets. All numbers here count those. What looks like one
+-- character can be several: "é" can be an e and an accent after it, and many emoji are more than one.
+--
+-- White space is what Unicode calls White_Space, such as blanks, tabs, line breaks and the no-break space. A Float or an Int
+-- becomes a String with show or toString, and back with parseFloat and parseInt.
+--
+-- Strings are ordered by their code points, so "Z" < "a" and "z" < "é".
+
+
 -- # Builtins
 
 export external length : String -> Int
@@ -11,12 +20,14 @@ test "length" =
     assert (length "" == 0)
 
 
+-- | Each code point becomes the one that Unicode has for it, and none becomes several: ß stays ß. It does not depend on a language.
 export external toUpper : String -> String
 
 test "toUpper" =
     assert ("hello" |> toUpper == "HELLO")
 
 
+-- | The same the other way round. What is next to a letter does not matter, so Σ is always σ.
 export external toLower : String -> String
 
 test "toLower" =
@@ -43,6 +54,7 @@ test "trimRight" =
     assert (trimRight "" == "")
 
 
+-- | Split a text at each place where another one is. With "" the parts are the code points.
 export external split : String -> String -> [String]
 
 test "split" =
@@ -86,6 +98,7 @@ test "endsWith" =
     assert ("hello" |> endsWith "bye" |> not)
 
 
+-- | The code point with a number, where the first one has 0. Below 0 and after the last one there is Nothing.
 export external charAt : Int -> String -> Maybe String
 
 test "charAt" =
@@ -94,12 +107,17 @@ test "charAt" =
     assert (charAt 10 "hello" == Nothing)
 
 
+-- | From a number on up to another one, which is not a part of it. What is below 0 counts as 0, and what is too large as the end. If
+-- the second number comes before the first one, the result is "".
 export external substring : Int -> Int -> String -> String
 
 test "substring" =
     assert (substring 1 4 "hello" == "ell")
+    assert (substring (-1) 9 "hello" == "hello")
+    assert (substring 4 1 "hello" == "")
 
 
+-- | Where a text is in another one for the first time, for charAt and substring.
 export external indexOf : String -> String -> Maybe Int
 
 test "indexOf" =
@@ -107,12 +125,14 @@ test "indexOf" =
     assert (indexOf "xyz" "hello" == Nothing)
 
 
+-- | Replace a text everywhere by another one. "" is before the first code point and after each of them.
 export external replace : String -> String -> String -> String
 
 test "replace" =
     assert ("hello" |> replace "l" "r" == "herro")
 
 
+-- | The first n code points, or fewer if there are not so many. With a number below 0 that is "".
 export external take : Int -> String -> String
 
 test "take" =
@@ -122,6 +142,7 @@ test "take" =
     assert (take 3 "" == "")
 
 
+-- | The rest of it.
 export external drop : Int -> String -> String
 
 test "drop" =
@@ -131,6 +152,7 @@ test "drop" =
     assert (drop 3 "" == "")
 
 
+-- | A text n times. With a number below 0 that is "".
 export external repeat : Int -> String -> String
 
 test "repeat" =
@@ -138,6 +160,7 @@ test "repeat" =
     assert (repeat 0 "ab" == "")
 
 
+-- | Put the first code point of the second argument in front, as often as it takes to have n code points.
 export external padLeft : Int -> String -> String -> String
 
 test "padLeft" =
@@ -147,6 +170,7 @@ test "padLeft" =
     assert (padLeft 3 "0" "12345" == "12345")
 
 
+-- | The same at the end.
 export external padRight : Int -> String -> String -> String
 
 test "padRight" =
@@ -156,18 +180,22 @@ test "padRight" =
     assert (padRight 3 "." "hello" == "hello")
 
 
+-- | What is between white space.
 export external words : String -> [String]
 
 test "words" =
     assert (words "hello world" == ["hello", "world"])
 
 
+-- | The lines of a text, without their ends, which are \n or \r\n. A line break at the end does not start another line.
 export external lines : String -> [String]
 
 test "lines" =
     assert (lines "a\nb\nc" == ["a", "b", "c"])
+    assert (lines "a\r\n\n" == ["a", ""])
 
 
+-- | The number that Unicode has for the first code point.
 export external charCode : String -> Maybe Int
 
 test "charCode" =
@@ -175,6 +203,7 @@ test "charCode" =
     assert (charCode "" == Nothing)
 
 
+-- | The code point with a number of Unicode. The numbers from 0xD800 to 0xDFFF are none: they are halves of pairs in UTF-16.
 export external fromCharCode : Int -> Maybe String
 
 test "fromCharCode" =
@@ -182,20 +211,29 @@ test "fromCharCode" =
     assert (fromCharCode (-1) == Nothing)
 
 
+-- | An Int in a text: a sign, if there is one, and the digits 0 to 9, with nothing else but white space around. What does not fit in an Int is
+-- Nothing. In JavaScript that is all beyond 2^53, because it would be another number there.
 export external parseInt : String -> Maybe Int
 
 test "parseInt" =
     assert (parseInt "42" == Just 42)
     assert (parseInt "abc" == Nothing)
+    assert (parseInt " +7\n" == Just 7)
+    assert (parseInt "4x" == Nothing)
 
 
+-- | A Float in a text: as for parseInt, but there can be a decimal point and an exponent, as in -1.5, .5, 5. and 2e-3. NaN and Infinity are no
+-- numbers here, and what is too large is Nothing. Every Float that show writes with digits comes back as it was.
 export external parseFloat : String -> Maybe Float
 
 test "parseFloat" =
     assert (parseFloat "3.14" == Just 3.14)
     assert (parseFloat "abc" == Nothing)
+    assert (parseFloat "2.5e-1" == Just 0.25)
+    assert (parseFloat "1e999" == Nothing)
 
 
+-- | The code points the other way round.
 export external reverse : String -> String
 
 test "reverse" =
@@ -204,6 +242,7 @@ test "reverse" =
     assert (reverse "a" == "a")
 
 
+-- | The code points, each as a String.
 export external toList : String -> [String]
 
 test "toList" =
@@ -252,14 +291,13 @@ dedent : String -> String
 dedent s =
     let
         countSpaces line =
-            let rec go i =
-                if i >= length line then
-                    i
-                else if charAt i line == Just " " then
-                    go (i + 1)
-                else
-                    i
-            in go 0
+            let rec go n chars =
+                match chars
+                    when [" "|rest] ->
+                        go (n + 1) rest
+                    when _ ->
+                        n
+            in go 0 (toList line)
         ls = lines s
         nonEmpty = filter (\l -> l != "") ls
         indent =

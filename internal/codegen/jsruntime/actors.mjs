@@ -300,7 +300,7 @@ function* $tryCall(target, f) {
 // ---- start and end
 
 function $endActor(isError, value, task) {
-  if (isError) console.error("in an actor: " + $describe(value));
+  if (isError) $complain("in an actor: " + $describe(value));
   $endPid(task.pid);
 }
 
