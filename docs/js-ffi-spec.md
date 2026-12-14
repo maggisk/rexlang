@@ -167,7 +167,8 @@ export function join(sep, lst) {
 ```
 
 **Named exports** — the compiler imports specific names (`import { length }
-from "./String.mjs"`). Default exports are not used.
+from "./String.mjs"`). Default exports are not used. JavaScript has several ways to write
+one, and not all of them work with every `--module`: see [Output emission](#output-emission).
 
 **Parameter order** matches the Rex type signature. If
 `external split : String -> String -> List String`, the companion function
@@ -474,7 +475,15 @@ If no companion exists, behavior depends on the builtin:
 With `--module=cjs` or `--module=global` everything is in one file, also the
 companions. Those can then only import the two generated files, with
 `import { a, b as c } from` or `import * as Name from`, and have to export each
-function where it is defined. Anything else is a compile error.
+function where it is defined.
+
+| A companion exports with | `--module=esm`, the default | `--module=cjs`, `--module=global` |
+|---|---|---|
+| `export function a`, `export const a = 1, b = 2`, at the start of a line | yes | yes |
+| `export { a }`, `export { a as b }`, `export let`, `export async function`, `export class`, `export default` and the rest | yes | a compile error |
+
+`rex check --target=browser` accepts all of them, because it checks for `--module=esm`. So a library that should work with
+every `--module` uses only those in the first row.
 
 A program starts by itself when it is loaded, except with `--module=cjs`. There its `main()` starts it, and returns the exit
 code, or `undefined` if `main` still waits for an actor. In Node.js the process ends when `main` of Rex returns, with that exit
