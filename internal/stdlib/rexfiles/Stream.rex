@@ -182,7 +182,7 @@ test "indexedMap" =
 -- # Consume
 
 
--- | Take the first n elements as a list.
+-- | Take the first n elements as a list. What comes after them is not worked out.
 --
 --     fromList [1, 2, 3, 4, 5] |> take 3 == [1, 2, 3]
 --
@@ -190,15 +190,19 @@ export
 take : Int -> Stream a -> [a]
 take n s =
     let rec go acc left stream =
-        if left <= 0 then
-            reverse acc
-        else
-            match stream
-                when Empty ->
-                    reverse acc
-                when Cons h tail ->
+        match stream
+            when Empty ->
+                reverse acc
+            when Cons h tail ->
+                if left == 1 then
+                    reverse (h :: acc)
+                else
                     go (h :: acc) (left - 1) (tail ())
-    in go [] n s
+    in
+    if n <= 0 then
+        []
+    else
+        go [] n s
 
 test "take" =
     assert (fromList [1, 2, 3, 4, 5] |> take 3 == [1, 2, 3])
@@ -206,7 +210,7 @@ test "take" =
     assert (fromList [1, 2, 3] |> take 0 == [])
 
 
--- | Drop the first n elements.
+-- | Drop the first n elements. The one after them is worked out, like the first one of every stream.
 --
 --     fromList [1, 2, 3, 4, 5] |> drop 2 |> toList == [3, 4, 5]
 --
@@ -341,7 +345,7 @@ test "isEmpty" =
 -- # Combine
 
 
--- | Zip two streams into a stream of pairs. Stops when either is exhausted.
+-- | Zip two streams into a stream of pairs. Stops when either is exhausted. If the first one has ended, the second one does not go on either.
 --
 --     zip (fromList [1, 2, 3]) (fromList ["a", "b"]) |> toList == [(1, "a"), (2, "b")]
 --
@@ -356,7 +360,7 @@ zip s1 s2 =
                 when Empty ->
                     Empty
                 when Cons h2 tail2 ->
-                    Cons (h1, h2) (\_ -> zip (tail1 ()) (tail2 ()))
+                    Cons (h1, h2) (\_ -> zipRest zip tail1 tail2)
 
 test "zip" =
     assert (zip (fromList [1, 2, 3]) (fromList ["a", "b"]) |> toList == [(1, "a"), (2, "b")])
@@ -378,10 +382,19 @@ zipWith f s1 s2 =
                 when Empty ->
                     Empty
                 when Cons h2 tail2 ->
-                    Cons (f h1 h2) (\_ -> zipWith f (tail1 ()) (tail2 ()))
+                    Cons (f h1 h2) (\_ -> zipRest (zipWith f) tail1 tail2)
 
 test "zipWith" =
     assert (zipWith (\a b -> a + b) (fromList [1, 2, 3]) (fromList [10, 20, 30]) |> toList == [11, 22, 33])
+
+
+-- | Go on with two streams, but with the second one only if the first one has not ended.
+zipRest go tail1 tail2 =
+    match tail1 ()
+        when Empty ->
+            Empty
+        when rest ->
+            go rest (tail2 ())
 
 
 -- # Laziness demonstration
