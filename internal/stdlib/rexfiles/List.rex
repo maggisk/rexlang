@@ -853,7 +853,123 @@ test "uniqueBy" =
 -- # Sort
 
 
-export external sortWith : (a -> a -> Ordering) -> [a] -> [a]
+-- A list is put into an array of the host to sort it, because making new lists for each step takes far longer. The sorting
+-- itself is in Rex, so that the function can do anything, such as ask an actor.
+--
+-- The type does not say what is in there. Otherwise the cells would look like something that others can put values into later, such as
+-- the address of an actor, and then sorted = sortWith compare could not be for lists of any type.
+external type Cells
+
+external cellsOf : [a] -> Cells
+
+external listOf : Cells -> [a]
+
+external get : Cells -> Int -> a
+
+external set : Cells -> Int -> a -> ()
+
+-- | Sort a list by a function. An element only gets in front of others that come before it in the list if the function returns
+-- LT with it as the first argument. So elements of which none comes before the other keep their order, and the result has all
+-- elements in some order even if the function contradicts itself.
+--
+--     sortWith (\a b -> compare b a) [1, 3, 2] == [3, 2, 1]
+--
+export
+sortWith : (a -> a -> Ordering) -> [a] -> [a]
+sortWith order lst =
+    let
+        items = cellsOf lst
+        _ = sortPart order items (cellsOf lst) 0 (length lst)
+    in listOf items
+
+-- | Sort the cells from the first one up to another one, which is not a part of it. What is in space does not matter.
+--
+-- The function takes its arguments one by one, so comparing one element with several others is faster than comparing
+-- pairs. That is why the steps are as they are.
+sortPart : (a -> a -> Ordering) -> Cells -> Cells -> Int -> Int -> ()
+sortPart order items space first end =
+    if end - first <= 8 then
+        insertFrom order items first end (first + 1)
+    else
+        let
+            half = (first + end) / 2
+            _ = sortPart order items space first half
+            _ = sortPart order items space half end
+        in
+        match order (get items half) (get items (half - 1))
+            when LT ->
+                let _ = copy items space first half
+                in mergeFrom order items space first first half half end
+            when _ ->
+                () -- all of the second half belongs after the first one
+
+-- | Put each element from a certain one on where it belongs among those before it.
+insertFrom : (a -> a -> Ordering) -> Cells -> Int -> Int -> Int -> ()
+insertFrom order items first end at =
+    if at >= end then
+        ()
+    else
+        let
+            item = get items at
+            _ = insert items (order item) item first at
+        in insertFrom order items first end (at + 1)
+
+insert : Cells -> (a -> Ordering) -> a -> Int -> Int -> ()
+insert items compareItem item first at =
+    if at == first then
+        set items at item
+    else
+        let before = get items (at - 1)
+        in
+        match compareItem before
+            when LT ->
+                let _ = set items at before
+                in insert items compareItem item first (at - 1)
+            when _ ->
+                set items at item
+
+copy : Cells -> Cells -> Int -> Int -> ()
+copy from to at end =
+    if at >= end then
+        ()
+    else
+        let _ = set to at (get from at)
+        in copy from to (at + 1) end
+
+-- | Merge what is in space from left to leftEnd with the items from right to end. They go to the items from at on.
+mergeFrom : (a -> a -> Ordering) -> Cells -> Cells -> Int -> Int -> Int -> Int -> Int -> ()
+mergeFrom order items space at left leftEnd right end =
+    if left >= leftEnd then
+        ()
+    else if right >= end then
+        copyRest items space at left leftEnd
+    else
+        let item = get items right
+        in mergeBefore order items space at left leftEnd right end item (order item)
+
+-- | The same, if item is the first one on the right.
+mergeBefore : (a -> a -> Ordering) -> Cells -> Cells -> Int -> Int -> Int -> Int -> Int -> a -> (a -> Ordering) -> ()
+mergeBefore order items space at left leftEnd right end item compareItem =
+    if left >= leftEnd then
+        ()
+    else
+        let before = get space left
+        in
+        match compareItem before
+            when LT ->
+                let _ = set items at item
+                in mergeFrom order items space (at + 1) left leftEnd (right + 1) end
+            when _ ->
+                let _ = set items at before
+                in mergeBefore order items space (at + 1) (left + 1) leftEnd right end item compareItem
+
+copyRest : Cells -> Cells -> Int -> Int -> Int -> ()
+copyRest items space at left leftEnd =
+    if left >= leftEnd then
+        ()
+    else
+        let _ = set items at (get space left)
+        in copyRest items space (at + 1) (left + 1) leftEnd
 
 test "sortWith" =
     assert ([5, 3, 1, 4, 2] |> sortWith (\a b -> compare a b) == [1, 2, 3, 4, 5])

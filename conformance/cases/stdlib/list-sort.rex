@@ -8,9 +8,11 @@
 --   [0.5, 1.0, NaN]
 --   [(0, 0), (0, 3), (1, 1), (1, 4), (2, 2), (2, 5)]
 --   60 1000 1000
+--   true true true true
+--   [3, 2, 1] [1, 2, 3]
 
 import Std:IO (println)
-import Std:List (filter, length, map, range, reverse, sort, sortBy)
+import Std:List (all, filter, length, map, range, reverse, sort, sortBy, sortWith)
 
 type Column = Todo | Doing Int | Done
 
@@ -35,6 +37,10 @@ sorts n =
     let sorted = sortBy key (numbers n)
     in length sorted == n && inOrder sorted
 
+-- whether everything is still there if the function makes no sense
+keepsAll order =
+    range 0 40 |> all (\n -> sort (sortWith order (range 0 n)) == range 0 n)
+
 export
 main _ =
     let
@@ -49,4 +55,6 @@ main _ =
         large = if sorts 1000 then 1000 else 0
         backwards = if sort (reverse (range 0 1000)) == range 0 1000 then 1000 else 0
         _ = println "${sizes} ${large} ${backwards}"
+        _ = println "${keepsAll (\_ _ -> LT)} ${keepsAll (\_ _ -> GT)} ${keepsAll (\a b -> compare (a * 7 % 5) (b * 3 % 4))} ${keepsAll (\a b -> if a % 3 == 0 then LT else compare b a)}"
+        _ = println "${sortWith (\_ _ -> LT) [1, 2, 3]} ${sortWith (\_ _ -> GT) [1, 2, 3]}"
     in 0

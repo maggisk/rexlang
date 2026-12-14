@@ -50,7 +50,7 @@ export external it : ` + tt.external + `
 export external unused : (Int -> Int) -> ()
 `,
 			"src/Host.go":  "package app\n\nfunc app_Host_it() {}\n",
-			"src/Main.rex": "import Host (it)\nimport Std:List (sortWith)\n\nignore _ = sortWith compare [2, 1]\n\n_ = ignore it\n\nexport\nmain _ = 0\n",
+			"src/Main.rex": "import Host (it)\nimport Std:Http.Server (serve, ok)\n\nignore _ = serve 1 (\\_ -> ok \"\")\n\n_ = ignore it\n\nexport\nmain _ = 0\n",
 		})
 		r, err := compile.Check(compile.Options{Path: main, Target: "native", For: compile.Program})
 		if err != nil {
@@ -64,7 +64,7 @@ export external unused : (Int -> Int) -> ()
 			t.Errorf("%s: %t", tt.external, got)
 		}
 		if got := strings.Contains(files["externals.go"], "rexEnterHost"); !got {
-			t.Errorf("%s: sortWith does not say that it calls a function", tt.external)
+			t.Errorf("%s: httpServe does not say that it calls a function", tt.external)
 		}
 	}
 }
