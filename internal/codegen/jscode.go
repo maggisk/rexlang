@@ -113,7 +113,8 @@ func jsKinds(source string) (kinds []jsKind, isSure bool) {
 			i = mark(i, i+1, jsLiteral)
 			continue
 		case c == '(':
-			open = append(open, jsBracket{end: ')', beforeRegexp: before != "." && slices.Contains([]string{"if", "while", "for", "with"}, word)})
+			isStatement := before != "." && slices.Contains([]string{"if", "while", "for", "with"}, word) || before == "for" && word == "await"
+			open = append(open, jsBracket{end: ')', beforeRegexp: isStatement})
 		case c == '[':
 			open = append(open, jsBracket{end: ']'})
 		case c == '{':
