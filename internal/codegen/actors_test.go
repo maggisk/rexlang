@@ -456,6 +456,9 @@ func (g *actorGen) int(s actorScope) string {
 	case 15:
 		return fmt.Sprintf("runIn (%s) %s", g.ops(in), arg())
 	case 16:
+		if g.Intn(3) == 0 { // an impl that never waits
+			return fmt.Sprintf("%s %s", g.of("next", "nextOf"), arg())
+		}
 		return fmt.Sprintf("%s (%s)", g.of("next", "nextOf", "later 3"), g.source(in))
 	case 17:
 		d := g.Intn(2)

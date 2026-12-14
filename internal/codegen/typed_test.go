@@ -27,6 +27,9 @@ import (
 // names for such functions and for partial applications of them, loops, traits whose methods take and return different
 // types, patterns in patterns, and general values.
 //
+// In every second group, a function that many others use asks an actor. So most of the program may wait for a message,
+// also the functions that companion files call, and ir.Waiting has to follow it through all these types.
+//
 // REX_SEEDS=1000-1500 tries other programs.
 func TestRandomPrograms(t *testing.T) {
 	first, last := 0, 80
@@ -53,8 +56,12 @@ func TestRandomPrograms(t *testing.T) {
 	for from := first; from < last; from += together {
 		t.Run(fmt.Sprintf("from %d", from), func(t *testing.T) {
 			var code, calls strings.Builder
+			prelude := programPrelude
+			if from/together%2 == 1 {
+				prelude = strings.Replace(prelude, "    make n = n + 1\n", "    make n = asked (n + 1)\n", 1) + askingPrelude
+			}
 			complete := func(code, calls string) string {
-				return programPrelude + code + "export\nmain _ =\n    let\n        _ = 0\n" + calls + "    in 0\n"
+				return prelude + code + "export\nmain _ =\n    let\n        _ = 0\n" + calls + "    in 0\n"
 			}
 			rejected := 0
 			for seed := from; seed < min(from+together, last); seed++ {
@@ -119,6 +126,21 @@ func ownDeclarations(code, seed string) string {
 	}
 	return strings.Join(found, "\n\n")
 }
+
+const askingPrelude = `import Std:Process (Pid, spawn, send, receive, call)
+
+echo = spawn \me ->
+    let rec loop _ =
+        match receive me
+            when (reply, n) ->
+                let _ = send reply n
+                in loop ()
+    in loop ()
+
+asked : Int -> Int
+asked n = call echo (\reply -> (reply, n))
+
+`
 
 const programPrelude = `import Host (Named, Wide, Look, Near, Far, Many, Side, L, R, M, Only, same, pair, applied, firstOf, checked, halves, upTo, named, widen, look, sideOf, nothing, limit, ratio)
 import Std:IO (println)

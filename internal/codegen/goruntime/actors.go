@@ -115,6 +115,7 @@ func (p *RexPid) takeAll(timeout <-chan time.Time) bool {
 	if cap(empty) > mostKept {
 		empty = nil
 	}
+	p.taken, p.next = nil, 0 // Go can have the memory of a large one while this waits
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if len(p.mailbox) == 0 {
@@ -131,7 +132,7 @@ func (p *RexPid) takeAll(timeout <-chan time.Time) bool {
 			<-p.wake // a message came at the same time
 		}
 	}
-	p.taken, p.next, p.mailbox = p.mailbox, 0, empty
+	p.taken, p.mailbox = p.mailbox, empty
 	return true
 }
 

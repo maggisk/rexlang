@@ -4,6 +4,7 @@
 --   Ann says hi to Bob
 --   [3, 4]
 --   silent
+--   [silent, silent]
 --   [silent, Ann says hi]
 --   11
 
@@ -67,6 +68,7 @@ main _ =
         _ = println (with ["Ann says", "hi to Bob"] (\me -> read (Pair (Mailbox me) (Mailbox me))))
         _ = println "${with ["3", "4"] (\me -> readAll [Mailbox me, Mailbox me])}"
         _ = println (read Silent)
+        _ = println "${readAll [Silent, Silent]}"
         _ = println "${with ["Ann says hi"] (\me -> [read Silent, read (Mailbox me)])}"
         _ = println "${with [5, 6] class}"
     in 0

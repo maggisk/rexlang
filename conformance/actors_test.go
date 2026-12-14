@@ -93,7 +93,7 @@ import Std:List (map, range, length)
 import Std:Process (Pid, spawn, send, receive, call, monitor)
 import Stats (goroutines, megabytes)
 
-type Msg = Text [Int] | End (Pid ()) | Wait
+type Msg = Text [Int] | End (Pid ()) | Ask (Pid ()) | Wait
 
 -- ends with messages that it has not read
 busy = spawn \me ->
@@ -101,6 +101,9 @@ busy = spawn \me ->
         match receive me
             when End reply ->
                 send reply ()
+            when Ask reply ->
+                let _ = send reply ()
+                in loop ()
             when _ ->
                 loop ()
     in loop ()
@@ -163,7 +166,18 @@ main _ =
             in receive me
         _ = call counter (\reply -> reply)
         _ = println "${megabytes () < 20}"
+        -- an actor that has had many messages, and waits for more
+        _ = fill busy 2000000
+        _ = call busy Ask
+        _ = println "${megabytes () < 20}"
     in 0
+
+fill pid n =
+    if n == 0 then
+        ()
+    else
+        let _ = send pid Wait
+        in fill pid (n - 1)
 
 busy2 = spawn \me ->
     let rec loop _ =
@@ -172,7 +186,7 @@ busy2 = spawn \me ->
     in loop ()
 `,
 	})
-	if r.exit != 0 || r.stdout != "20000 3 true\ntrue\ntrue\n" || r.stderr != "" {
+	if r.exit != 0 || r.stdout != "20000 3 true\ntrue\ntrue\ntrue\n" || r.stderr != "" {
 		t.Error(r)
 	}
 }
@@ -498,6 +512,11 @@ main _ =
         _ = onClick "inc" (\_ -> send counter Inc)
         _ = onClick "two" (\_ -> let _ = send counter Inc in send counter Inc)
         _ = onClick "ask" (\_ -> show "asked ${call counter Get}")
+        _ = onClick "ask and two" (\_ ->
+            let
+                n = call counter Get
+                _ = send counter Inc
+            in send counter Inc)
         _ = onClick "slow" (\_ -> show (call slow (\reply -> reply)))
         _ = onEvent "slow too" (\_ -> show "${tryCall slow (\reply -> reply)}")
         _ = onClick "actor" whenAnswered
@@ -512,6 +531,7 @@ main _ =
 `, `click("inc");
 click("two");
 click("ask");
+click("ask and two");
 click("slow");
 click("slow too");
 click("actor");
@@ -523,6 +543,7 @@ console.log("later: " + page.text);
 click("fail");
 click("fail too");
 click("receive");
+try { page.handlers["fail too"](); console.log("no exception"); } catch (e) { console.log("exception"); }
 click("inc");
 let turns = 0;
 const timer = setInterval(() => turns++, 1);
@@ -539,19 +560,21 @@ process.exit(0);
 inc: count 1
 two: count 3
 ask: asked 3
+ask and two: count 5
 slow: nothing
 slow too: nothing
 actor: nothing
 later: at last
 later: nothing
-later: count 4
+later: count 6
 fail: nothing
 fail too: nothing
 receive: nothing
-inc: count 5
+no exception
+inc: count 7
 play: nothing
 the page gets turns: true
-ask: asked 5
+ask: asked 7
 break: nothing
 try: Err ActorDied
 `
@@ -560,6 +583,7 @@ in an event handler: error: tryCall cannot wait here, because JavaScript called 
 in an event handler: error: no
 in an event handler: error: division by zero
 in an event handler: error: receive got the pid of another actor. Only an actor itself can take messages out of its mailbox
+in an event handler: error: division by zero
 in an actor: error: broken
 `
 	if r.exit != 0 || r.stdout != want || r.stderr != log {
@@ -704,7 +728,19 @@ main _ =
                 in send pid 7
             in ())}"
         _ = println "${watch 100000}"
+        _ = println "${call idle (\reply -> let _ = spawn (\me -> let _ = send me 0 in send reply (never0 me 3000000)) in ())}"
     in 0
+
+-- its mailbox is never empty
+never0 : Pid Int -> Int -> Int
+never0 me n =
+    if n == 0 then
+        receive me
+    else
+        let
+            _ = send me n
+            _ = receive me
+        in never0 me (n - 1)
 
 never : Pid Int
 never = spawn \_ -> ()
@@ -714,7 +750,7 @@ never = spawn \_ -> ()
 		t.Fatal(compiled)
 	}
 	r := run(t, dir, runTimeout, "node", "--max-old-space-size=24", "--max-semi-space-size=1", program[1])
-	if r.exit != 0 || r.stdout != "1000000\n1000000\n7\n0\n" || r.stderr != "" {
+	if r.exit != 0 || r.stdout != "1000000\n1000000\n7\n0\n1\n" || r.stderr != "" {
 		t.Error(r)
 	}
 }
