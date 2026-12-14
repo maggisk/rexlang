@@ -13,6 +13,9 @@ import (
 // This file translates functions, dictionaries and expressions to JavaScript. A function of
 // Rex that is used as a value takes one argument and returns the next one, until all
 // arguments are there.
+//
+// What may wait for a message is a generator (ir.Waiting). If a function value may wait for its last argument, $fn makes it of
+// the generator.
 
 // jsDest says what happens with the value of an expression: it is returned, or a variable
 // gets it, or nothing. Then the expression only runs because of what it does.
@@ -79,16 +82,20 @@ func (g *jsGen) emitImpl(impl *ir.Impl) {
 	}
 	for i, m := range g.traits[impl.Decl.Trait].Methods {
 		params, f := jsParams(m), g.funcs[impl.Methods[i]]
-		if len(needs) == 0 && len(f.Params) == m.Params { // a call takes less stack without one in between
-			g.w("  %s = %s;", jsMethodName(m.Sym), g.names[f.Sym])
-			continue
-		}
 		more := make([]string, len(f.Params)-m.Params)
 		for j := range more {
 			more[j] = fmt.Sprintf("more%d", j)
 		}
-		g.w("  %s(%s) { return %s; }", jsMethodName(m.Sym), strings.Join(params, ", "),
-			jsLambda(more, fmt.Sprintf("%s(%s)", g.names[f.Sym], strings.Join(slices.Concat(fields, params, more), ", "))))
+		star := "" // if the method may wait, it is a generator in all impls
+		if waits := f.Waits && len(more) == 0; m.Waits && !waits {
+			star = "*"
+		}
+		if star == "" && len(needs)+len(more) == 0 { // a call takes less stack without one in between
+			g.w("  %s = %s;", jsMethodName(m.Sym), g.names[f.Sym])
+			continue
+		}
+		g.w("  %s%s(%s) { return %s; }", star, jsMethodName(m.Sym), strings.Join(params, ", "),
+			jsLambda(more, fmt.Sprintf("%s(%s)", g.names[f.Sym], strings.Join(slices.Concat(fields, params, more), ", ")), f.Waits))
 	}
 	g.w("}\n")
 }
@@ -135,66 +142,24 @@ func (g *jsGen) param(s *symbol.Symbol, i int) string {
 	return g.local(s)
 }
 
-// What comes after a function waits for a message is in a function of its own, which runs
-// later (see emitLet). From there nothing can go back to the start of a loop. So a jump from
-// there is a call, which every function can get that is not joined to another one.
-
-// areFunctions reports whether the joined functions of an EFuncs have to be functions
-// nevertheless, because a jump to them is a call.
-func (g *jsGen) areFunctions(e ir.EFuncs) bool {
-	group := e.Groups[len(e.Groups)-1]
-	are, known := g.notJoined[group]
-	if !known {
-		are = g.callsFrom(e.Body, group.Funcs, false) ||
-			slices.ContainsFunc(group.Funcs, func(f *ir.Func) bool { return g.callsFrom(f.Body, group.Funcs, false) })
-		g.notJoined[group] = are
-	}
-	return are
-}
-
-// callsFrom reports whether an expression has a jump to one of some functions that has to
-// be a call. outside says that the expression is in a function of its own.
-func (g *jsGen) callsFrom(expr ir.Expr, to []*ir.Func, outside bool) bool {
-	switch e := expr.(type) {
-	case ir.EComplex:
-		switch c := e.C.(type) {
-		case ir.CIf:
-			return g.callsFrom(c.Then, to, outside) || g.callsFrom(c.Else, to, outside)
-		case ir.CMatch:
-			return slices.ContainsFunc(c.Arms, func(arm ir.MatchArm) bool { return g.callsFrom(arm.Body, to, outside) })
-		}
-	case ir.ELet:
-		return g.callsFrom(e.Body, to, outside || isReceive(e.Bind))
-	case ir.EFuncs:
-		if group := e.Groups[len(e.Groups)-1]; group.Joined {
-			inside := outside || g.areFunctions(e)
-			if slices.ContainsFunc(group.Funcs, func(f *ir.Func) bool { return g.callsFrom(f.Body, to, inside) }) {
-				return true
-			}
-		}
-		return g.callsFrom(e.Body, to, outside)
-	case ir.ELetDict:
-		return g.callsFrom(e.Body, to, outside)
-	case ir.EJump:
-		return outside && slices.ContainsFunc(to, func(f *ir.Func) bool { return f.Sym == e.Sym })
-	}
-	return false
-}
-
-// isReceive checks whether something is a call of receive in Std:Process.
-func isReceive(c ir.CExpr) bool {
-	call, ok := c.(ir.CCall)
-	return ok && call.Sym.IsStd("Process", "receive")
-}
-
-// inFunction emits the statements of a function. No loop around it is one for them.
-func (g *jsGen) inFunction(emit func()) {
-	outer := g.loops
-	g.loops = nil
+// inFunction emits the statements of a function. No loop around it is one for them. waits says that the function is a
+// generator.
+func (g *jsGen) inFunction(waits bool, emit func()) {
+	outer, outerWaits := g.loops, g.waits
+	g.loops, g.waits = nil, waits
 	g.indent++
 	emit()
 	g.indent--
-	g.loops = outer
+	g.loops, g.waits = outer, outerWaits
+}
+
+// functionWord starts a function, or a generator if it may wait for a message. What calls a generator yields it, see
+// jsActors.
+func functionWord(waits bool) string {
+	if waits {
+		return "function*"
+	}
+	return "function"
 }
 
 // emitFuncs emits functions that can jump to each other, at top level or in a function.
@@ -222,8 +187,9 @@ func (g *jsGen) emitFuncs(group *ir.FuncGroup) {
 			l.next = append(l.next, shared[1:params+1:params+1])
 		}
 		name := g.unique("$loop_" + strings.TrimPrefix(names[0], "$"))
-		g.w("function %s(%s) {", name, strings.Join(shared, ", "))
-		g.inFunction(func() { g.emitLoop(l, true) })
+		waits := group.Funcs[0].Waits // all of them, since each can go on with the others
+		g.w("%s %s(%s) {", functionWord(waits), name, strings.Join(shared, ", "))
+		g.inFunction(waits, func() { g.emitLoop(l, true) })
 		g.w("}")
 		for i := range group.Funcs {
 			params := strings.Join(l.next[i], ", ")
@@ -247,8 +213,8 @@ func (g *jsGen) emitFunction(name string, f *ir.Func, isLoop bool) {
 		list = append(list, name)
 		l.next[0] = append(l.next[0], next)
 	}
-	g.w("function %s(%s) {", name, strings.Join(list, ", "))
-	g.inFunction(func() {
+	g.w("%s %s(%s) {", functionWord(f.Waits), name, strings.Join(list, ", "))
+	g.inFunction(f.Waits, func() {
 		for _, d := range f.Entry {
 			g.emitNewDict(d)
 		}
@@ -380,8 +346,7 @@ func (g *jsGen) emitJump(e ir.EJump) {
 	args := slices.Concat(g.dictNames(e.Dicts), g.atoms(e.Args))
 	variables, values, then, ok := jumpTo(g.loops, e.Sym, func(i int) string { return args[i] })
 	if !ok {
-		g.w("return %s;", g.callStr(e.Callee, g.atoms(e.Args)))
-		return
+		panic("a jump to " + e.Sym.Name + ", which is in no loop")
 	}
 	for i, v := range variables {
 		g.w("%s = %s;", v, values[i])
@@ -397,6 +362,13 @@ func (g *jsGen) emitNewDict(d ir.DictDef) {
 
 func (g *jsGen) emitConst(d ir.DConst) {
 	g.startFunction()
+	if d.Waits || len(g.late) > 0 { // see emitLateConstants
+		g.late = append(g.late, d)
+		if d.Sym.Name != "_" {
+			g.w("let %s;\n", g.names[d.Sym])
+		}
+		return
+	}
 	start := ""
 	if d.Sym.Name != "_" {
 		start = fmt.Sprintf("const %s = ", g.names[d.Sym])
@@ -412,6 +384,46 @@ func (g *jsGen) emitConst(d ir.DConst) {
 	g.emitExpr(d.Body, jsDest{isReturn: true})
 	g.indent--
 	g.w("});\n")
+}
+
+// emitLateConstants emits the function that works out the constants from the first one on that may wait for a message. No
+// module can wait while it is loaded, so this happens before main or the tests, in the same task.
+func (g *jsGen) emitLateConstants() {
+	if len(g.late) == 0 {
+		return
+	}
+	g.w("function* $constants() {")
+	g.inFunction(true, func() {
+		for _, d := range g.late {
+			g.startFunction()
+			to := jsDest{}
+			if d.Sym.Name != "_" {
+				to.variable = g.names[d.Sym]
+			}
+			if value, simple := g.simpleConst(d.Body); simple {
+				if to.variable != "" {
+					g.result(value, to)
+				}
+				continue
+			}
+			if d.Waits {
+				g.w("{")
+				g.indent++
+				g.emitExpr(d.Body, to)
+				g.indent--
+				g.w("}")
+				continue
+			}
+			start := "" // a plain function, which is faster
+			if to.variable != "" {
+				start = to.variable + " = "
+			}
+			g.w("%s(() => {", start)
+			g.inFunction(false, func() { g.emitExpr(d.Body, jsDest{isReturn: true}) })
+			g.w("})();")
+		}
+	})
+	g.w("}\n")
 }
 
 // simpleConst returns the value of a constant if it is one expression that cannot fail.
@@ -447,7 +459,7 @@ func (g *jsGen) emitExpr(expr ir.Expr, to jsDest) {
 		g.emitLet(e, to)
 	case ir.EFuncs:
 		for _, group := range e.Groups {
-			if group.Joined && !g.areFunctions(e) {
+			if group.Joined {
 				g.emitJoined(e.Body, group)
 				return
 			}
@@ -467,16 +479,6 @@ func (g *jsGen) emitExpr(expr ir.Expr, to jsDest) {
 func (g *jsGen) emitLet(e ir.ELet, to jsDest) {
 	name := g.local(e.Sym)
 	switch {
-	case g.usesConcurrency && isReceive(e.Bind):
-		// Instead of waiting for a message, the function ends here, and what comes after
-		// this is called with the message
-		g.w("$receive_cps(%s, (%s) => {", g.atom(e.Bind.(ir.CCall).Args[0]), name)
-		g.inFunction(func() { g.emitExpr(e.Body, to) })
-		g.w("});")
-		if to.isReturn {
-			g.w("return;") // and not go on with a loop around this
-		}
-		return
 	case e.Sym.Name == "_":
 		g.emitCExpr(e.Bind, jsDest{})
 	case takesStatements(e.Bind):
@@ -513,16 +515,55 @@ func (g *jsGen) emitCExpr(c ir.CExpr, to jsDest) {
 		g.w("$assert(%s, %s);", g.atom(c.Expr), jsString(c.At))
 		g.result("undefined", to)
 	default:
+		if to.isReturn {
+			if f, generator, plain := g.waitsFor(c); f != "" {
+				g.w("return %s.gen ? $tail(%s) : %s;", f, generator, plain)
+				return
+			} else if generator != "" {
+				g.w("return $tail(%s);", generator) // it takes the place of this function
+				return
+			}
+		}
 		g.result(g.cexpr(c), to)
 	}
 }
 
+// waitsFor returns the generator for something that may wait for a message, or "". If that is a function value f, it may
+// have none. plain is the call for that case.
+func (g *jsGen) waitsFor(c ir.CExpr) (f, generator, plain string) {
+	switch c := c.(type) {
+	case ir.CCall:
+		if c.Waits && !c.Sym.IsStd("Process", "receive") {
+			generator = g.callStr(c.Callee, g.atoms(c.Args))
+		}
+	case ir.CApp:
+		if ir.Waits(ir.TypeOf(c.Func), 1) {
+			arg := g.atom(c.Arg)
+			f = g.atom(c.Func)
+			generator, plain = fmt.Sprintf("%s.gen(%s)", f, arg), fmt.Sprintf("%s(%s)", f, arg)
+		}
+	}
+	if generator != "" && !g.waits {
+		panic("something waits for a message in a function that does not")
+	}
+	return f, generator, plain
+}
+
 // cexpr returns a complex expression that takes no statements.
 func (g *jsGen) cexpr(c ir.CExpr) string {
+	if f, generator, plain := g.waitsFor(c); f != "" {
+		return fmt.Sprintf("(%s.gen ? yield %s : %s)", f, generator, plain)
+	} else if generator != "" {
+		return "(yield " + generator + ")"
+	}
 	switch c := c.(type) {
 	case ir.CAtom:
 		return g.atom(c.A)
 	case ir.CCall:
+		if c.Waits { // a receive, which only has to stop if there is no message
+			me := g.atom(c.Args[0])
+			return fmt.Sprintf("($has(%s) ? $take(%s) : yield)", me, me)
+		}
 		return g.callStr(c.Callee, g.atoms(c.Args))
 	case ir.CPartial:
 		return g.partial(c.Callee, g.atoms(c.Args))
@@ -576,12 +617,17 @@ func (g *jsGen) lambda(c ir.CLambda) string {
 	for i, p := range c.Params {
 		params[i] = "(" + g.param(p.Sym, i) + ") => "
 	}
+	waits := ir.Waits(c.Ty, len(c.Params))
 	outer := g.buf
 	g.buf = &strings.Builder{}
-	g.inFunction(func() { g.emitExpr(c.Body, jsDest{isReturn: true}) })
-	body := g.buf.String()
+	g.inFunction(waits, func() { g.emitExpr(c.Body, jsDest{isReturn: true}) })
+	body := fmt.Sprintf("{\n%s%s}", g.buf.String(), strings.Repeat("  ", g.indent))
 	g.buf = outer
-	return fmt.Sprintf("(%s{\n%s%s})", strings.Join(params, ""), body, strings.Repeat("  ", g.indent))
+	if last := len(params) - 1; waits {
+		params[last] = fmt.Sprintf("$fn(function* (%s) ", g.param(c.Params[last].Sym, last))
+		body += ")"
+	}
+	return "(" + strings.Join(params, "") + body + ")"
 }
 
 func (g *jsGen) recordUpdate(c ir.CRecordUpdate) string {
@@ -634,6 +680,10 @@ func (g *jsGen) function(c ir.Callee) string {
 		return g.dict(c.Of) + "." + jsMethodName(c.Sym)
 	}
 	if name, ok := jsFunctionFor(c.Sym); ok {
+		if name == "$try" && c.Waits {
+			g.usesTryWaiting = true
+			return "$tryWaiting"
+		}
 		return name
 	}
 	if c.Sym.Kind == symbol.Local {
@@ -645,7 +695,9 @@ func (g *jsGen) function(c ir.Callee) string {
 // partial returns a known function with some of its arguments as a function value.
 func (g *jsGen) partial(c ir.Callee, args []string) string {
 	if c.Params == 1 && len(c.Dicts) == 0 && c.Of == nil && g.ctors[c.Sym] == nil && !g.returnsUnit[c.Sym] {
-		if name := g.function(c); name != "" {
+		if name := g.function(c); c.Waits {
+			return "$fn(" + name + ")"
+		} else if name != "" {
 			return name // it already is one
 		}
 	}
@@ -653,16 +705,19 @@ func (g *jsGen) partial(c ir.Callee, args []string) string {
 	for i := range missing {
 		missing[i] = fmt.Sprintf("a%d", i)
 	}
-	return jsLambda(missing, g.callStr(c, slices.Concat(args, missing)))
+	return jsLambda(missing, g.callStr(c, slices.Concat(args, missing)), c.Waits)
 }
 
-// jsLambda returns a function value that takes parameters one by one.
-func jsLambda(params []string, result string) string {
+// jsLambda returns a function value that takes parameters one by one. If it waits, the result is a generator.
+func jsLambda(params []string, result string, waits bool) string {
 	if len(params) > 0 && strings.HasPrefix(result, "{") {
 		result = "(" + result + ")"
 	}
-	for _, p := range slices.Backward(params) {
+	for i, p := range slices.Backward(params) {
 		result = fmt.Sprintf("((%s) => %s)", p, result)
+		if waits && i == len(params)-1 {
+			result = "$fn" + result
+		}
 	}
 	return result
 }

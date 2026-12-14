@@ -175,3 +175,69 @@ test "passes too" =
 		})
 	}
 }
+
+// TestActorsInTests checks tests that wait for actors, and what is left of them for the next one.
+func TestActorsInTests(t *testing.T) {
+	const code = `import Std:Process (Pid, spawn, send, receive, receiveTimeout, call, tryCall)
+import Std:Result (Err)
+
+-- answers after a while
+late = spawn \me ->
+    let rec loop n =
+        let
+            reply = receive me
+            _ = call idle soon
+            _ = send reply n
+        in loop (n + 1)
+    in loop 1
+
+soon mine =
+    let _ = spawn \me ->
+        let _ = receiveTimeout me 5
+        in send mine ()
+    in ()
+
+-- never answers
+idle : Pid ()
+idle = spawn \me ->
+    let rec loop _ =
+        let _ = receive me
+        in loop ()
+    in loop ()
+
+first = call late (\reply -> reply)
+
+test "a constant that waits" =
+    assert (first == 1)
+
+test "waits for a timer" =
+    assert (call late (\reply -> reply) == 2)
+
+test "waits for ever" =
+    assert (call idle (\reply -> let _ = reply in ()) == 1)
+
+test "reads another mailbox" =
+    assert (receive idle == ())
+
+test "an actor fails" =
+    let pid = spawn \me -> error (receive me)
+    let _ = send pid "boom"
+    assert (tryCall pid (\reply -> let _ = reply in "again") == Err ActorDied || true)
+
+test "goes on" =
+    assert (call late (\reply -> reply) == 3)
+`
+	for _, target := range targets {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			_, r := command(t, map[string]string{"a.rex": strings.Replace(code, "tryCall)", "tryCall, ActorDied)", 1)}, "--test", "--target="+target, "a.rex")
+			want := `FAIL: waits for ever — error: call waits for an answer that cannot come, because everything else waits too
+FAIL: reads another mailbox — error: receive got the pid of another actor. Only an actor itself can take messages out of its mailbox
+in an actor: error: boom
+`
+			if r.exit != 1 || r.stdout != "4 passed, 2 failed\n" || r.stderr != want {
+				t.Errorf("want\n%s%s", want, r)
+			}
+		})
+	}
+}

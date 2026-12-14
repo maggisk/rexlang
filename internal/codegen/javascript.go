@@ -36,7 +36,6 @@ func newJsGen(companions []JSCompanion, moduleMode string, testMode bool) *jsGen
 		never:       map[*symbol.Symbol]string{},
 		impls:       map[*ir.Impl]string{},
 		returnsUnit: map[*symbol.Symbol]bool{},
-		notJoined:   map[*ir.FuncGroup]bool{},
 		companions:  companions,
 		moduleMode:  moduleMode,
 		testMode:    testMode,
@@ -67,7 +66,8 @@ var jsStdlib = map[string]map[string]string{
 	"IO":     {"write": "$write", "writeLine": "$writeLine"},
 	"Result": {"try": "$try"},
 	"Process": {
-		"spawn": "$spawn", "send": "$send", "receive": "$receive", "call": "$call",
+		"spawn": "$spawn", "send": "$send", "receive": "$receive", "receiveTimeout": "$receiveTimeout",
+		"call": "$call", "tryCall": "$tryCall", "monitor": "$monitor",
 	},
 	"Js": {
 		"jsGlobal": "$jsGlobal", "jsGet": "$jsGet", "jsSet": "$jsSet", "jsCall": "$jsCall",
@@ -114,17 +114,19 @@ type jsGen struct {
 	impls     map[*ir.Impl]string       // the class of the dictionaries of an impl
 	// Functions in companion files with the result (). They can return anything, such as null
 	returnsUnit map[*symbol.Symbol]bool
-	loops       []*loop                // those of the function that is being emitted which are around this place
-	labels      int                    // how many there are
-	notJoined   map[*ir.FuncGroup]bool // see areFunctions
+	loops       []*loop // those of the function that is being emitted which are around this place
+	labels      int     // how many there are
+	waits       bool    // the function that is being emitted may wait for a message, so it is a generator
 
-	usesConcurrency bool // of Std:Process
-	usesJsFfi       bool // of Std:Js
-	usesTry         bool // of Std:Result
-	usesNum         bool // a dictionary of Num
-	companions      []JSCompanion
-	imports         []companionImport // one for each companion
-	moduleMode      string            // module compilation mode
+	usesActors     bool        // of Std:Process
+	usesJsFfi      bool        // of Std:Js
+	usesTry        bool        // of Std:Result
+	usesTryWaiting bool        // of something that may wait
+	usesNum        bool        // a dictionary of Num
+	late           []ir.DConst // the constants from the first one on that may wait
+	companions     []JSCompanion
+	imports        []companionImport // one for each companion
+	moduleMode     string            // module compilation mode
 
 	// test mode support
 	testMode  bool
@@ -160,8 +162,6 @@ func (g *jsGen) emit(prog *ir.Program) (string, error) {
 
 	// Phase 2: emit module body
 	body := &strings.Builder{}
-	body.WriteString(g.emitRuntimeHelpers())
-	body.WriteString(g.emitMissingExternals(prog))
 	g.buf = &strings.Builder{}
 	for _, d := range prog.Decls {
 		switch d := d.(type) {
@@ -183,13 +183,18 @@ func (g *jsGen) emit(prog *ir.Program) (string, error) {
 			}
 		}
 	}
+	g.emitLateConstants()
 	start := ""
 	if g.testMode {
 		g.emitTestRunner()
 	} else {
-		start = fmt.Sprintf("$program(() => %s)", g.callStr(*prog.Start, []string{"null"})) // a browser has no arguments
+		start = g.start(*prog.Start)
 	}
 
+	code := g.buf.String()
+	g.buf = body
+	body.WriteString(g.emitRuntimeHelpers()) // what is in it depends on the code
+	body.WriteString(g.emitMissingExternals(prog))
 	for _, s := range g.shared { // before everything that can use them when the program starts
 		fmt.Fprintf(body, "const %s = %s;\n", g.names[s], g.ctors[s].value(nil))
 	}
@@ -200,10 +205,27 @@ func (g *jsGen) emit(prog *ir.Program) (string, error) {
 		}
 		fmt.Fprintf(body, "const %s = {%s};\n", g.positions[s], strings.Join(numbers, ", "))
 	}
-	fmt.Fprintf(body, "\n%s", g.buf.String())
+	fmt.Fprintf(body, "\n%s", code)
 
 	// Phase 3: wrap in module format
 	return g.wrapModule(body.String(), start)
+}
+
+// start returns the expression that runs the program.
+func (g *jsGen) start(main ir.Callee) string {
+	call := g.callStr(main, []string{"null"}) // a browser has no arguments
+	isAlone := g.moduleMode != "cjs"          // then somebody else calls main
+	if !g.usesActors {
+		return fmt.Sprintf("$program(() => %s, %t)", call, isAlone)
+	}
+	if main.Waits {
+		call = "yield " + call
+	}
+	late := ""
+	if len(g.late) > 0 {
+		late = "yield $constants(); "
+	}
+	return fmt.Sprintf("$program(function* () { %sreturn %s; }, %t)", late, call, isAlone)
 }
 
 // wrapModule wraps the emitted JS body in the appropriate module format. start is
@@ -220,7 +242,7 @@ func (g *jsGen) wrapModule(body, start string) (string, error) {
 		}
 		b.WriteString(body)
 		if !g.testMode {
-			fmt.Fprintf(&b, "\nexport function main() { return %s; }\n$exit(main());\n", start)
+			fmt.Fprintf(&b, "\nexport function main() { return %s; }\nmain();\n", start)
 		}
 		return b.String(), nil
 
@@ -235,7 +257,7 @@ func (g *jsGen) wrapModule(body, start string) (string, error) {
 			name = rest
 		}
 		companions, err := g.inlineCompanions()
-		return fmt.Sprintf("const %s = (() => {\n\"use strict\";\n\n%s%s\nconst main = () => %s;\n$exit(main());\nreturn { main };\n})();\n",
+		return fmt.Sprintf("const %s = (() => {\n\"use strict\";\n\n%s%s\nconst main = () => %s;\nmain();\nreturn { main };\n})();\n",
 			name, companions, body, start), err
 	}
 }
@@ -298,7 +320,7 @@ func (g *jsGen) analyze(prog *ir.Program) {
 				g.global(d.Sym, jsDefinitionName(d.Sym))
 				g.returnsUnit[d.Sym] = isType(resultOf(d.Scheme.Ty), symbol.Unit)
 			} else if d.Sym.Module.IsStd("Process") {
-				g.usesConcurrency = true
+				g.usesActors = true
 			} else if d.Sym.Module.IsStd("Js") {
 				g.usesJsFfi = true
 			} else if d.Sym.Module.IsStd("Result") {

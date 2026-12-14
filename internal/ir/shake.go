@@ -57,7 +57,7 @@ func keep(prog *Program, queue []*symbol.Symbol, unnamed bool) *Program {
 		}
 	}
 
-	kept := &Program{Start: prog.Start, Tests: prog.Tests, Tree: prog.Tree}
+	kept := &Program{Start: prog.Start, Tests: prog.Tests, Marked: prog.Marked, Tree: prog.Tree}
 	made, traits := map[*Impl]bool{}, map[*symbol.Symbol]bool{}
 	for _, d := range prog.Decls {
 		used := true

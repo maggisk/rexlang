@@ -12,6 +12,8 @@ import (
 type copier struct {
 	types map[*types.Param]types.Type
 	names map[*symbol.Symbol]*symbol.Symbol
+	jumps map[*symbol.Symbol]*symbol.Symbol // where a jump goes to instead. It can be nil
+	waits *waiter                           // puts in what it has found out. It can be nil
 }
 
 // withTypes returns an expression with types instead of some type parameters.
@@ -33,9 +35,24 @@ func copyOf(f *Func) *Func {
 	return copied
 }
 
+// copyOfGroup does the same for functions at top level. Where they jump to each other, the copies do
+// that too.
+func copyOfGroup(g *FuncGroup) *FuncGroup {
+	jumps := map[*symbol.Symbol]*symbol.Symbol{}
+	for _, f := range g.Funcs {
+		jumps[f.Sym] = symbol.Copy(f.Sym)
+	}
+	return &FuncGroup{Loop: g.Loop, Joined: g.Joined, Funcs: each(g.Funcs, func(f *Func) *Func {
+		c := copier{types: map[*types.Param]types.Type{}, names: map[*symbol.Symbol]*symbol.Symbol{}, jumps: jumps}
+		copied := c.function(f)
+		copied.Sym = jumps[f.Sym]
+		return copied
+	})}
+}
+
 // defines returns the symbol for something that the code defines.
 func (c copier) defines(s *symbol.Symbol) *symbol.Symbol {
-	if c.names != nil && s.Name != "_" {
+	if c.names != nil {
 		c.names[s] = symbol.Copy(s)
 	}
 	return c.symbol(s)
@@ -54,6 +71,9 @@ func (c copier) symbols(list []*symbol.Symbol) []*symbol.Symbol { return each(li
 func (c copier) ty(ty types.Type) types.Type {
 	if ty == nil {
 		return nil
+	}
+	if c.waits != nil {
+		return c.waits.found(ty)
 	}
 	return types.Map(ty, func(leaf types.Type) types.Type {
 		if p, ok := leaf.(*types.Param); ok && c.types[p] != nil {
@@ -81,20 +101,30 @@ func (c copier) constraint(of types.Constraint) types.Constraint {
 }
 
 func (c copier) function(f *Func) *Func {
-	if f.Impl != nil || len(f.Entry) > 0 {
-		panic("only a local function is copied, before its loops are known")
+	if f.Impl != nil && c.names != nil {
+		panic("an impl has only one function for each method")
 	}
-	copied := &Func{Sym: f.Sym, Scheme: c.scheme(f.Scheme)}
+	copied := &Func{Sym: f.Sym, Scheme: c.scheme(f.Scheme), Impl: f.Impl, Method: f.Method}
 	for _, d := range f.Dicts {
-		copied.Dicts = append(copied.Dicts, DictParam{Sym: c.defines(d.Sym), Constraint: c.constraint(d.Constraint)})
+		copied.Dicts = append(copied.Dicts, DictParam{Sym: c.defines(d.Sym), Constraint: c.constraint(d.Constraint), Fixed: d.Fixed})
 	}
 	copied.Params = c.params(f.Params)
+	copied.Entry = each(f.Entry, c.dict)
 	copied.Body = c.expr(f.Body)
+	if c.waits != nil {
+		copied.Waits = c.waits.isTrue(c.waits.funcs[f.Sym].waits)
+	}
 	return copied
 }
 
 func (c copier) params(params []Param) []Param {
-	return each(params, func(p Param) Param { return Param{Sym: c.defines(p.Sym), Ty: c.ty(p.Ty)} })
+	return each(params, func(p Param) Param { return Param{Sym: c.defines(p.Sym), Ty: c.ty(p.Ty), Fixed: p.Fixed} })
+}
+
+func (c copier) dict(d DictDef) DictDef {
+	d.Needs = c.symbols(d.Needs)
+	d.Sym = c.defines(d.Sym)
+	return d
 }
 
 func (c copier) expr(expr Expr) Expr {
@@ -122,17 +152,22 @@ func (c copier) expr(expr Expr) Expr {
 		})
 		return EFuncs{Groups: groups, Body: c.expr(e.Body)}
 	case ELetDict:
-		def := e.DictDef
-		def.Needs = c.symbols(def.Needs)
-		def.Sym = c.defines(def.Sym)
+		def := c.dict(e.DictDef)
 		return ELetDict{DictDef: def, Body: c.expr(e.Body)}
 	case EJump:
-		return EJump{Callee: c.callee(e.Callee), Args: c.atoms(e.Args), Ty: c.ty(e.Ty)}
+		jump := EJump{Callee: c.callee(e.Callee), Args: c.atoms(e.Args), Ty: c.ty(e.Ty)}
+		if to := c.jumps[e.Sym]; to != nil {
+			jump.Sym = to
+		}
+		return jump
 	}
 	panic(fmt.Sprintf("unknown expression %T", expr))
 }
 
 func (c copier) callee(of Callee) Callee {
+	if c.waits != nil {
+		return c.waits.foundCallee(of)
+	}
 	of.Sym = c.symbol(of.Sym)
 	if of.Of != nil {
 		of.Of = c.symbol(of.Of)

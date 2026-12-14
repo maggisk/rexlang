@@ -174,14 +174,9 @@ export function fail(message) {
 
 // -- Actor bridge --
 
+// send puts a message into the mailbox of an actor. If an event does that, all actors run before this returns.
 export function send(pid, msg) {
-    if (pid._resume) {
-        const fn = pid._resume;
-        pid._resume = null;
-        fn(msg);
-    } else {
-        pid.ch.push(msg);
-    }
+    pid.send(msg);
 }
 `
 }

@@ -333,9 +333,6 @@ waitFor pid = tryCall pid (\reply -> let _ = reply in 1)
 	for _, target := range targets {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
-			if target == "browser" {
-				t.Skip("comes with the JavaScript runtime")
-			}
 			dir := t.TempDir()
 			for name, text := range files {
 				writeFile(t, filepath.Join(dir, name), text)

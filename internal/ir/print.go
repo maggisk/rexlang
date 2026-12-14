@@ -11,7 +11,8 @@ import (
 
 // This file prints IR, for tests and for looking at it. A function is followed by the types
 // that it is used at in [ ], and by the dictionaries that it gets in { }. f(x, y) is a call with
-// all arguments, f(x, ..) one that lacks some, and f x applies a function value.
+// all arguments, f(x, ..) one that lacks some, and f x applies a function value. After Waiting, a ~ says what may
+// wait for a message: f~, f ~ x and \x ~> y.
 
 // printer gives type parameters names that stay the same in a declaration.
 type printer struct {
@@ -66,7 +67,7 @@ func (p printer) group(g *FuncGroup, level int) string {
 }
 
 func (p printer) function(f *Func, level int) string {
-	text := f.Sym.Name + p.Scheme(f.Scheme) + " = \\"
+	text := f.Sym.Name + tilde(f.Waits) + p.Scheme(f.Scheme) + " = \\"
 	if len(f.Dicts) > 0 {
 		names := make([]string, len(f.Dicts))
 		for i, d := range f.Dicts {
@@ -123,7 +124,14 @@ func (p printer) callee(c Callee) string {
 	if c.Of != nil {
 		name = p.dictName(c.Of) + "." + name
 	}
-	return name + p.Types(c.Types) + p.dictNames(c.Dicts)
+	return name + tilde(c.Waits) + p.Types(c.Types) + p.dictNames(c.Dicts)
+}
+
+func tilde(waits bool) string {
+	if waits {
+		return "~"
+	}
+	return ""
 }
 
 func (p printer) call(c Callee, args []Atom) string {
@@ -168,7 +176,11 @@ func (p printer) cexpr(c CExpr, level int) string {
 	case CPartial:
 		return p.call(e.Callee, e.Args)
 	case CApp:
-		return fmt.Sprintf("%s %s", p.atom(e.Func), p.atom(e.Arg))
+		space := " "
+		if Waits(TypeOf(e.Func), 1) {
+			space = " ~ "
+		}
+		return p.atom(e.Func) + space + p.atom(e.Arg)
 	case CBinop:
 		return fmt.Sprintf("%s %s%s %s", p.atom(e.Left), e.Op, p.number(e.Num), p.atom(e.Right))
 	case CUnaryMinus:
@@ -191,7 +203,11 @@ func (p printer) cexpr(c CExpr, level int) string {
 		for _, param := range e.Params {
 			text += param.Sym.Name + " "
 		}
-		return text + "-> " + p.expr(e.Body, level)
+		arrow := "-> "
+		if Waits(e.Ty, len(e.Params)) {
+			arrow = "~> "
+		}
+		return text + arrow + p.expr(e.Body, level)
 	case CAtom:
 		return p.atom(e.A)
 	case CRecord:
@@ -315,7 +331,7 @@ func DeclToString(d Decl) string {
 	case DTrait:
 		text := "trait " + decl.Sym.Name + " ="
 		for _, m := range decl.Methods {
-			text += fmt.Sprintf(" %s/%d", m.Sym.Name, m.Params)
+			text += fmt.Sprintf(" %s%s/%d", m.Sym.Name, tilde(m.Waits), m.Params)
 		}
 		return text
 	case DImpl:
@@ -329,9 +345,9 @@ func DeclToString(d Decl) string {
 	case DDict:
 		return p.dict(decl.DictDef)
 	case DConst:
-		return decl.Sym.Name + p.Scheme(decl.Scheme) + " = " + p.expr(decl.Body, 0)
+		return decl.Sym.Name + tilde(decl.Waits) + p.Scheme(decl.Scheme) + " = " + p.expr(decl.Body, 0)
 	case DTest:
-		return fmt.Sprintf("test %q = %s", decl.Name, p.expr(decl.Body, 1))
+		return fmt.Sprintf("test %q%s = %s", decl.Name, tilde(decl.Waits), p.expr(decl.Body, 1))
 	default:
 		return fmt.Sprintf("<?%T>", d)
 	}

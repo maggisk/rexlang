@@ -145,7 +145,7 @@ func (p *printer) collect(ty Type) {
 
 // meet notes that a type or trait is going to be printed.
 func (p *printer) meet(s *symbol.Symbol) {
-	if s == symbol.Fun || s == symbol.Tuple || s == symbol.Never {
+	if s == symbol.Fun || s == symbol.WaitingFun || s == symbol.Tuple || s == symbol.Never {
 		return // these are never printed by name
 	}
 	if other, seen := p.cons[s.Name]; seen && other != s {
@@ -242,6 +242,9 @@ func (p *printer) print(ty Type, context int) string {
 	case con.Sym == symbol.Fun && len(con.Args) == 2:
 		arg := p.print(con.Args[0], asArgument)
 		return parenthesize(arg+" -> "+p.print(con.Args[1], 0), context >= asArgument)
+	case con.Sym == symbol.WaitingFun:
+		arg := p.print(con.Args[0], asArgument)
+		return parenthesize(arg+" ~> "+p.print(con.Args[1], 0), context >= asArgument)
 	case con.Sym == symbol.Unit:
 		return "()"
 	case con.Sym == symbol.Never:

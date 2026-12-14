@@ -15,8 +15,8 @@ import (
 // has the type that it has in the typed tree, functions get the dictionaries that their
 // constraints ask for, in that order, every dictionary is made once and has the methods of
 // the right impl, jumps stay in their loop and tail calls do not go in circles, constants
-// come after what they need, and no definition mentions something that it does not mention in
-// the typed tree. It does for the
+// come after what they need, no definition mentions something that it does not mention in
+// the typed tree, and if Waiting has looked at the program, whatever may wait for a message says so. It does for the
 // IR what core.Verify does for the typed tree, and finds what went wrong between the two. It
 // returns the first problem of each definition.
 //
@@ -40,6 +40,7 @@ func Verify(p *Program) error {
 		copied:    map[*types.Param]*types.Param{},
 		tailCalls: map[*symbol.Symbol][]*symbol.Symbol{},
 		around:    map[*symbol.Symbol]*symbol.Symbol{},
+		types:     map[*symbol.Symbol]*core.Type{},
 	}
 	v.Module = len(p.Tree.Modules) // the modules are one program now
 	for _, m := range p.Tree.Modules {
@@ -77,7 +78,7 @@ func Verify(p *Program) error {
 			v.check(d.Funcs[0].Sym.Qualified(), func() { v.group(&d.FuncGroup, nil) })
 			for _, f := range d.Funcs {
 				v.check(f.Sym.Qualified(), func() {
-					b := v.bindings[f.Sym]
+					b := v.binding(f.Sym)
 					if f.Impl != nil {
 						b = f.Impl.Decl.Methods[slices.Index(f.Impl.Methods, f.Sym)]
 					}
@@ -90,11 +91,11 @@ func Verify(p *Program) error {
 				if len(d.Scheme.Constraints) > 0 {
 					fail("its value depends on the use")
 				}
-				v.general(d.Scheme, func() types.Type { return v.expr(d.Body) })
+				v.waiting(d.Waits, func() { v.general(d.Scheme, func() types.Type { return v.expr(d.Body) }) })
 				v.mentions(v.bindings[d.Sym].Body, func(r refs) { r.expr(d.Body) })
 			})
 		case DTest:
-			v.check("test "+d.Name, func() { v.expr(d.Body) })
+			v.check("test "+d.Name, func() { v.waiting(d.Waits, func() { v.expr(d.Body) }) })
 		}
 	}
 	v.order()
@@ -104,7 +105,7 @@ func Verify(p *Program) error {
 			if p.Start == nil || p.Tree.Start == nil || p.Start.Sym != p.Tree.Start.Sym {
 				fail("the program starts with something else than the main of the typed tree")
 			}
-			v.same("main", types.TFun(types.TList(types.TString), types.TInt), v.callee(*p.Start))
+			v.same("main", types.TFun(types.TList(types.TString), types.TInt), plain(v.callee(*p.Start)))
 			if p.Start.Params != 1 {
 				fail("main takes %d arguments", p.Start.Params)
 			}
@@ -141,6 +142,9 @@ type verifier struct {
 	tailCalls map[*symbol.Symbol][]*symbol.Symbol
 	callers   []*symbol.Symbol                  // the keys of this, in order
 	around    map[*symbol.Symbol]*symbol.Symbol // the function at the end of which a local one is defined
+	types     map[*symbol.Symbol]*core.Type     // the declared types of the program
+	mayWait   bool                              // the code that is being checked may wait for a message
+	waits     bool                              // and something in it does
 	problems  []error
 }
 
@@ -226,7 +230,7 @@ func (v *verifier) must(err error) {
 
 // check looks at one declaration.
 func (v *verifier) check(name string, what func()) {
-	v.in, v.loop = nil, nil // a mistake in another one left them as they were
+	v.in, v.loop, v.mayWait, v.waits = nil, nil, false, false // a mistake in another one left them as they were
 	defer func() {
 		if r := recover(); r != nil {
 			problem, ok := r.(mistake)
@@ -239,14 +243,149 @@ func (v *verifier) check(name string, what func()) {
 	what()
 }
 
-func (v *verifier) same(what string, want, got types.Type) {
+func (v *verifier) same(what string, want, got types.Type) { v.compare(what, want, got, core.Equal) }
+
+// fits requires that a value of one type can go where another one is asked for: they are the same, but a
+// function that never waits also is one that may wait.
+func (v *verifier) fits(what string, want, got types.Type) { v.compare(what, want, got, fits) }
+
+func (v *verifier) compare(what string, want, got types.Type, isRight func(want, got types.Type) bool) {
 	if got == nil {
 		fail("%s has no type", what)
 	}
-	if !core.Equal(want, got) {
+	if !isRight(want, got) {
 		s := types.Printer{}.Types(want, got)
 		fail("%s should be %s, but is %s", what, s[0], s[1])
 	}
+}
+
+func fits(want, got types.Type) bool {
+	a, ok := want.(types.TCon)
+	b, isCon := got.(types.TCon)
+	switch {
+	case !ok || !isCon || len(a.Args) != len(b.Args):
+	case isFunction(a.Sym) && isFunction(b.Sym):
+		return (a.Sym == b.Sym || a.Sym == symbol.WaitingFun) && fits(b.Args[0], a.Args[0]) && fits(a.Args[1], b.Args[1])
+	case a.Sym == b.Sym && (a.Sym == symbol.List || a.Sym == symbol.Tuple):
+		return slices.EqualFunc(a.Args, b.Args, fits)
+	}
+	return core.Equal(want, got)
+}
+
+func isFunction(s *symbol.Symbol) bool { return s == symbol.Fun || s == symbol.WaitingFun }
+
+// plain returns a type as the typed tree has it, which does not say what may wait.
+func plain(ty types.Type) types.Type {
+	con, ok := ty.(types.TCon)
+	if !ok {
+		return ty
+	}
+	if con.Sym == symbol.WaitingFun {
+		con.Sym = symbol.Fun
+	}
+	return types.TCon{Sym: con.Sym, Args: each(con.Args, plain)}
+}
+
+func plainScheme(s types.Scheme) types.Scheme {
+	s.Ty = plain(s.Ty)
+	return s
+}
+
+// waiting checks code of its own, such as the body of a function. may says whether it may wait for a message. If
+// so, something in it has to.
+func (v *verifier) waiting(may bool, what func()) {
+	outerMay, outerWaits := v.mayWait, v.waits
+	v.mayWait, v.waits = may, false
+	what()
+	if may && !v.waits {
+		fail("it is said to wait for a message, but never does")
+	}
+	v.mayWait, v.waits = outerMay, outerWaits
+}
+
+// runs notes that the code runs something, and whether that may wait.
+func (v *verifier) runs(what string, waits bool) {
+	if waits && !v.mayWait {
+		fail("%s may wait for a message, but not what it is in", what)
+	}
+	v.waits = v.waits || waits
+}
+
+// arrows requires that the arrows of a function that takes some arguments at once say the same as waits: only the
+// last of them can wait.
+func (v *verifier) arrows(name string, ty types.Type, args int, waits bool) {
+	if waits && !v.program.Marked {
+		fail("%s waits for a message, but nobody has looked for what does", name)
+	}
+	for i := range args {
+		con, _ := ty.(types.TCon)
+		_, result, ok := types.SplitFun(ty)
+		if !ok {
+			fail("%s takes %d arguments", name, args)
+		}
+		if ty = result; (con.Sym == symbol.WaitingFun) != (waits && i == args-1) {
+			fail("arrow %d in the type of %s is wrong about whether it waits", i+1, name)
+		}
+	}
+}
+
+// typeOf returns a declared type, or nil.
+func (v *verifier) typeOf(s *symbol.Symbol) *core.Type {
+	if t := v.types[s]; t != nil {
+		return t
+	}
+	return v.Type(s)
+}
+
+// constructor returns the type of a constructor as a function. It belongs to the program.
+func (v *verifier) constructor(s *symbol.Symbol) types.Scheme {
+	result, err := v.Lookup(s)
+	v.must(err)
+	ty := result.Ty
+	for _, rest, ok := types.SplitFun(ty); ok; _, rest, ok = types.SplitFun(ty) {
+		ty = rest
+	}
+	for _, c := range v.typeOf(ty.(types.TCon).Sym).Ctors {
+		if c.Sym == s {
+			for _, arg := range slices.Backward(c.Args) {
+				ty = types.TFun(arg, ty)
+			}
+		}
+	}
+	return types.Scheme{Params: result.Params, Ty: ty}
+}
+
+// external returns the type of an external in a program in which it is known what waits. See the
+// first comment of waiting.go.
+func (v *verifier) external(s *symbol.Symbol, scheme types.Scheme, waits bool) types.Scheme {
+	if !v.program.Marked || isTry(s) && !waits {
+		return scheme
+	}
+	var any func(ty types.Type) types.Type // a function that the host gets or gives can be one that waits
+	any = func(ty types.Type) types.Type {
+		con, ok := ty.(types.TCon)
+		if !ok {
+			return ty
+		}
+		if con.Sym == symbol.Fun {
+			con.Sym = symbol.WaitingFun
+		}
+		return types.TCon{Sym: con.Sym, Args: each(con.Args, any)}
+	}
+	var own func(ty types.Type) types.Type // the arrows between the arguments of the external
+	own = func(ty types.Type) types.Type {
+		param, result, ok := types.SplitFun(ty)
+		if !ok {
+			return any(ty)
+		}
+		arrow := symbol.Fun
+		if arity(result) == 0 && waits {
+			arrow = symbol.WaitingFun
+		}
+		return types.TCon{Sym: arrow, Args: []types.Type{any(param), own(result)}}
+	}
+	scheme.Ty = own(scheme.Ty)
+	return scheme
 }
 
 // ---------------------------------------------------------------------------
@@ -270,6 +409,10 @@ func (v *verifier) declare() {
 		case DType:
 			define(d.Sym)
 			v.declared[d.Sym] = true
+			v.types[d.Sym] = d.Decl
+			if !sameDeclaration(v.Type(d.Sym), d.Decl) {
+				v.problems = append(v.problems, fmt.Errorf("IR of %s: the typed tree declares it in another way", d.Sym.Qualified()))
+			}
 			for _, c := range d.Decl.Ctors {
 				define(c.Sym)
 				v.declared[c.Sym] = true
@@ -315,6 +458,14 @@ func (v *verifier) declare() {
 	}
 }
 
+// sameDeclaration reports whether a type is declared as in the typed tree, but for what may wait.
+func sameDeclaration(tree, t *core.Type) bool {
+	return tree == t || tree != nil && tree.Sym == t.Sym && slices.Equal(tree.Params, t.Params) && tree.Record == t.Record &&
+		slices.EqualFunc(tree.Ctors, t.Ctors, func(a, b *core.Ctor) bool {
+			return a.Sym == b.Sym && slices.Equal(a.Fields, b.Fields) && slices.EqualFunc(a.Args, b.Args, func(a, b types.Type) bool { return core.Equal(a, plain(b)) })
+		})
+}
+
 func (v *verifier) trait(d DTrait) {
 	t, err := v.Trait(d.Sym)
 	v.must(err)
@@ -322,11 +473,18 @@ func (v *verifier) trait(d DTrait) {
 		fail("it has %d methods instead of %d", len(d.Methods), len(t.Methods))
 	}
 	for i, m := range d.Methods {
-		if want := t.Methods[i]; m.Sym != want.Sym || !sameScheme(m.Scheme, want.Scheme) {
+		if want := t.Methods[i]; m.Sym != want.Sym || !sameScheme(plainScheme(m.Scheme), want.Scheme) {
 			fail("%s stands where %s should be", m.Sym.Name, want.Sym.Name)
 		}
 		if m.Params < 0 || m.Params > arity(m.Scheme.Ty) {
 			fail("%s takes %d arguments", m.Sym.Name, m.Params)
+		}
+		v.arrows(m.Sym.Name, m.Scheme.Ty, m.Params, m.Waits)
+		if m.Waits && !slices.ContainsFunc(v.program.Decls, func(d Decl) bool {
+			impl, ok := d.(DImpl)
+			return ok && impl.Decl.Trait == t.Sym && len(impl.Methods) > i && v.funcs[impl.Methods[i]] != nil && v.funcs[impl.Methods[i]].Waits
+		}) {
+			fail("%s is said to wait for a message, but no impl does", m.Sym.Name)
 		}
 		for _, c := range m.Scheme.Constraints[1:] {
 			if !v.hasTrait(c.Trait) {
@@ -356,6 +514,25 @@ func (v *verifier) impl(impl *Impl) {
 		if slot := v.slots[method]; len(f.Params) < slot.Params {
 			fail("%s takes %d arguments, and in dictionaries %d", method.Name, len(f.Params), slot.Params)
 		}
+		v.inDictionary(impl, f)
+	}
+}
+
+// inDictionary requires that the function of an impl fits what its dictionary says about whether it waits.
+func (v *verifier) inDictionary(impl *Impl, f *Func) {
+	of, slot := impl.Decl.Scheme, v.slots[f.Method]
+	args := []types.Type{of.Ty}
+	for i, p := range f.Scheme.Params {
+		if i >= len(of.Params) {
+			args = append(args, p)
+		}
+	}
+	if len(args) != len(slot.Scheme.Params) {
+		fail("%s has %d type parameters of its own", f.Method.Name, len(args)-1)
+	}
+	v.fits(f.Method.Name+" in a dictionary", types.Substitute(slot.Scheme.Ty, slot.Scheme.Params, args), f.Scheme.Ty)
+	if f.Waits && len(f.Params) == 0 && !slot.Waits {
+		fail("%s waits for a message, which its dictionary does not say", f.Method.Name)
 	}
 }
 
@@ -374,7 +551,7 @@ func (v *verifier) like(b *core.Binding, s *symbol.Symbol, scheme types.Scheme, 
 	if s.CopyOf != nil {
 		original = v.inCopy(original, scheme.Params)
 	}
-	if !sameScheme(scheme, original) {
+	if !sameScheme(plainScheme(scheme), original) {
 		fail("the type of %s, or the order of its type parameters and constraints, is not that of the typed tree", s.Name)
 	}
 	want, body := 0, b.Body
@@ -496,6 +673,7 @@ func (v *verifier) mentions(tree core.Expr, inIR func(refs)) {
 		if f := v.funcs[s]; f != nil && f.Impl != nil {
 			s = f.Method
 		}
+		s = s.Original()
 		if s.Kind != symbol.Local && s.Kind != symbol.Dictionary && !known[s] {
 			fail("it mentions %s, which it does not in the typed tree", s.Name)
 		}
@@ -568,7 +746,8 @@ func (v *verifier) function(f *Func, loop *loopInfo) {
 		}
 		v.dict(d.Sym, &dictInfo{given: d.Constraint, open: true, of: f, fixed: d.Fixed})
 	}
-	v.must(v.Valid(f.Scheme.Ty))
+	v.must(v.Valid(plain(f.Scheme.Ty)))
+	v.arrows(f.Sym.Name, f.Scheme.Ty, len(f.Params), f.Waits)
 	if len(f.Entry) > 0 && (!loop.Loop || len(loop.Funcs) > 1) {
 		fail("%s has no loop of its own, but makes dictionaries before it", f.Sym.Name)
 	}
@@ -581,7 +760,7 @@ func (v *verifier) function(f *Func, loop *loopInfo) {
 		}
 	}
 	v.params(f.Params, f.Scheme.Ty, func(result types.Type) {
-		v.same("the result of "+f.Sym.Name, result, v.expr(f.Body))
+		v.waiting(f.Waits, func() { v.fits("the result of "+f.Sym.Name, result, v.expr(f.Body)) })
 	})
 	v.in, v.loop = outer, outerLoop
 }
@@ -605,8 +784,8 @@ func (v *verifier) general(s types.Scheme, body func() types.Type) {
 	v.must(v.Own(s.Params))
 	defer v.Enter(s.Params, nil)()
 	defer v.scope()()
-	v.must(v.Valid(s.Ty))
-	v.same("the definition", s.Ty, v.notAtEnd(body))
+	v.must(v.Valid(plain(s.Ty)))
+	v.fits("the definition", s.Ty, v.notAtEnd(body))
 }
 
 // notAtEnd checks something that is not at the end of a function, so that it cannot jump.
@@ -697,6 +876,9 @@ func (d *dictInfo) trait() *symbol.Symbol {
 
 // proves requires that a dictionary is the one of a trait for a type.
 func (v *verifier) proves(dict, trait *symbol.Symbol, ty types.Type) {
+	if v.program.Marked {
+		ty = plain(ty)
+	}
 	d := v.dicts[dict]
 	if d == nil {
 		fail("the dictionary %s does not exist here", dict.Name)
@@ -761,7 +943,7 @@ func (v *verifier) scope() (leave func()) {
 // callee returns the type that a known function has at one use.
 func (v *verifier) callee(c Callee) types.Type {
 	var scheme types.Scheme
-	params := 0
+	params, waits := 0, false
 	switch f := v.funcs[c.Sym]; {
 	case c.Of != nil:
 		slot, ok := v.slots[c.Sym]
@@ -777,7 +959,7 @@ func (v *verifier) callee(c Callee) types.Type {
 		if !ok {
 			fail("%s is no method of a trait of the program", c.Sym.Name)
 		}
-		scheme, params = slot.Scheme, slot.Params
+		scheme, params, waits = slot.Scheme, slot.Params, slot.Waits
 		if len(c.Types) != len(scheme.Params) {
 			fail("%d types for the %d type parameters of %s", len(c.Types), len(scheme.Params), c.Sym.Name)
 		}
@@ -789,7 +971,7 @@ func (v *verifier) callee(c Callee) types.Type {
 				v.must(err)
 			}
 		}
-		scheme, params = f.Scheme, len(f.Params)
+		scheme, params, waits = f.Scheme, len(f.Params), f.Waits
 	default:
 		var err error
 		scheme, err = v.Lookup(c.Sym)
@@ -799,6 +981,14 @@ func (v *verifier) callee(c Callee) types.Type {
 		case symbol.External, symbol.Constructor:
 			if !v.declared[c.Sym] {
 				fail("%s is not part of the program", c.Sym.Qualified())
+			}
+			switch {
+			case c.Sym.Kind == symbol.Constructor:
+				scheme = v.constructor(c.Sym)
+			case isTry(c.Sym):
+				waits = c.Waits && v.program.Marked // both are right, with other types
+			default:
+				waits = v.program.Marked && waitsItself(c.Sym)
 			}
 		case symbol.Method:
 			fail("%s is called without a dictionary", c.Sym.Name)
@@ -810,7 +1000,11 @@ func (v *verifier) callee(c Callee) types.Type {
 		}
 		if c.Sym.Kind == symbol.External { // host code gets no dictionaries
 			scheme.Constraints = nil
+			scheme = v.external(c.Sym, scheme, waits)
 		}
+	}
+	if c.Waits != waits {
+		fail("%s waits for a message: %v, but a use says %v", c.Sym.Name, waits, c.Waits)
 	}
 	if c.Params != params {
 		fail("%s takes %d arguments, not %d", c.Sym.Name, params, c.Params)
@@ -822,7 +1016,7 @@ func (v *verifier) callee(c Callee) types.Type {
 		fail("%d dictionaries for the %d constraints of %s", len(c.Dicts), len(scheme.Constraints), c.Sym.Name)
 	}
 	for _, ty := range c.Types {
-		v.must(v.Valid(ty))
+		v.must(v.Valid(plain(ty)))
 	}
 	for i, constraint := range scheme.Constraints {
 		v.proves(c.Dicts[i], constraint.Trait, c.Types[slices.Index(scheme.Params, constraint.Param)])
@@ -845,7 +1039,11 @@ func (v *verifier) call(c Callee, args []Atom) types.Type {
 		if !ok {
 			fail("%s has too many arguments", c.Sym.Name)
 		}
-		v.same(fmt.Sprintf("argument %d of %s", i+1, c.Sym.Name), param, v.atom(arg))
+		given := v.atom(arg)
+		v.fits(fmt.Sprintf("argument %d of %s", i+1, c.Sym.Name), param, given)
+		if c.Waits && isTry(c.Sym) && !Waits(given, 1) {
+			fail("try only waits if its argument does")
+		}
 		ty = result
 	}
 	return ty
@@ -859,19 +1057,30 @@ func (v *verifier) atom(a Atom) types.Type {
 		}
 		scheme, err := v.Lookup(a.Sym)
 		v.must(err)
-		_, isConstant := v.constants[a.Sym]
+		at, isConstant := v.constants[a.Sym]
+		if isConstant {
+			scheme = v.program.Decls[at].(DConst).Scheme // it says what waits
+		}
 		if a.Sym.Kind != symbol.Local && !isConstant && !v.declared[a.Sym] {
 			fail("%s is not part of the program", a.Sym.Qualified())
 		}
-		if a.Sym.Kind == symbol.External {
+		switch a.Sym.Kind {
+		case symbol.External:
+			scheme = v.external(a.Sym, scheme, false)
 			scheme.Constraints = nil
+		case symbol.Constructor:
+			scheme = v.constructor(a.Sym)
 		}
 		if !isConstant && a.Sym.Kind != symbol.Local && arity(scheme.Ty) > 0 {
 			fail("%s is a function, and stands where a value should be", a.Sym.Name)
 		}
-		used, err := v.Use(scheme, a.Types, nil)
-		v.must(err)
-		v.same(a.Sym.Name, used, a.Ty)
+		if len(a.Types) != len(scheme.Params) || len(scheme.Constraints) > 0 {
+			fail("%d types for the %d type parameters of %s, or nothing for its constraints", len(a.Types), len(scheme.Params), a.Sym.Name)
+		}
+		for _, ty := range a.Types {
+			v.must(v.Valid(plain(ty)))
+		}
+		v.same(a.Sym.Name, types.Substitute(scheme.Ty, scheme.Params, a.Types), a.Ty)
 	case AFunc:
 		if a.Params == 0 {
 			fail("%s is worked out for each use, and stands where a value should be", a.Sym.Name)
@@ -987,6 +1196,7 @@ func (v *verifier) expr(expr Expr) types.Type {
 			fail("a jump to %s with %d arguments", e.Sym.Name, len(e.Args))
 		}
 		v.same("the result of a jump", e.Ty, v.call(e.Callee, e.Args))
+		v.runs("a jump to "+e.Sym.Name, e.Waits)
 		loop.jumps[loop.from] = append(loop.jumps[loop.from], e.Sym)
 		if loop.from == nil { // this is not one of its rounds
 			return e.Ty
@@ -1025,6 +1235,7 @@ func (v *verifier) cexpr(c CExpr, last bool) types.Type {
 		}
 		v.isFunction(c.Callee)
 		v.same("the result of "+c.Sym.Name, v.call(c.Callee, c.Args), c.Ty)
+		v.runs(c.Sym.Name, c.Waits)
 		return c.Ty
 	case CPartial:
 		if len(c.Args) == 0 || len(c.Args) >= c.Params {
@@ -1034,7 +1245,14 @@ func (v *verifier) cexpr(c CExpr, last bool) types.Type {
 		v.same(c.Sym.Name, v.call(c.Callee, c.Args), c.Ty)
 		return c.Ty
 	case CApp:
-		v.same("the function", types.TFun(v.atom(c.Arg), c.Ty), v.atom(c.Func))
+		ty := v.atom(c.Func)
+		param, result, ok := types.SplitFun(ty)
+		if !ok {
+			fail("something of type %s is applied", types.TypeToString(ty))
+		}
+		v.fits("an argument", param, v.atom(c.Arg))
+		v.same("the result", result, c.Ty)
+		v.runs("a function of type "+types.TypeToString(ty), ty.(types.TCon).Sym == symbol.WaitingFun)
 		return c.Ty
 	case CBinop:
 		left, right := v.atom(c.Left), v.atom(c.Right)
@@ -1049,8 +1267,8 @@ func (v *verifier) cexpr(c CExpr, last bool) types.Type {
 			v.same("the left side of ++", types.TString, left)
 			v.same("the result of ++", types.TString, c.Ty)
 		case "Cons":
-			v.same("the list", types.TList(left), right)
-			v.same("the result of ::", right, c.Ty)
+			v.fits("an element", c.Ty, types.TList(left))
+			v.fits("the list", c.Ty, right)
 			return c.Ty
 		case "Eq", "Neq", "Lt", "Gt", "Leq", "Geq":
 			v.same("the result of "+c.Op, types.TBool, c.Ty)
@@ -1068,8 +1286,8 @@ func (v *verifier) cexpr(c CExpr, last bool) types.Type {
 		return c.Ty
 	case CIf:
 		v.same("the condition", types.TBool, v.atom(c.Cond))
-		v.same("then", c.Ty, v.expr(c.Then))
-		v.same("else", c.Ty, v.expr(c.Else))
+		v.fits("then", c.Ty, v.expr(c.Then))
+		v.fits("else", c.Ty, v.expr(c.Else))
 		return c.Ty
 	case CMatch:
 		scrutinee := v.atom(c.Scrutinee)
@@ -1079,7 +1297,7 @@ func (v *verifier) cexpr(c CExpr, last bool) types.Type {
 		for _, arm := range c.Arms {
 			leave := v.scope()
 			v.pattern(arm.Pat, scrutinee)
-			v.same("an arm", c.Ty, v.expr(arm.Body))
+			v.fits("an arm", c.Ty, v.expr(arm.Body))
 			leave()
 		}
 		rows := make([][]Pattern, len(c.Arms))
@@ -1094,12 +1312,17 @@ func (v *verifier) cexpr(c CExpr, last bool) types.Type {
 		if len(c.Params) == 0 {
 			fail("a function without parameters")
 		}
-		v.must(v.Valid(c.Ty))
+		v.must(v.Valid(plain(c.Ty)))
 		defer v.scope()()
+		waits := Waits(c.Ty, len(c.Params))
+		v.arrows("a lambda", c.Ty, len(c.Params), waits)
+		if slices.ContainsFunc(c.Params, func(p Param) bool { return p.Fixed }) {
+			fail("a lambda is no loop, so nothing in it is Fixed")
+		}
 		v.params(c.Params, c.Ty, func(result types.Type) {
 			outer, outerLoop := v.in, v.loop
 			v.in, v.loop = nil, &loopInfo{FuncGroup: &FuncGroup{}}
-			v.same("the result of a lambda", result, v.expr(c.Body))
+			v.waiting(waits, func() { v.fits("the result of a lambda", result, v.expr(c.Body)) })
 			v.in, v.loop = outer, outerLoop
 		})
 		return c.Ty
@@ -1112,7 +1335,7 @@ func (v *verifier) cexpr(c CExpr, last bool) types.Type {
 			if slices.ContainsFunc(c.Fields[:i], func(other FieldInit) bool { return other.Name == f.Name }) {
 				fail("field %s is there twice", f.Name)
 			}
-			v.same("field "+f.Name, info.Field(f.Name, args), v.atom(f.Value))
+			v.fits("field "+f.Name, info.Field(f.Name, args), v.atom(f.Value))
 		}
 		return c.Ty
 	case CFieldAccess:
@@ -1127,17 +1350,17 @@ func (v *verifier) cexpr(c CExpr, last bool) types.Type {
 				info, args := v.record(at, u.Types[i])
 				at = info.Field(field, args)
 			}
-			v.same("field "+u.Path[len(u.Path)-1], at, v.atom(u.Value))
+			v.fits("field "+u.Path[len(u.Path)-1], at, v.atom(u.Value))
 		}
 		return c.Ty
 	case CList:
 		for _, item := range c.Items {
-			v.same("the list", c.Ty, types.TList(v.atom(item)))
+			v.fits("the list", c.Ty, types.TList(v.atom(item)))
 		}
 		if con, ok := c.Ty.(types.TCon); !ok || con.Sym != symbol.List {
 			fail("the type of a list is %s", types.TypeToString(c.Ty))
 		}
-		v.must(v.Valid(c.Ty))
+		v.must(v.Valid(plain(c.Ty)))
 		return c.Ty
 	case CTuple:
 		items := make([]types.Type, len(c.Items))
@@ -1170,7 +1393,7 @@ func (v *verifier) cexpr(c CExpr, last bool) types.Type {
 // record returns the record type that a type is, which has to be a certain one.
 func (v *verifier) record(ty types.Type, want *symbol.Symbol) (*core.Type, []types.Type) {
 	con, _ := ty.(types.TCon)
-	info := v.Type(con.Sym)
+	info := v.typeOf(con.Sym)
 	if info == nil || !info.Record || con.Sym != want || !v.declared[want] {
 		fail("%s is not the record type %s of the program", types.TypeToString(ty), want.Name)
 	}
@@ -1218,7 +1441,7 @@ func (v *verifier) pattern(pat Pattern, ty types.Type) {
 		}
 	case PCtor:
 		is(p.Ty)
-		info := v.Type(con.Sym)
+		info := v.typeOf(con.Sym)
 		if info == nil {
 			fail("a pattern for a constructor and a value of type %s", types.TypeToString(ty))
 		}
@@ -1276,7 +1499,7 @@ func (v *verifier) covers(rows [][]Pattern, tys []types.Type) bool {
 		return true
 	})
 	con, _ := tys[0].(types.TCon)
-	info := v.Type(con.Sym)
+	info := v.typeOf(con.Sym)
 	switch {
 	case !asks:
 	case con.Sym == symbol.Bool:

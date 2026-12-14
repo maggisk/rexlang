@@ -5,6 +5,7 @@ import (
 	"path"
 
 	"github.com/maggisk/rexlang/internal/codegen"
+	"github.com/maggisk/rexlang/internal/ir"
 	"github.com/maggisk/rexlang/internal/symbol"
 )
 
@@ -15,6 +16,11 @@ func (r *Result) JavaScript(mode string) (Files, error) {
 	prog, err := r.IR()
 	if err != nil {
 		return nil, err
+	}
+	if prog = ir.Waiting(prog); verifies() {
+		if err := ir.Verify(prog); err != nil {
+			return nil, internalError(err)
+		}
 	}
 	companions := codegen.JSCompanions(prog, func(m *symbol.Module) string {
 		if file := r.sourceOf(m).Companion; file != nil {

@@ -158,10 +158,10 @@ func TTuple(ts []Type) Type {
 	return TCon{Sym: symbol.Tuple, Args: ts}
 }
 
-// SplitFun returns the argument and the result of a function type.
+// SplitFun returns the argument and the result of a function type, also of a symbol.WaitingFun.
 func SplitFun(ty Type) (arg, result Type, ok bool) {
 	con, ok := Prune(ty).(TCon)
-	if !ok || con.Sym != symbol.Fun || len(con.Args) != 2 {
+	if !ok || con.Sym != symbol.Fun && con.Sym != symbol.WaitingFun || len(con.Args) != 2 {
 		return nil, nil, false
 	}
 	return con.Args[0], con.Args[1], true

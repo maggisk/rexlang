@@ -21,7 +21,7 @@ func JSTestLauncher(testModule string) string {
 	return fmt.Sprintf(`let ok = false;
 try {
   const { runTests } = await import(%s);
-  ok = runTests(process.argv[2] ?? "");
+  ok = await runTests(process.argv[2] ?? "");
 } catch (e) {
   console.error("FAIL: the compiled tests did not load — " + e);
 }
@@ -31,36 +31,41 @@ process.stdout.write("", () => process.exit(ok ? 0 : 1));
 
 func (g *jsGen) emitDTest(d ir.DTest) {
 	i := slices.IndexFunc(g.testFuncs, func(t testFuncInfo) bool { return t.name == d.Name })
-	g.w("function %s() {", g.testFuncs[i].funcName)
-	g.indent++
+	g.w("%s %s() {", functionWord(d.Waits || g.usesActors), g.testFuncs[i].funcName)
 	g.startFunction()
-	g.emitExpr(d.Body, jsDest{})
-	g.indent--
+	g.inFunction(d.Waits || g.usesActors, func() { g.emitExpr(d.Body, jsDest{}) })
 	g.w("}\n")
 }
 
 // emitTestRunner emits runTests, which prints what the native test runner
-// prints (see emitTestMain in golang.go).
+// prints (see rexTests in runtime.go).
 func (g *jsGen) emitTestRunner() {
 	g.w("const $tests = [")
 	for _, tf := range g.testFuncs {
 		g.w("  [%s, %s],", jsString(tf.name), tf.funcName)
 	}
 	g.w("];\n")
-	resetActors := ""
-	if g.usesConcurrency {
-		resetActors = "\n    _currentPid = $mainPid;"
-		g.w("const $mainPid = _currentPid;\n")
+	run, constants := "$catch(test)", ""
+	if g.usesActors { // a test can have to wait, so each is a task
+		run = "await $outcome(test())"
+		g.buf.WriteString(`function $outcome(gen) {
+  return new Promise((resolve) => $start(gen, (isError, value) => resolve(isError ? $describe(value) : "")));
+}
+
+`)
+		if len(g.late) > 0 {
+			constants = "\n  if ($broken === \"\") $broken = await $outcome($constants());"
+		}
 	}
-	fmt.Fprintf(g.buf, `export function runTests(only) {
+	fmt.Fprintf(g.buf, `export async function runTests(only) {%s
   if ($broken !== "") {
     console.error("FAIL: the tests did not start — " + $broken);
     return false;
   }
   let passed = 0, failed = 0, skipped = 0;
   for (const [name, test] of $tests) {
-    if (only !== "" && !name.includes(only)) { skipped++; continue; }%s
-    const problem = $catch(test);
+    if (only !== "" && !name.includes(only)) { skipped++; continue; }
+    const problem = %s;
     if (problem === "") { passed++; continue; }
     failed++;
     console.error("FAIL: " + name + " — " + problem);
@@ -68,7 +73,7 @@ func (g *jsGen) emitTestRunner() {
   console.log(passed + " passed, " + failed + " failed" + (skipped > 0 ? ", " + skipped + " skipped" : ""));
   return failed === 0;
 }
-`, resetActors)
+`, constants, run)
 }
 
 // emitMissingExternals defines every external that has no JavaScript implementation as something that fails.

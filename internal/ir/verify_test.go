@@ -209,11 +209,121 @@ func TestVerifyLowered(t *testing.T) {
 	}
 }
 
+// waitingThings has everything that may wait for a message, for which ir.Waiting puts something into the program.
+const waitingThings = `
+import Std:Process (Pid, spawn, send, receive, receiveTimeout, call, tryCall)
+import Std:Maybe (Maybe, Just, Nothing)
+import Std:Result (try)
+
+type Msg = Ask (Pid Int) | Do (Int -> Int)
+
+type Job = { run : Int -> Int, name : String }
+
+type Two a = Two a a
+
+trait Source a where
+    next : a -> Int
+    later : Int -> a -> Int
+
+impl Source Int where
+    next n = n
+    later a b = a + b
+
+type Worker = Worker (Pid Msg)
+
+impl Source Worker where
+    next w = match w
+        when Worker pid -> call pid Ask
+    later _ = next
+
+ask : Pid Msg -> Int
+ask pid = call pid Ask
+
+each f xs = match xs
+    when [] -> []
+    when [x|rest] -> f x :: each f rest
+
+both a b = next a + later 1 b
+
+jobs pid = [Job { run = \n -> ask pid + n, name = "asks" }, Job { run = same, name = "same" }]
+
+same n = n
+
+runs job =
+    let other = { job | run = same }
+    in job.run 1 + other.run 2
+
+loop me f n =
+    let stop m = if m == 0 then n else loop me f (n - 1)
+    in match receiveTimeout me 5
+        when Just (Do g) -> stop (g n)
+        when Just (Ask reply) -> let _ = send reply (f n) in stop 1
+        when Nothing -> loop me f 0
+
+worker = spawn \me -> loop me (\n -> n) 10
+
+start = ask worker
+
+quiet = each same [1] :: []
+
+pick two = match two
+    when Two a _ -> a
+
+main args =
+    let rec go f n = if n == 0 then f 0 else go f (n - 1)
+    in
+    let
+        wait = \a b -> ask worker + a + b
+        _ = each (wait 1) [1]
+        _ = each runs (jobs worker)
+        _ = try (\_ -> both 1 (Worker worker))
+        _ = try (\_ -> 1 / 0)
+        _ = tryCall worker Ask
+        _ = send worker (Do (go ((pick (Two same (\n -> ask worker))))))
+    in go same 1 + go (\n -> ask worker) 2 + (if start == 1 then same else (\n -> both n (Worker worker))) 1
+`
+
 // TestVerifyCatchesEveryChange changes one thing at a time in a program that is
 // right: a type, a constraint, a name, a dictionary, how many arguments something takes, an
-// operator or what is said about loops. Verify has to notice all of it.
+// operator, what is said about loops or about what waits. Verify has to notice all of it.
 func TestVerifyCatchesEveryChange(t *testing.T) {
-	prog := ir.Lower(checked(t, map[string]string{"Main": manyThings}), false)
+	t.Run("lowered", func(t *testing.T) {
+		changeEverything(t, ir.Lower(checked(t, map[string]string{"Main": manyThings}), false), 1000)
+	})
+	t.Run("waiting", func(t *testing.T) {
+		marked := ir.Waiting(ir.Shake(ir.Lower(checked(t, map[string]string{"Main": waitingThings}), false)))
+		changeEverything(t, marked, 500)
+		if changed := *marked; ir.Verify(&changed) == nil {
+			if changed.Marked = false; ir.Verify(&changed) == nil {
+				t.Error("nobody noticed that nobody has looked for what waits")
+			}
+		}
+	})
+}
+
+// flipArrow returns a type with the first arrow the other way: it may wait, or not. It is nil if there is none.
+func flipArrow(ty types.Type) types.Type {
+	con, ok := ty.(types.TCon)
+	if !ok {
+		return nil
+	}
+	switch con.Sym {
+	case symbol.Fun:
+		return types.TCon{Sym: symbol.WaitingFun, Args: con.Args}
+	case symbol.WaitingFun:
+		return types.TCon{Sym: symbol.Fun, Args: con.Args}
+	}
+	for i, arg := range con.Args {
+		if flipped := flipArrow(arg); flipped != nil {
+			args := slices.Clone(con.Args)
+			args[i] = flipped
+			return types.TCon{Sym: con.Sym, Args: args}
+		}
+	}
+	return nil
+}
+
+func changeEverything(t *testing.T, prog *ir.Program, atLeast int) {
 	main := prog.Start.Sym.Module
 	own := func(d ir.Decl) bool {
 		switch d := d.(type) {
@@ -225,6 +335,8 @@ func TestVerifyCatchesEveryChange(t *testing.T) {
 			return d.Funcs[0].Sym.Module == main
 		case ir.DConst:
 			return d.Sym.Module == main
+		case ir.DType:
+			return prog.Marked && d.Sym.Module == main
 		}
 		_, isDict := d.(ir.DDict)
 		return isDict
@@ -255,7 +367,24 @@ func TestVerifyCatchesEveryChange(t *testing.T) {
 			out := reflect.New(v.Type()).Elem()
 			out.Set(v)
 			switch x := v.Interface().(type) {
-			case *core.Type, *core.Impl, types.Target, *types.Param:
+			case *core.Type:
+				if !prog.Marked {
+					return out
+				}
+				changed := *x
+				changed.Ctors = nil
+				for _, c := range x.Ctors {
+					ctor := *c
+					ctor.Args = slices.Clone(c.Args)
+					for i, arg := range c.Args {
+						if flipped := flipArrow(arg); flipped != nil {
+							ctor.Args[i] = replace(arg, flipped).Interface().(types.Type)
+						}
+					}
+					changed.Ctors = append(changed.Ctors, &ctor)
+				}
+				return reflect.ValueOf(&changed)
+			case *core.Impl, types.Target, *types.Param:
 				return out
 			case *ir.Impl:
 				if x != nil && x != otherImpl {
@@ -277,6 +406,9 @@ func TestVerifyCatchesEveryChange(t *testing.T) {
 				return out
 			case types.Type:
 				out.Set(replace(x, types.TList(x)))
+				if flipped := flipArrow(x); flipped != nil && what == "" {
+					out.Set(replace(x, flipped))
+				}
 				return out
 			case []*symbol.Symbol:
 				if len(x) > 0 {
@@ -319,12 +451,19 @@ func TestVerifyCatchesEveryChange(t *testing.T) {
 					out.Index(i).Set(copyOf(v.Index(i)))
 				}
 			case reflect.Struct:
+				if d, ok := v.Interface().(ir.DType); ok { // nobody else than Lower makes the rest
+					out.FieldByName("Decl").Set(copyOf(reflect.ValueOf(d.Decl)))
+					return out
+				}
 				for i := range v.NumField() {
 					switch v.Type().Field(i).Name {
 					case "Op":
 						out.Field(i).Set(replace(v.Field(i).String(), "Nothing"))
-					case "Fixed", "Loop", "Joined":
-						out.Field(i).Set(replace(v.Field(i).Bool(), !v.Field(i).Bool()))
+					case "Fixed", "Loop", "Joined", "Waits":
+						before := what
+						if out.Field(i).Set(replace(v.Field(i).Bool(), !v.Field(i).Bool())); what != before {
+							what += fmt.Sprintf(" (%s of a %s)", v.Type().Field(i).Name, v.Type())
+						}
 					case "Params":
 						if v.Field(i).Kind() == reflect.Int {
 							out.Field(i).Set(replace(int(v.Field(i).Int()), int(v.Field(i).Int())+1))
@@ -359,7 +498,7 @@ func TestVerifyCatchesEveryChange(t *testing.T) {
 			t.Errorf("change %d was not noticed: %s", n, what)
 		}
 	}
-	if n < 1000 {
+	if n < atLeast {
 		t.Errorf("only %d changes", n)
 	}
 	if err := ir.Verify(prog); err != nil {

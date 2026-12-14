@@ -73,6 +73,11 @@
 // empty : Ord a => Set a, has no one value. It is a Func without parameters, and so is a
 // method of an impl that is no function.
 //
+// # Waiting for messages
+//
+// What waits for a message has to be compiled in another way for JavaScript. Waiting finds it, for
+// that backend only. It puts the result into the types: a ~> b is a function that may wait.
+//
 // # Types
 //
 // Types, type parameters and schemes are those of the typed tree. Every atom and every
@@ -137,6 +142,8 @@ type Callee struct {
 	Dicts []*symbol.Symbol
 	// Params is how many arguments it takes apart from those.
 	Params int
+	// Waits says that it may wait for a message once it has all of them, see Waiting.
+	Waits bool
 }
 
 // TypeOf returns the type of an atom.
@@ -392,6 +399,7 @@ type Func struct {
 	// loop starts. They only depend on Dicts that are Fixed.
 	Entry []DictDef
 	Body  Expr
+	Waits bool // see Waiting. With Params, the arrow after the last one says the same
 	// Impl and Method say which method of which impl this is. Both are nil otherwise.
 	Impl   *Impl
 	Method *symbol.Symbol
@@ -554,6 +562,7 @@ type MethodSlot struct {
 	Sym    *symbol.Symbol
 	Scheme types.Scheme // see core.Method. A dictionary has to be passed for each constraint but the first
 	Params int
+	Waits  bool // see Waiting: the function of some impl does
 }
 
 // DImpl is an impl of which some DictDef makes a dictionary. Without one, only its
@@ -571,12 +580,14 @@ type DConst struct {
 	Sym    *symbol.Symbol // its name is _ if nothing refers to it
 	Scheme types.Scheme   // without constraints
 	Body   Expr
+	Waits  bool // see Waiting
 }
 
 // DTest is a test declaration.
 type DTest struct {
-	Name string
-	Body Expr
+	Name  string
+	Body  Expr
+	Waits bool // see Waiting
 }
 
 func (DType) declNode()     {}
@@ -596,6 +607,8 @@ type Program struct {
 	// of tests, or is only there to be looked at.
 	Start *Callee
 	Tests bool
+	// Marked says that Waiting has found out what waits. Otherwise no Waits means anything.
+	Marked bool
 	// Tree is what the program was made from.
 	Tree *core.Program
 }

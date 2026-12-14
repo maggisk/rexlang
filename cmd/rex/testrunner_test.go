@@ -255,7 +255,7 @@ test "waits" =
     assert (msg == 1)
 `},
 			args: []string{"a.rex"},
-			want: []string{"waited for a message that never came", "0 passed, 1 failed"},
+			want: []string{"FAIL: waits — error: receive got the pid of another actor. Only an actor itself can take messages out of its mailbox\n", "0 passed, 1 failed"},
 		},
 		{
 			name: "calling an actor that never answers",
@@ -266,7 +266,7 @@ test "calls" =
     assert (call pid (\me -> me) != 1)
 `},
 			args: []string{"a.rex"},
-			want: []string{"waited for a message that never came", "0 passed, 1 failed"},
+			want: []string{"FAIL: calls — error: call got no answer, because the actor has ended\n", "0 passed, 1 failed"},
 		},
 		{
 			name: "a constant that fails while loading",
