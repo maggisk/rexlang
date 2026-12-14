@@ -6,7 +6,7 @@
 
 import Std:Result (Result, Ok, Err)
 import Std:Maybe (Just, Nothing)
-import Std:List (length, reverse)
+import Std:List (reverse)
 import Std:String (padLeft, parseInt, toList, join)
 
 

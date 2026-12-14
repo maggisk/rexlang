@@ -137,8 +137,6 @@ double 1.75           -- 3.5
 
 An `Int` has 64 bits in a native program. In JavaScript it is a plain number, and exact up to ±2^53 (9007199254740992). Beyond that a result is only close, and `parseInt` returns `Nothing` there. `sin`, `exp`, `pow` and the like come from the host, so their last digits can differ between the targets.
 
-Three more things come from the host and can differ with its version: the rules of time zones (local times in `Std:DateTime`), upper and lower case of letters that are new in Unicode, and how deep a recursion can go. Everything else in the standard library gives the same on both targets.
-
 ### Strings
 
 A `String` is a list of Unicode code points. `length`, `charAt`, `substring` and the others count those on both targets, so `length "😀"` is 1. Strings are ordered by code points too.
@@ -719,6 +717,8 @@ match try (\_ -> 10 / 0)
 IO operations like `readFile` and `getEnv` don't crash — they return `Result` or `Maybe`.
 
 ## Standard library
+
+A function gives the same in a native program and in a browser, but for what comes from the host and depends on its version: the last digits of `sin`, `pow` and the like, the rules of time zones (local times in `Std:DateTime`), and upper and lower case of letters that are new in Unicode. Some functions are only native, because a page cannot do what they do.
 
 | Module | Contents |
 | --- | --- |
