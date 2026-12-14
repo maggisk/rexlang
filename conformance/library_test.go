@@ -49,16 +49,18 @@ type libraryExport struct {
 
 func (e libraryExport) String() string { return e.module + "." + e.name }
 
-// byHand has calls for what random arguments say nothing about.
+// byHand has calls for what random arguments say nothing about. None of them may be false.
 var byHand = map[string][]string{
 	// What is random or the time of now only has a form
-	"Random.rngFromSystem": {`show (let (n, _) = Random.rngInt 1 6 (Random.rngFromSystem ()) in n >= 1 && n <= 6)`},
-	"Random.randomInt":     {`show (let n = Random.randomInt (-3) 3 in n >= -3 && n <= 3)`},
-	"Random.randomFloat":   {`show (let x = Random.randomFloat () in x >= 0.0 && x < 1.0)`},
-	"Random.randomBool":    {`show (let b = Random.randomBool () in b || not b)`},
-	"Random.shuffle":       {`show (List.sort (Random.shuffle ["é", "b", "", "b", "a"]))`, `show (List.sort (Random.shuffle (List.range (-5) 5)))`},
-	"DateTime.now":         {`show (DateTime.toMillis (DateTime.now ()) > 1700000000000)`},
-	"Parallel.numCPU":      {`show (Parallel.numCPU > 0)`},
+	"Random.rngFromSystem": {`show (let (n, _) = Random.rngInt 1 6 (Random.rngFromSystem ()) in n >= 1 && n <= 6)`,
+		`show (List.unique (List.map (\_ -> Random.rngFromSystem ()) (List.range 0 20)) |> List.length > 10)`},
+	"Random.randomInt":   {`show (let n = Random.randomInt (-3) 3 in n >= -3 && n <= 3)`},
+	"Random.randomFloat": {`show (let x = Random.randomFloat () in x >= 0.0 && x < 1.0)`},
+	"Random.randomBool":  {`show (let b = Random.randomBool () in b || not b)`},
+	"Random.shuffle": {`show (List.sort (Random.shuffle ["é", "b", "", "b", "a"]))`, `show (List.sort (Random.shuffle (List.range (-5) 5)))`,
+		`show (Random.shuffle (List.range 0 100) != List.range 0 100)`},
+	"DateTime.now":    {`show (DateTime.toMillis (DateTime.now ()) > 1700000000000)`},
+	"Parallel.numCPU": {`show (Parallel.numCPU > 0)`},
 	// What has to do with actors. The cases in actors/ have the rest
 	"Process.spawn":          {`show (Process.call (Process.spawn \me -> Process.send (Process.receive me) "ß") (\reply -> reply))`},
 	"Process.send":           {`show (Process.send (Process.spawn (\me -> ())) "")`},
@@ -171,6 +173,9 @@ run n f =
 	wrong := map[string]int{}
 	for i, c := range calls {
 		a, b := outputs[0][i], outputs[1][i]
+		if byHand[c.of.String()] != nil && strings.HasSuffix(a, "\nfalse\n") {
+			t.Errorf("%s is false", c.code)
+		}
 		if a == b || isIn(nearly, c.of) && sameNumbers(a, b, false) || isIn(nearest, c.of) && sameNumbers(a, b, true) {
 			continue
 		}
@@ -303,7 +308,13 @@ func TestLongInputs(t *testing.T) {
 			continue
 		}
 		for i := range g.longParams(e) {
-			calls = append(calls, libraryCall{e, g.longCall(e, i, len(calls)%3)})
+			variants := []int{len(calls) % 3}
+			if g.isText(e, i) { // what a text is made of matters
+				variants = []int{0, 1, 2}
+			}
+			for _, variant := range variants {
+				calls = append(calls, libraryCall{e, g.longCall(e, i, variant)})
+			}
 		}
 	}
 	g.compare(t, calls, "long.rex", `let time = DateTime.toMillis (DateTime.now ()) - start
@@ -314,6 +325,8 @@ var longByHand = map[string]string{
 	// These compare each element with all different ones before it, as they say, because they only ask for Eq
 	"List.unique":   `show (List.unique (List.map (\n -> n % 10) (List.range 0 100000)))`,
 	"List.uniqueBy": `show (List.uniqueBy (\n -> n % 10) (List.range 0 100000))`,
+	// It has to go through many streams that are empty for one that is not
+	"Stream.flatMap": `show (Stream.toList (Stream.flatMap (\n -> if n == 50000 then Stream.fromList [n, n] else Stream.Empty) (Stream.range 0 100000)))`,
 	// The result is random
 	"Random.shuffle": `show (List.sort (Random.shuffle (List.range 0 100000)) == List.range 0 100000)`,
 }
@@ -339,6 +352,16 @@ func (g *callGen) longParams(e libraryExport) []int {
 		}
 		ty = result
 	}
+}
+
+// isText reports whether one of the parameters that can be long is a String.
+func (g *callGen) isText(e libraryExport, which int) bool {
+	ty := e.scheme.Ty
+	for range g.longParams(e)[which] {
+		_, ty, _ = types.SplitFun(ty)
+	}
+	arg, _, _ := types.SplitFun(ty)
+	return nameOf(arg.(types.TCon).Sym) == "String"
 }
 
 const longLength = 100000

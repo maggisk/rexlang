@@ -478,7 +478,7 @@ func TestPrintInAPage(t *testing.T) {
 		{"a failure", `let _ = print "half"
     in 1 / zero`, "[half] [! error: division by zero] [main has returned]"},
 		{"while actors go on", `let
-        _ = spawn \_ -> work 400000
+        _ = spawn \_ -> work 3000000
         _ = print "first"
     in 0`, "[main has returned] [first, after the work] [later]"},
 	} {

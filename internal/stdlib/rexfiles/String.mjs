@@ -205,7 +205,7 @@ export function parseInt(s) {
     if (!/^[+-]?[0-9]+$/.test(text)) return nothing;
     const n = Number(text);
     if (!Number.isSafeInteger(n) && text.replace(/^[+-]?0*/, "") !== largest) return nothing;
-    return just(n + 0); // not -0
+    return just(n);
 }
 
 export function parseFloat(s) {

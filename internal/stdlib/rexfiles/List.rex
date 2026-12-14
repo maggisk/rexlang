@@ -882,6 +882,41 @@ sortWith order lst =
         _ = sortPart order items (cellsOf lst) 0 (length lst)
     in listOf items
 
+test "sortWith" =
+    assert ([5, 3, 1, 4, 2] |> sortWith (\a b -> compare a b) == [1, 2, 3, 4, 5])
+    assert ([1, 2, 3] |> sortWith (\a b -> compare b a) == [3, 2, 1])
+
+
+-- | Sort a list using the default compare function.
+--
+--     sort [3, 1, 2] == [1, 2, 3]
+--
+export
+sort : Ord a => [a] -> [a]
+sort lst =
+    sortWith (\a b -> compare a b) lst
+
+test "sort" =
+    assert ([3, 1, 4, 1, 5] |> sort == [1, 1, 3, 4, 5])
+    assert (sort [] == [])
+
+
+-- | Sort a list by a derived key.
+--
+--     sortBy (\x -> 0 - x) [3, 1, 2] == [3, 2, 1]
+--
+export
+sortBy : Ord b => (a -> b) -> [a] -> [a]
+sortBy f lst =
+    sortWith (\a b -> compare (f a) (f b)) lst
+
+test "sortBy" =
+    assert ([3, 1, 2] |> sortBy (\x -> 0 - x) == [3, 2, 1])
+
+
+-- # How it sorts
+
+
 -- | Sort the cells from the first one up to another one, which is not a part of it. What is in space does not matter.
 --
 -- The function takes its arguments one by one, so comparing one element with several others is faster than comparing
@@ -970,34 +1005,3 @@ copyRest items space at left leftEnd =
     else
         let _ = set items at (get space left)
         in copyRest items space (at + 1) (left + 1) leftEnd
-
-test "sortWith" =
-    assert ([5, 3, 1, 4, 2] |> sortWith (\a b -> compare a b) == [1, 2, 3, 4, 5])
-    assert ([1, 2, 3] |> sortWith (\a b -> compare b a) == [3, 2, 1])
-
-
--- | Sort a list using the default compare function.
---
---     sort [3, 1, 2] == [1, 2, 3]
---
-export
-sort : Ord a => [a] -> [a]
-sort lst =
-    sortWith (\a b -> compare a b) lst
-
-test "sort" =
-    assert ([3, 1, 4, 1, 5] |> sort == [1, 1, 3, 4, 5])
-    assert (sort [] == [])
-
-
--- | Sort a list by a derived key.
---
---     sortBy (\x -> 0 - x) [3, 1, 2] == [3, 2, 1]
---
-export
-sortBy : Ord b => (a -> b) -> [a] -> [a]
-sortBy f lst =
-    sortWith (\a b -> compare (f a) (f b)) lst
-
-test "sortBy" =
-    assert ([3, 1, 2] |> sortBy (\x -> 0 - x) == [3, 2, 1])

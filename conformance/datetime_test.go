@@ -90,7 +90,7 @@ main _ =
 // TestLocalTime has times in summer and winter, and around the moments at which clocks are set. A time that does not exist moves on by as much
 // as the clock does, and of one that exists twice it is the first one.
 func TestLocalTime(t *testing.T) {
-	for _, zone := range []string{"UTC", "America/New_York", "Europe/Berlin", "Australia/Lord_Howe", "Asia/Kolkata", "Pacific/Apia", "America/St_Johns"} {
+	for _, zone := range []string{"UTC", "Africa/Monrovia", "America/New_York", "Europe/Berlin", "Australia/Lord_Howe", "Asia/Kolkata", "Pacific/Apia", "America/St_Johns"} {
 		t.Run(zone, func(t *testing.T) {
 			t.Parallel()
 			place, err := time.LoadLocation(zone)
@@ -99,6 +99,9 @@ func TestLocalTime(t *testing.T) {
 			}
 			random := rand.New(rand.NewSource(1))
 			var instants []int64
+			if zone == "America/New_York" { // until 1883 the clock was 4 hours, 56 minutes and 2 seconds behind
+				instants = append(instants, -3000000000000)
+			}
 			for year := 1975; year < 2037; year++ {
 				start := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
 				instants = append(instants, start.UnixMilli()+random.Int63n(365*86400000))

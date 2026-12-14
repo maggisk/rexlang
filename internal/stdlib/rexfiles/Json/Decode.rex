@@ -357,6 +357,8 @@ test "dict decoder" =
     let m = withDefault Map.empty result
     assert (Map.lookup "a" m == Just 1)
     assert (Map.lookup "b" m == Just 2)
+    let twice = run (dict int) (JObj [("a", JNum 1.0), ("b", JNum 2.0), ("a", JNum 3.0)])
+    assert (twice == Ok (Map.fromList [("a", 1), ("b", 2)]))
 
 test "dict path tracking" =
     let result = decodeString (dict int) """{"a": 1, "b": "bad"}"""

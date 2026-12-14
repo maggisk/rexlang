@@ -60,7 +60,18 @@ func (r *Result) onlyAvailable(prog *ir.Program, lacks func(*symbol.Symbol) bool
 			return nil, r.cannotReach(prog, way)
 		}
 	}
-	return ir.Shake(&shaken), nil
+	left := ir.Shake(&shaken)
+	for _, d := range left.Decls {
+		if ext, ok := d.(ir.DExternal); ok && isMissing(ext.Sym) {
+			return nil, internalError(fmt.Errorf("nothing seems to lead to %s", ext.Sym.Qualified()))
+		}
+	}
+	if verifies() {
+		if err := ir.Verify(left); err != nil {
+			return nil, internalError(err)
+		}
+	}
+	return left, nil
 }
 
 func refsOf(body ir.Expr) func(func(*symbol.Symbol)) {
@@ -86,7 +97,7 @@ func (r *Result) cannotReach(prog *ir.Program, way []*symbol.Symbol) error {
 	ext := way[len(way)-1]
 	isUser := func(s *symbol.Symbol) bool {
 		d := definitions[s]
-		return d.binding != nil && d.module.ID.Package == r.Entry.ID.Package
+		return d.binding != nil && (d.module.ID.Own || d.module.ID.Package == r.Entry.ID.Package)
 	}
 	at := len(way) - 2
 	for at > 0 && !isUser(way[at]) {

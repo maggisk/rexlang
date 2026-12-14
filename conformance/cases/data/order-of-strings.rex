@@ -7,6 +7,7 @@
 --   [, a, ab, é, 日本, ～, ～a, 😀, 😀～, 😀😀, 🙂]
 --   Map [(a, 3), (～, 1), (😀, 2)]
 --   true true false
+--   false true true false
 --   Just 😀 Just ～
 
 import Std:IO (println)
@@ -29,5 +30,6 @@ main _ =
         _ = println "${sort ["🙂", "😀😀", "😀～", "～a", smile, "é", "ab", wide, "日本", "", "a"]}"
         _ = println "${Map.fromList [(smile, 2), (wide, 1), ("a", 3)]}"
         _ = println "${below wide smile} ${Name wide < Name smile} ${"a" > smile}"
+        _ = println "${smile < "～"} ${"～" < smile} ${"😀" >= wide} ${wide >= "😀"}"
         _ = println "${maximum [wide, smile, "z"]} ${minimum [smile, wide]}"
     in 0
