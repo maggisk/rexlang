@@ -9,7 +9,7 @@ import Std:List (foldl)
 
 type Column = Todo | Doing Int | Waiting String Int | Done
 
--- Std:List.sort has no JavaScript version yet, and is in stdlib/list-sort.rex
+-- A sort of its own, so that this is only about the order. List.sort is in stdlib/list-sort.rex
 sorted : Ord a => [a] -> [a]
 sorted xs =
     foldl (\done x -> insert x done) [] xs
