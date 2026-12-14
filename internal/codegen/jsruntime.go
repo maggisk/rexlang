@@ -3,7 +3,6 @@ package codegen
 import (
 	_ "embed"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -16,9 +15,9 @@ var jsCore string
 //go:embed jsruntime/actors.mjs
 var jsActors string
 
-// jsDefinition is a definition of the runtime, or several in one statement.
+// jsDefinition is a definition of the runtime.
 type jsDefinition struct {
-	names    []string // what it defines
+	name     string
 	mentions []string
 	text     string
 }
@@ -41,8 +40,8 @@ var jsRuntime = func() []jsDefinition {
 			end = starts[i+1][0]
 		}
 		d := jsDefinition{text: strings.TrimSpace(text[at[0]:end]) + "\n"}
-		for _, m := range jsDefinedName.FindAllStringSubmatch(d.text, 1) {
-			d.names = append(d.names, m[1])
+		if m := jsDefinedName.FindStringSubmatch(d.text); m != nil {
+			d.name = m[1]
 		}
 		d.mentions = jsRuntimeNames(d.text)
 		list = append(list, d)
@@ -69,14 +68,14 @@ func runtimeFor(code string) string {
 		}
 		needed[name] = true
 		for _, d := range jsRuntime {
-			if slices.Contains(d.names, name) {
+			if d.name == name {
 				queue = append(queue, d.mentions...)
 			}
 		}
 	}
 	var b strings.Builder
 	for _, d := range jsRuntime {
-		if slices.ContainsFunc(d.names, func(name string) bool { return needed[name] }) {
+		if needed[d.name] {
 			b.WriteString(d.text)
 		}
 	}

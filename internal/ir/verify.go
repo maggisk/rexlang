@@ -100,6 +100,9 @@ func Verify(p *Program) error {
 	}
 	v.order()
 	v.circles()
+	if p.Marked {
+		v.fromHost()
+	}
 	if p.Start != nil || p.Tree.Start != nil && !p.Tests {
 		v.check("start", func() {
 			if p.Start == nil || p.Tree.Start == nil || p.Start.Sym != p.Tree.Start.Sym {
@@ -145,7 +148,15 @@ type verifier struct {
 	types     map[*symbol.Symbol]*core.Type     // the declared types of the program
 	mayWait   bool                              // the code that is being checked may wait for a message
 	waits     bool                              // and something in it does
+	instances []instance
 	problems  []error
+}
+
+// instance is a use of a definition: what stands for its type parameters there.
+type instance struct {
+	of     string
+	params []*types.Param
+	args   []types.Type
 }
 
 // dictInfo is what is known about a dictionary: what it was made of, or the constraint that
@@ -388,6 +399,90 @@ func (v *verifier) external(s *symbol.Symbol, scheme types.Scheme, waits bool) t
 	return scheme
 }
 
+// fromHost requires that what a companion file can have kept is taken for something that may wait, see the first comment of
+// waiting.go: the functions in the types that such a file can give to the program, and those in what stands for a type
+// parameter of which it can give a value.
+func (v *verifier) fromHost() {
+	kept, seen := map[*types.Param]bool{}, map[given]bool{}
+	for _, d := range v.program.Decls {
+		if d, ok := d.(DExternal); ok && isCompanion(d.Sym) {
+			v.check(d.Sym.Qualified(), func() { v.gives(d.Scheme.Ty, true, kept, seen) })
+		}
+	}
+	for before := -1; before < len(kept); { // until nothing is added
+		before = len(kept)
+		for _, use := range v.instances {
+			for i, p := range use.params {
+				if kept[p] {
+					for _, q := range paramsOf(use.args[i], nil) {
+						kept[q] = true
+					}
+				}
+			}
+		}
+	}
+	for _, use := range v.instances {
+		for i, p := range use.params {
+			if kept[p] && !waitsWhere(use.args[i], true, true) {
+				v.check(use.of, func() {
+					fail("a companion file can have kept a function that waits, but this is taken for one that does not: %s", types.TypeToString(use.args[i]))
+				})
+			}
+		}
+	}
+}
+
+// gives looks at what a companion file gives to the program, and at what it gets if toProgram is false, because it can give something
+// to a function in there. It adds the type parameters of which the file gives values to kept.
+func (v *verifier) gives(ty types.Type, toProgram bool, kept map[*types.Param]bool, seen map[given]bool) {
+	con, isKnown := ty.(types.TCon)
+	switch {
+	case !isKnown:
+		if toProgram {
+			kept[ty.(*types.Param)] = true
+		}
+		return
+	case isFunction(con.Sym):
+		v.gives(con.Args[0], !toProgram, kept, seen)
+		v.gives(con.Args[1], toProgram, kept, seen)
+		return
+	}
+	for _, arg := range con.Args {
+		v.gives(arg, toProgram, kept, seen)
+		if con.Sym != symbol.List && con.Sym != symbol.Tuple {
+			v.gives(arg, !toProgram, kept, seen)
+		}
+	}
+	declared, key := v.types[con.Sym], given{con.Sym, toProgram}
+	if declared == nil || seen[key] {
+		return
+	}
+	seen[key] = true
+	for _, c := range declared.Ctors {
+		for _, field := range c.Args {
+			if !waitsWhere(field, toProgram, !toProgram) {
+				fail("a companion file can put a function that waits into %s, which says that it does not", c.Sym.Name)
+			}
+			v.gives(types.Substitute(field, declared.Params, nothings(len(declared.Params))), toProgram, kept, seen)
+		}
+	}
+}
+
+// waitsWhere reports whether all functions in a type are ones that may wait: those that a value of it gives, those
+// that it gets, or both.
+func waitsWhere(ty types.Type, gives, gets bool) bool {
+	con, ok := ty.(types.TCon)
+	switch {
+	case !ok:
+		return true
+	case isFunction(con.Sym):
+		return (con.Sym == symbol.WaitingFun || !gives) && waitsWhere(con.Args[0], gets, gives) && waitsWhere(con.Args[1], gives, gets)
+	case con.Sym != symbol.List && con.Sym != symbol.Tuple:
+		gives, gets = true, true
+	}
+	return !slices.ContainsFunc(con.Args, func(arg types.Type) bool { return !waitsWhere(arg, gives, gets) })
+}
+
 // ---------------------------------------------------------------------------
 // Declarations
 // ---------------------------------------------------------------------------
@@ -529,6 +624,11 @@ func (v *verifier) inDictionary(impl *Impl, f *Func) {
 	}
 	if len(args) != len(slot.Scheme.Params) {
 		fail("%s has %d type parameters of its own", f.Method.Name, len(args)-1)
+	}
+	for i, arg := range args {
+		for _, p := range paramsOf(arg, nil) { // what the impl gives for it can be what the dictionary gives
+			v.instances = append(v.instances, instance{impl.name(), []*types.Param{p}, []types.Type{slot.Scheme.Params[i]}})
+		}
 	}
 	v.fits(f.Method.Name+" in a dictionary", types.Substitute(slot.Scheme.Ty, slot.Scheme.Params, args), f.Scheme.Ty)
 	if f.Waits && len(f.Params) == 0 && !slot.Waits {
@@ -1024,6 +1124,7 @@ func (v *verifier) callee(c Callee) types.Type {
 	for i, constraint := range scheme.Constraints {
 		v.proves(c.Dicts[i], constraint.Trait, c.Types[slices.Index(scheme.Params, constraint.Param)])
 	}
+	v.instances = append(v.instances, instance{c.Sym.Name, scheme.Params, c.Types})
 	return types.Substitute(scheme.Ty, scheme.Params, c.Types)
 }
 
@@ -1083,6 +1184,7 @@ func (v *verifier) atom(a Atom) types.Type {
 		for _, ty := range a.Types {
 			v.must(v.Valid(plain(ty)))
 		}
+		v.instances = append(v.instances, instance{a.Sym.Name, scheme.Params, a.Types})
 		v.same(a.Sym.Name, types.Substitute(scheme.Ty, scheme.Params, a.Types), a.Ty)
 	case AFunc:
 		if a.Params == 0 {

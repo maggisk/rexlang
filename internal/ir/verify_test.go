@@ -221,6 +221,16 @@ type Job = { run : Int -> Int, name : String }
 
 type Two a = Two a a
 
+type Made = Made (Int -> Int) | Nobody
+
+external make : () -> Made
+
+external keep : a -> ()
+
+external kept : () -> a
+
+fetch _ = kept ()
+
 trait Source a where
     next : a -> Int
     later : Int -> a -> Int
@@ -279,6 +289,12 @@ main args =
         _ = try (\_ -> both 1 (Worker worker))
         _ = try (\_ -> 1 / 0)
         _ = tryCall worker Ask
+        _ = match make ()
+            when Made f -> f 1
+            when Nobody -> 0
+        _ = keep (Two same same)
+        _ = match fetch ()
+            when Two f _ -> f 1
         _ = send worker (Do (go ((pick (Two same (\n -> ask worker))))))
     in go same 1 + go (\n -> ask worker) 2 + (if start == 1 then same else (\n -> both n (Worker worker))) 1
 `

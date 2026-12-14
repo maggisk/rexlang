@@ -102,7 +102,7 @@ const $floatNum = { ...$intNum, div: (a, b) => a / b, fromInt: (n) => n + 0 }; /
 // function that failed. Everything that ends such a function counts, see $jsCallback
 
 let $isCalled = false; // the program has called JavaScript, and that has not returned yet
-let $thrown; // what a callback threw at such a time
+let $thrown = {}; // what a callback threw at such a time. At first something that nobody throws
 
 function $listToArray(lst) {
   const arr = [];

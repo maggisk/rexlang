@@ -12,39 +12,35 @@ import (
 func TestJSRuntime(t *testing.T) {
 	var defined []string
 	for _, d := range jsRuntime {
-		if len(d.names) != 1 {
-			t.Errorf("this defines %v:\n%s", d.names, d.text)
+		if d.name == "" {
+			t.Errorf("this does not say what it defines:\n%s", d.text)
 		}
-		if slices.Contains(defined, d.names[0]) {
-			t.Errorf("%s is defined twice", d.names[0])
+		if slices.Contains(defined, d.name) {
+			t.Errorf("%s is defined twice", d.name)
 		}
-		defined = append(defined, d.names...)
+		defined = append(defined, d.name)
 	}
 	for _, d := range jsRuntime {
 		for _, name := range d.mentions {
 			if !slices.Contains(defined, name) && name != "$tag" && name != "$gen" {
-				t.Errorf("%s mentions %s, which is not defined", d.names[0], name)
+				t.Errorf("%s mentions %s, which is not defined", d.name, name)
 			}
 		}
 	}
 	if code := regexp.MustCompile(`"[^"\n]*//[^"\n]*"`).FindString(jsCore + jsActors); code != "" {
 		t.Errorf("%s would be taken for a comment", code)
 	}
-	for _, names := range []map[string]string{jsBuiltins2(), jsStdlib["Process"], jsStdlib["Js"], jsStdlib["IO"], jsStdlib["Result"]} {
+	builtins := map[string]string{}
+	for s, name := range jsBuiltins {
+		builtins[s.Name] = name
+	}
+	for _, names := range []map[string]string{builtins, jsStdlib["Process"], jsStdlib["Js"], jsStdlib["IO"], jsStdlib["Result"]} {
 		for external, name := range names {
 			if strings.HasPrefix(name, "$") && !slices.Contains(defined, name) {
 				t.Errorf("%s should be %s, which is not defined", external, name)
 			}
 		}
 	}
-}
-
-func jsBuiltins2() map[string]string {
-	names := map[string]string{}
-	for s, name := range jsBuiltins {
-		names[s.Name] = name
-	}
-	return names
 }
 
 // TestRuntimeFor checks that a program gets what it needs of the runtime, and no more.

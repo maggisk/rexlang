@@ -30,6 +30,12 @@ import (
 // that it gets can be anything, and it can give back what it got at another time. Only try of Std:Result waits
 // if its argument does.
 //
+// A companion file outside of the standard library can also put such a function into something. So if it gives back a value of a declared
+// type, or calls a function of the program with one, each function in the fields of that type can wait. The same is true for
+// a type parameter, as in kept : () -> a, for every type that a use gives it: directly, or as a type parameter of the definition that
+// the use is in (see comesFromHost). Where the program calls what is in there, the code may wait then. The functions that it
+// puts there itself stay as they are.
+//
 // # Versions
 //
 // Whether map waits depends on the function that it gets. If it were one answer for the program, a single
@@ -58,6 +64,7 @@ type waiter struct {
 	todo    []func()
 	current node // of the code that is being looked at
 	uses    map[*symbol.Symbol]*use
+	host    map[*types.Param]node // see comesFromHost
 	tree    *core.Program
 	// What the program declares, with nodes
 	types  map[*symbol.Symbol]*core.Type
@@ -102,6 +109,7 @@ func Waiting(prog *Program) *Program {
 	return (&waiter{
 		isSet: map[node]bool{}, then: map[node][]node{}, whenSet: map[node][]func(){},
 		uses:  map[*symbol.Symbol]*use{},
+		host:  map[*types.Param]node{},
 		tree:  prog.Tree,
 		types: map[*symbol.Symbol]*core.Type{}, ctors: map[*symbol.Symbol]types.Scheme{},
 		slots: map[*symbol.Symbol]waitingFunc{}, funcs: map[*symbol.Symbol]waitingFunc{}, values: map[*symbol.Symbol]types.Scheme{},
@@ -301,6 +309,11 @@ func (w *waiter) program(prog *Program) *Program {
 			w.values[d.Sym] = types.Scheme{Params: d.Scheme.Params, Ty: w.marked(d.Scheme.Ty)}
 		}
 	}
+	for _, d := range prog.Decls {
+		if d, ok := d.(DExternal); ok && isCompanion(d.Sym) {
+			w.gives(d.Scheme.Ty, true, map[given]bool{})
+		}
+	}
 	marked := make([]Decl, len(prog.Decls))
 	constWaits, testWaits := map[*symbol.Symbol]node{}, map[string]node{}
 	for i, d := range prog.Decls {
@@ -433,6 +446,103 @@ func (w *waiter) params(params []Param, ty types.Type) ([]Param, types.Type) {
 	}), ty
 }
 
+// ---------------------------------------------------------------------------
+// What companion files can make
+// ---------------------------------------------------------------------------
+
+// isCompanion reports whether an external is in a companion file that can keep what it gets, and give it back at another
+// time. Those of the standard library do not.
+func isCompanion(external *symbol.Symbol) bool { return external.Module.Package != symbol.StdPackage }
+
+// given is a declared type that a companion file gives to the program, or gets.
+type given struct {
+	*symbol.Symbol
+	toProgram bool
+}
+
+// gives notes what can be in the values that a companion file gives to the program, as far as it is in the fields of a type. All
+// types that it sees go through this, since it can also give something to a function that it has got.
+func (w *waiter) gives(ty types.Type, toProgram bool, seen map[given]bool) {
+	con, isKnown := ty.(types.TCon)
+	if !isKnown {
+		if toProgram {
+			w.set(w.comesFromHost(ty.(*types.Param)))
+		}
+		return
+	}
+	switch con.Sym {
+	case symbol.Fun:
+		w.gives(con.Args[0], !toProgram, seen)
+		w.gives(con.Args[1], toProgram, seen)
+		return
+	case symbol.List, symbol.Tuple:
+		for _, arg := range con.Args {
+			w.gives(arg, toProgram, seen)
+		}
+		return
+	}
+	for _, arg := range con.Args { // how the type uses them is not known here
+		w.gives(arg, true, seen)
+		w.gives(arg, false, seen)
+	}
+	declared := w.types[con.Sym]
+	if declared == nil || seen[given{con.Sym, toProgram}] {
+		return
+	}
+	seen[given{con.Sym, toProgram}] = true
+	for _, c := range declared.Ctors {
+		for _, field := range c.Args {
+			for _, a := range arrows(field, !toProgram, toProgram, nil) {
+				if a.isOutput {
+					w.set(a.node)
+				}
+			}
+			w.gives(types.Substitute(field, declared.Params, nothings(len(declared.Params))), toProgram, seen)
+		}
+	}
+}
+
+// nothings returns types without anything in them. They stand for type parameters that were looked at before.
+func nothings(n int) []types.Type { return slices.Repeat([]types.Type{types.TUnit}, n) }
+
+// comesFromHost returns the node that says whether a value of a type parameter can be one that a companion file
+// has got at another time.
+func (w *waiter) comesFromHost(p *types.Param) node {
+	if w.host[p] == nil {
+		w.host[p] = w.newNode()
+	}
+	return w.host[p]
+}
+
+// instance notes what stands for type parameters in a use.
+func (w *waiter) instance(params []*types.Param, args []types.Type) {
+	for i, p := range params {
+		from := w.comesFromHost(p)
+		for _, a := range arrows(args[i], true, true, nil) {
+			w.follows(from, a.node)
+		}
+		for _, q := range paramsOf(args[i], nil) {
+			w.follows(from, w.comesFromHost(q))
+		}
+	}
+}
+
+// paramsOf adds the type parameters in a type to a list. In a type with nodes these do not count.
+func paramsOf(ty types.Type, list []*types.Param) []*types.Param {
+	con, isKnown := ty.(types.TCon)
+	if !isKnown {
+		return append(list, ty.(*types.Param))
+	}
+	args := con.Args
+	if con.Sym == symbol.Fun {
+		args = args[:2]
+	}
+	for _, arg := range args {
+		list = paramsOf(arg, list)
+	}
+	return list
+}
+
 // impl notes that the functions of an impl can be called through a dictionary.
 func (w *waiter) impl(impl *Impl) {
 	of := impl.Decl.Scheme
@@ -444,6 +554,11 @@ func (w *waiter) impl(impl *Impl) {
 			args = append(args, p)
 		}
 		w.flow(f.Ty, types.Substitute(slot.Ty, slot.Params, args))
+		for i, arg := range args {
+			for _, p := range paramsOf(arg, nil) {
+				w.follows(w.comesFromHost(p), w.comesFromHost(slot.Params[i]))
+			}
+		}
 		if f.takes == 0 { // then it has no arrow that says so
 			w.follows(f.waits, slot.waits)
 		}
@@ -462,9 +577,11 @@ func (w *waiter) methodOf(impl *Impl, s *symbol.Symbol) *symbol.Symbol {
 func (w *waiter) callee(c Callee) (Callee, types.Type) {
 	c.Types = each(c.Types, w.marked)
 	if f, ok := w.funcs[c.Sym]; ok && c.Of == nil && f.of != nil {
+		w.instance(f.Params, c.Types)
 		return w.useOfVersions(c, f)
 	}
 	scheme, waits := w.defined(c)
+	w.instance(scheme.Params, c.Types)
 	return w.newUse(c, waits), types.Substitute(scheme.Ty, scheme.Params, c.Types)
 }
 
@@ -472,6 +589,7 @@ func (w *waiter) callee(c Callee) (Callee, types.Type) {
 func (w *waiter) jump(c Callee) (Callee, types.Type) {
 	c.Types = each(c.Types, w.marked)
 	f := w.funcs[c.Sym]
+	w.instance(f.Params, c.Types)
 	return w.newUse(c, f.waits), types.Substitute(f.Ty, f.Params, c.Types)
 }
 
@@ -567,18 +685,14 @@ func (w *waiter) useOfVersions(c Callee, f waitingFunc) (Callee, types.Type) {
 		}
 		for i, a := range arrows(waiting.Ty, false, true, nil) {
 			here := own[quiet[i].node]
-			if a.isOutput {
-				w.follows(a.node, here)
-			}
+			w.follows(a.node, here)
 			if a.isInput {
 				w.follows(here, a.node)
 			}
 		}
 	}
 	for _, a := range quiet {
-		if a.isOutput {
-			w.follows(a.node, own[a.node])
-		}
+		w.follows(a.node, own[a.node]) // also for an input: a loop can give itself something that waits
 		if a.isInput {
 			w.whenever(own[a.node], needsWaiting)
 		}
@@ -643,6 +757,7 @@ func (w *waiter) atom(a Atom) (Atom, types.Type) {
 			panic("no value: " + a.Sym.Qualified())
 		}
 		a.Types = each(a.Types, w.marked)
+		w.instance(scheme.Params, a.Types)
 		a.Ty = types.Substitute(scheme.Ty, scheme.Params, a.Types)
 		return a, a.Ty
 	case AFunc:

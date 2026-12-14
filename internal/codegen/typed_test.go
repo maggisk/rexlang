@@ -59,7 +59,7 @@ func TestRandomPrograms(t *testing.T) {
 			prelude, mostRejected := programPrelude, together/4
 			waits := from/together%2 == 1
 			if waits {
-				mostRejected = together / 2 // call can start actors, so what uses it cannot always be general
+				mostRejected = together / 2
 				prelude = strings.Replace(prelude, "    make n = n + 1\n", "    make n = asked (n + 1)\n", 1) + askingPrelude
 			}
 			complete := func(code, calls string) string {
@@ -72,10 +72,11 @@ func TestRandomPrograms(t *testing.T) {
 				for i, result := range g.results {
 					show += fmt.Sprintf("        _ = println \"%d.%d: ${%s}\"\n", seed, i, result)
 				}
-				// A program can leave a type open that a trait or a field needs to know. All others
-				// are right
+				// A program can leave a type open that a trait or a field needs to know. And what uses call is not always
+				// general, because call can start actors. All others are right
 				if _, err := checkProgram("native", complete(own, show)); err != nil {
-					if !waits && !strings.Contains(err.Error(), "cannot tell which impl") && !strings.Contains(err.Error(), "of a value of unknown type") {
+					if !strings.Contains(err.Error(), "cannot tell which impl") && !strings.Contains(err.Error(), "of a value of unknown type") &&
+						!(waits && strings.Contains(err.Error(), "only works if")) {
 						t.Fatalf("%v\nin\n%s", err, own)
 					}
 					rejected++

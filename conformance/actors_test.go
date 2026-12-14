@@ -451,6 +451,14 @@ func TestHostRunsFunctions(t *testing.T) {
 
 type Wrapped = Wrapped (Int -> Int)
 
+export type Ops = { run : Int -> Int, name : String }
+
+export external ops : (Int -> Int) -> Ops
+
+export external remember : a -> ()
+
+export external recall : () -> a
+
 export external apply : (Int -> Int) -> Int -> Int
 
 export external later : (Int -> Int) -> Int
@@ -490,6 +498,12 @@ func app_Host_later(f any) int64 {
 
 func app_Host_giveBack(f any) *any { return &f }
 
+func app_Host_ops(f any) any { return Rex_Ops{Run: f, Name: "ops"} }
+
+func app_Host_remember(x any) { kept = x }
+
+func app_Host_recall(any) any { return kept }
+
 var kept any
 
 func app_Host_keep(f any) { kept = f }
@@ -513,6 +527,9 @@ func app_Host_applyWrapped(w any, n int64) int64 { return rex__apply(w.(Rex_Wrap
 export function later(f) { return f(5); }
 export function applyWrapped(w, n) { return w._0(n); }
 export function giveBack(f) { return { $tag: "Just", _0: f }; }
+export function ops(f) { return { run: f, name: "ops" }; }
+export function remember(x) { kept = x; }
+export function recall() { return kept; }
 let kept;
 export function keep(f) { kept = f; }
 export function runKept(n) { return kept(n); }
@@ -524,7 +541,7 @@ export function afterwards(f) { setTimeout(() => f(), 50); }
 		"src/Main.rex": `import Std:IO (println)
 import Std:Process (Pid, spawn, send, receive, receiveTimeout, call, tryCall)
 import Std:Maybe (Just, Nothing)
-import Host (apply, later, wrap, giveBack, keep, runKept, job, runJob, around, afterwards)
+import Host (apply, later, wrap, giveBack, ops, remember, recall, keep, runKept, job, runJob, around, afterwards)
 
 doubler = spawn \me ->
     let rec loop _ =
@@ -563,10 +580,22 @@ main _ =
                     f 1000
                 when Nothing ->
                     0)}"
+        _ = println "${inActor (\me -> let made = ops (\n -> n + receive me) in made.run 1000)}"
+        _ = println "${inActor (\me -> let _ = remember [\n -> n + receive me] in runFirst (fetch ()))}"
         _ = spawnAll [apply, wrap, storeAndRun, makeAndRun, runAround, runInside]
         -- nothing but the companion file can wake main
         _ = println (call never (\reply -> afterwards (\_ -> send reply "afterwards")))
     in 0
+
+fetch _ = recall ()
+
+runFirst : [Int -> Int] -> Int
+runFirst list =
+    match list
+        when [f | _] ->
+            f 1000
+        when [] ->
+            0
 
 -- The companion file has got the function earlier, or it is in something of which only that file knows what it is
 storeAndRun f n =
@@ -624,7 +653,7 @@ waitFor pid = tryCall pid (\reply -> let _ = reply in 1)
 			}
 			r := run(t, dir, runTimeout, program[0], program[1:]...)
 			line := "in an actor: error: receive got the pid of another actor. Only an actor itself can take messages out of its mailbox\n"
-			if r.exit != 0 || r.stdout != "2 10 14\nOk 103\nOk 1101\nafterwards\n" || r.stderr != strings.Repeat(line, 6) {
+			if r.exit != 0 || r.stdout != "2 10 14\nOk 103\nOk 1101\nOk 1101\nOk 1101\nafterwards\n" || r.stderr != strings.Repeat(line, 6) {
 				t.Error(r)
 			}
 		})

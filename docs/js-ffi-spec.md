@@ -394,7 +394,7 @@ A function that a companion gets takes one argument and returns the result, or t
 Whatever calls it, such a function is **no actor**, not even if an actor has called the companion. So `receive` fails
 in it. `send`, `spawn`, `monitor`, `call` and `tryCall` work, but JavaScript has one stack: the function has to return before anything else can
 happen. A `call` in it runs the other actors until the answer is there. If they all wait and it is not, because it
-needs a timer, an event or something that is being loaded, it fails:
+needs a timer, an event or something that is being loaded, or if it is not there after 5 seconds, it fails:
 
 ```
 error: call cannot wait here, because JavaScript called this code and has to go on first
@@ -402,8 +402,9 @@ error: call cannot wait here, because JavaScript called this code and has to go 
 
 Start an actor for that, as above.
 
-A failure in such a function is an exception, which goes through the companion. If nobody catches it, because an event has called
-the function, the page prints its line with `in an event handler: ` in front, and goes on.
+A failure in such a function is an exception, which goes through the companion to the code of the program that has called it. If nobody has, because an event has called
+the function, the page prints its line with `in an event handler: ` in front, and goes on. Callbacks of `Std:Js` (`jsCallback`) do the same: what
+fails while `jsCall` runs goes through it, and does not become an `Err`.
 
 ### What the compiler does
 

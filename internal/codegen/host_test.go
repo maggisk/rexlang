@@ -33,7 +33,7 @@ export external upTo : Int -> [Int]
 
 export external named : String -> Int -> Named
 
-export external widen : a -> Named -> Wide a
+export external widen : a -> Named -> (Int -> Int) -> Wide a
 
 export external look : Int -> Named -> Look
 
@@ -83,9 +83,9 @@ func app_Host_named(name string, size int64) Rex_Named {
 	return Rex_Named{Name: name, Size: size, More: Rex_Maybe_Just{F0: 1.5}}
 }
 
-func app_Host_widen(x, named any) any {
+func app_Host_widen(x, named, f any) any {
 	n := named.(Rex_Named)
-	return Rex_Wide{One: n.Size.(int64), Two: 2.5, Three: x, Four: &RexList{Head: x}, Five: n, Six: func(x any) any { return x.(int64) + 1 }}
+	return Rex_Wide{One: n.Size.(int64), Two: 2.5, Three: x, Four: &RexList{Head: x}, Five: n, Six: f}
 }
 
 func app_Host_look(n int64, named any) any {
@@ -132,8 +132,8 @@ export function upTo(n) {
     return list;
 }
 export function named(name, size) { return { name, size, more: { $tag: "Just", _0: 1.5 } }; }
-export function widen(x, n) {
-    return { one: n.size, two: 2.5, three: x, four: { $tag: "Cons", head: x, tail: null }, five: n, six: (x) => x + 1 };
+export function widen(x, n, f) {
+    return { one: n.size, two: 2.5, three: x, four: { $tag: "Cons", head: x, tail: null }, five: n, six: f };
 }
 export function look(n, named) {
     if (n % 3 === 0) return { $tag: "Near" };
@@ -171,7 +171,7 @@ var (
 		{"halves", []*rty{rFloat}, rPair(rFloat, rFloat), nil, nil},
 		{"upTo", []*rty{rInt}, rlist(rInt), nil, nil},
 		{"named", []*rty{rString, rInt}, declared(rNamed), nil, nil},
-		{"widen", []*rty{rA, declared(rNamed)}, declared(rWide, rA), []string{"a"}, nil},
+		{"widen", []*rty{rA, declared(rNamed), rfun(rInt, rInt)}, declared(rWide, rA), []string{"a"}, nil},
 		{"look", []*rty{rInt, declared(rNamed)}, declared(rLook), nil, nil},
 		{"sideOf", []*rty{declared(rLook)}, declared(rSide), nil, nil},
 		{"nothing", []*rty{rA}, rUnit, []string{"a"}, nil},

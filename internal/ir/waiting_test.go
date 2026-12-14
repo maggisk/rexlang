@@ -12,6 +12,7 @@ import (
 const waitingStart = `import Std:Process (Pid, spawn, send, receive, receiveTimeout, call, tryCall)
 import Std:List (map, foldl)
 import Std:Result (try)
+import Host (Ops, Attr, On, Plain, Box, Given, ops, size, handle, keep, kept)
 
 type Msg = Ask (Pid Int) | Do (Int -> Int)
 
@@ -27,6 +28,27 @@ double n = n * 2
 pid : Pid Msg
 pid = spawn \me -> receive me
 
+`
+
+// waitingHost is a module with a companion file that gets and gives functions.
+const waitingHost = `
+export type Ops = { run : Int -> Int, name : String }
+
+export type Attr = On String (Int -> Int) | Plain
+
+export type Box a = Box a
+
+export type Given = Given (Attr -> Int)
+
+export external ops : (Int -> Int) -> Ops
+
+export external size : Ops -> Int
+
+export external handle : Given -> ()
+
+export external keep : a -> ()
+
+export external kept : () -> a
 `
 
 // tilded matches what waits in a printed program: name~, or \x ~>.
@@ -66,9 +88,23 @@ func TestWaiting(t *testing.T) {
 		{"a constant", "start = ask pid\nmain _ = start", "start~ ask~"},
 		{"a function in a function", "pair f g = (\\x -> g (f x), f)\nfirst p = match p when (f, _) -> f\nmain _ = first (pair double double) 1 + first (pair double (\\_ -> ask pid)) 1",
 			"\\x ~> g ~ _t main~ \\_ ~> ask~ _t ~ 1"},
+		{"two uses of a waiting version", "two f g = f 1 + g 1\nasks _ = ask pid\nmain _ =\n    let\n        h = if double 1 == 2 then two else two\n        k = if double 1 == 2 then two else two\n    in h asks asks + k asks double",
+			"two~ f ~ 1 g ~ 1 asks~ ask~ main~ two~ two~ two~ two~ asks~ _t ~ asks asks~ _t ~ double"},
+		{"a field that a companion file fills", "run o = o.run 1\nmain _ = ask pid + run (ops double)", "run~ _t ~ 1 main~ ask~ run~"},
+		{"a field that it only gets to see", "run o = o.run 1\nmain _ = let o = Ops { run = double, name = \"\" } in ask pid + size o + run o", "main~ ask~"},
+		{"an argument for which it makes a value", "main _ = let _ = handle (Given (\\a -> match a\n        when On _ f -> f 1\n        when Plain -> 0)) in ask pid",
+			"main~ \\a ~> f ~ 1 ask~"},
+		{"what it has kept", "main _ = let _ = keep double in (kept ()) 1 + ask pid", "main~ _t ~ 1 ask~"},
+		{"what it has kept, through other functions", "fetch _ = kept ()\nboxed _ = Box (fetch ())\nrun b = match b when Box f -> f 1\nmain _ = match boxed () when Box f -> f 1 + ask pid + run (Box double)",
+			"main~ f ~ 1 ask~"},
+		{"what it has kept, through a method", "trait Source a where\n    next : Int -> a\n\nimpl Source (Box a) where\n    next _ = Box (kept ())\n\nsecond n = next n\n" +
+			"main _ = match (next 1, second 1) when (Box f, Box g) -> f 1 + g 1 + ask pid", "main~ f ~ 1 g ~ 1 ask~"},
+		{"a loop that gives itself a function that waits", "go f n = if n == 0 then f 0 else go (\\_ -> ask pid) (n - 1)\nrun c = match c when Cmd f -> f 1\n" +
+			"main _ = let fs = map go [double] in foldl (\\n f -> f n) 1 fs + run (Cmd double)",
+			"go~ f ~ 0 \\_ ~> ask~ go~ main~ go~ \\n f ~> f ~ n foldl~"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			prog := ir.Shake(ir.Lower(checked(t, map[string]string{"Main": waitingStart + tt.code + "\n"}), false))
+			prog := ir.Shake(ir.Lower(checked(t, map[string]string{"Main": waitingStart + tt.code + "\n", "Host": waitingHost}), false))
 			if strings.Count(ir.ProgramToString(prog), "~") > 0 {
 				t.Error("something waits before anybody has looked")
 			}
@@ -112,7 +148,7 @@ func TestWaitingVersions(t *testing.T) {
 		"main _ = let _ = map double [1] in let _ = map (\\_ -> ask pid) [1] in 0": 2,
 		"main _ = let _ = map (\\_ -> 1) [1] in foldl (\\_ _ -> ask pid) 0 [1]":    1,
 	} {
-		marked := ir.Waiting(ir.Shake(ir.Lower(checked(t, map[string]string{"Main": waitingStart + code + "\n"}), false)))
+		marked := ir.Waiting(ir.Shake(ir.Lower(checked(t, map[string]string{"Main": waitingStart + code + "\n", "Host": waitingHost}), false)))
 		got := 0
 		for _, d := range marked.Decls {
 			if f, ok := d.(ir.DFuncs); ok && slices.ContainsFunc(f.Funcs, func(f *ir.Func) bool { return f.Sym.IsStd("List", "map") }) {
