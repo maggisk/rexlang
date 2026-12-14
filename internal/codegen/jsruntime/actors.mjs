@@ -130,20 +130,25 @@ function $wake(task, value) {
 }
 
 // $run runs all tasks until everybody waits. An event calls this, so it is all done before that returns. If it takes
-// long, the rest comes later.
+// long, the rest comes later. Nothing should get out of $step, but if there is no stack left, something does. The next
+// event finds everything as it has to be.
 function $run() {
   if ($isRunning) return;
   $isRunning = true;
   const end = Date.now() + $slice;
-  while ($first !== null && !$ended) {
-    $step($dequeue());
-    if (Date.now() > end && $first !== null) {
-      if (!$isLater) setTimeout(() => { $isLater = false; $run(); }, 0);
-      $isLater = true;
-      break;
+  try {
+    while ($first !== null && !$ended) {
+      $step($dequeue());
+      if (Date.now() > end && $first !== null) {
+        if (!$isLater) setTimeout(() => { $isLater = false; $run(); }, 0);
+        $isLater = true;
+        break;
+      }
     }
+  } finally {
+    $isRunning = false;
+    $task = null;
   }
-  $isRunning = false;
 }
 
 // $now runs a function of the program that may wait although JavaScript has called it (15). It cannot return before
@@ -300,14 +305,14 @@ function $spawn(f) {
   return task.pid;
 }
 
-// $endPid is what happens once an actor has ended, or the call that a reply is for.
+// $endPid is what happens once an actor has ended, or the call that a reply is for. An actor can watch itself.
 function $endPid(pid) {
   const { calls, monitors, monitoring } = pid;
   pid.ended = true;
   pid.task = pid.messages = pid.calls = pid.monitors = pid.monitoring = null;
   for (let reply = calls; reply !== null; reply = reply.nextCall) if (reply.task.at === reply) $wake(reply.task, $gone);
-  if (monitors !== null) for (const m of monitors) { m.watcher.monitoring.delete(m); $send(m.watcher, m.msg); }
-  if (monitoring !== null) for (const m of monitoring) m.target.monitors.delete(m);
+  if (monitors !== null) for (const m of monitors) { m.watcher.monitoring?.delete(m); $send(m.watcher, m.msg); }
+  if (monitoring !== null) for (const m of monitoring) m.target.monitors?.delete(m);
 }
 
 function $monitor(watcher, target, msg) {

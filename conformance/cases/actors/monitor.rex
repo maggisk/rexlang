@@ -8,6 +8,8 @@
 --   [from outside]
 --   [still there]
 --   [only this one]
+--   [a message, ended]
+--   [first, second]
 -- logs:
 --   in an actor: error: boom
 
@@ -110,4 +112,32 @@ main _ =
                 _ = monitor me worker "only this one"
                 _ = send worker ()
             in take me 1)}"
+        -- An actor that watches itself, and two that watch each other, so that one ends because the other does
+        _ = println "${inActor (\me ->
+            let
+                worker = spawn \own ->
+                    let
+                        _ = monitor own own ()
+                        _ = monitor own own ()
+                    in receive own
+                _ = monitor me worker "ended"
+                _ = send me "a message"
+                _ = send worker ()
+            in take me 2)}"
+        _ = println "${inActor (\me ->
+            let
+                first = spawn receive
+                second = spawn receive
+                _ = monitor first second ()
+                _ = monitor second first ()
+                _ = monitor second second ()
+                _ = monitor me first "first"
+                _ = monitor me second "second"
+                _ = send first ()
+            in
+            match take me 2
+                when ["second", "first"] ->
+                    ["first", "second"]
+                when inOrder ->
+                    inOrder)}"
     in 0
