@@ -9,10 +9,12 @@
 --   true true false
 --   false true true false
 --   Just 😀 Just ～
+--   true false true false true true
 
 import Std:IO (println)
 import Std:List (sort, maximum, minimum)
 import Std:Map as Map
+import Std:String (repeat)
 
 type Name = Name String
 
@@ -32,4 +34,7 @@ main _ =
         _ = println "${below wide smile} ${Name wide < Name smile} ${"a" > smile}"
         _ = println "${smile < "～"} ${"～" < smile} ${"😀" >= wide} ${wide >= "😀"}"
         _ = println "${maximum [wide, smile, "z"]} ${minimum [smile, wide]}"
+        -- of long texts, the first difference counts too, wherever it is
+        long = repeat 4000 "日"
+        _ = println "${long ++ wide < long ++ smile} ${long ++ smile < long ++ wide} ${wide ++ long < smile ++ long} ${smile ++ long < wide ++ long} ${long < long ++ "a"} ${long >= long}"
     in 0

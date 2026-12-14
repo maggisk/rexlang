@@ -102,6 +102,12 @@ const $upper = /[\ud800-\uffff]/;
 let $asked = "";
 let $hasUpper = false;
 function $less(a, b) {
+  if (a.length > 1000) { // the first difference decides, so what comes far after it does not matter
+    let n = 250;
+    while (n < a.length && a.slice(0, n) === b.slice(0, n)) n *= 4;
+    a = a.slice(0, n);
+    b = b.slice(0, n + 1); // it can be longer than a
+  }
   if (a !== $asked) {
     $hasUpper = $upper.test(a);
     $asked = a;

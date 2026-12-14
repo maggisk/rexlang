@@ -34,10 +34,12 @@ function count(s) {
     return n;
 }
 
-// place returns where the code point with a number starts. Below 0 that is the start, and beyond the last one the end.
+// place returns where the code point with a number starts. Below 0 that is the start, and beyond the last one the end. It only looks at what is
+// before that, so walking through a text with take 1 and drop 1 is fast.
 function place(s, number) {
     if (number <= 0) return 0;
-    if (!pair.test(s)) return Math.min(number, s.length);
+    if (number >= s.length) return s.length;
+    if (!pair.test(s.slice(0, number + 1))) return number;
     let i = 0;
     for (; number > 0 && i < s.length; number--) i += isPair(s, i) ? 2 : 1;
     return i;

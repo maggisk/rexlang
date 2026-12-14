@@ -7,10 +7,13 @@
 --   [] [a, b]
 --   [] []
 --   | a| |a |
+--   || |hello| |hello| |hello| || |hello| ||
+--   Nothing Nothing |hello| || |llo|
 
 import Std:IO (println)
 import Std:List as List
-import Std:String (repeat, padLeft, padRight, lines, words, split, trimLeft, trimRight)
+import Std:Math (round)
+import Std:String (charAt, take, drop, substring, repeat, padLeft, padRight, lines, words, split, trimLeft, trimRight)
 
 export
 main _ =
@@ -22,4 +25,8 @@ main _ =
         _ = println "${words " \n\t "} ${words "  a 　b "}"
         _ = println "${words ""} ${split "" ""}"
         _ = println "| ${trimRight "a  "}| |${trimLeft "  a"} |"
+        smallest = round (-1.0 / 0.0)
+        largest = round (1.0 / 0.0)
+        _ = println "|${substring 2 smallest "hello"}| |${substring smallest largest "hello"}| |${padLeft smallest "x" "hello"}| |${padRight smallest "x" "hello"}| |${take smallest "hello"}| |${drop smallest "hello"}| |${repeat smallest "hello"}|"
+        _ = println "${charAt smallest "hello"} ${charAt largest "hello"} |${take largest "hello"}| |${drop largest "hello"}| |${substring 2 largest "hello"}|"
     in 0

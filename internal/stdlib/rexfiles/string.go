@@ -71,6 +71,9 @@ func Std_String_substring(start, end int64, s string) string {
 	if start < 0 {
 		start = 0
 	}
+	if end <= start { // otherwise the difference could be too large
+		return ""
+	}
 	s = s[rexPlace(s, start):]
 	return s[:rexPlace(s, end-start)]
 }
@@ -100,6 +103,9 @@ func Std_String_repeat(n int64, s string) string {
 
 // rexPadding returns what a text needs to have a width.
 func rexPadding(width int64, pad, s string) string {
+	if width <= 0 {
+		return ""
+	}
 	_, size := rexutf8.DecodeRuneInString(pad)
 	return Std_String_repeat(width-Std_String_length(s), pad[:size])
 }
