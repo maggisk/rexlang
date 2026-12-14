@@ -1,0 +1,151 @@
+// The runtime of every program for a browser. A program only gets the functions that it needs, without their comments:
+// see jsruntime.go. Each definition starts at the beginning of a line.
+//
+// () is undefined, and [] is null. Companion files can also give null for ().
+
+function $listOf(items) {
+  let list = null;
+  for (let i = items.length - 1; i >= 0; i--) list = {$tag: "Cons", head: items[i], tail: list};
+  return list;
+}
+
+// A failure is an exception that has the line to print as its message. Whatever else is thrown comes from
+// a companion file, or from JavaScript itself.
+function $failure(line, byZero) { return Object.assign(new Error(line), {isRexFailure: true, byZero}); }
+function $fail(line, byZero) { throw $failure(line, byZero); }
+function $error(msg) { $fail("error: " + msg); }
+function $todo(msg) { $fail("TODO: " + msg); }
+function $assert(is, at) { if (is !== true) $fail("assert failed at " + at); } // a companion can return undefined
+function $missing(name) { return () => $error(name + " is not available on the browser target"); }
+
+// $describe returns what to print about an exception.
+function $describe(e) {
+  const text = String(e?.isRexFailure ? e.message : e), stack = e?.stack;
+  if (e?.isRexFailure) return text;
+  if (/^(RangeError: Maximum call stack|InternalError: too much recursion)/.test(text)) return "error: the recursion is too deep";
+  return !stack || stack.startsWith(text) ? stack || text : text + "\n" + stack;
+}
+
+// $catch runs something. If it fails, it returns what to print, and otherwise "".
+function $catch(run) {
+  try { run(); return ""; } catch (e) { return $describe(e); }
+}
+
+// $constant works out a constant when the program starts. If one fails, the program ends before main, so there is
+// no need for those after it.
+let $broken = "";
+function $constant(work) {
+  let value;
+  if ($broken === "") $broken = $catch(() => { value = work(); });
+  return value;
+}
+
+let $ended = false; // in a browser the page is still there then
+
+// $report says that main has failed, and with it the program.
+function $report(failed) {
+  console.error(failed);
+  $ended = true;
+  return 1;
+}
+
+// $exit ends the process once everything is printed, also if a timer is still running. A page stays.
+const $hasPage = typeof document !== "undefined" || typeof process === "undefined";
+function $exit(code) {
+  if ($hasPage) return;
+  $ended = true;
+  process.stdout.write("", () => process.stderr.write("", () => process.exit(code)));
+}
+
+function $write(text) { console.log(text); }
+function $writeLine(text) { console.log(text); }
+function $showInt(v) { return String(v); }
+function $showFloat(v) {
+  if (Object.is(v, -0)) return "-0.0";
+  return Number.isInteger(v) && Math.abs(v) < 1e21 ? v + ".0" : String(v);
+}
+function $not(v) { return !v; }
+function $div(a, b) { return b === 0 ? $fail("error: division by zero", "DivisionByZero") : Math.trunc(a / b); }
+function $mod(a, b) { return b === 0 ? $fail("error: modulo by zero", "ModuloByZero") : a % b; }
+
+// $program runs main in a program without actors. It returns the exit code. isAlone says that nobody else has called it.
+function $program(main, isAlone) {
+  let code;
+  const failed = $broken || $catch(() => { code = main(); });
+  if (failed) code = $report(failed);
+  if (isAlone) $exit(code);
+  return code;
+}
+
+// ---- Std:Result.try. The second is for a function that may wait for a message
+
+function $try(f) {
+  try { return {$tag: "Ok", _0: f(undefined)}; } catch (e) { return $byZero(e); }
+}
+function $byZero(e) {
+  if (e?.byZero) return {$tag: "Err", _0: {$tag: e.byZero}};
+  throw e;
+}
+function* $tryWaiting(f) {
+  try { return {$tag: "Ok", _0: f.gen ? yield f.gen(undefined) : f(undefined)}; } catch (e) { return $byZero(e); }
+}
+
+// ---- the dictionaries of Num, for arithmetic on a type that the code does not know
+
+const $intNum = {
+  add: (a, b) => a + b, sub: (a, b) => a - b, mul: (a, b) => a * b, div: $div,
+  neg: (a) => -a, fromInt: (n) => n,
+};
+const $floatNum = { ...$intNum, div: (a, b) => a / b, fromInt: (n) => n + 0 }; // an Int can be -0
+
+// ---- Std:Js. What JavaScript throws becomes an Err, but a failure of the program stays one
+
+function $listToArray(lst) {
+  const arr = [];
+  while (lst !== null) { arr.push(lst.head); lst = lst.tail; }
+  return arr;
+}
+function $jsOk(v) { return {$tag: "Ok", _0: v}; }
+function $jsErr(msg) { return {$tag: "Err", _0: msg}; }
+function $jsTry(get) {
+  try { return $jsOk(get()); } catch (e) {
+    if (e?.isRexFailure) throw e;
+    return $jsErr(e.message);
+  }
+}
+function $jsGlobal(name) {
+  return $jsTry(() => globalThis[name] ?? (globalThis[name] === undefined ? $jsNotFound("global", name) : null));
+}
+function $jsNotFound(what, name) { throw new Error(what + " not found: " + name); }
+function $jsGet(prop, obj) { return $jsTry(() => obj[prop]); }
+function $jsSet(prop, obj, val) { return $jsTry(() => { obj[prop] = val; }); }
+function $jsCall(method, args, obj) { return $jsTry(() => obj[method](...$listToArray(args))); }
+function $jsNew(name, args) {
+  return $jsTry(() => new (globalThis[name] || $jsNotFound("constructor", name))(...$listToArray(args)));
+}
+
+// An event calls f. If that fails, it says so, and the page goes on.
+function $jsCallback(f) {
+  return (value) => {
+    if ($ended) return;
+    try { return f(value === undefined ? null : value); } catch (e) { console.error("in an event handler: " + $describe(e)); }
+  };
+}
+function $jsFromInt(n) { return n + 0; } // an Int can be -0
+function $jsIs(isRight, what, v) { return isRight ? $jsOk(v) : $jsErr("expected " + what + ", got " + typeof v); }
+function $jsToString(v) { return $jsIs(typeof v === "string", "string", v); }
+function $jsToInt(v) { return $jsIs(Number.isInteger(v), "integer", v); }
+function $jsToFloat(v) { return $jsIs(typeof v === "number", "number", v); }
+function $jsToBool(v) { return $jsIs(typeof v === "boolean", "boolean", v); }
+
+// $listen is for programs with companion files that are not of the standard library. An event can call a function that such
+// a file has got from the program, and that can fail too.
+function $listen() {
+  if (!$hasPage || typeof addEventListener !== "function") return;
+  for (const type of ["error", "unhandledrejection"]) addEventListener(type, (event) => {
+    const e = event.error ?? event.reason;
+    if (!e?.isRexFailure) return; // the browser shows it
+    console.error("in an event handler: " + $describe(e));
+    event.preventDefault();
+  });
+}

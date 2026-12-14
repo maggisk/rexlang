@@ -6,6 +6,7 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ir"
@@ -118,15 +119,11 @@ type jsGen struct {
 	labels      int     // how many there are
 	waits       bool    // the function that is being emitted may wait for a message, so it is a generator
 
-	usesActors     bool        // of Std:Process
-	usesJsFfi      bool        // of Std:Js
-	usesTry        bool        // of Std:Result
-	usesTryWaiting bool        // of something that may wait
-	usesNum        bool        // a dictionary of Num
-	late           []ir.DConst // the constants from the first one on that may wait
-	companions     []JSCompanion
-	imports        []companionImport // one for each companion
-	moduleMode     string            // module compilation mode
+	usesActors bool        // of Std:Process
+	late       []ir.DConst // the constants from the first one on that may wait
+	companions []JSCompanion
+	imports    []companionImport // one for each companion
+	moduleMode string            // module compilation mode
 
 	// test mode support
 	testMode  bool
@@ -192,9 +189,12 @@ func (g *jsGen) emit(prog *ir.Program) (string, error) {
 	}
 
 	code := g.buf.String()
-	g.buf = body
-	body.WriteString(g.emitRuntimeHelpers()) // what is in it depends on the code
-	body.WriteString(g.emitMissingExternals(prog))
+	missing := g.emitMissingExternals(prog)
+	if slices.ContainsFunc(g.companions, func(c JSCompanion) bool { return c.Module.Package != symbol.StdPackage }) {
+		missing = "$listen();\n" + missing
+	}
+	body.WriteString(runtimeFor(missing + code + start))
+	body.WriteString(missing)
 	for _, s := range g.shared { // before everything that can use them when the program starts
 		fmt.Fprintf(body, "const %s = %s;\n", g.names[s], g.ctors[s].value(nil))
 	}
@@ -225,7 +225,7 @@ func (g *jsGen) start(main ir.Callee) string {
 	if len(g.late) > 0 {
 		late = "yield $constants(); "
 	}
-	return fmt.Sprintf("$program(function* () { %sreturn %s; }, %t)", late, call, isAlone)
+	return fmt.Sprintf("$actorProgram(function* () { %sreturn %s; }, %t)", late, call, isAlone)
 }
 
 // wrapModule wraps the emitted JS body in the appropriate module format. start is
@@ -313,7 +313,6 @@ func (g *jsGen) analyze(prog *ir.Program) {
 			if d.Type == symbol.Never {
 				g.never[d.Trait] = g.unique("$dict_" + identifier(d.Trait.Name) + "_of_nothing")
 			}
-			g.usesNum = g.usesNum || d.Trait == symbol.Num
 
 		case ir.DExternal:
 			if !isInRuntime(d.Sym) {
@@ -321,10 +320,6 @@ func (g *jsGen) analyze(prog *ir.Program) {
 				g.returnsUnit[d.Sym] = isType(resultOf(d.Scheme.Ty), symbol.Unit)
 			} else if d.Sym.Module.IsStd("Process") {
 				g.usesActors = true
-			} else if d.Sym.Module.IsStd("Js") {
-				g.usesJsFfi = true
-			} else if d.Sym.Module.IsStd("Result") {
-				g.usesTry = true
 			}
 
 		case ir.DTest:

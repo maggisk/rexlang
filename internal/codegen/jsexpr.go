@@ -681,7 +681,6 @@ func (g *jsGen) function(c ir.Callee) string {
 	}
 	if name, ok := jsFunctionFor(c.Sym); ok {
 		if name == "$try" && c.Waits {
-			g.usesTryWaiting = true
 			return "$tryWaiting"
 		}
 		return name
