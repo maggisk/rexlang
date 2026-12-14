@@ -41,6 +41,10 @@ export external sideOf : Look -> Side
 
 export external nothing : a -> ()
 
+export external keep : a -> Int
+
+export external kept : Int -> a
+
 export external limit : Int
 
 export external ratio : Float
@@ -116,6 +120,15 @@ func app_Host_sideOf(look any) any {
 
 func app_Host_nothing(x any) any { return x }
 
+var things []any
+
+func app_Host_keep(x any) int64 {
+	things = append(things, x)
+	return int64(len(things) - 1)
+}
+
+func app_Host_kept(n int64) any { return things[n] }
+
 var app_Host_limit int64 = 12
 
 var app_Host_ratio = 0.75
@@ -146,12 +159,16 @@ export function sideOf(look) {
     return { $tag: "M" };
 }
 export function nothing(x) { return x; }
+const things = [];
+export function keep(x) { return things.push(x) - 1; }
+export function kept(n) { return things[n]; }
 export const limit = 12;
 export const ratio = 0.75;
 `,
 }
 
-// hostTypes and hostFuncs describe the module for generators of programs.
+// hostTypes and hostFuncs describe the module for generators of programs. They do not have keep and kept, because not every Int is
+// the number of something that was kept.
 var (
 	rNamed = &rdecl{name: "Named", record: true, ctors: []rctor{{"Named", []*rty{rString, rInt, rMaybe(rFloat)}, []string{"name", "size", "more"}}}}
 	rWide  = &rdecl{name: "Wide", params: 1, record: true, ctors: []rctor{{"Wide", []*rty{rInt, rFloat, rA, rlist(rA), declared(rNamed), rfun(rInt, rInt)},

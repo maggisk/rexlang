@@ -32,9 +32,10 @@ import (
 //
 // A companion file outside of the standard library can also put such a function into something. So if it gives back a value of a declared
 // type, or calls a function of the program with one, each function in the fields of that type can wait. The same is true for
-// a type parameter, as in kept : () -> a, for every type that a use gives it: directly, or as a type parameter of the definition that
-// the use is in (see comesFromHost). Where the program calls what is in there, the code may wait then. The functions that it
-// puts there itself stay as they are.
+// the type parameters of its externals, as in keep : a -> () and kept : () -> a, for every type that a use gives them: directly, or as a
+// type parameter of the definition that the use is in (see isHost). That is also so where such a file only gets something: if it keeps
+// a function that gets a function, then who calls it later can give it one that waits. Where the program calls what is in there, the
+// code may wait then. The functions that it puts there itself stay as they are.
 //
 // # Versions
 //
@@ -64,7 +65,7 @@ type waiter struct {
 	todo    []func()
 	current node // of the code that is being looked at
 	uses    map[*symbol.Symbol]*use
-	host    map[*types.Param]node // see comesFromHost
+	host    map[*types.Param]node // see isHost
 	hosts   bool                  // there are companion files that can keep things
 	tree    *core.Program
 	// What the program declares, with nodes
@@ -313,6 +314,9 @@ func (w *waiter) program(prog *Program) *Program {
 	for _, d := range prog.Decls {
 		if d, ok := d.(DExternal); ok && isCompanion(d.Sym) {
 			w.hosts = true
+			for _, p := range d.Scheme.Params {
+				w.set(w.isHost(p))
+			}
 			w.gives(d.Scheme.Ty, true, map[given]bool{})
 		}
 	}
@@ -466,10 +470,7 @@ type given struct {
 // types that it sees go through this, since it can also give something to a function that it has got.
 func (w *waiter) gives(ty types.Type, toProgram bool, seen map[given]bool) {
 	con, isKnown := ty.(types.TCon)
-	if !isKnown {
-		if toProgram {
-			w.set(w.comesFromHost(ty.(*types.Param)))
-		}
+	if !isKnown { // isHost is for these
 		return
 	}
 	switch con.Sym {
@@ -499,17 +500,13 @@ func (w *waiter) gives(ty types.Type, toProgram bool, seen map[given]bool) {
 					w.set(a.node)
 				}
 			}
-			w.gives(types.Substitute(field, declared.Params, nothings(len(declared.Params))), toProgram, seen)
+			w.gives(field, toProgram, seen)
 		}
 	}
 }
 
-// nothings returns types without anything in them. They stand for type parameters that were looked at before.
-func nothings(n int) []types.Type { return slices.Repeat([]types.Type{types.TUnit}, n) }
-
-// comesFromHost returns the node that says whether a value of a type parameter can be one that a companion file
-// has got at another time.
-func (w *waiter) comesFromHost(p *types.Param) node {
+// isHost returns the node that says whether a companion file can keep a value of a type parameter, or give one that it has kept.
+func (w *waiter) isHost(p *types.Param) node {
 	if w.host[p] == nil {
 		w.host[p] = w.newNode()
 	}
@@ -522,12 +519,12 @@ func (w *waiter) instance(params []*types.Param, args []types.Type) {
 		return
 	}
 	for i, p := range params {
-		from := w.comesFromHost(p)
+		from := w.isHost(p)
 		for _, a := range arrows(args[i], true, true, nil) {
 			w.follows(from, a.node)
 		}
 		for _, q := range paramsOf(args[i], nil) {
-			w.follows(from, w.comesFromHost(q))
+			w.follows(from, w.isHost(q))
 		}
 	}
 }
@@ -561,7 +558,7 @@ func (w *waiter) impl(impl *Impl) {
 		w.flow(f.Ty, types.Substitute(slot.Ty, slot.Params, args))
 		for i, arg := range args {
 			for _, p := range paramsOf(arg, nil) {
-				w.follows(w.comesFromHost(p), w.comesFromHost(slot.Params[i]))
+				w.follows(w.isHost(p), w.isHost(slot.Params[i]))
 			}
 		}
 		if f.takes == 0 { // then it has no arrow that says so

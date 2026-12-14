@@ -25,7 +25,7 @@ import (
 // partial application, functions that take and return functions, companion functions and their types
 // (host_test.go), general functions and local ones that are used with one type or with several, second
 // names for such functions and for partial applications of them, loops, traits whose methods take and return different
-// types, patterns in patterns, and general values.
+// types, patterns in patterns, and general values. And values of all types that a companion file keeps and gives back.
 //
 // In every second group, a function that many others use asks an actor. So most of the program may wait for a message,
 // also the functions that companion files call, and ir.Waiting has to follow it through all these types.
@@ -145,7 +145,7 @@ asked n = call echo (\reply -> (reply, n))
 
 `
 
-const programPrelude = `import Host (Named, Wide, Look, Near, Far, Many, Side, L, R, M, Only, same, pair, applied, firstOf, checked, halves, upTo, named, widen, look, sideOf, nothing, limit, ratio)
+const programPrelude = `import Host (Named, Wide, Look, Near, Far, Many, Side, L, R, M, Only, same, pair, applied, firstOf, checked, halves, upTo, named, widen, look, sideOf, nothing, keep, kept, limit, ratio)
 import Std:IO (println)
 import Std:List (map, filter, foldl, append, reverse, zip, length, indexedMap)
 import Std:Math (toFloat)
@@ -351,6 +351,11 @@ func (t *rty) atom() string {
 
 func (t *rty) is(other *rty) bool { return t.rex() == other.rex() }
 
+// general reports whether there is a type parameter in the type.
+func (t *rty) general() bool {
+	return t.isParam() || slices.ContainsFunc(t.args, (*rty).general)
+}
+
 // with replaces type parameters.
 func (t *rty) with(is map[string]*rty) *rty {
 	if t.isParam() {
@@ -477,6 +482,7 @@ type programGen struct {
 	library []rfunc
 	funcs   []rfunc // at top level
 	results []string
+	keepers []string // the types for which there are functions that keep and give back a value
 	// What the functions that are being written need of their type parameters
 	needs map[string]map[string]bool
 }
@@ -556,6 +562,9 @@ func (g *programGen) program() string {
 				g.results = append(g.results, call)
 			}
 		}
+	}
+	for i, ty := range g.keepers {
+		fmt.Fprintf(&b, "p%sfk%d : %s -> Int\np%sfk%d x = keep x\n\np%sfg%d : Int -> %s\np%sfg%d n = kept n\n\n", g.prefix, i, ty, g.prefix, i, g.prefix, i, ty, g.prefix, i)
 	}
 	return b.String()
 }
@@ -958,7 +967,7 @@ func (g *programGen) expr(t *rty, sc rscope, depth int) string {
 		}
 	}
 	if depth > 0 {
-		switch g.Intn(9) {
+		switch g.Intn(10) {
 		case 0, 1, 2:
 			if f, is := g.callable(t, sc); is != nil {
 				return g.call(f, is, sc, depth)
@@ -972,9 +981,24 @@ func (g *programGen) expr(t *rty, sc rscope, depth int) string {
 			if field := g.field(t, sc); field != "" {
 				return field
 			}
+		case 6:
+			if !t.general() {
+				return g.kept(t, sc, depth)
+			}
 		}
 	}
 	return g.made(t, sc, depth)
+}
+
+// kept returns an expression of a value that a companion file keeps and gives back. Two functions say which type it has, because
+// nobody else does.
+func (g *programGen) kept(t *rty, sc rscope, depth int) string {
+	i := slices.Index(g.keepers, t.atom())
+	if i < 0 {
+		i = len(g.keepers)
+		g.keepers = append(g.keepers, t.atom())
+	}
+	return fmt.Sprintf("p%sfg%d (p%sfk%d %s)", g.prefix, i, g.prefix, i, g.atom(t, sc, depth-1))
 }
 
 // item returns an expression that a comma can follow.

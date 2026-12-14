@@ -97,6 +97,9 @@ func TestWaiting(t *testing.T) {
 		{"what it has kept", "main _ = let _ = keep double in (kept ()) 1 + ask pid", "main~ _t ~ 1 ask~"},
 		{"what it has kept, through other functions", "fetch _ = kept ()\nboxed _ = Box (fetch ())\nrun b = match b when Box f -> f 1\nmain _ = match boxed () when Box f -> f 1 + ask pid + run (Box double)",
 			"main~ f ~ 1 ask~"},
+		{"a function that it has kept, and that gets one", "use p = p 1\nmain _ = let _ = keep use in let g = kept () in g (\\n -> ask pid + n)",
+			"use~ p ~ 1 main~ use~ \\n ~> ask~"},
+		{"the same, through a function and in a list", "use p = p 1\nstore x = keep [x]\nmain _ = let _ = store use in match kept ()\n        when [g|_] -> g (\\n -> ask pid + n)\n        when [] -> 0", "use~ p ~ 1 main~ use~ \\n ~> ask~ g ~ _t"},
 		{"what it has kept, through a method", "trait Source a where\n    next : Int -> a\n\nimpl Source (Box a) where\n    next _ = Box (kept ())\n\nsecond n = next n\n" +
 			"main _ = match (next 1, second 1) when (Box f, Box g) -> f 1 + g 1 + ask pid", "main~ f ~ 1 g ~ 1 ask~"},
 		{"a loop that gives itself a function that waits", "go f n = if n == 0 then f 0 else go (\\_ -> ask pid) (n - 1)\nrun c = match c when Cmd f -> f 1\n" +

@@ -23,6 +23,8 @@ import (
 // that make the message of a call, and those that try runs. Some actors fail or end at some point, some functions
 // run in an actor whose mailbox is not theirs, and monitors say when an actor has ended.
 //
+// In every second group, a companion file keeps some of the functions and records, and gives them back where they are used.
+//
 // REX_SEEDS=1000-1500 tries other programs.
 func TestRandomActors(t *testing.T) {
 	first, last := 0, 60
@@ -41,16 +43,33 @@ func TestRandomActors(t *testing.T) {
 				code.WriteString(g.code.String())
 				calls.WriteString(g.calls.String())
 			}
-			program := actorPrelude + code.String() + "export\nmain _ =\n    let\n        _ = 0\n" + calls.String() + "    in 0\n"
+			prelude := actorPrelude + keepsNothing
+			hosts := from/together%2 == 1
+			if hosts {
+				prelude = "import Keep (keep, kept)\n" + actorPrelude + keptByHost
+			}
+			program := prelude + code.String() + "export\nmain _ =\n    let\n        _ = 0\n" + calls.String() + "    in 0\n"
 			if keep := os.Getenv("REX_KEEP"); keep != "" { // for a look at it
 				os.WriteFile(fmt.Sprintf("%s/actors%d.rex", keep, from), []byte(program), 0644)
 			}
-			native, browser := compileCode(t, "native", program), compileCode(t, "browser", program)
+			main := writeProject(t, map[string]string{"rex.toml": "[package]\nname = \"app\"\n", "src/Main.rex": program,
+				"src/Keep.rex": keepModule, "src/Keep.go": keepInGo, "src/Keep.mjs": keepInJavaScript})
+			compiled := func(target string) *compile.Result {
+				r, err := compile.Check(compile.Options{Path: main, Target: target, For: compile.Program})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return r
+			}
+			native, browser := compiled("native"), compiled("browser")
 			run := runNative
 			if from == 0 {
 				run = runNativeWithRaceDetector
 			}
 			exit, out := run(t, native)
+			if before, _, isStuck := strings.Cut(out, "fatal error: all goroutines are asleep"); isStuck && hosts {
+				exit, out = 1, before+forEver // only Go can tell in such a program
+			}
 			otherExit, other := runNode(t, browser)
 			got, want := strings.Split(out, "\n"), strings.Split(other, "\n")
 			for i := range max(len(got), len(want)) {
@@ -61,13 +80,77 @@ func TestRandomActors(t *testing.T) {
 				}
 			}
 			// An actor can need more messages than it has. Then main waits for ever, on both
-			const forEver = "error: call waits for an answer that cannot come, because everything else waits too\n"
 			if exit != otherExit || (exit == 1) != strings.HasSuffix("\n"+out, "\n"+forEver) || from == 0 && (!strings.Contains(out, "Ok ") || !strings.Contains(out, "Err ActorDied")) {
 				t.Fatalf("exit codes %d and %d\n%.2000s", exit, otherExit, out)
 			}
 		})
 	}
 }
+
+const forEver = "error: call waits for an answer that cannot come, because everything else waits too\n"
+
+// A module that keeps things in a companion file. Many actors can do that at once.
+const (
+	keepModule = "export external keep : a -> Int\n\nexport external kept : Int -> a\n"
+	keepInGo   = `package app
+
+import "sync"
+
+var (
+	mu     sync.Mutex
+	things []any
+)
+
+func app_Keep_keep(x any) int64 {
+	mu.Lock()
+	defer mu.Unlock()
+	things = append(things, x)
+	return int64(len(things) - 1)
+}
+
+func app_Keep_kept(n int64) any {
+	mu.Lock()
+	defer mu.Unlock()
+	return things[n]
+}
+`
+	keepInJavaScript = `const things = [];
+export function keep(x) { return things.push(x) - 1; }
+export function kept(n) { return things[n]; }
+`
+)
+
+// What gives back things that were kept, of the types that the programs keep: with the module, and without it.
+const (
+	keptByHost = `keptFun : Int -> (Int -> Int)
+keptFun n = kept n
+
+keptHigher : Int -> ((Int -> Int) -> Int -> Int)
+keptHigher n = kept n
+
+keptOps : Int -> Ops
+keptOps n = kept n
+
+keptSources : Int -> [Source]
+keptSources n = kept n
+
+`
+	keepsNothing = `keep x = x
+
+keptFun : (Int -> Int) -> (Int -> Int)
+keptFun f = f
+
+keptHigher : ((Int -> Int) -> Int -> Int) -> ((Int -> Int) -> Int -> Int)
+keptHigher f = f
+
+keptOps : Ops -> Ops
+keptOps ops = ops
+
+keptSources : [Source] -> [Source]
+keptSources sources = sources
+
+`
+)
 
 // runNativeWithRaceDetector fails if two goroutines of the program use the same memory without a lock.
 func runNativeWithRaceDetector(t *testing.T, r *compile.Result) (int, string) {
@@ -288,6 +371,13 @@ pick n fs =
             if n <= 0 then f else pick (n - 1) rest
         when [] ->
             \x -> x
+
+firstSource other sources =
+    match sources
+        when [s|_] ->
+            s
+        when [] ->
+            other
 
 repeat f n x = if n <= 0 then x else repeat f (n - 1) (f x)
 
@@ -540,7 +630,7 @@ func (g *actorGen) fun(s actorScope) string {
 		return s.funs[g.Intn(len(s.funs))]
 	}
 	if s.depth > 0 {
-		switch g.Intn(8) {
+		switch g.Intn(10) {
 		case 0:
 			return fmt.Sprintf("add (%s)", g.int(in))
 		case 1:
@@ -559,27 +649,49 @@ func (g *actorGen) fun(s actorScope) string {
 			return fmt.Sprintf("runIn (%s)", g.ops(in))
 		case 6:
 			return "ask"
+		case 7:
+			return fmt.Sprintf("keptFun (keep (%s))", g.fun(in))
+		case 8:
+			return fmt.Sprintf("(keptHigher (keep (%s))) (%s)", g.higherFun(in), g.fun(in))
 		}
 	}
 	x := g.name("x")
 	return fmt.Sprintf("\\%s -> %s", x, g.int(in.with(x)))
 }
 
+// higherFun returns a function that gets one.
+func (g *actorGen) higherFun(s actorScope) string {
+	if len(g.higher) > 0 && g.Intn(2) == 0 {
+		return g.of(g.higher...)
+	}
+	h, y := g.name("h"), g.name("y")
+	in := s.deeper().with(y)
+	in.funs = append(slices.Clone(in.funs), h)
+	return fmt.Sprintf("\\%s %s -> %s (%s)", h, y, h, g.int(in))
+}
+
 func (g *actorGen) ops(s actorScope) string {
 	in := s.deeper()
 	ops := fmt.Sprintf("Ops { run = %s, name = %s, more = [%s] }", g.fun(in), g.int(in), g.fun(in))
-	if g.Intn(4) == 0 {
+	switch g.Intn(8) {
+	case 0, 1:
 		return fmt.Sprintf("changed (%s) (%s)", ops, g.fun(in))
+	case 2:
+		return fmt.Sprintf("keptOps (keep (%s))", ops)
 	}
 	return ops
 }
 
 func (g *actorGen) source(s actorScope) string {
 	in := s.deeper()
-	switch g.Intn(5) {
+	switch g.Intn(6) {
 	case 0, 1:
 		if s.me != "" {
 			return "Mailbox " + s.me
+		}
+	case 4:
+		if s.depth > 0 {
+			return fmt.Sprintf("firstSource (Number 3) (keptSources (keep [%s]))", g.source(in))
 		}
 	case 2:
 		return fmt.Sprintf("Run (%s)", g.fun(in))

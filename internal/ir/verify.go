@@ -401,12 +401,15 @@ func (v *verifier) external(s *symbol.Symbol, scheme types.Scheme, waits bool) t
 
 // fromHost requires that what a companion file can have kept is taken for something that may wait, see the first comment of
 // waiting.go: the functions in the types that such a file can give to the program, and those in what stands for a type
-// parameter of which it can give a value.
+// parameter of one of its externals, also through other definitions.
 func (v *verifier) fromHost() {
 	kept, seen := map[*types.Param]bool{}, map[given]bool{}
 	for _, d := range v.program.Decls {
 		if d, ok := d.(DExternal); ok && isCompanion(d.Sym) {
-			v.check(d.Sym.Qualified(), func() { v.gives(d.Scheme.Ty, true, kept, seen) })
+			for _, p := range d.Scheme.Params {
+				kept[p] = true
+			}
+			v.check(d.Sym.Qualified(), func() { v.gives(d.Scheme.Ty, true, seen) })
 		}
 	}
 	for before := -1; before < len(kept); { // until nothing is added
@@ -433,24 +436,21 @@ func (v *verifier) fromHost() {
 }
 
 // gives looks at what a companion file gives to the program, and at what it gets if toProgram is false, because it can give something
-// to a function in there. It adds the type parameters of which the file gives values to kept.
-func (v *verifier) gives(ty types.Type, toProgram bool, kept map[*types.Param]bool, seen map[given]bool) {
+// to a function in there.
+func (v *verifier) gives(ty types.Type, toProgram bool, seen map[given]bool) {
 	con, isKnown := ty.(types.TCon)
 	switch {
 	case !isKnown:
-		if toProgram {
-			kept[ty.(*types.Param)] = true
-		}
 		return
 	case isFunction(con.Sym):
-		v.gives(con.Args[0], !toProgram, kept, seen)
-		v.gives(con.Args[1], toProgram, kept, seen)
+		v.gives(con.Args[0], !toProgram, seen)
+		v.gives(con.Args[1], toProgram, seen)
 		return
 	}
 	for _, arg := range con.Args {
-		v.gives(arg, toProgram, kept, seen)
+		v.gives(arg, toProgram, seen)
 		if con.Sym != symbol.List && con.Sym != symbol.Tuple {
-			v.gives(arg, !toProgram, kept, seen)
+			v.gives(arg, !toProgram, seen)
 		}
 	}
 	declared, key := v.types[con.Sym], given{con.Sym, toProgram}
@@ -463,7 +463,7 @@ func (v *verifier) gives(ty types.Type, toProgram bool, kept map[*types.Param]bo
 			if !waitsWhere(field, toProgram, !toProgram) {
 				fail("a companion file can put a function that waits into %s, which says that it does not", c.Sym.Name)
 			}
-			v.gives(types.Substitute(field, declared.Params, nothings(len(declared.Params))), toProgram, kept, seen)
+			v.gives(field, toProgram, seen)
 		}
 	}
 }

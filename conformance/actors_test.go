@@ -596,12 +596,16 @@ main _ =
                     0)}"
         _ = println "${inActor (\me -> let made = ops (\n -> n + receive me) in made.run 1000)}"
         _ = println "${inActor (\me -> let _ = remember [\n -> n + receive me] in runFirst (fetch ()))}"
+        _ = println "${inActor (\me -> let _ = remember use in let g = recall () in g (\n -> n + receive me))}"
         _ = spawnAll [apply, wrap, storeAndRun, makeAndRun, runAround, runInside]
         -- nothing but the companion file can wake main
         _ = println (call never (\reply -> afterwards (\_ -> send reply "afterwards")))
     in 0
 
 fetch _ = recall ()
+
+use : (Int -> Int) -> Int
+use f = f 1000
 
 runFirst : [Int -> Int] -> Int
 runFirst list =
@@ -667,7 +671,7 @@ waitFor pid = tryCall pid (\reply -> let _ = reply in 1)
 			}
 			r := run(t, dir, runTimeout, program[0], program[1:]...)
 			line := "in an actor: error: receive got the pid of another actor. Only an actor itself can take messages out of its mailbox\n"
-			if r.exit != 0 || r.stdout != "2 10 14\nOk 103\nOk 1101\nOk 1101\nOk 1101\nafterwards\n" || r.stderr != strings.Repeat(line, 6) {
+			if r.exit != 0 || r.stdout != "2 10 14\nOk 103\nOk 1101\nOk 1101\nOk 1101\nOk 1101\nafterwards\n" || r.stderr != strings.Repeat(line, 6) {
 				t.Error(r)
 			}
 		})
