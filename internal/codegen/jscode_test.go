@@ -93,7 +93,7 @@ function private_() {}
 		{"line ends of Windows", "export const a = 'b\\\r\n, c = `', draw = 1\r\nlet d, e\r\n", "a draw", "b c d e"},
 		{"a regular expression after default", "export default /`/\nexport const draw = 1\n", "draw", "default"},
 		{"a variable called of", "const of = 4, a = of / 2; b = `c/`\nfor (const x of /`,/[Symbol.split](b)) of / 2\nexport const d = of / 2, draw = `/` / of\n", "d draw", "of a b x"},
-		{"properties that are called like keywords", "const a = b.in / 2 / c?.of; d = `/`\nexport const name = a.class\nlet e, f\nexport const draw = a.if(1) / 2, g = `/`\n", "name draw g", "a b c d e f"},
+		{"properties that are called like keywords", "const a = b.in / 2, c = `/`; d = b?.of / 2, e = `/`\nexport const name = a.class\nlet e, f\nexport const draw = a.if(1) / 2, g = `/`\n", "name draw g", "a b c d e f"},
 		{"async and of at the end of a line", "export const a = async\nlet b = 1, c = 2\nexport const d = of\nlet e, f\n", "a d", "b c e f async of"},
 
 		// What only a parser can read. The answer is yes then, and the engine says what is wrong, if something is
