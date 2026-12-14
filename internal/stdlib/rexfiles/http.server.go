@@ -3,24 +3,24 @@
 package main
 
 import (
-	"fmt"
-	"io"
-	"net/http"
-	"os"
+	rexfmt "fmt"
+	rexio "io"
+	rexhttp "net/http"
+	rexos "os"
 )
 
 // Std_Http_Server_httpServe starts an HTTP server.
 // The handler is a Rex closure: Request -> Response.
 // Returns error for the standard Result () String wrapper.
 func Std_Http_Server_httpServe(port int64, handler any) error {
-	addr := fmt.Sprintf(":%d", port)
-	fmt.Printf("Listening on http://localhost:%d\n", port)
-	return http.ListenAndServe(addr, rexHTTPHandler(handler))
+	addr := rexfmt.Sprintf(":%d", port)
+	rexfmt.Printf("Listening on http://localhost:%d\n", port)
+	return rexhttp.ListenAndServe(addr, rexHTTPHandler(handler))
 }
 
-func rexHTTPHandler(handler any) http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+func rexHTTPHandler(handler any) rexhttp.Handler {
+	mux := rexhttp.NewServeMux()
+	mux.HandleFunc("/", func(w rexhttp.ResponseWriter, r *rexhttp.Request) {
 		// Build header list
 		var headers *RexList
 		for k, vals := range r.Header {
@@ -37,7 +37,7 @@ func rexHTTPHandler(handler any) http.Handler {
 			}
 		}
 
-		bodyBytes, _ := io.ReadAll(r.Body)
+		bodyBytes, _ := rexio.ReadAll(r.Body)
 
 		req := Rex_Request{
 			Method:  r.Method,
@@ -49,8 +49,8 @@ func rexHTTPHandler(handler any) http.Handler {
 
 		var resp Rex_Response
 		if failed := rexCatch(func() { resp = rex__apply(handler, req).(Rex_Response) }); failed != "" {
-			fmt.Fprintln(os.Stderr, "in an HTTP handler: "+failed)
-			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+			rexfmt.Fprintln(rexos.Stderr, "in an HTTP handler: "+failed)
+			rexhttp.Error(w, "Internal Server Error", rexhttp.StatusInternalServerError)
 			return
 		}
 

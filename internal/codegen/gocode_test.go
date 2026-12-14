@@ -214,7 +214,7 @@ func rex_Main__rows(n_1_next int64, acc_2_next *RexList) *RexList {
 		if n_1 == int64(0) {
 			return acc_2
 		}
-		var _t_3 string = impl_Show_Int_show(n_1)
+		var _t_3 string = rexImpl_Show_Int_show(n_1)
 		var name_4 string = ("row " + _t_3)
 		var name_4_any any = name_4
 		cells_5 := func(i_6_next int64, row_7_next *RexList) *RexList {
@@ -307,7 +307,7 @@ least x xs =
 
 main _ = least 1 [2]
 `, "func rex_Main__least", `
-func rex_Main__least(Ord_a_1 trait_Ord, x_2_next any, xs_3_next *RexList) any {
+func rex_Main__least(Ord_a_1 rexTrait_Ord, x_2_next any, xs_3_next *RexList) any {
 	for {
 		x_2 := x_2_next
 		xs_3 := xs_3_next
@@ -338,8 +338,8 @@ length _ = 2
 main _ = both 1 2
 `, "func rex_Main__both", `
 func rex_Main__both(x_1 int64, y_2 int64) int64 {
-	var _t_3 int64 = rex_Main__least(dict_Ord_Int{}, int64(1), x_1).(int64)
-	var _t_4 *RexList = rexList(rex_Main__least(dict_Ord_List_of, &RexList{Head: x_1, Tail: (*RexList)(nil)}, &RexList{Head: y_2, Tail: (*RexList)(nil)}))
+	var _t_3 int64 = rex_Main__least(rexDict_Ord_Int{}, int64(1), x_1).(int64)
+	var _t_4 *RexList = rexList(rex_Main__least(rexDict_Ord_List_of, &RexList{Head: x_1, Tail: (*RexList)(nil)}, &RexList{Head: y_2, Tail: (*RexList)(nil)}))
 	var _t_5 int64 = rex_Main__length(_t_4)
 	return _t_3 + _t_5
 }
@@ -527,16 +527,16 @@ type Rex_Main__Maybe__Just struct {
 }
 func (*Rex_Main__Maybe__Just) tagRex_Main__Maybe() int { return 1 }
 
-type trait_Eq interface {
+type rexTrait_Eq interface {
 	m_eq(a0 any, a1 any) bool
 }
 
-type dict_Eq_Color struct {
+type rexDict_Eq_Color struct {
 }
 
-func (d dict_Eq_Color) m_eq(a0 any, a1 any) bool { return impl_Eq_Color_eq(a0.(Rex_Main__Color), a1.(Rex_Main__Color)) }
+func (d rexDict_Eq_Color) m_eq(a0 any, a1 any) bool { return rexImpl_Eq_Color_eq(a0.(Rex_Main__Color), a1.(Rex_Main__Color)) }
 
-func impl_Eq_Maybe_eq(Eq_a_1 trait_Eq, x_2 Rex_Main__Maybe, y_3 Rex_Main__Maybe) bool {
+func rexImpl_Eq_Maybe_eq(Eq_a_1 rexTrait_Eq, x_2 Rex_Main__Maybe, y_3 Rex_Main__Maybe) bool {
 	if _, ok := x_2.(Rex_Main__Maybe__Nothing); ok {
 		if _, ok := y_3.(Rex_Main__Maybe__Nothing); ok {
 			return true
@@ -552,7 +552,7 @@ func impl_Eq_Maybe_eq(Eq_a_1 trait_Eq, x_2 Rex_Main__Maybe, y_3 Rex_Main__Maybe)
 	return false
 }
 
-func impl_Eq_Color_eq(x_1 Rex_Main__Color, y_2 Rex_Main__Color) bool {
+func rexImpl_Eq_Color_eq(x_1 Rex_Main__Color, y_2 Rex_Main__Color) bool {
 	if x_1 == y_2 {
 		return true
 	}
@@ -597,27 +597,27 @@ impl Weight (List a) where
 heavy x = weight 1 x > 2.0
 
 main _ = if heavy [1] then 1 else 0
-`, "type trait_Weight", `
-type trait_Weight interface {
+`, "type rexTrait_Weight", `
+type rexTrait_Weight interface {
 	m_weight(a0 int64, a1 any) float64
 }
 
-type dict_Weight_Int struct {
+type rexDict_Weight_Int struct {
 }
 
-func (d dict_Weight_Int) m_weight(a0 int64, a1 any) float64 { return impl_Weight_Int_weight(a0, a1.(int64)) }
+func (d rexDict_Weight_Int) m_weight(a0 int64, a1 any) float64 { return rexImpl_Weight_Int_weight(a0, a1.(int64)) }
 
-type dict_Weight_List struct {
-	n0 trait_Weight
+type rexDict_Weight_List struct {
+	n0 rexTrait_Weight
 }
 
-func (d dict_Weight_List) m_weight(a0 int64, a1 any) float64 { return impl_Weight_List_weight(d.n0, a0, rexList(a1)) }
+func (d rexDict_Weight_List) m_weight(a0 int64, a1 any) float64 { return rexImpl_Weight_List_weight(d.n0, a0, rexList(a1)) }
 
-func impl_Weight_Int_weight(n_1 int64, x_2 int64) float64 {
+func rexImpl_Weight_Int_weight(n_1 int64, x_2 int64) float64 {
 	return float64(1.5)
 }
 
-func impl_Weight_List_weight(Weight_a_1 trait_Weight, n_2 int64, xs_3 *RexList) float64 {
+func rexImpl_Weight_List_weight(Weight_a_1 rexTrait_Weight, n_2 int64, xs_3 *RexList) float64 {
 	if xs_3 != nil {
 		x_4 := xs_3.Head
 		return Weight_a_1.m_weight(n_2, x_4)
@@ -633,7 +633,7 @@ func impl_Weight_List_weight(Weight_a_1 trait_Weight, n_2 int64, xs_3 *RexList) 
 			}
 			_, got, _ := strings.Cut(files["main.go"], "\n"+tt.start)
 			got = tt.start + got
-			got, _, _ = strings.Cut(got, "\nfunc rex")
+			got, _, _ = strings.Cut(got, "\nfunc rex_")
 			got, _, _ = strings.Cut(got, "\nfunc rexInit")
 			if strings.TrimSpace(got) != strings.TrimSpace(tt.want) {
 				t.Errorf("got\n%s\nwant\n%s", strings.TrimSpace(got), tt.want)

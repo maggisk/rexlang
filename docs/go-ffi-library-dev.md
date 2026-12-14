@@ -177,6 +177,11 @@ is called `Rex_<pkg>__<Module>__<Type>`, because two modules can have a type of 
 same name. Two modules with companions and a type of the same name cannot be in one
 program: the compiler says so. `rex check` uses the same names.
 
+**Names in companion files**: in a program, all Go files are one package. Whatever Rex adds to it starts with `rex`, `Rex`, `Std_` or `Tuple`, also
+the names of its imports. A companion file can call its own functions, types, variables and imports anything else, but not `main`. It should not
+declare a type or function that Go always has, such as `string` or `len` (`min`, `max`, `copy` and `print` are fine). Two
+companion files in one program still must not declare the same thing.
+
 **The types of companion functions** are those of the table in the README, for parameters and for results: an
 Int is an `int64`, a Float a `float64`, a String a `string`, a Bool a `bool`, a list a `*RexList`, and
 everything else an `any`. A function that returns an `any` for one of the first five is rejected, also if the right value

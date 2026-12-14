@@ -287,7 +287,7 @@ func (g *goGen) emitFuncs(group *ir.FuncGroup) {
 			g.w("}\n")
 			return
 		}
-		name := g.unique("loop_" + strings.TrimPrefix(g.names[group.Funcs[0].Sym], "rex_"))
+		name := g.unique("rexLoop_" + strings.TrimPrefix(g.names[group.Funcs[0].Sym], "rex_"))
 		l, shared := g.sharedLoop(group)
 		g.w("func %s(%s) %s {", name, shared, l.result)
 		g.inFunction(func() { g.emitLoop(&l.loop, true, returnAs(l.result)) })

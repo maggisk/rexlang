@@ -286,7 +286,7 @@ func (g *jsGen) analyze(prog *ir.Program) {
 		case ir.DFuncs:
 			for _, f := range d.Funcs {
 				if f.Impl != nil {
-					g.global(f.Sym, "$"+implName(f.Impl.Decl.Trait, f.Impl.Decl.Target, f.Method))
+					g.global(f.Sym, "$impl_"+implName(f.Impl.Decl.Trait, f.Impl.Decl.Target, f.Method))
 				} else {
 					g.global(f.Sym, jsDefinitionName(f.Sym))
 				}

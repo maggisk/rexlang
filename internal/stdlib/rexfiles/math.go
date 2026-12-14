@@ -2,14 +2,14 @@
 
 package main
 
-import "math"
+import rexmath "math"
 
 func Std_Math_toFloat(i int64) float64  { return float64(i) }
-func Std_Math_round(f float64) int64    { return int64(math.Round(f)) }
-func Std_Math_floor(f float64) int64    { return int64(math.Floor(f)) }
-func Std_Math_ceiling(f float64) int64  { return int64(math.Ceil(f)) }
+func Std_Math_round(f float64) int64    { return int64(rexmath.Round(f)) }
+func Std_Math_floor(f float64) int64    { return int64(rexmath.Floor(f)) }
+func Std_Math_ceiling(f float64) int64  { return int64(rexmath.Ceil(f)) }
 func Std_Math_truncate(f float64) int64 { return int64(f) }
-func Std_Math_sqrt(f float64) float64   { return math.Sqrt(f) }
+func Std_Math_sqrt(f float64) float64   { return rexmath.Sqrt(f) }
 
 func Std_Math_pow(x, y any) float64 {
 	var xf, yf float64
@@ -25,18 +25,18 @@ func Std_Math_pow(x, y any) float64 {
 	case float64:
 		yf = v
 	}
-	return math.Pow(xf, yf)
+	return rexmath.Pow(xf, yf)
 }
 
-func Std_Math_sin(f float64) float64  { return math.Sin(f) }
-func Std_Math_cos(f float64) float64  { return math.Cos(f) }
-func Std_Math_tan(f float64) float64  { return math.Tan(f) }
-func Std_Math_asin(f float64) float64 { return math.Asin(f) }
-func Std_Math_acos(f float64) float64 { return math.Acos(f) }
-func Std_Math_atan(f float64) float64 { return math.Atan(f) }
-func Std_Math_atan2(y, x float64) float64 { return math.Atan2(y, x) }
-func Std_Math_log(f float64) float64  { return math.Log(f) }
-func Std_Math_exp(f float64) float64  { return math.Exp(f) }
+func Std_Math_sin(f float64) float64  { return rexmath.Sin(f) }
+func Std_Math_cos(f float64) float64  { return rexmath.Cos(f) }
+func Std_Math_tan(f float64) float64  { return rexmath.Tan(f) }
+func Std_Math_asin(f float64) float64 { return rexmath.Asin(f) }
+func Std_Math_acos(f float64) float64 { return rexmath.Acos(f) }
+func Std_Math_atan(f float64) float64 { return rexmath.Atan(f) }
+func Std_Math_atan2(y, x float64) float64 { return rexmath.Atan2(y, x) }
+func Std_Math_log(f float64) float64  { return rexmath.Log(f) }
+func Std_Math_exp(f float64) float64  { return rexmath.Exp(f) }
 
-var Std_Math_pi = math.Pi
-var Std_Math_e = math.E
+var Std_Math_pi = rexmath.Pi
+var Std_Math_e = rexmath.E

@@ -45,7 +45,7 @@ func rexMergeSort(cmpFn any, items, space []any) {
 	if !isBefore(items[half])(items[half-1]) {
 		return // all of the second half belongs after the first one
 	}
-	left := space[:copy(space, items[:half])]
+	left := append(space[:0], items[:half]...)
 	to, l := 0, 0
 	for r := half; r < len(items) && l < len(left); r++ {
 		for before := isBefore(items[r]); l < len(left) && !before(left[l]); l++ {
@@ -55,5 +55,5 @@ func rexMergeSort(cmpFn any, items, space []any) {
 		items[to] = items[r]
 		to++
 	}
-	copy(items[to:], left[l:])
+	_ = append(items[:to], left[l:]...) // there is room for exactly these
 }

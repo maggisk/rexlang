@@ -3,16 +3,16 @@
 package main
 
 import (
-	"container/list"
-	"fmt"
-	"math"
-	"os"
-	"runtime"
-	"sync"
-	"sync/atomic"
-	"time"
+	rexlist "container/list"
+	rexfmt "fmt"
+	rexmath "math"
+	rexos "os"
+	rexruntime "runtime"
+	rexsync "sync"
+	rexatomic "sync/atomic"
+	rextime "time"
 
-	"rex_program/who"
+	rexwho "rex_program/who"
 )
 
 // This file runs actors. docs/actors-spec.md of Rex has the rules, and the numbers in the comments are theirs. An actor is
@@ -20,13 +20,13 @@ import (
 
 // RexPid is the address of an actor. The reply of a call is one too, without a goroutine.
 type RexPid struct {
-	runner atomic.Uintptr // the goroutine of the actor, as who.Runs says it
+	runner rexatomic.Uintptr // the goroutine of the actor, as who.Runs says it
 
 	// What the actor took out of its mailbox at once, and how much of it was received. Only the actor uses this
 	taken []any
 	next  int
 
-	mu      sync.Mutex
+	mu      rexsync.Mutex
 	mailbox []any         // the oldest message first
 	wake    chan struct{} // gets something if the owner waits and can go on. It is made for the first wait
 	waits   bool          // the owner waits
@@ -37,21 +37,21 @@ type RexPid struct {
 	nextCall, beforeCall *RexPid // for a reply: its neighbours in that list, under the lock of the target
 	lostTarget           bool    // for a reply: the target has ended
 	isMonitored          bool    // there are monitors with this as target or watcher
-	monitors, monitoring *list.List
+	monitors, monitoring *rexlist.List
 }
 
 // The fields monitors (with this pid as target) and monitoring (as watcher) belong to rexMonitors. Nobody who holds
 // the lock of a pid waits for this one, or for that of another pid.
-var rexMonitors sync.Mutex
+var rexMonitors rexsync.Mutex
 
 type rexMonitor struct {
 	watcher, target     *RexPid
 	msg                 any
-	inTarget, inWatcher *list.Element
+	inTarget, inWatcher *rexlist.Element
 }
 
-// mostKept is how many messages a mailbox has room for that is empty. A larger one gives its memory back.
-const mostKept = 1024
+// rexMostKept is how many messages a mailbox has room for that is empty. A larger one gives its memory back.
+const rexMostKept = 1024
 
 // ---------------------------------------------------------------------------
 // Mailboxes
@@ -99,7 +99,7 @@ func (p *RexPid) startWaiting(hasTimeout bool) {
 }
 
 // receive returns the oldest message. It waits for one until something comes out of timeout, which can be nil.
-func (p *RexPid) receive(timeout <-chan time.Time) (msg any, ok bool) {
+func (p *RexPid) receive(timeout <-chan rextime.Time) (msg any, ok bool) {
 	if p.next == len(p.taken) && !p.takeAll(timeout) {
 		return nil, false
 	}
@@ -110,9 +110,9 @@ func (p *RexPid) receive(timeout <-chan time.Time) (msg any, ok bool) {
 }
 
 // takeAll empties the mailbox into p.taken, which is used up. If there is nothing, it waits.
-func (p *RexPid) takeAll(timeout <-chan time.Time) bool {
+func (p *RexPid) takeAll(timeout <-chan rextime.Time) bool {
 	var empty []any // the next messages go there. Go gets the memory of a large one back before this waits
-	if cap(p.taken) <= mostKept {
+	if cap(p.taken) <= rexMostKept {
 		empty = p.taken[:0]
 	}
 	p.taken, p.next = nil, 0
@@ -138,7 +138,7 @@ func (p *RexPid) takeAll(timeout <-chan time.Time) bool {
 
 // own requires that the actor p itself runs this (9, 10, 15).
 func (p *RexPid) own(function string) {
-	if me := who.Runs(); p.runner.Load() != me || rexIsInHost(me) {
+	if me := rexwho.Runs(); p.runner.Load() != me || rexIsInHost(me) {
 		panic(rex_fail(function + " got the pid of another actor. Only an actor itself can take messages out of its mailbox"))
 	}
 }
@@ -155,12 +155,16 @@ func rex_receive(me any) any {
 func rex_receiveTimeout(me any, ms int64) *any {
 	p := me.(*RexPid)
 	p.own("receiveTimeout")
-	var timeout <-chan time.Time
+	var timeout <-chan rextime.Time
 	if p.next == len(p.taken) && p.isEmpty() {
 		if ms <= 0 {
 			return nil
 		}
-		timer := time.NewTimer(time.Duration(min(ms, math.MaxInt64/int64(time.Millisecond))) * time.Millisecond)
+		const most = rexmath.MaxInt64 / int64(rextime.Millisecond)
+		if ms > most {
+			ms = most
+		}
+		timer := rextime.NewTimer(rextime.Duration(ms) * rextime.Millisecond)
 		defer timer.Stop()
 		timeout = timer.C
 	}
@@ -184,10 +188,10 @@ func (p *RexPid) isEmpty() bool {
 func rex_spawn(f any) any {
 	p := &RexPid{}
 	go func() {
-		p.runner.Store(who.Runs())
+		p.runner.Store(rexwho.Runs())
 		defer p.end()
 		if failed := rexCatch(func() { rex__apply(f, p) }); failed != "" {
-			fmt.Fprintln(os.Stderr, "in an actor: "+failed) // before anybody sees that it has ended (6)
+			rexfmt.Fprintln(rexos.Stderr, "in an actor: "+failed) // before anybody sees that it has ended (6)
 		}
 	}()
 	return p
@@ -249,10 +253,10 @@ func rex_monitor(watcher, target, msg any) {
 		m.watcher.put(msg)
 	default:
 		if m.target.monitors == nil {
-			m.target.monitors = list.New()
+			m.target.monitors = rexlist.New()
 		}
 		if m.watcher.monitoring == nil {
-			m.watcher.monitoring = list.New()
+			m.watcher.monitoring = rexlist.New()
 		}
 		m.inTarget, m.inWatcher = m.target.monitors.PushBack(m), m.watcher.monitoring.PushBack(m)
 	}
@@ -290,7 +294,7 @@ func rex_call(target, f any, function string) (answer any, ok bool) {
 	if len(reply.mailbox) == 0 && !reply.lostTarget {
 		reply.startWaiting(false)
 		reply.mu.Unlock()
-		if who.Runs() == rexMainRunner {
+		if rexwho.Runs() == rexMainRunner {
 			comes = reply.waitAsMain()
 		} else {
 			<-reply.wake
@@ -329,9 +333,9 @@ func rex_call(target, f any, function string) (answer any, ok bool) {
 // of all goroutines. rexAsleep is how many goroutines wait for a message without a timeout. Everything else that is still there, such as
 // a server or the code of a companion file, is a goroutine that is not among them. main looks for that from time to time.
 var (
-	rexAsleep, rexWoken atomic.Int64
+	rexAsleep, rexWoken rexatomic.Int64
 	rexMainRunner       uintptr
-	rexMainTimer        = time.NewTimer(time.Hour) // main never waits twice at once
+	rexMainTimer        = rextime.NewTimer(rextime.Hour) // main never waits twice at once
 )
 
 // rexNobodyRuns reports whether all goroutines wait for a message, also the one that calls it. If nobody was woken
@@ -340,14 +344,17 @@ var (
 // rexAsleep first: if that is not seen here, it counts as running, or rexWoken has changed.
 func rexNobodyRuns() bool {
 	woken, asleep := rexWoken.Load(), rexAsleep.Load()
-	return int64(runtime.NumGoroutine()) == asleep && rexWoken.Load() == woken
+	return int64(rexruntime.NumGoroutine()) == asleep && rexWoken.Load() == woken
 }
 
 // waitAsMain waits like <-reply.wake. It returns false if that would be for ever.
 func (reply *RexPid) waitAsMain() bool {
 	defer rexMainTimer.Stop()
-	for pause := time.Millisecond; ; pause = min(2*pause, 100*time.Millisecond) {
+	for pause := rextime.Millisecond; ; {
 		rexMainTimer.Reset(pause)
+		if pause < 100*rextime.Millisecond {
+			pause *= 2
+		}
 		select {
 		case <-reply.wake:
 			return true
@@ -368,13 +375,13 @@ func (reply *RexPid) waitAsMain() bool {
 
 // A function of the program that a companion file calls is no actor (15), also if it runs in the goroutine of one.
 var (
-	rexHosts  sync.Map // the goroutines that are in a companion function which can call such functions
-	rexInHost atomic.Int32
+	rexHosts  rexsync.Map // the goroutines that are in a companion function which can call such functions
+	rexInHost rexatomic.Int32
 )
 
 // rexEnterHost notes that this goroutine is in such a companion function until leave is called.
 func rexEnterHost() (leave func()) {
-	me := who.Runs()
+	me := rexwho.Runs()
 	if _, isInside := rexHosts.LoadOrStore(me, true); isInside {
 		return func() {}
 	}

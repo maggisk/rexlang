@@ -3,23 +3,23 @@
 package main
 
 import (
-	"strconv"
-	"strings"
-	"unicode/utf8"
+	rexstrconv "strconv"
+	rexstrings "strings"
+	rexutf8 "unicode/utf8"
 )
 
 func Std_String_length(s string) int64 {
-	return int64(utf8.RuneCountInString(s))
+	return int64(rexutf8.RuneCountInString(s))
 }
 
-func Std_String_toUpper(s string) string   { return strings.ToUpper(s) }
-func Std_String_toLower(s string) string   { return strings.ToLower(s) }
-func Std_String_trim(s string) string      { return strings.TrimSpace(s) }
-func Std_String_trimLeft(s string) string  { return strings.TrimLeft(s, " \t\n\r") }
-func Std_String_trimRight(s string) string { return strings.TrimRight(s, " \t\n\r") }
+func Std_String_toUpper(s string) string   { return rexstrings.ToUpper(s) }
+func Std_String_toLower(s string) string   { return rexstrings.ToLower(s) }
+func Std_String_trim(s string) string      { return rexstrings.TrimSpace(s) }
+func Std_String_trimLeft(s string) string  { return rexstrings.TrimLeft(s, " \t\n\r") }
+func Std_String_trimRight(s string) string { return rexstrings.TrimRight(s, " \t\n\r") }
 
 func Std_String_split(sep, s string) *RexList {
-	parts := strings.Split(s, sep)
+	parts := rexstrings.Split(s, sep)
 	var list *RexList
 	for i := len(parts) - 1; i >= 0; i-- {
 		list = &RexList{Head: parts[i], Tail: list}
@@ -32,12 +32,12 @@ func Std_String_join(sep string, lst *RexList) string {
 	for l := lst; l != nil; l = l.Tail {
 		parts = append(parts, l.Head.(string))
 	}
-	return strings.Join(parts, sep)
+	return rexstrings.Join(parts, sep)
 }
 
-func Std_String_contains(sub, s string) bool   { return strings.Contains(s, sub) }
-func Std_String_startsWith(pfx, s string) bool { return strings.HasPrefix(s, pfx) }
-func Std_String_endsWith(sfx, s string) bool   { return strings.HasSuffix(s, sfx) }
+func Std_String_contains(sub, s string) bool   { return rexstrings.Contains(s, sub) }
+func Std_String_startsWith(pfx, s string) bool { return rexstrings.HasPrefix(s, pfx) }
+func Std_String_endsWith(sfx, s string) bool   { return rexstrings.HasSuffix(s, sfx) }
 
 func Std_String_charAt(idx int64, s string) *string {
 	runes := []rune(s)
@@ -69,16 +69,16 @@ func Std_String_substring(start, end int64, s string) string {
 }
 
 func Std_String_indexOf(needle, haystack string) *int64 {
-	byteIdx := strings.Index(haystack, needle)
+	byteIdx := rexstrings.Index(haystack, needle)
 	if byteIdx == -1 {
 		return nil
 	}
-	idx := int64(utf8.RuneCountInString(haystack[:byteIdx]))
+	idx := int64(rexutf8.RuneCountInString(haystack[:byteIdx]))
 	return &idx
 }
 
 func Std_String_replace(find, repl, s string) string {
-	return strings.ReplaceAll(s, find, repl)
+	return rexstrings.ReplaceAll(s, find, repl)
 }
 
 func Std_String_take(n int64, s string) string {
@@ -110,7 +110,7 @@ func Std_String_repeat(n int64, s string) string {
 	if count < 0 {
 		count = 0
 	}
-	return strings.Repeat(s, count)
+	return rexstrings.Repeat(s, count)
 }
 
 func Std_String_padLeft(width int64, pad, s string) string {
@@ -140,7 +140,7 @@ func Std_String_padRight(width int64, pad, s string) string {
 }
 
 func Std_String_words(s string) *RexList {
-	parts := strings.Fields(s)
+	parts := rexstrings.Fields(s)
 	var list *RexList
 	for i := len(parts) - 1; i >= 0; i-- {
 		list = &RexList{Head: parts[i], Tail: list}
@@ -152,8 +152,8 @@ func Std_String_lines(s string) *RexList {
 	if s == "" {
 		return nil
 	}
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	parts := strings.Split(s, "\n")
+	s = rexstrings.ReplaceAll(s, "\r\n", "\n")
+	parts := rexstrings.Split(s, "\n")
 	if len(parts) > 0 && parts[len(parts)-1] == "" {
 		parts = parts[:len(parts)-1]
 	}
@@ -168,7 +168,7 @@ func Std_String_charCode(s string) *int64 {
 	if s == "" {
 		return nil
 	}
-	r, _ := utf8.DecodeRuneInString(s)
+	r, _ := rexutf8.DecodeRuneInString(s)
 	code := int64(r)
 	return &code
 }
@@ -182,8 +182,8 @@ func Std_String_fromCharCode(code int64) *string {
 }
 
 func Std_String_parseInt(s string) *int64 {
-	str := strings.TrimSpace(s)
-	i, err := strconv.Atoi(str)
+	str := rexstrings.TrimSpace(s)
+	i, err := rexstrconv.Atoi(str)
 	if err != nil {
 		return nil
 	}
@@ -192,8 +192,8 @@ func Std_String_parseInt(s string) *int64 {
 }
 
 func Std_String_parseFloat(s string) *float64 {
-	str := strings.TrimSpace(s)
-	f, err := strconv.ParseFloat(str, 64)
+	str := rexstrings.TrimSpace(s)
+	f, err := rexstrconv.ParseFloat(str, 64)
 	if err != nil {
 		return nil
 	}
@@ -218,7 +218,7 @@ func Std_String_toList(s string) *RexList {
 }
 
 func Std_String_fromList(lst *RexList) string {
-	var b strings.Builder
+	var b rexstrings.Builder
 	for l := lst; l != nil; l = l.Tail {
 		b.WriteString(l.Head.(string))
 	}

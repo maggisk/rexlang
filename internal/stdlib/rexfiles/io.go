@@ -3,29 +3,29 @@
 package main
 
 import (
-	"fmt"
-	"os"
+	rexfmt "fmt"
+	rexos "os"
 )
 
 func Std_IO_write(text string) any {
-	fmt.Print(text)
+	rexfmt.Print(text)
 	return nil
 }
 
 func Std_IO_writeLine(text string) any {
-	fmt.Println(text)
+	rexfmt.Println(text)
 	return nil
 }
 
 func Std_IO_readLine(prompt string) string {
-	fmt.Print(prompt)
+	rexfmt.Print(prompt)
 	var line string
-	fmt.Scanln(&line)
+	rexfmt.Scanln(&line)
 	return line
 }
 
 func Std_IO_readFile(path string) (string, error) {
-	data, err := os.ReadFile(path)
+	data, err := rexos.ReadFile(path)
 	if err != nil {
 		return "", err
 	}
@@ -33,11 +33,11 @@ func Std_IO_readFile(path string) (string, error) {
 }
 
 func Std_IO_writeFile(path, content string) error {
-	return os.WriteFile(path, []byte(content), 0644)
+	return rexos.WriteFile(path, []byte(content), 0644)
 }
 
 func Std_IO_appendFile(path, content string) error {
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	f, err := rexos.OpenFile(path, rexos.O_APPEND|rexos.O_CREATE|rexos.O_WRONLY, 0644)
 	if err != nil {
 		return err
 	}
@@ -47,12 +47,12 @@ func Std_IO_appendFile(path, content string) error {
 }
 
 func Std_IO_fileExists(path string) bool {
-	_, err := os.Stat(path)
+	_, err := rexos.Stat(path)
 	return err == nil
 }
 
 func Std_IO_listDir(path string) (*RexList, error) {
-	entries, err := os.ReadDir(path)
+	entries, err := rexos.ReadDir(path)
 	if err != nil {
 		return nil, err
 	}

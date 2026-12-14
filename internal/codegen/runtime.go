@@ -32,14 +32,14 @@ func RuntimeFiles() map[string]string {
 const runtimeSource = `package main
 
 import (
-	"fmt"
-	"math"
-	"os"
-	"runtime/debug"
-	"strconv"
-	"strings"
+	rexfmt "fmt"
+	rexmath "math"
+	rexos "os"
+	rexdebug "runtime/debug"
+	rexstrconv "strconv"
+	rexstrings "strings"
 
-	"rex_program/who"
+	rexwho "rex_program/who"
 )
 
 // ---------------------------------------------------------------------------
@@ -72,8 +72,8 @@ func rexListOf(items []any) *RexList {
 // rexArgs returns the arguments of the program, for main.
 func rexArgs() *RexList {
 	var args *RexList
-	for i := len(os.Args) - 1; i > 0; i-- {
-		args = &RexList{Head: os.Args[i], Tail: args}
+	for i := len(rexos.Args) - 1; i > 0; i-- {
+		args = &RexList{Head: rexos.Args[i], Tail: args}
 	}
 	return args
 }
@@ -146,27 +146,27 @@ func (rexFloatNum) fromInt(n int64) any { return float64(n) }
 // ---------------------------------------------------------------------------
 
 func rex_showInt(n int64) string {
-	return strconv.FormatInt(n, 10)
+	return rexstrconv.FormatInt(n, 10)
 }
 
 // rex_showFloat returns a Float as text: the shortest one that stands for the same number,
 // with a decimal point or an exponent so that it looks like no Int. Very large and very
 // small numbers have an exponent, from the same size on as in JavaScript.
 func rex_showFloat(f float64) string {
-	size := math.Abs(f)
+	size := rexmath.Abs(f)
 	switch {
-	case math.IsNaN(f):
+	case rexmath.IsNaN(f):
 		return "NaN"
-	case math.IsInf(f, 1):
+	case rexmath.IsInf(f, 1):
 		return "Infinity"
-	case math.IsInf(f, -1):
+	case rexmath.IsInf(f, -1):
 		return "-Infinity"
 	case size >= 1e21 || size < 1e-6 && size > 0:
-		s := strconv.FormatFloat(f, 'e', -1, 64)
-		return strings.Replace(strings.Replace(s, "e-0", "e-", 1), "e+0", "e+", 1)
+		s := rexstrconv.FormatFloat(f, 'e', -1, 64)
+		return rexstrings.Replace(rexstrings.Replace(s, "e-0", "e-", 1), "e+0", "e+", 1)
 	}
-	s := strconv.FormatFloat(f, 'f', -1, 64)
-	if !strings.Contains(s, ".") {
+	s := rexstrconv.FormatFloat(f, 'f', -1, 64)
+	if !rexstrings.Contains(s, ".") {
 		s += ".0"
 	}
 	return s
@@ -184,7 +184,8 @@ func rex_todo(msg string) any { panic(&rexFailure{"TODO: " + msg}) }
 // print. A panic with anything else comes from a companion file.
 type rexFailure struct{ line string }
 
-func (f *rexFailure) Error() string { return f.line }
+// Error returns the text without what Rex puts in front, for a companion file that uses the failure as an error.
+func (f *rexFailure) Error() string { return rexstrings.TrimPrefix(f.line, "error: ") }
 
 var (
 	rexDivisionByZero = rex_fail("division by zero")
@@ -192,7 +193,7 @@ var (
 )
 
 // rex_fail returns what a function panics with that fails like error does.
-func rex_fail(msg string) *rexFailure { return &rexFailure{"error: " + msg} }
+func rex_fail(msg string) error { return &rexFailure{"error: " + msg} }
 
 // rexAssert is an assert. at says where it is.
 func rexAssert(is bool, at string) {
@@ -206,8 +207,8 @@ func rexFromGo[T any](value any, external string) T {
 	if is, ok := value.(T); ok {
 		return is
 	}
-	want := strings.TrimPrefix(fmt.Sprintf("%T", (*T)(nil)), "*")
-	panic(fmt.Sprintf("the Go function for the external %s returned a value of the Go type %T, and not %s", external, value, want))
+	want := rexstrings.TrimPrefix(rexfmt.Sprintf("%T", (*T)(nil)), "*")
+	panic(rexfmt.Sprintf("the Go function for the external %s returned a value of the Go type %T, and not %s", external, value, want))
 }
 
 // rexWhatFailed returns what to print about a panic. It has to run before the functions that the panic has
@@ -216,7 +217,7 @@ func rexWhatFailed(reason any) string {
 	if f, ok := reason.(*rexFailure); ok {
 		return f.line
 	}
-	return fmt.Sprintf("%v\n\n%s", reason, debug.Stack())
+	return rexfmt.Sprintf("%v\n\n%s", reason, rexdebug.Stack())
 }
 
 // rexCatch runs something. If it fails, it returns what to print, and otherwise "".
@@ -232,16 +233,16 @@ func rexCatch(run func()) (failed string) {
 
 // rexMain runs a program: first its constants, then main, whose result is the exit code.
 func rexMain(constants func(), main func() int64) {
-	rexMainRunner = who.Runs()
+	rexMainRunner = rexwho.Runs()
 	code := int64(1)
 	failed := rexCatch(func() {
 		constants()
 		code = main()
 	})
 	if failed != "" {
-		fmt.Fprintln(os.Stderr, failed)
+		rexfmt.Fprintln(rexos.Stderr, failed)
 	}
-	os.Exit(int(code))
+	rexos.Exit(int(code))
 }
 
 // rexTest is a test block.
@@ -253,33 +254,33 @@ type rexTest struct {
 // rexTests runs the tests of which the name contains the first argument of the program, or all. What it prints is
 // the same as in JavaScript (emitTestRunner in javascript_testmode.go).
 func rexTests(constants func(), tests []rexTest) {
-	rexMainRunner = who.Runs()
+	rexMainRunner = rexwho.Runs()
 	if failed := rexCatch(constants); failed != "" {
-		fmt.Fprintf(os.Stderr, "FAIL: the tests did not start — %s\n", failed)
-		os.Exit(1)
+		rexfmt.Fprintf(rexos.Stderr, "FAIL: the tests did not start — %s\n", failed)
+		rexos.Exit(1)
 	}
 	only := ""
-	if len(os.Args) > 1 {
-		only = os.Args[1]
+	if len(rexos.Args) > 1 {
+		only = rexos.Args[1]
 	}
 	passed, failed, skipped := 0, 0, 0
 	for _, t := range tests {
-		if !strings.Contains(t.name, only) {
+		if !rexstrings.Contains(t.name, only) {
 			skipped++
 		} else if problem := rexCatch(t.run); problem != "" {
-			fmt.Fprintf(os.Stderr, "FAIL: %s — %s\n", t.name, problem)
+			rexfmt.Fprintf(rexos.Stderr, "FAIL: %s — %s\n", t.name, problem)
 			failed++
 		} else {
 			passed++
 		}
 	}
-	fmt.Printf("%d passed, %d failed", passed, failed)
+	rexfmt.Printf("%d passed, %d failed", passed, failed)
 	if skipped > 0 {
-		fmt.Printf(", %d skipped", skipped)
+		rexfmt.Printf(", %d skipped", skipped)
 	}
-	fmt.Println()
+	rexfmt.Println()
 	if failed > 0 {
-		os.Exit(1)
+		rexos.Exit(1)
 	}
 }
 

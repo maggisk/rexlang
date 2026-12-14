@@ -2,10 +2,10 @@
 
 package main
 
-import "os"
+import rexos "os"
 
 func Std_Env_getEnv(name string) *string {
-	val, ok := os.LookupEnv(name)
+	val, ok := rexos.LookupEnv(name)
 	if !ok {
 		return nil
 	}
@@ -13,7 +13,7 @@ func Std_Env_getEnv(name string) *string {
 }
 
 func Std_Env_getEnvOr(name, def string) string {
-	val, ok := os.LookupEnv(name)
+	val, ok := rexos.LookupEnv(name)
 	if !ok {
 		return def
 	}

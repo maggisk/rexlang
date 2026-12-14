@@ -245,10 +245,12 @@ func (g *goTypes) zero(ty string) string {
 		return `""`
 	case ty == "bool":
 		return "false"
-	case ty == goAny || ty == goFunction || ty[0] == '*':
-		return "nil"
+	case g.isStruct(ty):
+		return ty + "{}"
+	case g.kinds[ty] == goNumber:
+		return "0"
 	}
-	return "*new(" + ty + ")"
+	return "nil"
 }
 
 func goTupleName(size int) string { return fmt.Sprintf("Tuple%d", size) }

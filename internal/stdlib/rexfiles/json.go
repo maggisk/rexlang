@@ -3,26 +3,26 @@
 package main
 
 import (
-	"encoding/json"
-	"fmt"
-	"sort"
+	rexjson "encoding/json"
+	rexfmt "fmt"
+	rexsort "sort"
 )
 
 // Std_Json_jsonParse parses a JSON string into a Rex Json ADT.
 // Returns (Json, error) for the standard Result wrapper.
 func Std_Json_jsonParse(s string) (any, error) {
 	var raw any
-	if err := json.Unmarshal([]byte(s), &raw); err != nil {
+	if err := rexjson.Unmarshal([]byte(s), &raw); err != nil {
 		return nil, err
 	}
-	val, err := jsonToRex(raw)
+	val, err := rexFromJSON(raw)
 	if err != nil {
 		return nil, err
 	}
 	return val, nil
 }
 
-func jsonToRex(v any) (any, error) {
+func rexFromJSON(v any) (any, error) {
 	if v == nil {
 		return Rex_Json_JNull{}, nil
 	}
@@ -36,7 +36,7 @@ func jsonToRex(v any) (any, error) {
 	case []any:
 		var list *RexList
 		for i := len(val) - 1; i >= 0; i-- {
-			item, err := jsonToRex(val[i])
+			item, err := rexFromJSON(val[i])
 			if err != nil {
 				return nil, err
 			}
@@ -48,11 +48,11 @@ func jsonToRex(v any) (any, error) {
 		for k := range val {
 			keys = append(keys, k)
 		}
-		sort.Strings(keys)
+		rexsort.Strings(keys)
 		var list *RexList
 		for i := len(keys) - 1; i >= 0; i-- {
 			k := keys[i]
-			item, err := jsonToRex(val[k])
+			item, err := rexFromJSON(val[k])
 			if err != nil {
 				return nil, err
 			}
@@ -60,5 +60,5 @@ func jsonToRex(v any) (any, error) {
 		}
 		return Rex_Json_JObj{F0: list}, nil
 	}
-	return nil, fmt.Errorf("jsonParse: unexpected type %T", v)
+	return nil, rexfmt.Errorf("jsonParse: unexpected type %T", v)
 }

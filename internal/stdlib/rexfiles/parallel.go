@@ -2,6 +2,6 @@
 
 package main
 
-import "runtime"
+import rexruntime "runtime"
 
-var Std_Parallel_numCPU = int64(runtime.NumCPU())
+var Std_Parallel_numCPU = int64(rexruntime.NumCPU())

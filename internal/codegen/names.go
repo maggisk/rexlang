@@ -21,8 +21,9 @@ import (
 //	types            Rex_Pages__Home__Msg          nowhere
 //	constructors     Rex_Pages__Home__Msg__Clicked only in $tag: "Clicked". One without
 //	                                               arguments is the value Std$Maybe$Nothing
-//	impls            impl_Show_Msg_show            $impl_Show_Msg_show
-//	dictionaries     trait_Show, dict_Show_Msg     $dict_Show_Msg
+//	impls            rexImpl_Show_Msg_show         $impl_Show_Msg_show
+//	dictionaries     rexTrait_Show,                $dict_Show_Msg
+//	                 rexDict_Show_Msg
 //	local variables  count_3                       count_3
 //
 // A local variable always ends with a number, which no keyword does, and which
@@ -39,6 +40,10 @@ import (
 // companion file knows (the Prelude, Std:Maybe and Std:Result), is called after
 // itself only: Rex_SqlValue, with constructors Rex_SqlValue_SqlText. In
 // JavaScript an external is called what it is called in Rex, and types have no name.
+//
+// All Go files of a program are one package. So whatever the runtime, the generated code and the companion
+// files of the standard library declare or import starts with rex, Rex, Std_ or Tuple, and other companion files can
+// use every other name but main. goname_test.go checks it.
 
 // namer gives symbols the names that they have in the generated code. No two
 // symbols get the same one.
@@ -78,7 +83,7 @@ func (n *namer) local(s *symbol.Symbol) string {
 	if !ok {
 		n.locals++
 		name = fmt.Sprintf("%s_%d", identifier(s.Name), n.locals)
-		for _, start := range []string{"rex", "Rex", "impl_", "trait_", "dict_", "loop_"} {
+		for _, start := range []string{"rex", "Rex", "loop_"} {
 			if strings.HasPrefix(name, start) {
 				name = "v_" + name
 			}
@@ -233,7 +238,7 @@ func checkPublicTypes(types []ir.DType) error {
 	return err
 }
 
-// implName returns the name of the function for a method of an impl.
+// implName returns what the function for a method of an impl is named after.
 func implName(trait *symbol.Symbol, target types.Target, method *symbol.Symbol) string {
-	return identifier("impl_" + trait.Name + "_" + target.String() + "_" + method.Name)
+	return identifier(trait.Name + "_" + target.String() + "_" + method.Name)
 }

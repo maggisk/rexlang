@@ -124,12 +124,12 @@ func TestNamerKeepsNamesApart(t *testing.T) {
 
 	n.startFunction()
 	seen := map[string]bool{}
-	for _, name := range []string{"x", "x", "x_2", "x_1", "type", "rex_Main__x", "impl_Show_T_show", "_", "_"} {
+	for _, name := range []string{"x", "x", "x_2", "x_1", "type", "rex_Main__x", "rexImpl_Show_T_show", "_", "_"} {
 		got := n.local(symbol.NewLocal(name, diag.Span{}))
 		if got != "_" && seen[got] {
 			t.Errorf("two variables are called %s", got)
 		}
-		if got == "type" || len(got) > 4 && (got[:4] == "rex_" || got[:5] == "impl_") {
+		if got == "type" || strings.HasPrefix(got, "rex") {
 			t.Errorf("%s is called %s", name, got)
 		}
 		seen[got] = true

@@ -337,7 +337,7 @@ func (g *goGen) analyze(prog *ir.Program) {
 	g.goTypes = newGoTypes(Types(prog), g.goTypeNames(Types(prog)))
 	for _, d := range prog.Decls { // the types of functions mention those of dictionaries
 		if d, ok := d.(ir.DTrait); ok {
-			g.traits[d.Sym] = &goTrait{goName: g.unique("trait_" + identifier(d.Sym.Name)), decl: d}
+			g.traits[d.Sym] = &goTrait{goName: g.unique("rexTrait_" + identifier(d.Sym.Name)), decl: d}
 		}
 	}
 	for _, d := range prog.Decls {
@@ -352,7 +352,7 @@ func (g *goGen) analyze(prog *ir.Program) {
 		case ir.DFuncs:
 			for _, f := range d.Funcs {
 				if f.Impl != nil {
-					g.global(f.Sym, implName(f.Impl.Decl.Trait, f.Impl.Decl.Target, f.Method))
+					g.global(f.Sym, "rexImpl_"+implName(f.Impl.Decl.Trait, f.Impl.Decl.Target, f.Method))
 				} else {
 					g.global(f.Sym, goDefinitionName(f.Sym))
 				}
@@ -364,16 +364,16 @@ func (g *goGen) analyze(prog *ir.Program) {
 			}
 
 		case ir.DImpl:
-			g.impls[d.Impl] = g.unique(fmt.Sprintf("dict_%s_%s", identifier(d.Decl.Trait.Name), identifier(d.Decl.Target.String())))
+			g.impls[d.Impl] = g.unique(fmt.Sprintf("rexDict_%s_%s", identifier(d.Decl.Trait.Name), identifier(d.Decl.Target.String())))
 
 		case ir.DDict:
 			if d.Type == symbol.Never {
-				g.traits[d.Trait].never = g.unique("dict_" + identifier(d.Trait.Name) + "_of_nothing")
+				g.traits[d.Trait].never = g.unique("rexDict_" + identifier(d.Trait.Name) + "_of_nothing")
 			}
 			if len(d.Needs) == 0 {
 				g.constDicts[d.Sym] = g.newDict(d.DictDef)
 			} else {
-				g.global(d.Sym, "dict_"+identifier(d.Sym.Name)+"_of")
+				g.global(d.Sym, "rexDict_"+identifier(d.Sym.Name)+"_of")
 			}
 
 		case ir.DExternal:
