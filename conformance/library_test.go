@@ -6,9 +6,11 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,18 +35,59 @@ func TestLibraryOnBothTargets(t *testing.T) {
 	if only := os.Getenv("REX_ONLY"); only != "" {
 		exports = slices.DeleteFunc(exports, func(e libraryExport) bool { return !isIn(strings.Split(only, ","), e) })
 	}
-	for seed := first; seed < last; seed++ {
-		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
-			t.Parallel()
-			compareLibrary(t, exports, int64(seed))
-		})
+	var lock sync.Mutex
+	results := map[string]map[string]int{} // how often the calls of each export gave what
+	t.Run("seeds", func(t *testing.T) {
+		for seed := first; seed < last; seed++ {
+			t.Run(fmt.Sprint(seed), func(t *testing.T) {
+				t.Parallel()
+				calls, output := compareLibrary(t, exports, int64(seed))
+				lock.Lock()
+				defer lock.Unlock()
+				for i, c := range calls {
+					if results[c.of.String()] == nil {
+						results[c.of.String()] = map[string]int{}
+					}
+					results[c.of.String()][output[i]]++
+				}
+			})
+		}
+	})
+
+	// A call that looks for something that is not there compares next to nothing. So a tenth of the calls at least has to give something else than
+	// the rest
+	for _, e := range exports {
+		name := e.String()
+		most, all, result := 0, 0, ""
+		for text, n := range results[name] {
+			if all += n; n > most {
+				most, result = n, text
+			}
+		}
+		why, isException := alwaysTheSame[name]
+		switch {
+		case byHand[name] != nil:
+		case isException && most < all:
+			t.Errorf("not all calls of %s gave the same, although alwaysTheSame says so: %s", name, why)
+		case !isException && most*10 > all*9:
+			t.Errorf("%d of %d calls of %s gave the same, so they compare next to nothing: %s\nTeach callGen to make arguments that have to do with each other", most, all, name, result)
+		}
 	}
+}
+
+// alwaysTheSame has the exports that can only give one result, and why that is so.
+var alwaysTheSame = map[string]string{
+	"Json.encodeNull": "a constant",
+	"Map.empty":       "a constant",
+	"Math.pi":         "a constant",
+	"Math.e":          "a constant",
 }
 
 // libraryExport is a value that a module of the standard library exports.
 type libraryExport struct {
 	module, name string
 	scheme       types.Scheme
+	isExternal   bool // each target has a version of its own
 }
 
 func (e libraryExport) String() string { return e.module + "." + e.name }
@@ -79,13 +122,17 @@ var (
 	nearest = []string{"Bitwise", "Math.round", "Math.floor", "Math.ceiling", "Math.truncate"}
 	// These take large numbers, and all others get numbers with which they cannot go beyond 2^53 or take all memory
 	takesLarge = []string{"Bitwise", "Math", "String.fromCharCode", "Random.rngMake", "DateTime.fromMillis", "Json.encodeNum"}
+	// These get the smallest Int there is, and the first ones also the largest. With the others that would take all memory
+	takesAll      = []string{"String.take", "String.drop", "String.charAt", "String.substring", "List.take", "List.drop", "List.nth", "Stream.take", "Stream.drop"}
+	takesSmallest = []string{"String.padLeft", "String.padRight", "String.repeat", "List.repeat", "Parallel.pmapN"}
 )
 
 func isIn(list []string, e libraryExport) bool {
 	return slices.Contains(list, e.module) || slices.Contains(list, e.String())
 }
 
-func compareLibrary(t *testing.T, exports []libraryExport, seed int64) {
+// compareLibrary returns the calls that it made, and what they gave.
+func compareLibrary(t *testing.T, exports []libraryExport, seed int64) ([]libraryCall, []string) {
 	g := &callGen{Rand: rand.New(rand.NewSource(seed)), aliases: map[string]string{}}
 	var calls []libraryCall
 	for _, e := range exports {
@@ -95,7 +142,11 @@ func compareLibrary(t *testing.T, exports []libraryExport, seed int64) {
 			}
 			continue
 		}
-		for range 12 {
+		count := 10
+		if e.isExternal {
+			count = 40
+		}
+		for range count {
 			code, err := g.call(e)
 			if err != nil {
 				t.Fatalf("%s: %v. Teach callGen how to make a value of this type, or write a call by hand", e, err)
@@ -103,7 +154,7 @@ func compareLibrary(t *testing.T, exports []libraryExport, seed int64) {
 			calls = append(calls, libraryCall{e, code})
 		}
 	}
-	g.compare(t, calls, fmt.Sprintf("library%d.rex", seed), "println text")
+	return calls, g.compare(t, calls, fmt.Sprintf("library%d.rex", seed), "println text")
 }
 
 // libraryCall is an expression for the text of what an export returns.
@@ -112,8 +163,8 @@ type libraryCall struct {
 	code string
 }
 
-// compare runs calls on both targets and compares the results. show prints the text of each.
-func (g *callGen) compare(t *testing.T, calls []libraryCall, file, show string) {
+// compare runs calls on both targets and compares the results. show prints the text of each. It returns what they gave natively.
+func (g *callGen) compare(t *testing.T, calls []libraryCall, file, show string) []string {
 	var b strings.Builder
 	for _, m := range stdlibModules(t) {
 		if m != "Js" {
@@ -176,7 +227,7 @@ run n f =
 		if byHand[c.of.String()] != nil && strings.HasSuffix(a, "\nfalse\n") {
 			t.Errorf("%s is false", c.code)
 		}
-		if a == b || isIn(nearly, c.of) && sameNumbers(a, b, false) || isIn(nearest, c.of) && sameNumbers(a, b, true) {
+		if a == b || isIn(nearly, c.of) && sameNumbers(a, b, false) || isIn(nearest, c.of) && sameNumbers(a, b, true) || isBeyond(c.of, a, b) {
 			continue
 		}
 		if wrong[c.of.String()]++; wrong[c.of.String()] <= 3 {
@@ -186,6 +237,19 @@ run n f =
 	if len(wrong) == 0 && !slices.Equal(errors[0], errors[1]) {
 		t.Errorf("other failures:\nnative: %s\nbrowser: %s", indent(strings.Join(errors[0], "\n")), indent(strings.Join(errors[1], "\n")))
 	}
+	results := make([]string, len(calls))
+	for i, output := range outputs[0] {
+		_, results[i], _ = strings.Cut(output, "\n") // without the number of the call
+	}
+	return results
+}
+
+// isBeyond reports whether parseInt has found an Int that JavaScript does not have.
+func isBeyond(of libraryExport, native, browser string) bool {
+	_, native, _ = strings.Cut(native, "\n")
+	digits, isInt := strings.CutPrefix(strings.TrimSpace(native), "Just ")
+	n, err := strconv.ParseInt(digits, 10, 64)
+	return of.String() == "String.parseInt" && isInt && err == nil && (n > 1<<53 || n < -1<<53) && strings.HasSuffix(browser, "\nNothing\n")
 }
 
 // sameNumbers compares the last lines of two results as numbers. With integers, the first one is an Int, and the other one the
@@ -231,7 +295,7 @@ func libraryValues(t *testing.T) []libraryExport {
 			}
 			for _, s := range r.Entry.Exports(e.name) {
 				if s.Kind == symbol.Value || s.Kind == symbol.External {
-					list = append(list, libraryExport{module, e.name, r.Types.Program.SchemeOf(s)})
+					list = append(list, libraryExport{module, e.name, r.Types.Program.SchemeOf(s), s.Kind == symbol.External})
 				}
 			}
 		}
@@ -257,6 +321,11 @@ type callGen struct {
 	of       libraryExport
 	aliases  map[string]string // functions that only have a type, by that type
 	order    []string
+
+	// What the call that is being made has already, so that its arguments have to do with each other: one text is a part of another, and a key
+	// is in a Map
+	texts   []string
+	scalars map[string][]string // expressions by their type: Int, Float and String
 }
 
 // call returns an expression for the text of what an export returns for random arguments.
@@ -267,6 +336,7 @@ func (g *callGen) call(e libraryExport) (code string, err error) {
 		}
 	}()
 	g.of, g.large = e, isIn(takesLarge, e)
+	g.texts, g.scalars = nil, map[string][]string{}
 	args := make([]types.Type, len(e.scheme.Params))
 	for i, p := range e.scheme.Params {
 		choices := []types.Type{types.TInt, types.TString, types.TFloat, types.TBool, types.TTuple([]types.Type{types.TInt, types.TString}), types.TList(types.TInt), types.TList(types.TString)}
@@ -279,14 +349,123 @@ func (g *callGen) call(e libraryExport) (code string, err error) {
 	}
 	ty := types.Substitute(e.scheme.Ty, e.scheme.Params, args)
 	code = aliasOf(e.module) + "." + e.name
+	if fits := g.thatFits(e, ty); fits != "" {
+		return g.show(code+fits, resultOf(ty)), nil
+	}
+	general := e.scheme.Ty
 	for {
 		arg, result, ok := types.SplitFun(ty)
 		if !ok {
 			return g.show(code, ty), nil
 		}
-		code += " " + g.value(arg, nil, 0)
+		declared, rest, _ := types.SplitFun(general)
+		general = rest
+		number, _ := declared.(types.TCon) // and no type parameter that stands for one here
+		isInt := number.Sym == symbol.Int
+		switch {
+		case isInt && g.Intn(8) == 0 && (isIn(takesAll, e) || isIn(takesSmallest, e)):
+			code += " (Math.round (-1.0 / 0.0))"
+		case isInt && g.Intn(8) == 0 && isIn(takesAll, e):
+			code += " (Math.round (1.0 / 0.0))"
+		default:
+			code += " " + g.value(arg, nil, 0)
+		}
 		ty = result
 	}
+}
+
+func resultOf(ty types.Type) types.Type {
+	for _, result, ok := types.SplitFun(ty); ok; _, result, ok = types.SplitFun(ty) {
+		ty = result
+	}
+	return ty
+}
+
+// thatFits returns the arguments of functions that only accept certain texts, in most cases ones that they do accept. Otherwise it returns "".
+func (g *callGen) thatFits(e libraryExport, ty types.Type) string {
+	if g.Intn(4) == 0 {
+		return ""
+	}
+	switch e.String() {
+	case "Json.Decode.decodeString":
+		decoder, doc := g.decoderAndDocument(resultOf(ty).(types.TCon).Args[0])
+		return " " + decoder + " " + quoted(g.mistake(doc))
+	case "DateTime.parse":
+		format := dateFormats[g.Intn(len(dateFormats))]
+		return " " + quoted(format) + " " + quoted(g.mistake(g.date(format)))
+	case "String.parseInt", "String.parseFloat":
+		digits := func() string { return strconv.Itoa(g.Intn(1 << g.Intn(40))) }
+		number := g.pick("", "", "+", "-") + digits()
+		if e.name == "parseFloat" {
+			number += g.pick("", ".", "."+digits()) + g.pick("", "", "e", "E-", "e+") // without a number after the e it is none
+			if last := number[len(number)-1]; last != '.' && (last < '0' || last > '9') {
+				number += strconv.Itoa(g.Intn(330))
+			}
+		}
+		return " " + quoted(g.mistake(g.pick("", "", " ", "\n", "\u2003")+number+g.pick("", "", "\t", "\u00a0")))
+	case "String.substring":
+		start := g.Intn(5) - 1
+		return fmt.Sprintf(" (%d) (%d) %s", start, start+g.Intn(7), quoted(g.newText()+g.newText()))
+	}
+	return ""
+}
+
+// mistake changes one character of some texts.
+func (g *callGen) mistake(text string) string {
+	if runes := []rune(text); len(runes) > 0 && g.Intn(4) == 0 {
+		runes[g.Intn(len(runes))] = []rune("x1 ,é")[g.Intn(5)]
+		return string(runes)
+	}
+	return text
+}
+
+var dateToken = regexp.MustCompile("YYYY|SSS|MM|DD|HH|mm|ss")
+
+// date returns a date in a format of Std:DateTime.
+func (g *callGen) date(format string) string {
+	return dateToken.ReplaceAllStringFunc(format, func(token string) string {
+		limit := map[string]int{"YYYY": 10000, "SSS": 1000, "MM": 12, "DD": 28, "HH": 24, "mm": 60, "ss": 60}[token]
+		n := g.Intn(limit)
+		if token == "MM" || token == "DD" {
+			n++
+		}
+		return fmt.Sprintf("%0*d", len(token), n)
+	})
+}
+
+// decoderAndDocument returns a decoder for a type, and a JSON text that it accepts.
+func (g *callGen) decoderAndDocument(ty types.Type) (decoder, doc string) {
+	con := ty.(types.TCon)
+	switch nameOf(con.Sym) {
+	case "Int":
+		decoder, doc = "Decode.int", g.pick("5", "-12", "1e3", "0", "-0", "2.0")
+	case "Float":
+		decoder, doc = "Decode.float", g.pick("5", "-1.25", "1e-7", "1E+21")
+	case "Bool":
+		decoder, doc = "Decode.bool", g.pick("true", "false")
+	case "String":
+		decoder, doc = "Decode.string", g.pick(`""`, `"é"`, `"a\nb"`, `"\ud83d\ude00"`, `"\u0041"`, `"__proto__"`)
+	case "List":
+		decoder, _ = g.decoderAndDocument(con.Args[0])
+		items := make([]string, g.Intn(4))
+		for i := range items {
+			_, items[i] = g.decoderAndDocument(con.Args[0])
+		}
+		decoder, doc = "(Decode.list "+decoder+")", "["+strings.Join(items, ",")+"]"
+	case "Tuple":
+		decoder = "(Decode.decode (\\a b -> (a, b))"
+		fields := []string{`"c": null`, "", ""}
+		for i, key := range []string{"b", "1"} {
+			part, text := g.decoderAndDocument(con.Args[i])
+			decoder += fmt.Sprintf(" |> Decode.with (Decode.field %q %s)", key, part)
+			fields[2-i] = fmt.Sprintf("%q:%s", key, text)
+		}
+		decoder, doc = decoder+")", "{"+strings.Join(fields, ",")+"}"
+	default:
+		panic(fmt.Errorf("there is no document for %s", nameOf(con.Sym)))
+	}
+	space := g.pick("", "", " ", "\n")
+	return decoder, space + doc + space
 }
 
 // ---------------------------------------------------------------------------
@@ -368,7 +547,7 @@ const longLength = 100000
 
 // longCall returns a call in which one of the long parameters has a long argument. variant is a number from 0 on.
 func (g *callGen) longCall(e libraryExport, which, variant int) string {
-	g.of, g.large = e, false
+	g.of, g.large, g.texts, g.scalars = e, false, nil, map[string][]string{}
 	args := make([]types.Type, len(e.scheme.Params))
 	for i, p := range e.scheme.Params {
 		args[i] = []types.Type{types.TInt, types.TString, types.TTuple([]types.Type{types.TInt, types.TString})}[variant]
@@ -496,7 +675,20 @@ func (g *callGen) show(code string, ty types.Type) string {
 	case "DateTime.Duration":
 		return fmt.Sprintf("show (DateTime.toMilliseconds (%s))", code)
 	case "Decode.Decoder":
-		return fmt.Sprintf("show (List.map (\\json -> show (Decode.run (%s) json)) [%s, %s, %s, Json.JArr [Json.JNum 1.0, Json.JNum (-2.0)], Json.JStr \"é\", Json.JNum 5.0])", g.as(ty, code), g.json(2), g.json(1), g.json(3))
+		docs := []string{g.json(2), g.json(1), g.json(3), "Json.JNull", "Json.JNum 5.0", `Json.JStr "é"`, "Json.JArr [Json.JNum 1.0, Json.JNum (-2.0)]", `Json.JArr [Json.JStr "a", Json.JStr "b"]`, "Json.JBool true"}
+		// Objects with the keys that it looks for, also inside each other
+		for _, value := range []string{"Json.JNum 3.0", `Json.JStr "x"`, "Json.JBool false", "Json.JArr [Json.JNum 4.0]", "Json.JNull"} {
+			var fields []string
+			inner := value
+			for _, text := range slices.Backward(g.texts) {
+				fields = append(fields, fmt.Sprintf("(%s, %s)", quoted(text), value))
+				inner = fmt.Sprintf("Json.JObj [(%s, %s)]", quoted(text), inner)
+			}
+			if len(fields) > 0 {
+				docs = append(docs, "Json.JObj ["+strings.Join(fields, ", ")+"]", inner)
+			}
+		}
+		return fmt.Sprintf("show (List.map (\\json -> show (Decode.run (%s) json)) [%s])", g.as(ty, code), strings.Join(docs, ", "))
 	case "Fun":
 		return g.show(code+" "+g.value(con.Args[0], nil, 0), con.Args[1])
 	}
@@ -524,7 +716,7 @@ func (g *callGen) value(ty types.Type, scope []parameter, depth int) string {
 	}
 	arg := func(i int) string { return g.value(con.Args[i], scope, depth+1) }
 	several := func(item func() string) string {
-		n := g.pick("0", "1", "2", "3", "5", "9")
+		n := g.pick("0", "0", "1", "2", "3", "5", "9")
 		count, _ := strconv.Atoi(n)
 		if depth > 1 {
 			count = min(count, 2)
@@ -536,12 +728,22 @@ func (g *callGen) value(ty types.Type, scope []parameter, depth int) string {
 		return "[" + strings.Join(items, ", ") + "]"
 	}
 	switch name := nameOf(con.Sym); name {
-	case "Int":
-		return g.integer()
-	case "Float":
-		return g.float()
-	case "String":
-		return quoted(g.text())
+	case "Int", "Float", "String":
+		known := g.scalars[name]
+		if len(known) > 0 && g.Intn(4) == 0 {
+			return known[g.Intn(len(known))]
+		}
+		code := ""
+		switch name {
+		case "Int":
+			code = g.integer()
+		case "Float":
+			code = g.float()
+		default:
+			code = quoted(g.text())
+		}
+		g.scalars[name] = append(known, code)
+		return code
 	case "Bool":
 		return g.pick("true", "false")
 	case "Unit":
@@ -699,7 +901,7 @@ var libraryTexts = []string{
 	"", " ", "a", "b", "é", "ß", "ŉ", "İstanbul", "Σίσυφος", "😀", "👍🏽", "～", "\ue000", "日本語", "a\u0301", "ǆ", "ᾳ", "𐐨", "𐐀", "ა",
 	"hello", "Hello World", "  two  spaces ", "\t tab\v\f", "\u0085x\u0085", "\ufeffx\ufeff", "\u2028y\u2029", "\u00a0nbsp\u3000", "\u180ex",
 	"a,b,,c", ",", "one\ntwo\r\nthree\n", "\n", "\r\n", "\n\n", "x\ry", "aaa", "aa", "ab", "ba", "😀a😀", "a😀", "$&", "$1$$", "\\", "\"", "\x00", "\x1f\x7f", "a b",
-	"12", "-7", "+3", "+3.5e2", "0x10", "1_000", " 42 ", "\u00a042\u2003", "４２", "9007199254740992", "-9007199254740992", "9223372036854775808",
+	"12", "-7", "+3", "+3.5e2", "0x10", "1_000", " 42 ", "\u00a042\u2003", "４２", "9007199254740992", "9007199254740993", "-9007199254740992", "9223372036854775807", "9223372036854775808",
 	"007", "-0", "-0.0", "NaN", "Infinity", "-inf", ".5", "5.", ".", "1e3", "1e400", "-1e400", "1e-400", "1e", "e5", "1.5.2", "0.1e-5", "- 5", "--5", "1 2", "0b1", "1e+21", "123456789012345678901234567890",
 	"__proto__", "constructor", "toString", "1", "10", "2", "/a//b/", "/users/ß/", "Content-Type",
 }
@@ -721,10 +923,55 @@ func (g *callGen) text() string {
 		}
 		return dates[g.Intn(len(dates))]
 	}
-	if text := libraryTexts[g.Intn(len(libraryTexts))]; g.Intn(4) > 0 {
-		return text
+	text := g.newText()
+	if len(g.texts) > 0 && g.Intn(3) > 0 {
+		text = g.related(g.texts[g.Intn(len(g.texts))], text)
 	}
-	return libraryTexts[g.Intn(len(libraryTexts))] + libraryTexts[g.Intn(len(libraryTexts))]
+	g.texts = append(g.texts, text)
+	return text
+}
+
+func (g *callGen) newText() string {
+	text := libraryTexts[g.Intn(len(libraryTexts))]
+	switch k := g.Intn(12); {
+	case k < 2:
+		return ""
+	case k < 5:
+		return text + libraryTexts[g.Intn(len(libraryTexts))]
+	case k < 7: // what has a meaning for some functions of JavaScript
+		return g.pick("$&", "$1$$", "$`", "$'", "a$&b", ".", "[a]", "*", "|")
+	}
+	return text
+}
+
+// related returns a text that has to do with an earlier one of the same call. other is any text.
+func (g *callGen) related(earlier, other string) string {
+	runes := []rune(earlier)
+	switch g.Intn(12) {
+	case 0, 1:
+		return earlier
+	case 2:
+		return earlier + other
+	case 3:
+		return other + earlier
+	case 4:
+		return other + earlier + libraryTexts[g.Intn(len(libraryTexts))]
+	case 5:
+		return earlier + other + earlier
+	case 6:
+		return earlier + earlier
+	case 7: // a piece of it
+		from := g.Intn(len(runes) + 1)
+		return string(runes[from : from+g.Intn(len(runes)-from+1)])
+	case 8: // the start or the end
+		i := g.Intn(len(runes) + 1)
+		return g.pick(string(runes[:i]), string(runes[i:]))
+	}
+	// the same letters in upper or lower case
+	if upper := strings.ToUpper(earlier); upper != earlier {
+		return upper + other
+	}
+	return strings.ToLower(earlier) + other
 }
 
 // quoted returns a text as a literal of Rex.
@@ -743,7 +990,11 @@ func (g *callGen) json(depth int) string {
 	case depth > 0 && k < 5:
 		items := make([]string, g.Intn(4))
 		for i := range items {
-			items[i] = "(" + quoted(g.pick("a", "b", "é", "1", "10", "__proto__", "")) + ", " + g.json(depth-1) + ")"
+			key := g.pick("a", "b", "é", "1", "10", "__proto__", "")
+			if len(g.texts) > 0 && g.Intn(2) == 0 { // what a decoder looks for
+				key = g.texts[g.Intn(len(g.texts))]
+			}
+			items[i] = "(" + quoted(key) + ", " + g.json(depth-1) + ")"
 		}
 		return "(Json.JObj [" + strings.Join(items, ", ") + "])"
 	case k == 5:
