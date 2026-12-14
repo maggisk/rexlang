@@ -21,6 +21,7 @@ import (
 	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/manifest"
 	"github.com/maggisk/rexlang/internal/modules"
+	"github.com/maggisk/rexlang/internal/symbol"
 )
 
 // Files holds the contents of generated files by name, which can have folders.
@@ -33,6 +34,12 @@ func (r *Result) Go() (Files, error) {
 		return nil, err
 	}
 	defer r.phase("Go code")()
+	prog, err = r.onlyAvailable(prog, func(ext *symbol.Symbol) bool {
+		return r.implementsInGo(ext) == nil && r.isOnlyForBrowsers(ext)
+	})
+	if err != nil {
+		return nil, err
+	}
 	companions, err := r.goCompanions(prog)
 	if err != nil {
 		return nil, err

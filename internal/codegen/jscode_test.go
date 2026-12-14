@@ -52,3 +52,33 @@ func TestJSExportsAfterUnclearCode(t *testing.T) {
 		}
 	}
 }
+
+// An external counts as missing only if no kind of export can have it.
+func TestMayExportInJS(t *testing.T) {
+	const source = `// export function inComment() {}
+const text = "export function inText() {}";
+export function plain() {}
+export async function later() {}
+export function* many() {}
+export class Thing {}
+export const a = 1, b = 2
+export let { c, d: e } = thing;
+export { x as f, g,
+  h };
+export * as all from "./all.mjs";
+function private_() {}
+`
+	for _, name := range strings.Fields("plain later many Thing a b c e f g h") {
+		if !MayExportInJS(source, name) {
+			t.Errorf("%s is exported", name)
+		}
+	}
+	for _, name := range strings.Fields("inComment inText x private_ lain") {
+		if MayExportInJS(strings.Replace(source, "export *", "import *", 1), name) {
+			t.Errorf("%s is not exported", name)
+		}
+	}
+	if !MayExportInJS(`export * from "./other.mjs";`, "anything") {
+		t.Error("nobody can know what another file has")
+	}
+}

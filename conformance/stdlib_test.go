@@ -3,9 +3,7 @@ package conformance
 import (
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -16,19 +14,26 @@ import (
 
 const stdlibDir = repoRoot + "/internal/stdlib/rexfiles"
 
-// nativeOnly lists the exports that a browser cannot offer. Using one has to be
-// a compile error there that names it.
+// nativeOnly lists the exports that a browser cannot offer. A program for a browser that can reach one does not compile, and
+// a test does not run. Every other export works on both targets.
 var nativeOnly = map[string]bool{
-	// Browsers have no TCP sockets and cannot serve HTTP.
-	"Net.tcpListen":         true,
+	"Env.getEnv":            true,
+	"Env.getEnvOr":          true,
+	"Http.Server.httpServe": true,
+	"Http.Server.serve":     true, // it is httpServe
+	"IO.appendFile":         true,
+	"IO.fileExists":         true,
+	"IO.listDir":            true,
+	"IO.readFile":           true,
+	"IO.readLine":           true,
+	"IO.writeFile":          true,
 	"Net.tcpAccept":         true,
-	"Net.tcpConnect":        true,
-	"Net.tcpRead":           true,
-	"Net.tcpWrite":          true,
 	"Net.tcpClose":          true,
 	"Net.tcpCloseListener":  true,
-	"Http.Server.httpServe": true,
-	"Http.Server.serve":     true,
+	"Net.tcpConnect":        true,
+	"Net.tcpListen":         true,
+	"Net.tcpRead":           true,
+	"Net.tcpWrite":          true,
 }
 
 // TestStdlibExports imports every stdlib module on both targets and refers to
@@ -102,76 +107,22 @@ func checkExports(t *testing.T, module, target string, exports ...export) string
 	if compiled.exit != 0 || compiled.timedOut {
 		return "does not compile: " + compiled.String()
 	}
-	if target == "browser" {
-		if names := undefinedStdlibNames(t, command[len(command)-1]); names != "" {
-			return "the compiled program refers to functions it does not contain: " + names
-		}
-	}
 	if r := run(t, dir, runTimeout, command[0], command[1:]...); r.exit != 0 || r.timedOut || r.stdout != "" || r.stderr != "" {
 		return "does not run: " + r.String()
 	}
 	return ""
 }
 
+// checkUnavailable checks that using an export is an error that says why.
 func checkUnavailable(t *testing.T, module, target string, e export) string {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "main.rex"), programUsing(module, []export{e}))
 	compiled, _ := compile(t, dir, target, "main.rex")
-	want := expectation{rejects: []string{e.name, target}}
+	want := expectation{
+		rejects: []string{"Std:" + module + "." + e.name, " is not available on the " + target + " target"},
+		shows:   []string{"_ = ignore (" + e.name + ")"},
+	}
 	return want.checkRejection(compiled)
-}
-
-var (
-	stdlibName    = regexp.MustCompile(`\bStd\$[\w$]+`)
-	stdlibDefined = regexp.MustCompile(`(?:function\*?|const|let|class|as) (Std\$[\w$]+)( = \$missing\()?`)
-)
-
-// undefinedStdlibNames finds stdlib functions that compiled JavaScript uses but
-// does not define, or only as something that fails. Merely referring to an export does not run its body, so node
-// would not notice them.
-func undefinedStdlibNames(t *testing.T, path string) string {
-	t.Helper()
-	code, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defined := map[string]bool{}
-	for _, m := range stdlibDefined.FindAllStringSubmatch(string(code), -1) {
-		defined[m[1]] = m[2] == ""
-	}
-	var undefined []string
-	for _, name := range stdlibName.FindAllString(string(code), -1) {
-		if !defined[name] {
-			defined[name] = true // report it once
-			undefined = append(undefined, name)
-		}
-	}
-	return strings.Join(undefined, ", ")
-}
-
-// TestUndefinedStdlibNames makes sure the check above still understands what
-// the compiler generates. If names are generated differently, it would find
-// nothing and every export would seem to work.
-func TestUndefinedStdlibNames(t *testing.T) {
-	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "main.rex"), programUsing("List", []export{{name: "map", use: "map"}}))
-	compiled, command := compile(t, dir, "browser", "main.rex")
-	if compiled.exit != 0 {
-		t.Fatal(compiled)
-	}
-	path := command[len(command)-1]
-	if names := undefinedStdlibNames(t, path); names != "" {
-		t.Errorf("Std:List.map should be complete, but these are missing: %s", names)
-	}
-	code, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	broken := strings.Replace(string(code), "function Std$List$map(", "function gone(", 1)
-	writeFile(t, path, broken)
-	if names := undefinedStdlibNames(t, path); names != "Std$List$map" {
-		t.Errorf("after removing Std$List$map, found %q to be missing", names)
-	}
 }
 
 // ---------------------------------------------------------------------------

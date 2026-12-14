@@ -13,7 +13,6 @@ import (
 	"github.com/maggisk/rexlang/internal/ir"
 	"github.com/maggisk/rexlang/internal/manifest"
 	"github.com/maggisk/rexlang/internal/modules"
-	"github.com/maggisk/rexlang/internal/resolve"
 	"github.com/maggisk/rexlang/internal/symbol"
 )
 
@@ -98,7 +97,7 @@ func (p *Project) CheckGo() (bool, error) {
 		return true, errorf("%v", err)
 	}
 	for i, m := range p.Program.Entries {
-		path := nextTo(m, ".types.go")
+		path := nextTo(m.Source, ".types.go")
 		if files[i] != "" && m.Source.Companion != nil {
 			if err := writeGenerated(path, files[i]); err != nil {
 				return true, err
@@ -130,7 +129,7 @@ func (p *Project) CheckJavaScript() ([]string, error) {
 		if len(m.Externals) == 0 {
 			continue
 		}
-		expected := nextTo(m, ".mjs")
+		expected := nextTo(m.Source, ".mjs")
 		if m.Source.Companion == nil {
 			text := fmt.Sprintf("Module %q has %d external declarations but no JS companion.\n       Expected: %s\n\n       Externals without implementations:\n", m.ID.Path, len(m.Externals), expected)
 			for _, e := range m.Externals {
@@ -160,7 +159,7 @@ func (p *Project) CheckJavaScript() ([]string, error) {
 	}
 	for _, m := range p.Program.Entries {
 		if text := codegen.GenerateJSTypes(m.ID.Path, p.types[m.ID]); text != "" {
-			path := nextTo(m, ".types.mjs")
+			path := nextTo(m.Source, ".types.mjs")
 			if err := writeGenerated(path, text); err != nil {
 				return nil, err
 			}
@@ -171,8 +170,8 @@ func (p *Project) CheckJavaScript() ([]string, error) {
 }
 
 // nextTo returns the path of a file that belongs to a module.
-func nextTo(m *resolve.Module, ending string) string {
-	base, _ := modules.SplitTarget(m.Source.Files[0].Path)
+func nextTo(m *modules.Module, ending string) string {
+	base, _ := modules.SplitTarget(m.Files[0].Path)
 	return strings.TrimSuffix(base, ".rex") + ending
 }
 

@@ -222,30 +222,6 @@ func TestBrowserRunnerProblems(t *testing.T) {
 		want  []string // each must appear in the output
 	}{
 		{
-			name: "builtin without a JavaScript version",
-			files: map[string]string{"a.rex": `import Std:Env (getEnvOr)
-
-test "uses it" =
-    assert (getEnvOr "REX_IS_NEVER_SET" "" == "")
-
-test "does not use it" =
-    assert true
-`},
-			args: []string{"a.rex"},
-			want: []string{"FAIL: uses it — error: Std:Env.getEnvOr is not available on the browser target", "1 passed, 1 failed"},
-		},
-		{
-			// A file is not taken for a stdlib module because of its name.
-			name: "external without an implementation",
-			files: map[string]string{"Bitwise.rex": `export external bitNot : Int -> Int
-
-test "uses it" =
-    assert (bitNot 0 == -1)
-`},
-			args: []string{"Bitwise.rex"},
-			want: []string{"FAIL: uses it — error: Bitwise.bitNot is not available on the browser target", "0 passed, 1 failed"},
-		},
-		{
 			name: "waiting for a message outside an actor",
 			files: map[string]string{"a.rex": `import Std:Process (spawn, receive)
 

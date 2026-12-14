@@ -93,8 +93,6 @@ func TestFailures(t *testing.T) {
 			trace:  []string{"goroutine", ""}},
 		// In Go it takes far longer, and nothing can catch it
 		{id: "recursion-that-is-too-deep", expression: "depth 10000000", browser: "error: the recursion is too deep"},
-		{id: "external-without-javascript", imports: "import Std:Env (getEnv)", expression: `getEnv "HOME"`,
-			browser: "error: Std:Env.getEnv is not available on the browser target"},
 	}
 	for _, tt := range tests {
 		for i, target := range targets {

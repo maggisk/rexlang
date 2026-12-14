@@ -39,29 +39,15 @@ func (r *Result) goCompanions(prog *ir.Program) ([]*modules.Module, error) {
 		}
 	}
 
-	parsed := map[*modules.File]map[string]bool{}
-	defines := func(file *modules.File, name string) bool {
-		if file == nil || definesInGo(file.Text, name) {
-			return file != nil
-		}
-		if parsed[file] == nil {
-			parsed[file] = goDefinitions(file.Text)
-		}
-		return parsed[file][name]
-	}
 	for _, d := range prog.Decls {
 		ext, ok := d.(ir.DExternal)
 		if !ok {
 			continue
 		}
-		m, name := r.sourceOf(ext.Sym.Module), codegen.CompanionName(ext.Sym)
-		if defines(m.Companion, name) {
-			continue
-		}
-		// All Go files are one package, so it can be in another one
-		if i := slices.IndexFunc(r.Source.Modules, func(m *modules.Module) bool { return defines(m.Companion, name) }); i >= 0 {
-			if other := r.Source.Modules[i]; !slices.Contains(needed, other) {
-				needed = append(needed, other)
+		m := r.sourceOf(ext.Sym.Module)
+		if by := r.implementsInGo(ext.Sym); by != nil {
+			if by != m && !slices.Contains(needed, by) {
+				needed = append(needed, by)
 			}
 			continue
 		}
@@ -83,6 +69,32 @@ func (r *Result) goCompanions(prog *ir.Program) ([]*modules.Module, error) {
 		}
 	}
 	return needed, nil
+}
+
+// implementsInGo returns the module whose Go file has the function of an external, or nil. All Go files are one package, so that
+// can be another module than the one of the external.
+func (r *Result) implementsInGo(ext *symbol.Symbol) *modules.Module {
+	name := codegen.CompanionName(ext)
+	defines := func(m *modules.Module) bool {
+		file := m.Companion
+		if file == nil || definesInGo(file.Text, name) {
+			return file != nil
+		}
+		if r.inGo[file] == nil {
+			if r.inGo == nil {
+				r.inGo = map[*modules.File]map[string]bool{}
+			}
+			r.inGo[file] = goDefinitions(file.Text)
+		}
+		return r.inGo[file][name]
+	}
+	if own := r.sourceOf(ext.Module); defines(own) {
+		return own
+	}
+	if i := slices.IndexFunc(r.Source.Modules, defines); i >= 0 {
+		return r.Source.Modules[i]
+	}
+	return nil
 }
 
 // checkNamesInGo makes sure that the Go file of a module can be a part of a program.

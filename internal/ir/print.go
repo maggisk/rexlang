@@ -347,6 +347,9 @@ func DeclToString(d Decl) string {
 	case DConst:
 		return decl.Sym.Name + tilde(decl.Waits) + p.Scheme(decl.Scheme) + " = " + p.expr(decl.Body, 0)
 	case DTest:
+		if decl.Skip != "" {
+			return fmt.Sprintf("test %q does not run: %s", decl.Name, decl.Skip)
+		}
 		return fmt.Sprintf("test %q%s = %s", decl.Name, tilde(decl.Waits), p.expr(decl.Body, 1))
 	default:
 		return fmt.Sprintf("<?%T>", d)

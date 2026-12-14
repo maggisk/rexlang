@@ -17,6 +17,13 @@ func (r *Result) JavaScript(mode string) (Files, error) {
 	if err != nil {
 		return nil, err
 	}
+	prog, err = r.onlyAvailable(prog, func(ext *symbol.Symbol) bool {
+		file := r.sourceOf(ext.Module).Companion
+		return !codegen.IsInJSRuntime(ext) && (file == nil || !codegen.MayExportInJS(file.Text, ext.Name))
+	})
+	if err != nil {
+		return nil, err
+	}
 	if prog = ir.Waiting(prog); verifies() {
 		if err := ir.Verify(prog); err != nil {
 			return nil, internalError(err)

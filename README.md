@@ -477,6 +477,8 @@ Trait impls are not imported. They apply everywhere.
 
 A module can have files for one target, next to the one for all: `Page.browser.rex` and `Page.native.rex` add definitions to `Page.rex`.
 
+A page cannot read files, listen on a port or see the environment. A program for the browser that can reach `readFile`, for example, does not compile, and the error shows the place in your code that leads there. Importing a module that also has functions for native programs is fine, as long as the program cannot reach them. It is the same for the externals of packages: one that has no version for a target can only be used on the other.
+
 ### Packages
 
 Rex uses `rex.toml` for project dependencies:
@@ -592,7 +594,7 @@ Run with `--test` (no `main` required):
 ./rex --test --target=browser myfile.rex   # the same tests as JavaScript
 ```
 
-The second form runs on Node.js and prints the same results. A test that uses something without a JavaScript version fails and says so.
+The second form runs on Node.js and prints the same results. A test that can reach something which a browser does not have is skipped and says so: `SKIP: home — Std:Env.getEnv is not available on the browser target`.
 
 Tests are parsed and type-checked in normal mode but only executed with `--test`. Test bodies are isolated — bindings don't leak.
 
@@ -721,16 +723,16 @@ IO operations like `readFile` and `getEnv` don't crash — they return `Result` 
 | `Std:Json.Decode` | Elm-style decoder combinators: `decodeString`, `field`, `at`, `index`, `string`, `int`, `float`, `bool`, `null`, `list`, `dict`, `map`, `map2`, `decode`, `with`, `andThen`, `oneOf`, `maybe`, `succeed`, `fail`; structured `DecodeError` record with path tracking; `errorToString` |
 | `Std:String` | `length`, `toUpper`, `toLower`, `trim`, `split`, `join`, `toString`, `contains`, `startsWith`, `endsWith`, `isEmpty`, `charAt`, `substring`, `indexOf`, `replace`, `take`, `drop`, `repeat`, `padLeft`, `padRight`, `words`, `lines`, `charCode`, `fromCharCode`, `parseInt`, `parseFloat`, `dedent` |
 | `Std:Math` | `fromInt`, `toFloat`, `abs`, `min`, `max`, `pow`, `sqrt`, trig, `log`, `exp`, `pi`, `e`, `clamp`, `degrees`, `radians`, `logBase` |
-| `Std:IO` | `print`, `println`, `readLine`, `fileExists`; `readFile`, `writeFile`, `appendFile`, `listDir` (return `Result`) |
-| `Std:Env` | `getEnv` (returns `Maybe`), `getEnvOr` |
+| `Std:IO` | `print`, `println`; only native: `readLine`, `fileExists`, and `readFile`, `writeFile`, `appendFile`, `listDir` (return `Result`) |
+| `Std:Env` | `getEnv` (returns `Maybe`), `getEnvOr` — only native |
 | `Std:Process` | `spawn`, `send`, `receive`, `receiveTimeout`, `call`, `tryCall`, `monitor` — actor-model concurrency with typed messages ([rules](docs/actors-spec.md)) |
 | `Std:Parallel` | `pmap`, `pmapN`, `numCPU` — parallel map over lists using actors; bounded parallelism via chunking |
 | `Std:Stream` | Lazy streams: `fromList`, `repeat`, `iterate`, `from`, `range`, `map`, `filter`, `flatMap`, `take`, `drop`, `takeWhile`, `dropWhile`, `zip`, `zipWith`, `toList`, `foldl`, `head`, `isEmpty`, `indexedMap` — supports infinite sequences |
-| `Std:Net` | TCP networking: `tcpListen`, `tcpAccept`, `tcpConnect`, `tcpRead`, `tcpWrite`, `tcpClose`, `tcpCloseListener` — opaque `Listener`/`Conn` types; all operations return `Result` |
+| `Std:Net` | TCP networking: `tcpListen`, `tcpAccept`, `tcpConnect`, `tcpRead`, `tcpWrite`, `tcpClose`, `tcpCloseListener` — opaque `Listener`/`Conn` types; all operations return `Result`; only native |
 | `Std:Random` | Pure seed-based RNG (`rngMake`, `rngInt`, `rngFloat`, `rngBool`, `rngList`) and actor facade (`randomInt`, `randomFloat`, `randomBool`, `shuffle`) — xorshift32; opaque `Rng` type |
 | `Std:Bitwise` | `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shiftLeft`, `shiftRight` — bitwise operations on `Int` |
 | `Std:DateTime` | `now`, `fromMillis`, `fromParts`, `fromLocalParts`, `parse`, `toMillis`, `toParts`, `toLocalParts`, `format`, `formatLocal`, `weekday`, `add`, `sub`, `diff`; duration constructors `milliseconds`, `seconds`, `minutes`, `hours`, `days`; opaque `Instant`/`Duration` types, `DateTimeParts` record, `Weekday` ADT |
-| `Std:Http.Server` | `httpServe` — HTTP server with pattern matching on `(method, segments path)` for routing; `Request`/`Response` records; response helpers |
+| `Std:Http.Server` | `httpServe` — HTTP server with pattern matching on `(method, segments path)` for routing; `Request`/`Response` records; response helpers. The server itself is only native |
 | `Std:Js` | Browser JS FFI: `JsRef` opaque type, `jsGlobal`, `jsGet`, `jsSet`, `jsCall`, `jsNew`, `jsCallback`, `jsFrom*`/`jsTo*` conversions, `jsNull` — browser-only via target overlay |
 
 ## Examples

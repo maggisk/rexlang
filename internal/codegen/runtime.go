@@ -247,6 +247,7 @@ func rexMain(constants func(), main func() int64) {
 type rexTest struct {
 	name string
 	run  func()
+	skip string // why it does not run, or ""
 }
 
 // rexTests runs the tests of which the name contains the first argument of the program, or all. What it prints is
@@ -264,6 +265,9 @@ func rexTests(constants func(), tests []rexTest) {
 	passed, failed, skipped := 0, 0, 0
 	for _, t := range tests {
 		if !rexstrings.Contains(t.name, only) {
+			skipped++
+		} else if t.skip != "" {
+			rexfmt.Fprintf(rexos.Stderr, "SKIP: %s — %s\n", t.name, t.skip)
 			skipped++
 		} else if problem := rexCatch(t.run); problem != "" {
 			rexfmt.Fprintf(rexos.Stderr, "FAIL: %s — %s\n", t.name, problem)

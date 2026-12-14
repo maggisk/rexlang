@@ -233,7 +233,7 @@ func parseExpectation(source, target string) (e *expectation, header int, err er
 	if e.rejects != nil && (e.stdout != "" || e.fails != nil || e.logs != nil || e.warns != nil) {
 		return nil, 0, fmt.Errorf("a program that is rejected does not run")
 	}
-	if e.shows != nil && e.rejects == nil {
+	if e.shows != nil && !slices.ContainsFunc(order, func(key string) bool { return strings.HasPrefix(key, "rejects") }) {
 		return nil, 0, fmt.Errorf("'shows:' goes together with 'rejects:'")
 	}
 	if e.fails != nil && (e.logs != nil || e.exit != 0) {

@@ -16,7 +16,6 @@ function $fail(line, byZero) { throw $failure(line, byZero); }
 function $error(msg) { $fail("error: " + msg); }
 function $todo(msg) { $fail("TODO: " + msg); }
 function $assert(is, at) { if (is !== true) $fail("assert failed at " + at); } // a companion can return undefined
-function $missing(name) { return () => $error(name + " is not available on the browser target"); }
 
 // $describe returns what to print about an exception.
 function $describe(e) {

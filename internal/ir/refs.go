@@ -1,6 +1,10 @@
 package ir
 
-import "github.com/maggisk/rexlang/internal/symbol"
+import (
+	"slices"
+
+	"github.com/maggisk/rexlang/internal/symbol"
+)
 
 // Refs calls visit for everything with a name that an expression mentions, in the order in
 // which it stands there: functions, values and dictionaries, also local ones. Making a
@@ -188,6 +192,52 @@ func uses(expr Expr, of *symbol.Symbol) int {
 	})
 	return n
 }
+
+// Way returns the shortest way from what an expression mentions to something that is wanted, or nil if there is none. Each
+// symbol is mentioned by the definition of the one before it. start is what Refs of the expression does.
+func Way(prog *Program, start func(visit func(*symbol.Symbol)), wanted func(*symbol.Symbol) bool) []*symbol.Symbol {
+	uses := map[*symbol.Symbol]func(func(*symbol.Symbol)){}
+	for _, d := range prog.Decls {
+		switch d := d.(type) {
+		case DConst:
+			uses[d.Sym] = func(visit func(*symbol.Symbol)) { Refs(d.Body, visit) }
+		case DFuncs:
+			for _, f := range d.Funcs {
+				uses[f.Sym] = func(visit func(*symbol.Symbol)) { refsTo(visit).group(&FuncGroup{Funcs: []*Func{f}}) }
+			}
+		case DDict:
+			uses[d.Sym] = func(visit func(*symbol.Symbol)) { refsTo(visit).dict(d.DictDef) }
+		}
+	}
+	from := map[*symbol.Symbol]*symbol.Symbol{}
+	var queue, way []*symbol.Symbol
+	reach := func(before *symbol.Symbol) func(*symbol.Symbol) {
+		return func(s *symbol.Symbol) {
+			if _, known := from[s]; !known {
+				from[s] = before
+				queue = append(queue, s)
+			}
+		}
+	}
+	start(reach(nil))
+	for i := 0; i < len(queue); i++ {
+		s := queue[i]
+		if wanted(s) {
+			for ; s != nil; s = from[s] {
+				way = append(way, s)
+			}
+			slices.Reverse(way)
+			return way
+		}
+		if uses[s] != nil {
+			uses[s](reach(s))
+		}
+	}
+	return nil
+}
+
+// StartRefs calls visit for what the program starts with and the dictionaries that it gets.
+func (p *Program) StartRefs(visit func(*symbol.Symbol)) { refsTo(visit).callee(*p.Start) }
 
 // Definitions calls visit for every definition of the program that has a name. refs does
 // what Refs does for its value.

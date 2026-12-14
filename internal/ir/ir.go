@@ -588,6 +588,8 @@ type DTest struct {
 	Name  string
 	Body  Expr
 	Waits bool // see Waiting
+	// Skip says why the target cannot run the test, or is "". Then the body is ().
+	Skip string
 }
 
 func (DType) declNode()     {}

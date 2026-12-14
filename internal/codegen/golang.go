@@ -5,6 +5,7 @@
 package codegen
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -227,7 +228,8 @@ type goGen struct {
 
 type testFuncInfo struct {
 	name     string
-	funcName string // Go function name
+	funcName string // what the function is called, or "" if the test does not run
+	skip     string // why it does not
 }
 
 // fresh returns a name for a part of a value that the program has no name for. Local variables of the
@@ -286,7 +288,7 @@ func (g *goGen) emit(prog *ir.Program) (GoCode, error) {
 				g.w("var %s %s = %s", g.names[d.Sym], g.dictType(d.Trait), g.newDict(d.DictDef))
 			}
 		case ir.DTest:
-			if g.testMode {
+			if g.testMode && d.Skip == "" {
 				g.emitDTest(d)
 			}
 		}
@@ -306,7 +308,7 @@ func (g *goGen) emit(prog *ir.Program) (GoCode, error) {
 	if g.testMode {
 		g.w("\nfunc main() {\n\trexTests(rexInit, []rexTest{")
 		for _, tf := range g.testFuncs {
-			g.w("\t\t{%q, %s},", tf.name, tf.funcName)
+			g.w("\t\t{%q, %s, %q},", tf.name, cmp.Or(tf.funcName, "nil"), tf.skip)
 		}
 		g.w("\t})\n}")
 	} else {
@@ -385,10 +387,11 @@ func (g *goGen) analyze(prog *ir.Program) {
 
 		case ir.DTest:
 			if g.testMode {
-				g.testFuncs = append(g.testFuncs, testFuncInfo{
-					name:     d.Name,
-					funcName: fmt.Sprintf("rex_test_%d", len(g.testFuncs)),
-				})
+				test := testFuncInfo{name: d.Name, skip: d.Skip}
+				if d.Skip == "" {
+					test.funcName = fmt.Sprintf("rex_test_%d", len(g.testFuncs))
+				}
+				g.testFuncs = append(g.testFuncs, test)
 			}
 		}
 	}

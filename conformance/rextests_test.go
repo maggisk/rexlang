@@ -15,13 +15,8 @@ import (
 	"github.com/maggisk/rexlang/internal/parser"
 )
 
-// nativeOnlyTests lists files whose tests cannot pass in a browser.
-var nativeOnlyTests = map[string]bool{
-	"internal/stdlib/rexfiles/Net.rex": true, // opens TCP connections
-}
-
 // TestRexTestsInBrowser runs the test blocks of the stdlib and the examples on
-// the browser target. Each test counts by itself in known_failures.txt. The
+// the browser target. Tests of what a browser does not have (nativeOnly) are skipped there. Each test counts by itself in known_failures.txt. The
 // native run of the same files is part of make test and has no known failures.
 func TestRexTestsInBrowser(t *testing.T) {
 	var files []string
@@ -43,7 +38,7 @@ func TestRexTestsInBrowser(t *testing.T) {
 			t.Fatal(err)
 		}
 		name := filepath.ToSlash(rel)
-		if nativeOnlyTests[name] || len(testNames(t, file)) == 0 {
+		if len(testNames(t, file)) == 0 {
 			continue
 		}
 		t.Run(name, func(t *testing.T) {
@@ -65,13 +60,20 @@ func runRexTests(t *testing.T, file, name string) {
 	for _, m := range failedTest.FindAllStringSubmatch(r.stderr, -1) {
 		problems[m[1]] = m[2]
 	}
+	skipped := 0
+	for _, m := range skippedTest.FindAllStringSubmatch(r.stderr, -1) {
+		if skipped++; !nativeOnly[m[2]] {
+			problems[m[1]] = "does not run: " + m[0]
+		}
+	}
+	failed := len(failedTest.FindAllString(r.stderr, -1))
 	// Unless the counts and the exit code agree with the failures it printed, it
 	// is unknown which tests ran.
-	want := fmt.Sprintf("%d passed, %d failed", len(names)-len(problems), len(problems))
-	wantExit := 0
-	if len(problems) > 0 {
-		wantExit = 1
+	want := fmt.Sprintf("%d passed, %d failed", len(names)-failed-skipped, failed)
+	if skipped > 0 {
+		want += fmt.Sprintf(", %d skipped", skipped)
 	}
+	wantExit := min(failed, 1)
 	if r.timedOut || r.exit != wantExit || !slices.Contains(strings.Split(r.stdout, "\n"), want) {
 		problems = map[string]string{}
 		for _, test := range names {
@@ -87,7 +89,11 @@ func runRexTests(t *testing.T, file, name string) {
 	}
 }
 
-var failedTest = regexp.MustCompile(`(?m)^FAIL: (.*?) — (.*)$`)
+var (
+	failedTest = regexp.MustCompile(`(?m)^FAIL: (.*?) — (.*)$`)
+	// skippedTest matches what a test says that uses something which the target does not have, with what that is
+	skippedTest = regexp.MustCompile(`(?m)^SKIP: (.*?) — Std:(\S+) is not available on the browser target$`)
+)
 
 const testsTimeout = time.Minute
 

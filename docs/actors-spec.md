@@ -54,7 +54,6 @@ main _ =
    | `call` without an answer (12) | `error: call got no answer, because the actor has ended` |
    | `main` waits for ever (14) | `error: call waits for an answer that cannot come, because everything else waits too` |
    | a response of an HTTP handler with a status that HTTP does not have | `error: the status of the response is 99, but HTTP only has those from 100 to 999` |
-   | an external that this target does not have | `error: Std:Env.getEnv is not available on the browser target` |
    | recursion that is too deep, in JavaScript, see below | `error: the recursion is too deep` |
    | `call` where JavaScript cannot wait, see below | `error: call cannot wait here, because JavaScript called this code and has to go on first` |
 

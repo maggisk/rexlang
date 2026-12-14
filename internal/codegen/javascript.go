@@ -88,8 +88,9 @@ func jsFunctionFor(s *symbol.Symbol) (string, bool) {
 	return name, ok
 }
 
-// isInRuntime reports whether this file implements an external itself.
-func isInRuntime(s *symbol.Symbol) bool {
+// IsInJSRuntime reports whether a program for a browser needs no companion file for an external, because the runtime of this
+// backend has it.
+func IsInJSRuntime(s *symbol.Symbol) bool {
 	_, ok := jsFunctionFor(s)
 	return ok
 }
@@ -177,7 +178,7 @@ func (g *jsGen) emit(prog *ir.Program) (string, error) {
 		case ir.DConst:
 			g.emitConst(d)
 		case ir.DTest:
-			if g.testMode {
+			if g.testMode && d.Skip == "" {
 				g.emitDTest(d)
 			}
 		}
@@ -192,7 +193,7 @@ func (g *jsGen) emit(prog *ir.Program) (string, error) {
 
 	code := g.buf.String()
 	// What does not come from the program, but has names like its definitions
-	others := g.calls + g.emitMissingExternals(prog)
+	others := g.calls
 	if g.hasCallbacks || slices.ContainsFunc(g.companions, func(c JSCompanion) bool { return c.Module.Package != symbol.StdPackage }) {
 		others = "$listen();\n" + others
 	}
@@ -318,7 +319,7 @@ func (g *jsGen) analyze(prog *ir.Program) {
 			}
 
 		case ir.DExternal:
-			if !isInRuntime(d.Sym) {
+			if !IsInJSRuntime(d.Sym) {
 				g.global(d.Sym, jsDefinitionName(d.Sym))
 				g.returnsUnit[d.Sym] = isType(resultOf(d.Scheme.Ty), symbol.Unit)
 			} else if d.Sym.Module.IsStd("Process") {
@@ -329,10 +330,11 @@ func (g *jsGen) analyze(prog *ir.Program) {
 
 		case ir.DTest:
 			if g.testMode {
-				g.testFuncs = append(g.testFuncs, testFuncInfo{
-					name:     d.Name,
-					funcName: fmt.Sprintf("$test_%d", len(g.testFuncs)),
-				})
+				test := testFuncInfo{name: d.Name, skip: d.Skip}
+				if d.Skip == "" {
+					test.funcName = fmt.Sprintf("$test_%d", len(g.testFuncs))
+				}
+				g.testFuncs = append(g.testFuncs, test)
 			}
 		}
 	}
@@ -345,7 +347,7 @@ func (g *jsGen) useCompanions(prog *ir.Program) {
 		var imp companionImport
 		for _, d := range prog.Decls {
 			ext, ok := d.(ir.DExternal)
-			if !ok || ext.Sym.Module != c.Module || isInRuntime(ext.Sym) {
+			if !ok || ext.Sym.Module != c.Module || IsInJSRuntime(ext.Sym) {
 				continue
 			}
 			name := g.names[ext.Sym]

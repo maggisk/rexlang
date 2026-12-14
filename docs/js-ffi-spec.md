@@ -454,8 +454,9 @@ If no companion exists, behavior depends on the builtin:
 1. **Codegen-handled builtins** (Std:Js, actor runtime, core runtime): no
    companion needed, codegen emits inline JS as today.
 2. **Stdlib builtins with companions**: companion provides the implementation.
-3. **Unresolved externals**: compile error listing the missing functions and
-   the expected companion path.
+3. **Unresolved externals**: a compile error if the program can reach one, see
+   [Error messages](#error-messages). Importing the module is fine. A test that can reach one is
+   skipped, and says so.
 
 ### Output emission
 
@@ -492,7 +493,7 @@ The JS codegen currently inlines ~40 stdlib builtins as hand-written JS in
 |--------|---------|-------|
 | `Std:String` | Hardcoded in codegen | `String.mjs` companion |
 | `Std:Math` | Hardcoded in codegen | `Math.mjs` companion |
-| `Std:IO` | Hardcoded (print only) | `IO.mjs` companion |
+| `Std:IO` | Hardcoded (print only) | Stays there. A browser has no files and no `readLine` |
 | `Std:Json` | Hardcoded in codegen | `Json.mjs` companion |
 
 ### What stays in codegen
@@ -629,34 +630,37 @@ may still add a `$type` field: it is ignored.
 
 ## Error messages
 
-### Missing companion file
+### An external that the target does not have
+
+It is an error if the program can reach it. The error stands at the last place in the
+user's own code on the way there, also if a package uses it. `rex build` says the same about an external
+that only has a JavaScript version.
 
 ```
-Error: Module "Canvas" has 3 external declarations but no JS companion.
-       Expected: src/Canvas.mjs
+-- NOT AVAILABLE ── src/Main.rex
 
-       Externals without implementations:
-         drawCircle : Int -> Int -> Int -> ()
-         clearCanvas : () -> ()
-         getContext : String -> Result JsRef String
+Canvas.draw is not available on the browser target. The program gets there like this: main →
+picture → Canvas.draw. Leave it out here, or put what differs into a file for each target:
+Main.native.rex and Main.browser.rex.
+
+It is an external, and there is no file src/Canvas.mjs that has it for this target. If it can exist
+there, write it:
+
+export function draw(a1, a2) {
+    throw new Error("draw is not written yet");
+}
+
+     4|     draw n "x"
 ```
 
-### Missing function in companion
+In `rex --test --target=browser`, tests that can reach one do not run and count as skipped:
 
 ```
-Error: src/Canvas.mjs is missing implementation for external "getContext".
-
-       The companion exports: drawCircle, clearCanvas
-       The .rex file declares: drawCircle, clearCanvas, getContext
+SKIP: draws a picture — Canvas.draw is not available on the browser target
 ```
 
-### Go-only externals compiled for browser
-
-```
-Error: Module "Db" has externals with no JS companion.
-       This module has a Go companion (Db.go) but no JS companion (Db.mjs).
-       Add Db.mjs or remove the browser-target import.
-```
+`rex check --target=browser` looks at a whole library instead, and lists every external that has no
+function in its companion.
 
 ---
 

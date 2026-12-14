@@ -30,7 +30,7 @@ func JSCompanions(prog *ir.Program, sourceOf func(*symbol.Module) string) []JSCo
 	var companions []JSCompanion
 	for _, d := range prog.Decls {
 		ext, ok := d.(ir.DExternal)
-		if !ok || isInRuntime(ext.Sym) || slices.ContainsFunc(companions, func(c JSCompanion) bool { return c.Module == ext.Sym.Module }) {
+		if !ok || IsInJSRuntime(ext.Sym) || slices.ContainsFunc(companions, func(c JSCompanion) bool { return c.Module == ext.Sym.Module }) {
 			continue
 		}
 		m := ext.Sym.Module
@@ -97,6 +97,39 @@ func JSExports(source string) []string {
 		return ""
 	})
 	return names
+}
+
+var (
+	jsExport = regexp.MustCompile(`\bexport\s*(?:(\*)|\{([^}]*)\}|(?:async\s+)?(?:function\s*\*?|class)\s*([\w$]+)|(?:const|let|var)\s([^;]*))`)
+	jsName   = regexp.MustCompile(`[\w$]+`)
+)
+
+// MayExportInJS reports whether a JavaScript file exports something, in any of the ways that JavaScript has. If that cannot
+// be seen without a parser, it says yes, and whoever loads the file finds out.
+func MayExportInJS(source, name string) bool {
+	found := false
+	replaceJSCode(source, jsExport, true, func(groups []string) string {
+		found = found || groups[1] != "" || groups[3] == name || slices.Contains(jsName.FindAllString(groups[4], -1), name)
+		for _, part := range strings.Split(groups[2], ",") {
+			names := jsName.FindAllString(part, -1) // also of a as b
+			found = found || len(names) > 0 && names[len(names)-1] == name
+		}
+		return ""
+	})
+	return found
+}
+
+// JSSignature returns a JavaScript function to start with for an external, or a constant if it is no function.
+func JSSignature(d ir.DExternal) string {
+	n := arityOf(d.Scheme.Ty)
+	if n == 0 {
+		return fmt.Sprintf("export const %s = undefined; // not written yet", d.Sym.Name)
+	}
+	params := make([]string, n)
+	for i := range params {
+		params[i] = fmt.Sprintf("a%d", i+1)
+	}
+	return fmt.Sprintf("export function %s(%s) {\n    throw new Error(\"%s is not written yet\");\n}", d.Sym.Name, strings.Join(params, ", "), d.Sym.Name)
 }
 
 // asObject returns an expression that runs a JavaScript file and returns some of

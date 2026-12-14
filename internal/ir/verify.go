@@ -95,7 +95,12 @@ func Verify(p *Program) error {
 				v.mentions(v.bindings[d.Sym].Body, func(r refs) { r.expr(d.Body) })
 			})
 		case DTest:
-			v.check("test "+d.Name, func() { v.waiting(d.Waits, func() { v.expr(d.Body) }) })
+			v.check("test "+d.Name, func() {
+				if d.Skip != "" && d.Body != (EAtom{AUnit{}}) {
+					fail("it does not run, but has a body")
+				}
+				v.waiting(d.Waits, func() { v.expr(d.Body) })
+			})
 		}
 	}
 	v.order()

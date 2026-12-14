@@ -14,7 +14,6 @@ data/print-does-not-end-the-line | browser | 3 | print ends the line
 stdlib/datetime | browser | 3 | the same, and now has no JavaScript version
 stdlib/datetime-leap-day | browser | 3 | shows 2024-03-00: DateTime.rex:122 divides by 1461 instead of 1460
 stdlib/datetime-leap-day | native | 3 | as in the browser
-stdlib/env | browser | 3 | no JavaScript version
 stdlib/json | native | 3 | sorts the keys
 stdlib/list-sort | browser | 3 | no JavaScript version
 stdlib/parse-numbers | browser | 3 | parses the start of "4x"
@@ -41,20 +40,9 @@ Std:DateTime.formatLocal | browser | 3 | no JavaScript version
 Std:DateTime.fromLocalParts | browser | 3 | no JavaScript version
 Std:DateTime.now | browser | 3 | no JavaScript version
 Std:DateTime.toLocalParts | browser | 3 | no JavaScript version
-Std:Env.getEnv | browser | 3 | no JavaScript version
-Std:Env.getEnvOr | browser | 3 | no JavaScript version
-Std:Http.Server.httpServe | browser | 3 | compiles, though browsers cannot offer it
-Std:Http.Server.serve | browser | 3 | compiles, though browsers cannot offer it
 Std:List.sort | browser | 3 | no JavaScript version
 Std:List.sortBy | browser | 3 | no JavaScript version
 Std:List.sortWith | browser | 3 | no JavaScript version
-Std:Net.tcpAccept | browser | 3 | compiles, though browsers cannot offer it
-Std:Net.tcpClose | browser | 3 | compiles, though browsers cannot offer it
-Std:Net.tcpCloseListener | browser | 3 | compiles, though browsers cannot offer it
-Std:Net.tcpConnect | browser | 3 | compiles, though browsers cannot offer it
-Std:Net.tcpListen | browser | 3 | compiles, though browsers cannot offer it
-Std:Net.tcpRead | browser | 3 | compiles, though browsers cannot offer it
-Std:Net.tcpWrite | browser | 3 | compiles, though browsers cannot offer it
 
 # Step 4: derived Encode and Decode
 

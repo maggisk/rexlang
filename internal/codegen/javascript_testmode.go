@@ -1,10 +1,10 @@
 package codegen
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/maggisk/rexlang/internal/ir"
 )
@@ -42,7 +42,7 @@ func (g *jsGen) emitDTest(d ir.DTest) {
 func (g *jsGen) emitTestRunner() {
 	g.w("const $tests = [")
 	for _, tf := range g.testFuncs {
-		g.w("  [%s, %s],", jsString(tf.name), tf.funcName)
+		g.w("  [%s, %s, %s],", jsString(tf.name), cmp.Or(tf.funcName, "null"), jsString(tf.skip))
 	}
 	g.w("];\n")
 	run, constants := "$catch(test)", ""
@@ -63,8 +63,9 @@ func (g *jsGen) emitTestRunner() {
     return false;
   }
   let passed = 0, failed = 0, skipped = 0;
-  for (const [name, test] of $tests) {
+  for (const [name, test, skip] of $tests) {
     if (only !== "" && !name.includes(only)) { skipped++; continue; }
+    if (skip !== "") { skipped++; console.error("SKIP: " + name + " — " + skip); continue; }
     const problem = %s;
     if (problem === "") { passed++; continue; }
     failed++;
@@ -74,27 +75,6 @@ func (g *jsGen) emitTestRunner() {
   return failed === 0;
 }
 `, constants, run)
-}
-
-// emitMissingExternals defines every external that has no JavaScript implementation as something that fails.
-func (g *jsGen) emitMissingExternals(prog *ir.Program) string {
-	var b strings.Builder
-	for _, d := range prog.Decls {
-		ext, ok := d.(ir.DExternal)
-		if !ok || isInRuntime(ext.Sym) || slices.ContainsFunc(g.companions, func(c JSCompanion) bool { return c.Module == ext.Sym.Module }) {
-			continue
-		}
-		missing := fmt.Sprintf("$missing(%s)", jsString(ext.Sym.Qualified()))
-		if arityOf(ext.Scheme.Ty) > 0 {
-			fmt.Fprintf(&b, "const %s = %s;\n", g.names[ext.Sym], missing)
-		} else { // it fails where it is used
-			fmt.Fprintf(&b, "Object.defineProperty(globalThis, %s, { get: %s });\n", jsString(g.names[ext.Sym]), missing)
-		}
-	}
-	if b.Len() > 0 {
-		b.WriteString("\n")
-	}
-	return b.String()
 }
 
 // jsString returns s as a JavaScript string literal.

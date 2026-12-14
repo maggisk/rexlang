@@ -339,7 +339,7 @@ func (w *waiter) program(prog *Program) *Program {
 			testWaits[d.Name] = w.newNode()
 			w.current = testWaits[d.Name]
 			body, _ := w.expr(d.Body)
-			marked[i] = DTest{Name: d.Name, Body: body}
+			marked[i] = DTest{Name: d.Name, Body: body, Skip: d.Skip}
 		}
 	}
 	var start *Callee
@@ -373,7 +373,7 @@ func (w *waiter) program(prog *Program) *Program {
 		case DConst:
 			out.Decls = append(out.Decls, DConst{Sym: d.Sym, Scheme: c.scheme(d.Scheme), Body: c.expr(d.Body), Waits: w.isSet[constWaits[d.Sym]]})
 		case DTest:
-			out.Decls = append(out.Decls, DTest{Name: d.Name, Body: c.expr(d.Body), Waits: w.isSet[testWaits[d.Name]]})
+			out.Decls = append(out.Decls, DTest{Name: d.Name, Body: c.expr(d.Body), Waits: w.isSet[testWaits[d.Name]], Skip: d.Skip})
 		default:
 			out.Decls = append(out.Decls, d)
 		}
