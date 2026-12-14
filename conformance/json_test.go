@@ -24,10 +24,10 @@ func TestRandomJSON(t *testing.T) {
 		doc := g.value(4)
 		docs = append(docs, doc, g.broken(doc))
 	}
-	docs = append(docs, strings.Repeat("[", 1000)+strings.Repeat("]", 1000), strings.Repeat("[", 1001)+strings.Repeat("]", 1001),
-		strings.Repeat(`{"a":`, 1000)+"1"+strings.Repeat("}", 1000), strings.Repeat("\n[", 1001), strings.Repeat("[", 200000),
+	docs = append(docs, strings.Repeat("[", 500)+strings.Repeat("]", 500), strings.Repeat("[", 501)+strings.Repeat("]", 501),
+		strings.Repeat(`{"a":`, 500)+"1"+strings.Repeat("}", 500), strings.Repeat("\n[", 501), strings.Repeat("[", 200000),
 		// What is wrong in a value that another one replaces
-		`{"a": 1e400, "a": 1}`, `{"a": `+strings.Repeat("[", 1001)+strings.Repeat("]", 1001)+`, "a": 1}`, `{"a" : "x\":", "a": 1}`)
+		`{"a": 1e400, "a": 1}`, `{"a": `+strings.Repeat("[", 501)+strings.Repeat("]", 501)+`, "a": 1}`, `{"a" : "x\":", "a": 1}`)
 
 	dir := t.TempDir()
 	var b strings.Builder
@@ -167,7 +167,7 @@ func canonical(doc string) (string, bool) {
 		}
 		switch v := token.(type) {
 		case json.Delim:
-			if depth++; depth > 1000 {
+			if depth++; depth > 500 {
 				isRight = false
 			}
 			defer func() { depth-- }()

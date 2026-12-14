@@ -28,7 +28,7 @@ export type Json = JNull | JBool Bool | JStr String | JNum Float | JArr [Json] |
 --     parse "[1 2]" == Err "line 1, column 4: expected ',' or ']', but found '2'"
 --
 -- Objects keep the order of the text. If a key is there twice, the last value counts, at the place of the first one. It is an error if a number
--- is too large for a Float, or if there are more than 1000 lists and objects inside each other. Half a surrogate pair, as in
+-- is too large for a Float, or if there are more than 500 lists and objects inside each other. Half a surrogate pair, as in
 -- "\ud800", becomes U+FFFD.
 export
 parse : String -> Result Json String
@@ -69,46 +69,97 @@ test "order and keys that are there twice" =
 --     stringify (JBool true) == "true"
 --     stringify (JStr "hi") == "\"hi\""
 --
+-- It writes any number of lists and objects inside each other, but parse refuses more than 500. A list is one level, however long it is.
 export
 stringify : Json -> String
 stringify j =
-    write j [] |> reverse |> join ""
+    let parts =
+        match j
+            when JArr items ->
+                writeItems items [] ["["]
+            when JObj pairs ->
+                writePairs pairs [] ["{"]
+            when _ ->
+                [simple j]
+    in parts |> reverse |> join ""
+
+-- What is left of a list or object when one inside of it is written.
+type Rest = Items [Json] | Pairs [(String, Json)]
 
 -- | Put the parts of a text in front of a list, the last one first. Joining them at the end takes far less time than making
--- a longer text for each.
-write : Json -> [String] -> [String]
-write j parts =
-    match j
-        when JNull ->
-            "null" :: parts
-        when JBool b ->
-            (if b then "true" else "false") :: parts
-        when JNum n ->
-            numberText n :: parts
-        when JStr s ->
-            quote s :: parts
-        when JArr [] ->
-            "[]" :: parts
-        when JArr items ->
-            writeItems "[" items parts
-        when JObj [] ->
-            "{}" :: parts
-        when JObj pairs ->
-            writePairs "{" pairs parts
-
-writeItems before items parts =
+-- a longer text for each. These five functions only call each other at their end, so they use no stack for levels either. around has
+-- what is left of the lists and objects around this one.
+writeItems : [Json] -> [Rest] -> [String] -> [String]
+writeItems items around parts =
     match items
         when [] ->
-            "]" :: parts
+            writeRest around ("]" :: parts)
         when [item|rest] ->
-            writeItems ", " rest (write item (before :: parts))
+            match item
+                when JArr inner ->
+                    writeItems inner (Items rest :: around) ("[" :: parts)
+                when JObj inner ->
+                    writePairs inner (Items rest :: around) ("{" :: parts)
+                when _ ->
+                    nextItem rest around (simple item :: parts)
 
-writePairs before pairs parts =
+writePairs : [(String, Json)] -> [Rest] -> [String] -> [String]
+writePairs pairs around parts =
     match pairs
         when [] ->
-            "}" :: parts
+            writeRest around ("}" :: parts)
         when [(key, value)|rest] ->
-            writePairs ", " rest (write value (": " :: quote key :: before :: parts))
+            let start = ": " :: quote key :: parts
+            in
+            match value
+                when JArr inner ->
+                    writeItems inner (Pairs rest :: around) ("[" :: start)
+                when JObj inner ->
+                    writePairs inner (Pairs rest :: around) ("{" :: start)
+                when _ ->
+                    nextPair rest around (simple value :: start)
+
+nextItem : [Json] -> [Rest] -> [String] -> [String]
+nextItem items around parts =
+    match items
+        when [] ->
+            writeRest around ("]" :: parts)
+        when _ ->
+            writeItems items around (", " :: parts)
+
+nextPair : [(String, Json)] -> [Rest] -> [String] -> [String]
+nextPair pairs around parts =
+    match pairs
+        when [] ->
+            writeRest around ("}" :: parts)
+        when _ ->
+            writePairs pairs around (", " :: parts)
+
+writeRest : [Rest] -> [String] -> [String]
+writeRest around parts =
+    match around
+        when [] ->
+            parts
+        when [(Items items)|outer] ->
+            nextItem items outer parts
+        when [(Pairs pairs)|outer] ->
+            nextPair pairs outer parts
+
+-- | The text of a value that is no list and no object.
+simple : Json -> String
+simple j =
+    match j
+        when JBool b ->
+            if b then
+                "true"
+            else
+                "false"
+        when JNum n ->
+            numberText n
+        when JStr s ->
+            quote s
+        when _ ->
+            "null"
 
 -- | A number as JSON has it: without a decimal point if it is whole.
 numberText : Float -> String

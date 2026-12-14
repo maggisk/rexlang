@@ -3,7 +3,7 @@
 // JSON.parse does the work where it can, because it is much faster. The parser here does the rest: errors, and what JSON.parse does in another
 // way. It has the same structure and the same messages as the one in json.go. A random test compares them.
 
-const mostLevels = 1000;
+const mostLevels = 500; // a decoder that uses itself can take as many in JavaScript
 
 class Problem {
     constructor(text) { this.text = text; }

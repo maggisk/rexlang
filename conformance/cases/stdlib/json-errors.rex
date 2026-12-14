@@ -22,7 +22,7 @@
 --   line 1, column 1: expected a value, but found U+FEFF
 --   line 1, column 2: expected the end of the text, but found U+00A0
 --   line 1, column 1: expected a value, but found 'abcdefghijklmnopqrst...'
---   line 1, column 1001: there are more than 1000 lists and objects inside each other
+--   line 1, column 501: there are more than 500 lists and objects inside each other
 --   Ok
 
 import Std:IO (println)
@@ -62,6 +62,6 @@ main _ =
         _ = read "﻿1"
         _ = read "1 "
         _ = read "abcdefghijklmnopqrstuvwxyz"
-        _ = read (repeat 1001 "[")
-        _ = read (repeat 1000 "[" ++ repeat 1000 "]")
+        _ = read (repeat 501 "[")
+        _ = read (repeat 500 "[" ++ repeat 500 "]")
     in 0

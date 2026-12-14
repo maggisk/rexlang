@@ -19,7 +19,7 @@ type rexJSON struct {
 	depth int // how many lists and objects are around that
 }
 
-const rexJSONMostLevels = 1000
+const rexJSONMostLevels = 500
 
 type rexJSONError string
 
