@@ -162,7 +162,11 @@ function $jsToBool(v) { return $jsIs(typeof v === "boolean", "boolean", v); }
 // function that such a file has got from the program, and that can fail too. And if the program itself starts an event, as with
 // jsCall "click", the page does not let a failure of its handler through. Nor does a Promise, also without a page.
 function $listen() {
-  if (!$hasPage) return process.on("unhandledRejection", $rejected);
+  if (!$hasPage) {
+    const mark = Symbol.for("rex.rejected"); // one listens for all programs of Rex in this process
+    if (!process[mark]) process[mark] = process.on("unhandledRejection", $rejected);
+    return;
+  }
   if (typeof addEventListener !== "function") return;
   for (const type of ["error", "unhandledrejection"]) addEventListener(type, (event) => {
     const e = event.error ?? event.reason;
@@ -173,11 +177,15 @@ function $listen() {
 }
 
 // $rejected gets what nobody has handled in a Promise in Node.js. What is no failure of the program is rejected once more while this does not
-// listen, so Node.js does with it whatever it does in other programs. If somebody else listens, they have got it already.
+// listen, so Node.js does with it whatever it does in other programs. That comes after all that wait at this moment, and in the same order.
+// If somebody else listens, they have got it already.
+const $rejections = [];
 function $rejected(e) {
   if (e?.isRexFailure) return console.error("in an event handler: " + $describe(e));
-  if (process.listenerCount("unhandledRejection") > 1) return;
-  process.off("unhandledRejection", $rejected);
-  Promise.reject(e);
-  setImmediate(() => process.on("unhandledRejection", $rejected));
+  if (process.listenerCount("unhandledRejection") > 1 || $rejections.push(e) > 1) return;
+  process.nextTick(() => {
+    process.off("unhandledRejection", $rejected);
+    for (const e of $rejections.splice(0)) Promise.reject(e);
+    setImmediate(() => process.on("unhandledRejection", $rejected));
+  });
 }

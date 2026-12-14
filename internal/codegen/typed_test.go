@@ -57,17 +57,16 @@ func TestRandomPrograms(t *testing.T) {
 	for from := first; from < last; from += together {
 		t.Run(fmt.Sprintf("from %d", from), func(t *testing.T) {
 			var code, calls strings.Builder
-			prelude, mostRejected := programPrelude, together/4
+			prelude := programPrelude
 			waits := from/together%2 == 1
 			if waits {
-				mostRejected = together / 2
 				prelude = strings.Replace(prelude, "    make n = n + 1\n", "    make n = asked (n + 1)\n", 1) + askingPrelude
 			}
 			with := func(prelude, code, calls string) string {
 				return prelude + code + "export\nmain _ =\n    let\n        _ = 0\n" + calls + "    in 0\n"
 			}
 			complete := func(code, calls string) string { return with(prelude, code, calls) }
-			rejected := 0
+			rejected, rejectedForCall := 0, 0
 			for seed := from; seed < min(from+together, last); seed++ {
 				g := newProgramGen(int64(seed))
 				own, show := g.program(), ""
@@ -85,15 +84,17 @@ func TestRandomPrograms(t *testing.T) {
 						if !waits || diag.Of(err).Kind == "Compiler error" || other != nil && !leavesOpen(other) {
 							t.Fatalf("%v\nin\n%s", err, own)
 						}
+						rejectedForCall++
+					} else {
+						rejected++
 					}
-					rejected++
 					continue
 				}
 				code.WriteString(own)
 				calls.WriteString(show)
 			}
-			if rejected > mostRejected {
-				t.Errorf("%d of the programs are rejected", rejected)
+			if rejected > together/4 || rejectedForCall > together/5 {
+				t.Errorf("%d of the programs are rejected, and %d more that only call makes wrong", rejected, rejectedForCall)
 			}
 			program := complete(code.String(), calls.String())
 			if keep := os.Getenv("REX_KEEP"); keep != "" { // for a look at it

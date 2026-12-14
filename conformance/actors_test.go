@@ -975,7 +975,7 @@ func TestPromisesInNode(t *testing.T) {
 import Std:Js (jsNew, jsCallback)
 import Std:Process (Pid, spawn, send, receive, receiveTimeout, call)
 import Std:Result (Ok, Err)
-import Host (rejects, listens, catches)
+import Host (rejects, rejectsTwo, listens, catches)
 
 wait _ =
     let pid = spawn \me ->
@@ -1014,6 +1014,10 @@ main _ =
 		{"a companion file that handles it", "let _ = listens () in rejects ()", "Ok\nstill here\nOk\n",
 			line + "the companion file got TypeError: broken\n" + line + "the companion file got Error: error: in a Promise\n", 0},
 		{"a companion file that handles all exceptions", "let _ = catches () in rejects ()", "Ok\nstill here\nOk\n", line + "caught TypeError: broken\n" + line, 0},
+		{"two errors at once", "rejectsTwo ()", "Ok\n", line + "file:///", 1},
+		{"an error and then a failure", "let _ = rejects () in fails ()", "Ok\nOk\n", line + line + "file:///", 1},
+		{"two errors at once that a companion file handles", "let _ = catches () in rejectsTwo ()", "Ok\nstill here\nOk\n",
+			line + "caught TypeError: broken\ncaught Error: the second\n" + line, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -1021,8 +1025,9 @@ main _ =
 			for name, text := range map[string]string{
 				"rex.toml":     "[package]\nname = \"app\"\n",
 				"src/Main.rex": strings.Replace(program, "HERE", tt.code, 1),
-				"src/Host.rex": "export external rejects : () -> ()\n\nexport external listens : () -> ()\n\nexport external catches : () -> ()\n",
+				"src/Host.rex": "export external rejects : () -> ()\n\nexport external listens : () -> ()\n\nexport external catches : () -> ()\n\nexport external rejectsTwo : () -> ()\n",
 				"src/Host.mjs": `export function rejects() { Promise.reject(new TypeError("broken")); }
+export function rejectsTwo() { rejects(); Promise.reject(new Error("the second")); }
 export function listens() { process.on("unhandledRejection", (e) => console.error("the companion file got " + e)); }
 export function catches() { process.on("uncaughtException", (e) => console.error("caught " + e)); }
 `,
@@ -1036,12 +1041,48 @@ export function catches() { process.on("uncaughtException", (e) => console.error
 			r := run(t, dir, runTimeout, command[0], command[1:]...)
 			isRight := r.stderr == tt.stderr
 			if tt.exit == 1 {
-				isRight = strings.HasPrefix(r.stderr, tt.stderr) && strings.Contains(r.stderr, "\nTypeError: broken\n    at rejects ")
+				isRight = strings.HasPrefix(r.stderr, tt.stderr) && strings.Contains(r.stderr, "\nTypeError: broken\n    at rejects")
 			}
 			if r.exit != tt.exit || r.stdout != tt.stdout || !isRight {
 				t.Errorf("want %q, %q: %s", tt.stdout, tt.stderr, r)
 			}
 		})
+	}
+}
+
+// TestRejectionsOfTwoPrograms checks that two programs of Rex in one process of somebody else do not leave a rejection to each other.
+func TestRejectionsOfTwoPrograms(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	const program = `import Std:Js (jsNew, jsCallback)
+
+export
+main _ =
+    let _ = jsNew "Promise" [jsCallback (\_ -> error "in NAME")]
+    in 0
+`
+	for _, name := range []string{"one", "two"} {
+		writeFile(t, filepath.Join(dir, name+".rex"), strings.Replace(program, "NAME", name, 1))
+		if r := run(t, dir, compileTimeout, rexBinary(t), "--compile", "--target=browser", "--module=cjs", "--out="+name, name+".rex"); r.exit != 0 {
+			t.Fatal(r)
+		}
+		writeFile(t, filepath.Join(dir, name, "package.json"), "{}")
+		if err := os.Rename(filepath.Join(dir, name, "Main.mjs"), filepath.Join(dir, name, "main.cjs")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Join(dir, "host.cjs"), `const one = require("./one/main.cjs"), two = require("./two/main.cjs");
+one.main();
+two.main();
+setTimeout(() => console.log("the host goes on"), 5);
+setTimeout(() => Promise.reject(new TypeError("of the host")), 10);
+setTimeout(() => console.log("never"), 50);
+`)
+	r := run(t, dir, runTimeout, "node", "host.cjs")
+	const lines = "in an event handler: error: in one\nin an event handler: error: in two\n"
+	rest, ok := strings.CutPrefix(r.stderr, lines)
+	if r.exit != 1 || r.stdout != "the host goes on\n" || !ok || strings.Contains(rest, "error: in") || !strings.Contains(rest, "\nTypeError: of the host\n") {
+		t.Errorf("want each failure once, and the error of the host as always in Node.js: %s", r)
 	}
 }
 
