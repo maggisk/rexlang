@@ -238,5 +238,5 @@ func (r *Result) isOnlyForBrowsers(ext *symbol.Symbol) bool {
 		return false
 	}
 	text, err := os.ReadFile(nextTo(m, ".mjs"))
-	return err == nil && codegen.MayExportInJS(string(text), ext.Name)
+	return err == nil && codegen.JSExportNames(string(text))(ext.Name)
 }

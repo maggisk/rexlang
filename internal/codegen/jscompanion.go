@@ -92,31 +92,11 @@ var (
 // where it defines them.
 func JSExports(source string) []string {
 	var names []string
-	replaceJSCode(source, jsExported, true, func(groups []string) string {
+	replaceJSCode(source, jsExported, func(groups []string) string {
 		names = append(names, groups[2])
 		return ""
 	})
 	return names
-}
-
-var (
-	jsExport = regexp.MustCompile(`\bexport\s*(?:(\*)|\{([^}]*)\}|(?:async\s+)?(?:function\s*\*?|class)\s*([\w$]+)|(?:const|let|var)\s([^;]*))`)
-	jsName   = regexp.MustCompile(`[\w$]+`)
-)
-
-// MayExportInJS reports whether a JavaScript file exports something, in any of the ways that JavaScript has. If that cannot
-// be seen without a parser, it says yes, and whoever loads the file finds out.
-func MayExportInJS(source, name string) bool {
-	found := false
-	replaceJSCode(source, jsExport, true, func(groups []string) string {
-		found = found || groups[1] != "" || groups[3] == name || slices.Contains(jsName.FindAllString(groups[4], -1), name)
-		for _, part := range strings.Split(groups[2], ",") {
-			names := jsName.FindAllString(part, -1) // also of a as b
-			found = found || len(names) > 0 && names[len(names)-1] == name
-		}
-		return ""
-	})
-	return found
 }
 
 // JSSignature returns a JavaScript function to start with for an external, or a constant if it is no function.
@@ -135,7 +115,7 @@ func JSSignature(d ir.DExternal) string {
 // asObject returns an expression that runs a JavaScript file and returns some of
 // what it defines.
 func asObject(source string, names []string) string {
-	source = replaceJSCode(source, jsExported, true, func(groups []string) string { return groups[1] })
+	source = replaceJSCode(source, jsExported, func(groups []string) string { return groups[1] })
 	return fmt.Sprintf("(() => {\n%s\nreturn { %s };\n})()", source, strings.Join(names, ", "))
 }
 
@@ -143,7 +123,7 @@ func asObject(source string, names []string) string {
 // is an error if there is other code that only works in a module.
 func (c JSCompanion) withoutImports() (string, error) {
 	inline := func(pattern *regexp.Regexp, source string, name func(written string) string) string {
-		return replaceJSCode(source, pattern, true, func(groups []string) string {
+		return replaceJSCode(source, pattern, func(groups []string) string {
 			text, ok := c.Generated[groups[2]]
 			if !ok {
 				return groups[0]
@@ -156,7 +136,7 @@ func (c JSCompanion) withoutImports() (string, error) {
 	})
 	source = inline(jsWholeImport, source, func(name string) string { return name })
 	left := ""
-	replaceJSCode(replaceJSCode(source, jsExported, true, func([]string) string { return "" }), jsModuleCode, false, func(groups []string) string {
+	replaceJSCode(replaceJSCode(source, jsExported, func([]string) string { return "" }), jsModuleCode, func(groups []string) string {
 		if left == "" {
 			left = strings.TrimSpace(groups[0])
 		}

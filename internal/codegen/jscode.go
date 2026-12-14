@@ -11,14 +11,31 @@ import (
 // comment or in a text. What follows finds them where they are code. It knows just
 // enough of JavaScript for that.
 
-// jsCode reports for each byte of a JavaScript file whether it is code, and not
-// part of a comment, a string or a regular expression. From the byte sure on it can
-// be wrong, because only a parser could know.
-func jsCode(source string) (code []bool, sure int) {
-	code, sure = make([]bool, len(source)), len(source)
+// jsKind says what a byte of a JavaScript file belongs to.
+type jsKind uint8
+
+const (
+	jsNoCode  jsKind = iota // a comment
+	jsLiteral               // a string, a regular expression or the text of a template
+	jsCodeByte
+)
+
+// jsKinds returns the kind of each byte. The ${ and } of a template count as literals.
+func jsKinds(source string) []jsKind {
+	kinds := make([]jsKind, len(source))
+	literal := func(from, to int) int {
+		for i := from; i < min(to, len(source)); i++ {
+			kinds[i] = jsLiteral
+		}
+		return to
+	}
 	inTemplate := false
 	var braces []int // for each ${ around this place: how many { are open in it
 	word := ""       // the last word or sign, which tells a division from a regular expression
+	before := ""     // the one before it
+	// For each open (: whether a regular expression can follow its ), as in if (a) /b/.test(c). After any other ) a / is a division
+	var parens []bool
+	follows := func(next string) { before, word = word, next }
 	skipTo := func(i int, end string) int {
 		if n := strings.Index(source[i:], end); n >= 0 {
 			return i + n + len(end)
@@ -30,16 +47,18 @@ func jsCode(source string) (code []bool, sure int) {
 		if inTemplate {
 			switch {
 			case c == '\\':
-				i += 2
+				i = literal(i, i+2)
 			case c == '`':
-				inTemplate, word = false, "`"
-				i++
+				inTemplate = false
+				follows("`")
+				i = literal(i, i+1)
 			case strings.HasPrefix(rest, "${"):
-				inTemplate, word = false, "{"
+				inTemplate = false
+				follows("{")
 				braces = append(braces, 0)
-				i += 2
+				i = literal(i, i+2)
 			default:
-				i++
+				i = literal(i, i+1)
 			}
 			continue
 		}
@@ -51,41 +70,49 @@ func jsCode(source string) (code []bool, sure int) {
 			i = skipTo(i+2, "*/")
 			continue
 		case c == '"' || c == '\'':
-			i, word = endOfJSString(source, i), "\""
+			i = literal(i, endOfJSString(source, i))
+			follows("\"")
 			continue
 		case c == '/' && startsJSRegexp(word) && endOfJSRegexp(source, i) > 0:
-			i, word = endOfJSRegexp(source, i), "\""
+			i = literal(i, endOfJSRegexp(source, i))
+			follows("\"")
 			continue
-		case c == '/' && word == ")" && endOfJSRegexp(source, i) > 0:
-			// (a) / b / c or if (a) /b/.test(c)
-			sure = min(sure, i)
 		case c == '`':
 			inTemplate = true
-			i++
+			i = literal(i, i+1)
 			continue
+		case c == '(':
+			parens = append(parens, before != "." && slices.Contains([]string{"if", "while", "for", "with"}, word))
 		case c == '{' && len(braces) > 0:
 			braces[len(braces)-1]++
 		case c == '}' && len(braces) > 0:
 			if braces[len(braces)-1] == 0 {
 				braces = braces[:len(braces)-1]
 				inTemplate = true
-				i++
+				i = literal(i, i+1)
 				continue
 			}
 			braces[len(braces)-1]--
 		}
-		code[i] = true
+		kinds[i] = jsCodeByte
 		if !unicode.IsSpace(rune(c)) {
-			follows := i > 0 && code[i-1] // without a space
-			if follows && isJSWord(c) && isJSWord(source[i-1]) || follows && (c == '+' || c == '-') && word == string(c) {
+			isNext := i > 0 && kinds[i-1] == jsCodeByte // without a space
+			switch {
+			case isNext && isJSWord(c) && isJSWord(source[i-1]) || isNext && (c == '+' || c == '-') && word == string(c):
 				word += string(c)
-			} else {
-				word = string(c)
+			case c == ')' && len(parens) > 0:
+				follows(")")
+				if parens[len(parens)-1] {
+					follows(";") // a statement starts here
+				}
+				parens = parens[:len(parens)-1]
+			default:
+				follows(string(c))
 			}
 		}
 		i++
 	}
-	return code, sure
+	return kinds
 }
 
 func isJSWord(c byte) bool {
@@ -139,14 +166,13 @@ func endOfJSRegexp(source string, i int) int {
 	return 0
 }
 
-// replaceJSCode replaces the matches of a regular expression that start with code.
-// replace gets a match with its groups. What may be code counts if unsure says so.
-func replaceJSCode(source string, re *regexp.Regexp, unsure bool, replace func(groups []string) string) string {
-	code, sure := jsCode(source)
+// replaceJSCode replaces the matches of a regular expression that start with code. replace gets a match with its groups.
+func replaceJSCode(source string, re *regexp.Regexp, replace func(groups []string) string) string {
+	kinds := jsKinds(source)
 	var b strings.Builder
 	end := 0
 	for _, at := range re.FindAllStringSubmatchIndex(source, -1) {
-		if at[0] < len(code) && !code[at[0]] && !(unsure && at[0] >= sure) {
+		if at[0] < len(kinds) && kinds[at[0]] != jsCodeByte {
 			continue
 		}
 		groups := make([]string, len(at)/2)
@@ -160,4 +186,167 @@ func replaceJSCode(source string, re *regexp.Regexp, unsure bool, replace func(g
 		end = at[1]
 	}
 	return b.String() + source[end:]
+}
+
+// ---------------------------------------------------------------------------
+// What a file exports
+// ---------------------------------------------------------------------------
+
+// jsToken is a word or a sign of a JavaScript file.
+type jsToken struct {
+	text    string // of a literal "
+	newLine bool   // it is the first one on its line
+}
+
+// jsTokens returns the words and signs in a file. What is in the ${} of a template is in parentheses here.
+func jsTokens(source string) []jsToken {
+	kinds := jsKinds(source)
+	var tokens []jsToken
+	newLine := true
+	add := func(text string) {
+		tokens = append(tokens, jsToken{text, newLine})
+		newLine = false
+	}
+	for i := 0; i < len(source); {
+		c := source[i]
+		switch {
+		case c == '\n' && kinds[i] != jsLiteral:
+			newLine = true
+			i++
+		case kinds[i] == jsLiteral:
+			end := i + 1
+			for end < len(source) && kinds[end] == jsLiteral {
+				end++
+			}
+			opens, closes := end < len(source) && strings.HasSuffix(source[i:end], "${"), source[i] == '}'
+			if closes {
+				add(")")
+			} else {
+				add("\"")
+			}
+			if opens {
+				add("(")
+			}
+			i = end
+		case kinds[i] == jsCodeByte && isJSWord(c):
+			end := i + 1
+			for end < len(source) && kinds[end] == jsCodeByte && isJSWord(source[end]) {
+				end++
+			}
+			add(source[i:end])
+			i = end
+		case kinds[i] == jsCodeByte && !unicode.IsSpace(rune(c)):
+			add(source[i : i+1])
+			i++
+		default:
+			i++
+		}
+	}
+	return tokens
+}
+
+// JSExportNames finds out what a JavaScript file exports, in any of the ways that JavaScript has. The result reports whether it exports
+// a name. Where only a parser or another file can say that, as in export * from "./all.mjs" or export const { a: [b] } = c, the answer is
+// yes, and whoever loads the file finds out.
+func JSExportNames(source string) func(name string) bool {
+	tokens := jsTokens(source)
+	at := func(i int) string {
+		if i < len(tokens) {
+			return tokens[i].text
+		}
+		return ""
+	}
+	names, isAll := map[string]bool{}, false
+	// brackets adds all words from the bracket at i on to the one that closes it, and returns the place after that
+	brackets := func(i int, add func(i int)) int {
+		for depth := 0; i < len(tokens); i++ {
+			switch t := at(i); {
+			case strings.Contains("([{", t):
+				depth++
+			case strings.Contains(")]}", t):
+				if depth--; depth == 0 {
+					return i + 1
+				}
+			default:
+				add(i)
+			}
+		}
+		return i
+	}
+	for i := range tokens {
+		if at(i) != "export" || i > 0 && at(i-1) == "." {
+			continue
+		}
+		i++
+		if at(i) == "async" {
+			i++
+		}
+		switch at(i) {
+		case "*":
+			if at(i+1) == "as" {
+				names[at(i+2)] = true
+			} else {
+				isAll = true
+			}
+		case "{":
+			brackets(i, func(i int) {
+				if next := at(i + 1); next == "," || next == "}" { // a, or the b of a as b
+					names[at(i)] = true
+					isAll = isAll || at(i) == "\""
+				}
+			})
+		case "function", "class":
+			if i++; at(i) == "*" {
+				i++
+			}
+			names[at(i)] = true
+		case "const", "let", "var":
+			for i++; ; i++ { // one round for each definition
+				if t := at(i); t == "{" || t == "[" {
+					i = brackets(i, func(i int) { names[at(i)] = true })
+				} else {
+					names[t] = true
+					i++
+				}
+				if i = endOfJSDefinition(tokens, i); at(i) != "," {
+					break
+				}
+			}
+		}
+	}
+	return func(name string) bool { return isAll || names[name] }
+}
+
+// endOfJSDefinition returns where a definition of a const, let or var ends that has got its name: at a , or where the statement ends. That can
+// be a line break, if nothing goes on with the expression before it.
+func endOfJSDefinition(tokens []jsToken, i int) int {
+	depth := 0
+	for ; i < len(tokens); i++ {
+		t := tokens[i]
+		if depth == 0 && i > 0 && t.newLine && endsJSValue(tokens[i-1].text) && isJSWord(t.text[0]) && t.text != "in" && t.text != "instanceof" {
+			return i
+		}
+		switch t.text {
+		case "(", "[", "{":
+			depth++
+		case ")", "]", "}":
+			depth--
+		case ",", ";":
+			if depth == 0 {
+				return i
+			}
+		}
+		if depth < 0 {
+			return i
+		}
+	}
+	return i
+}
+
+// endsJSValue reports whether an expression can end with a word or sign.
+func endsJSValue(token string) bool {
+	if isJSWord(token[0]) {
+		return !slices.Contains([]string{"typeof", "in", "of", "delete", "void", "new", "instanceof", "yield", "await", "async", "extends", "class", "function"}, token)
+	}
+	return slices.Contains([]string{")", "]", "}", "\""}, token)
 }

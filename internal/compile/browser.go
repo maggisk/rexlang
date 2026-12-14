@@ -6,6 +6,7 @@ import (
 
 	"github.com/maggisk/rexlang/internal/codegen"
 	"github.com/maggisk/rexlang/internal/ir"
+	"github.com/maggisk/rexlang/internal/modules"
 	"github.com/maggisk/rexlang/internal/symbol"
 )
 
@@ -17,9 +18,19 @@ func (r *Result) JavaScript(mode string) (Files, error) {
 	if err != nil {
 		return nil, err
 	}
+	exports := map[*modules.File]func(string) bool{}
 	prog, err = r.onlyAvailable(prog, func(ext *symbol.Symbol) bool {
 		file := r.sourceOf(ext.Module).Companion
-		return !codegen.IsInJSRuntime(ext) && (file == nil || !codegen.MayExportInJS(file.Text, ext.Name))
+		if codegen.IsInJSRuntime(ext) {
+			return false
+		}
+		if file == nil {
+			return true
+		}
+		if exports[file] == nil {
+			exports[file] = codegen.JSExportNames(file.Text)
+		}
+		return !exports[file](ext.Name)
 	})
 	if err != nil {
 		return nil, err

@@ -104,6 +104,8 @@ func TestExternalsThatATargetDoesNotHave(t *testing.T) {
 			[]string{"Host.draw is not available on the browser target", "main → picture → Host.draw", "no file src/Host.mjs", "export function draw(a1, a2) {", `4|     draw n "x"`}},
 		{"a file without it", map[string]string{"src/Host.mjs": "// export function draw() {}\nexport const width = 5;\n"}, compile,
 			[]string{"Host.draw is not available on the browser target", "src/Host.mjs", "export function draw(a1, a2) {", `4|     draw n "x"`}},
+		{"a forgotten export without semicolons", map[string]string{"src/Host.mjs": "export const width = 1 + 4\nfunction draw(n, text) {\n    return width\n}\n"}, compile,
+			[]string{"Host.draw is not available on the browser target", "src/Host.mjs", `4|     draw n "x"`}},
 		{"a file with it", map[string]string{"src/Host.mjs": inJS}, compile, nil},
 		{"a constant", map[string]string{"src/Host.mjs": inJS, "src/Main.rex": "import Host (width)\n\nexport\nmain _ =\n    width\n"}, compile,
 			[]string{"Host.width is not available on the browser target", "export const width =", "5|     width"}},
