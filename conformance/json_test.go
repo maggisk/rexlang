@@ -29,7 +29,9 @@ func TestRandomJSON(t *testing.T) {
 		docs = append(docs, doc, g.broken(doc))
 	}
 	docs = append(docs, strings.Repeat("[", 1000)+strings.Repeat("]", 1000), strings.Repeat("[", 1001)+strings.Repeat("]", 1001),
-		strings.Repeat(`{"a":`, 1000)+"1"+strings.Repeat("}", 1000), strings.Repeat("\n[", 1001), strings.Repeat("[", 200000))
+		strings.Repeat(`{"a":`, 1000)+"1"+strings.Repeat("}", 1000), strings.Repeat("\n[", 1001), strings.Repeat("[", 200000),
+		// What is wrong in a value that another one replaces
+		`{"a": 1e400, "a": 1}`, `{"a": `+strings.Repeat("[", 1001)+strings.Repeat("]", 1001)+`, "a": 1}`, `{"a" : "x\":", "a": 1}`)
 
 	dir := t.TempDir()
 	var b strings.Builder

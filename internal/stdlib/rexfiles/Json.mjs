@@ -236,34 +236,53 @@ const hexOf = (c) => c.toString(16).padStart(4, "0");
 
 const shortened = (text) => text.length > 20 ? text.slice(0, 20) + "..." : text;
 
-const doubt = new Error("JSON.parse may not say the same");
+// viaJS lets JSON.parse do the work. It returns null if that fails, or could say something else than the parser here: half a pair stays one in
+// JavaScript, keys such as "1" come first wherever they were, a number that is too large is infinite, and what is in a value that another
+// one with the same key replaces is not there any more.
+function viaJS(s) {
+    if (/\\u[dD][89a-fA-F]/.test(s) || /^\s*\{\s*"[0-9]/.test(s)) return null;
+    let value;
+    try { value = JSON.parse(s); } catch { return null; }
+    let keys = 0, isSure = true;
+    const convert = (v, level) => {
+        if (typeof v === "string") return { $tag: "JStr", _0: v };
+        if (typeof v === "number") {
+            if (!Number.isFinite(v)) isSure = false;
+            return { $tag: "JNum", _0: v };
+        }
+        if (typeof v === "boolean") return { $tag: "JBool", _0: v };
+        if (v === null) return { $tag: "JNull" };
+        if (level === mostLevels) isSure = false;
+        if (!isSure) return null;
+        let list = null;
+        if (Array.isArray(v)) {
+            for (let i = v.length - 1; i >= 0; i--) list = { $tag: "Cons", head: convert(v[i], level + 1), tail: list };
+            return { $tag: "JArr", _0: list };
+        }
+        const names = Object.keys(v);
+        if (names.length > 0 && /^[0-9]/.test(names[0])) isSure = false;
+        keys += names.length;
+        for (let i = names.length - 1; i >= 0; i--) list = { $tag: "Cons", head: [names[i], convert(v[names[i]], level + 1)], tail: list };
+        return { $tag: "JObj", _0: list };
+    };
+    const json = convert(value, 0);
+    return isSure && keys === keysIn(s) ? json : null;
+}
 
-// fromJS makes a value of Rex of what JSON.parse returns.
-function fromJS(v, level) {
-    if (typeof v === "string") return { $tag: "JStr", _0: v };
-    if (typeof v === "number") {
-        if (!Number.isFinite(v)) throw doubt; // it was too large
-        return { $tag: "JNum", _0: v };
+// keysIn counts each " with a : after it. That is the number of keys in a JSON text, or more if a string looks like one.
+function keysIn(s) {
+    let n = 0;
+    for (let i = s.indexOf(":"); i >= 0; i = s.indexOf(":", i + 1)) {
+        let before = i - 1;
+        while (s.charCodeAt(before) <= 0x20) before--;
+        if (s.charCodeAt(before) === 0x22) n++;
     }
-    if (typeof v === "boolean") return { $tag: "JBool", _0: v };
-    if (v === null) return { $tag: "JNull" };
-    if (level === mostLevels) throw doubt;
-    let list = null;
-    if (Array.isArray(v)) {
-        for (let i = v.length - 1; i >= 0; i--) list = { $tag: "Cons", head: fromJS(v[i], level + 1), tail: list };
-        return { $tag: "JArr", _0: list };
-    }
-    const keys = Object.keys(v);
-    if (keys.length > 0 && /^[0-9]/.test(keys[0])) throw doubt; // keys such as "1" come first, wherever they were
-    for (let i = keys.length - 1; i >= 0; i--) list = { $tag: "Cons", head: [keys[i], fromJS(v[keys[i]], level + 1)], tail: list };
-    return { $tag: "JObj", _0: list };
+    return n;
 }
 
 export function jsonParse(s) {
-    // Half a pair stays one in JavaScript. And an object with ids as keys needs the parser here anyway
-    if (!/\\u[dD][89a-fA-F]/.test(s) && !/^\s*\{\s*"[0-9]/.test(s)) {
-        try { return { $tag: "Ok", _0: fromJS(JSON.parse(s), 0) }; } catch { /* the parser here knows better */ }
-    }
+    const json = viaJS(s);
+    if (json !== null) return { $tag: "Ok", _0: json };
     const r = new Reader(s);
     try {
         const json = r.value();
