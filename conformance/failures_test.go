@@ -478,41 +478,37 @@ func TestPrintInAPage(t *testing.T) {
 		{"a failure", `let _ = print "half"
     in 1 / zero`, "[half] [! error: division by zero] [main has returned]"},
 		{"while actors go on", `let
-        _ = spawn \_ -> work 3000000
+        _ = work 200
         _ = print "first"
     in 0`, "[main has returned] [first, after the work] [later]"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			writeFile(t, filepath.Join(dir, "main.rex"), `import Std:IO (print, println)
+			writeFile(t, filepath.Join(dir, "main.rex"), `import Std:DateTime (now, toMillis)
+import Std:IO (print, println)
 import Std:Process (spawn, send, receive, receiveTimeout)
 
 zero = 0
 
--- takes many turns, and more than one time slice
-work n =
-    let
-        me = spawn \me ->
-            let rec loop left =
-                if left == 0 then
-                    let
-                        _ = print ", after the work"
-                        _ = spawn \other -> let _ = receiveTimeout other 100 in print "later"
-                    in ()
-                else
-                    let _ = receive me
-                    in loop (left - 1)
-            in loop n
-        sender = spawn \_ ->
-            let rec loop left =
-                if left == 0 then
-                    ()
-                else
-                    let _ = send me ()
-                    in loop (left - 1)
-            in loop n
-    in ""
+-- takes several time slices
+work ms =
+    spawn \me ->
+        let start = toMillis (now ())
+        in
+        let rec loop _ =
+            let
+                _ = send me ()
+                _ = receive me
+            in
+            if toMillis (now ()) - start < ms then
+                loop ()
+            else
+                let
+                    _ = print ", after the work"
+                    _ = spawn \other -> let _ = receiveTimeout other 100 in print "later"
+                in ()
+        in loop ()
 
 export
 main _ =
