@@ -22,7 +22,8 @@ import (
 // TestLibraryOnBothTargets calls every export of the standard library with random arguments on both targets, and compares what
 // they return. The arguments are ordinary ones, empty ones, negative ones, very large ones and texts that are not ASCII. They
 // are made from the types of the exports, so a new export is called without a change here. If one has a type that this does
-// not know, the test says so.
+// not know, the test says so. And those of one call have to do with each other, since split or lookup say little about a text or a key that is
+// not there. The test also says so if nearly all calls of an export gave the same.
 //
 // REX_SEEDS=10-20 tries other programs, REX_ONLY=Math,List.map only calls these, and REX_KEEP=dir writes the programs there.
 func TestLibraryOnBothTargets(t *testing.T) {
