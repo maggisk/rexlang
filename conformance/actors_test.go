@@ -278,13 +278,17 @@ goroutine `
 func TestHostRunsFunctions(t *testing.T) {
 	files := map[string]string{
 		"rex.toml": "[package]\nname = \"app\"\n",
-		"src/Host.rex": `type Wrapped = Wrapped (Int -> Int)
+		"src/Host.rex": `import Std:Maybe (Maybe)
+
+type Wrapped = Wrapped (Int -> Int)
 
 export external apply : (Int -> Int) -> Int -> Int
 
 export external later : (Int -> Int) -> Int
 
 export external applyWrapped : Wrapped -> Int -> Int
+
+export external giveBack : (Int -> Int) -> Maybe (Int -> Int)
 
 export
 wrap f n = applyWrapped (Wrapped f) n
@@ -299,15 +303,19 @@ func app_Host_later(f any) int64 {
 	return (<-answer).(int64)
 }
 
+func app_Host_giveBack(f any) *any { return &f }
+
 func app_Host_applyWrapped(w any, n int64) int64 { return rex__apply(w.(Rex_Wrapped_Wrapped).F0, n).(int64) }
 `,
 		"src/Host.mjs": `export function apply(f, n) { return f(n); }
 export function later(f) { return f(5); }
 export function applyWrapped(w, n) { return w._0(n); }
+export function giveBack(f) { return { $tag: "Just", _0: f }; }
 `,
 		"src/Main.rex": `import Std:IO (println)
 import Std:Process (Pid, spawn, send, receive, receiveTimeout, call, tryCall)
-import Host (apply, later, wrap)
+import Std:Maybe (Just, Nothing)
+import Host (apply, later, wrap, giveBack)
 
 doubler = spawn \me ->
     let rec loop _ =
@@ -339,6 +347,13 @@ main _ =
     let
         _ = println "${apply double 1} ${later double} ${wrap double 7}"
         _ = println "${inActor (\me -> apply double 1 + receive me)}"
+        -- what the actor itself calls is the actor again, wherever the function was
+        _ = println "${inActor (\me ->
+            match giveBack (\n -> n + receive me)
+                when Just f ->
+                    f 1000
+                when Nothing ->
+                    0)}"
         _ = spawnAll [apply, wrap]
     in 0
 
@@ -373,7 +388,7 @@ waitFor pid = tryCall pid (\reply -> let _ = reply in 1)
 			}
 			r := run(t, dir, runTimeout, program[0], program[1:]...)
 			line := "in an actor: error: receive got the pid of another actor. Only an actor itself can take messages out of its mailbox\n"
-			if r.exit != 0 || r.stdout != "2 10 14\nOk 103\n" || r.stderr != line+line {
+			if r.exit != 0 || r.stdout != "2 10 14\nOk 103\nOk 1101\n" || r.stderr != line+line {
 				t.Error(r)
 			}
 		})

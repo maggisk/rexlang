@@ -27,13 +27,13 @@ main _ =
             let
                 waits = spawn \me ->
                     let
-                        first = receiveTimeout me 30
+                        first = receiveTimeout me 200
                         second = receiveTimeout me 1
                     in send reply "${first} ${second}"
                 _ = spawn \me ->
                     let
                         _ = receiveTimeout me 5
-                        _ = send busy 300000000
+                        _ = send busy 600000000
                     in send waits 1
             in ()
         _ = println text

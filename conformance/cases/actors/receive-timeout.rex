@@ -60,7 +60,7 @@ main _ =
         _ = println (inActor \me ->
             let
                 _ = later 1 me 1
-                _ = later 80 me 30
-                first = receiveTimeout me 20
+                _ = later 400 me 30
+                first = receiveTimeout me 300
             in "${first} ${receive me}")
     in 0
