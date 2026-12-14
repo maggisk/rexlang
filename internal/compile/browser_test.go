@@ -2,6 +2,7 @@ package compile
 
 import (
 	"context"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -80,6 +81,9 @@ main _ =
     in 0
 `,
 	}
+	// The same file with an import at its start, after a byte order mark
+	marked := maps.Clone(files)
+	marked["src/Shapes.mjs"] = "\ufeff" + files["src/Shapes.mjs"][strings.Index(files["src/Shapes.mjs"], "import {\n"):]
 	const want = "circle 3 [3], dot, nothing\n"
 	for _, tt := range []struct {
 		mode, file string
@@ -90,17 +94,19 @@ main _ =
 		{"global", "Main.js", []string{"Main.js"}},
 		{"global:App", "Main.js", []string{"Main.js"}},
 	} {
-		dir := project(t, files)
-		r := check(t, filepath.Join(dir, "src/Main.rex"), "browser")
-		out := filepath.Join(dir, "out")
-		if err := r.BuildJavaScript(out, tt.mode); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(filepath.Join(out, "Main.mjs"), filepath.Join(out, tt.file)); err != nil {
-			t.Fatal(err)
-		}
-		if got := node(t, out, tt.args...); got != want {
-			t.Errorf("%s: %s", tt.mode, got)
+		for _, files := range []map[string]string{files, marked} {
+			dir := project(t, files)
+			r := check(t, filepath.Join(dir, "src/Main.rex"), "browser")
+			out := filepath.Join(dir, "out")
+			if err := r.BuildJavaScript(out, tt.mode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(filepath.Join(out, "Main.mjs"), filepath.Join(out, tt.file)); err != nil {
+				t.Fatal(err)
+			}
+			if got := node(t, out, tt.args...); got != want {
+				t.Errorf("%s: %s", tt.mode, got)
+			}
 		}
 	}
 

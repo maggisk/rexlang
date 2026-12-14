@@ -23,7 +23,8 @@ func TestJSCode(t *testing.T) {
 		"`text":                                                            "",
 	} {
 		got := ""
-		for i, kind := range jsKinds(source) {
+		kinds, _ := jsKinds(source)
+		for i, kind := range kinds {
 			if kind == jsCodeByte {
 				got += source[i : i+1]
 			}
@@ -84,6 +85,26 @@ function private_() {}
 		{"divisions and regular expressions", "const x = (a) / 2 / 3; // it's\nif (x) /[`\"]/.test(y)\nexport const b = (c) / d, e = /, f/ // , g\n", "b e", "x c d f g"},
 		{"a template in a comment", "// `\nexport const a = 1; // `\n/* ` */ export function b() {}\n", "a b", ""},
 		{"a text as a name", "export { a as \"b c\" };\n", "a anything", ""},
+		// The files of the second review
+		{"a text at the end of a ${}", "export const px = (n) => `${n}px`,\n    visible = (on) => `${on ? \"block\" : \"none\"}`,\n    draw = (n) => n + 1;\n", "px visible draw", "on n"},
+		{"a text at its start", "export const px = (n) => `${\"x\" + n}`, draw = 1;\nlet a = `${'b'}`, c = 1;\n", "px draw", "n a c"},
+		{"a byte order mark", "\ufeffexport function draw(n) { return n + 1; }\n", "draw", "n"},
+		{"other white space", "export\u00a0const a = 1, b\u3000=\u2003`voilà`, voilà = 2\u2028let c = 1, d = 2\n// e\u2029export let\ufeffdraw = 3\n", "a b voilà draw", "c d e let"},
+		{"line ends of Windows", "export const a = 'b\\\r\n, c = `', draw = 1\r\nlet d, e\r\n", "a draw", "b c d e"},
+		{"a regular expression after default", "export default /`/\nexport const draw = 1\n", "draw", "default"},
+		{"a variable called of", "const of = 4, a = of / 2; b = `c/`\nfor (const x of /`,/[Symbol.split](b)) of / 2\nexport const d = of / 2, draw = `/` / of\n", "d draw", "of a b x"},
+		{"properties that are called like keywords", "const a = b.in / 2 / c?.of; d = `/`\nexport const name = a.class\nlet e, f\nexport const draw = a.if(1) / 2, g = `/`\n", "name draw g", "a b c d e f"},
+		{"async and of at the end of a line", "export const a = async\nlet b = 1, c = 2\nexport const d = of\nlet e, f\n", "a d", "b c e f async of"},
+
+		// What only a parser can read. The answer is yes then, and the engine says what is wrong, if something is
+		{"a division after a }", "export const a = { valueOf() { return 4; } } / 2, draw = 1 / 2;\n", "a draw", ""},
+		{"a template without an end", "export const a = `${b}`; `\n", "draw", ""},
+		{"a text without an end", "export const a = 'b\n", "draw", ""},
+		{"a comment without an end", "/* export const a = 1;\n", "draw", ""},
+		{"a bracket without an end", "export const a = (1;\n", "draw", ""},
+		{"a bracket too many", "export const a = 1);\n", "draw", ""},
+		{"a bracket that another one closes", "export const a = [1);\n", "draw", ""},
+
 		{"default", "export default function a() {}\nexport { b as default, default as c } from \"./x.mjs\"\n", "c", "a b"},
 	} {
 		has := JSExportNames(tt.source)

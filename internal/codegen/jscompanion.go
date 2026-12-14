@@ -131,7 +131,7 @@ func (c JSCompanion) withoutImports() (string, error) {
 			return fmt.Sprintf("const %s = %s;", name(groups[1]), asObject(text, JSExports(text)))
 		})
 	}
-	source := inline(jsNamedImport, c.Source, func(names string) string {
+	source := inline(jsNamedImport, strings.TrimPrefix(c.Source, "\ufeff"), func(names string) string {
 		return "{" + regexp.MustCompile(`\s+as\s+`).ReplaceAllString(names, ": ") + "}"
 	})
 	source = inline(jsWholeImport, source, func(name string) string { return name })
