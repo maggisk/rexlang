@@ -62,7 +62,8 @@ main _ =
 4. Whatever else a companion file throws, a panic in Go or an exception in JavaScript, ends the same things in the same way. But it keeps
    its stack trace, because the author of that file needs it.
 5. In a test, a failure ends that test only: `FAIL: name — error: boom`. Actors that it has started go on until all tests are done. If a constant
-   fails, no test runs.
+   fails, no test runs. A test that waits for ever fails too (14), but not in a native program with a companion file that could wake an actor: there
+   it ends the whole run with Go's message, and nothing says how the other tests went.
 
 `Std:Result.try` runs a function and returns `Err DivisionByZero` or `Err ModuloByZero` if it fails with one of these two, also if that happens in a
 function that this one calls. All other failures go through it.
@@ -98,7 +99,7 @@ function that this one calls. All other failures go through it.
 
     A companion file can wake an actor too, whenever it likes, if it knows something of the program: a function, a `Pid`, or a value of which it does not know
     what it is. Rex cannot see what such a file is going to do. So if a native program uses an external with one of these in its type, also inside of
-    other types or as a type parameter, then `main` just waits. If Go finds out that nothing can happen any more, it ends the program with its own message (`fatal error: all
+    other types or as a type parameter, then `main` just waits, and so does a test. If Go finds out that nothing can happen any more, it ends the program with its own message (`fatal error: all
     goroutines are asleep`) and exit code 2. If a companion file uses C, Go does not find out. The externals of the standard library do not count.
 
 ## Code that the host runs
@@ -113,8 +114,9 @@ has it from.
 
     Only `Result.try` ever makes a value of a failure. If the program calls a companion file or JavaScript (`jsCall`, `jsNew`, `jsGet`, `jsSet`), and that calls a function of the program before it
     returns, then a failure of this function goes through it to who called. So `jsCall` does not make an `Err` of it. JavaScript can catch it on the way, and that is its
-    decision: `jsCall "click"` on an element returns `Ok`, because a browser treats what a handler throws like in any other event. The line with `in an event
-    handler: ` is there then.
+    decision: `jsCall "click"` on an element returns `Ok`, because a browser treats what a handler throws like in any other event. So does `jsNew "Promise"`, because
+    a Promise keeps what its function throws. If nobody handles it there, the line with `in an event handler: ` is printed, also in Node.js without a page, and everything
+    else goes on.
 
     In a goroutine that a companion file in Go has started itself there is nobody to go to. Go ends the program with the message of a panic and exit code 2.
 

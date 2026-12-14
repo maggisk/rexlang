@@ -968,6 +968,83 @@ click("starts");
 	}
 }
 
+// TestPromisesInNode checks what happens in Node.js without a page if a Promise keeps an exception that nobody handles. A failure of the
+// program prints its line, and everything goes on. Anything else ends the program, as always there.
+func TestPromisesInNode(t *testing.T) {
+	const program = `import Std:IO (println)
+import Std:Js (jsNew, jsCallback)
+import Std:Process (Pid, spawn, send, receive, receiveTimeout, call)
+import Std:Result (Ok, Err)
+import Host (rejects, listens, catches)
+
+wait _ =
+    let pid = spawn \me ->
+            let
+                reply = receive me
+                _ = receiveTimeout me 20
+            in send reply 1
+    in call pid (\reply -> reply)
+
+fails _ =
+    match jsNew "Promise" [jsCallback (\_ -> error "in a Promise")]
+        when Ok _ ->
+            println "Ok"
+        when Err e ->
+            println e
+
+export
+main _ =
+    let
+        _ = fails ()
+        _ = wait ()
+        _ = HERE
+        _ = wait ()
+        _ = println "still here"
+        _ = fails ()
+        _ = wait ()
+    in 0
+`
+	const line = "in an event handler: error: in a Promise\n"
+	for _, tt := range []struct {
+		name, code, stdout, stderr string // stderr is what it starts with if the exit code is 1
+		exit                       int
+	}{
+		{"only failures", "()", "Ok\nstill here\nOk\n", line + line, 0},
+		{"an error of a companion file", "rejects ()", "Ok\n", line + "file:///", 1},
+		{"a companion file that handles it", "let _ = listens () in rejects ()", "Ok\nstill here\nOk\n",
+			line + "the companion file got TypeError: broken\n" + line + "the companion file got Error: error: in a Promise\n", 0},
+		{"a companion file that handles all exceptions", "let _ = catches () in rejects ()", "Ok\nstill here\nOk\n", line + "caught TypeError: broken\n" + line, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			for name, text := range map[string]string{
+				"rex.toml":     "[package]\nname = \"app\"\n",
+				"src/Main.rex": strings.Replace(program, "HERE", tt.code, 1),
+				"src/Host.rex": "export external rejects : () -> ()\n\nexport external listens : () -> ()\n\nexport external catches : () -> ()\n",
+				"src/Host.mjs": `export function rejects() { Promise.reject(new TypeError("broken")); }
+export function listens() { process.on("unhandledRejection", (e) => console.error("the companion file got " + e)); }
+export function catches() { process.on("uncaughtException", (e) => console.error("caught " + e)); }
+`,
+			} {
+				writeFile(t, filepath.Join(dir, name), text)
+			}
+			compiled, command := compile(t, dir, "browser", "src/Main.rex")
+			if compiled.exit != 0 {
+				t.Fatal(compiled)
+			}
+			r := run(t, dir, runTimeout, command[0], command[1:]...)
+			isRight := r.stderr == tt.stderr
+			if tt.exit == 1 {
+				isRight = strings.HasPrefix(r.stderr, tt.stderr) && strings.Contains(r.stderr, "\nTypeError: broken\n    at rejects ")
+			}
+			if r.exit != tt.exit || r.stdout != tt.stdout || !isRight {
+				t.Errorf("want %q, %q: %s", tt.stdout, tt.stderr, r)
+			}
+		})
+	}
+}
+
 // TestPageAfterFailure checks that nothing of a program runs once main has failed, also not for an event.
 func TestPageAfterFailure(t *testing.T) {
 	t.Parallel()

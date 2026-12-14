@@ -131,8 +131,8 @@ function $wake(task, value) {
 }
 
 // $run runs all tasks until everybody waits. An event calls this, so it is all done before that returns. If it takes
-// long, the rest comes later. Nothing should get out of $step, but if there is no stack left, something does. The next
-// event finds everything as it has to be.
+// long, the rest comes later. If JavaScript calls this when its stack is nearly full, $step can throw. Then the actor that had its turn is
+// lost: it never goes on, nobody hears of its end, and who calls it waits for ever. But all others go on with the next event.
 function $run() {
   if ($isRunning) return;
   $isRunning = true;

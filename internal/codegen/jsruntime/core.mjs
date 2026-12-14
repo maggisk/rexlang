@@ -160,13 +160,24 @@ function $jsToBool(v) { return $jsIs(typeof v === "boolean", "boolean", v); }
 
 // $listen is for programs with callbacks or with companion files that are not of the standard library. An event can call a
 // function that such a file has got from the program, and that can fail too. And if the program itself starts an event, as with
-// jsCall "click", the page does not let a failure of its handler through.
+// jsCall "click", the page does not let a failure of its handler through. Nor does a Promise, also without a page.
 function $listen() {
-  if (!$hasPage || typeof addEventListener !== "function") return;
+  if (!$hasPage) return process.on("unhandledRejection", $rejected);
+  if (typeof addEventListener !== "function") return;
   for (const type of ["error", "unhandledrejection"]) addEventListener(type, (event) => {
     const e = event.error ?? event.reason;
     if (!e?.isRexFailure) return; // the browser shows it
     console.error("in an event handler: " + $describe(e));
     event.preventDefault();
   });
+}
+
+// $rejected gets what nobody has handled in a Promise in Node.js. What is no failure of the program is rejected once more while this does not
+// listen, so Node.js does with it whatever it does in other programs. If somebody else listens, they have got it already.
+function $rejected(e) {
+  if (e?.isRexFailure) return console.error("in an event handler: " + $describe(e));
+  if (process.listenerCount("unhandledRejection") > 1) return;
+  process.off("unhandledRejection", $rejected);
+  Promise.reject(e);
+  setImmediate(() => process.on("unhandledRejection", $rejected));
 }
