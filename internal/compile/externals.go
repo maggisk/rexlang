@@ -3,8 +3,10 @@ package compile
 import (
 	"go/parser"
 	"go/token"
+	"os"
 	"regexp"
 	"slices"
+	"sync"
 
 	"github.com/maggisk/rexlang/internal/codegen"
 	"github.com/maggisk/rexlang/internal/diag"
@@ -71,22 +73,46 @@ func (r *Result) goCompanions(prog *ir.Program) ([]*modules.Module, error) {
 	return needed, nil
 }
 
+// companionFor returns the file that implements the externals of a module on a target, or nil. That can also be the target which the program is not for.
+func (r *Result) companionFor(target string, m *modules.Module) *modules.File {
+	if target == r.Target {
+		return m.Companion
+	}
+	if m.CompanionName == "" { // it has no externals, or it is in the standard library
+		return nil
+	}
+	file, isKnown := r.others[m]
+	if !isKnown {
+		ending := map[string]string{"native": ".go", "browser": ".mjs"}[target]
+		if text, err := os.ReadFile(nextTo(m, ending)); err == nil {
+			file = &modules.File{Text: string(text)}
+		}
+		if r.others == nil {
+			r.others = map[*modules.Module]*modules.File{}
+		}
+		r.others[m] = file
+	}
+	return file
+}
+
 // implementsInGo returns the module whose Go file has the function of an external, or nil. All Go files are one package, so that
 // can be another module than the one of the external.
 func (r *Result) implementsInGo(ext *symbol.Symbol) *modules.Module {
 	name := codegen.CompanionName(ext)
 	defines := func(m *modules.Module) bool {
-		file := m.Companion
-		if file == nil || definesInGo(file.Text, name) {
-			return file != nil
+		file := r.companionFor("native", m)
+		if file == nil {
+			return false
 		}
-		if r.inGo[file] == nil {
+		names, isKnown := r.inGo[file]
+		if !isKnown {
+			names = goNamesOf(file.Text)
 			if r.inGo == nil {
-				r.inGo = map[*modules.File]map[string]bool{}
+				r.inGo = map[*modules.File]goNames{}
 			}
-			r.inGo[file] = goDefinitions(file.Text)
+			r.inGo[file] = names
 		}
-		return r.inGo[file][name]
+		return names.usual[name] || names.all()[name]
 	}
 	if own := r.sourceOf(ext.Module); defines(own) {
 		return own
@@ -95,6 +121,21 @@ func (r *Result) implementsInGo(ext *symbol.Symbol) *modules.Module {
 		return r.Source.Modules[i]
 	}
 	return nil
+}
+
+// exportsInJS reports whether the JavaScript file of a module has the function of an external.
+func (r *Result) exportsInJS(ext *symbol.Symbol) bool {
+	file := r.companionFor("browser", r.sourceOf(ext.Module))
+	if file == nil {
+		return false
+	}
+	if r.inJS[file] == nil {
+		if r.inJS == nil {
+			r.inJS = map[*modules.File]func(string) bool{}
+		}
+		r.inJS[file] = codegen.JSExportNames(file.Text)
+	}
+	return r.inJS[file](ext.Name)
 }
 
 // checkNamesInGo makes sure that the Go file of a module can be a part of a program.
@@ -114,10 +155,20 @@ func (r *Result) sourceOf(id *symbol.Module) *modules.Module {
 	return r.Source.Modules[i]
 }
 
-// definesInGo reports whether a Go file defines something in the usual way. This
-// is much faster than parsing the file. If it says no, only goDefinitions knows.
-func definesInGo(text, name string) bool {
-	return regexp.MustCompile(`(?m)^(func|var|const) ` + regexp.QuoteMeta(name) + `\b`).MatchString(text)
+// goNames is what a Go file defines: functions, variables, constants and types.
+type goNames struct {
+	usual map[string]bool        // what a line starts with, such as func name. Finding these is much faster than parsing the file
+	all   func() map[string]bool // what a parser finds
+}
+
+var goDefinition = regexp.MustCompile(`(?m)^(?:func|var|const) ([\pL\pN_]+)`)
+
+func goNamesOf(text string) goNames {
+	names := goNames{map[string]bool{}, sync.OnceValue(func() map[string]bool { return goDefinitions(text) })}
+	for _, found := range goDefinition.FindAllStringSubmatch(text, -1) {
+		names.usual[found[1]] = true
+	}
+	return names
 }
 
 // goDefinitions returns what a Go file defines: functions, variables, constants and types. If it is not correct, everything before the error counts, and go build

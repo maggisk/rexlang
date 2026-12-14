@@ -41,6 +41,35 @@ func check(t *testing.T, path, target string) *Result {
 	return r
 }
 
+// The companion files for the other target are read once, also in a library with many externals.
+func TestCompanionsOfTheOtherTargetAreKept(t *testing.T) {
+	files := map[string]string{"rex.toml": "[package]\nname = \"lib\"\n"}
+	for _, module := range []string{"A", "B"} {
+		files["src/"+module+".rex"] = "export external f : Int -> Int\n\nexport external g : Int -> Int\n"
+	}
+	both := map[string]map[string]string{
+		"native":  {"src/A.mjs": "export const f = 1, g = 2;\n", "src/B.mjs": "export const f = 1, g = 2;\n"},
+		"browser": {"src/A.go": "package lib\n\nvar lib_A_f, lib_B_g = 1, 2\n\nfunc lib_A_g() {}\n", "src/B.go": "package lib\n\nfunc lib_B_f() {}\n"},
+	}
+	for target, others := range both {
+		maps.Copy(others, files)
+		t.Chdir(project(t, others))
+		p, err := CheckProject(".", target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 { // the second time without the files
+			found, err := p.CheckExternals()
+			if got := strings.Join(found, " "); got != "A.f A.g B.f B.g" || err != nil {
+				t.Errorf("for %s, only the other target has %q: %v", target, got, err)
+			}
+			for name := range others {
+				os.Remove(name)
+			}
+		}
+	}
+}
+
 // What is missing in Go files is reported where the external is, because the
 // program that go build sees is not what anybody wrote.
 func TestExternalsWithoutGoFunction(t *testing.T) {

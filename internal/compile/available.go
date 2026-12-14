@@ -3,7 +3,6 @@ package compile
 import (
 	"cmp"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -236,37 +235,16 @@ func (r *Result) isHere(ext *symbol.Symbol) bool {
 	if r.Target == "native" {
 		return r.implementsInGo(ext) != nil
 	}
-	if codegen.IsInJSRuntime(ext) {
-		return true
-	}
-	file := r.sourceOf(ext.Module).Companion
-	if file == nil {
-		return false
-	}
-	if r.inJS[file] == nil {
-		if r.inJS == nil {
-			r.inJS = map[*modules.File]func(string) bool{}
-		}
-		r.inJS[file] = codegen.JSExportNames(file.Text)
-	}
-	return r.inJS[file](ext.Name)
+	return codegen.IsInJSRuntime(ext) || r.exportsInJS(ext)
 }
 
 // isForOtherTarget reports whether the other target has an external that this one does not have. Those of the standard library are native.
 func (r *Result) isForOtherTarget(ext *symbol.Symbol) bool {
-	own := r.sourceOf(ext.Module)
-	if ext.Module.Package == symbol.StdPackage || own.CompanionName == "" {
-		return r.Target == "browser" && ext.Module.Package == symbol.StdPackage
+	if ext.Module.Package == symbol.StdPackage {
+		return r.Target == "browser"
 	}
 	if r.Target == "native" {
-		text, err := os.ReadFile(nextTo(own, ".mjs"))
-		return err == nil && codegen.JSExportNames(string(text))(ext.Name)
+		return r.exportsInJS(ext)
 	}
-	return slices.ContainsFunc(r.Source.Modules, func(m *modules.Module) bool { // all Go files of a package are one, see implementsInGo
-		if m.ID.Package != ext.Module.Package {
-			return false
-		}
-		text, err := os.ReadFile(nextTo(m, ".go"))
-		return err == nil && (definesInGo(string(text), codegen.CompanionName(ext)) || goDefinitions(string(text))[codegen.CompanionName(ext)])
-	})
+	return r.implementsInGo(ext) != nil
 }
