@@ -10,13 +10,25 @@
 
 # Step 3: backends on the typed program
 
-actors/call-an-actor-that-crashes | both | 3 | deadlock in Go; the crash itself reaches the caller in JavaScript
-actors/call-an-actor-that-has-finished | both | 3 | deadlock in Go, undefined in JavaScript
+actors/answer-from-another-actor | browser | 3 | no tryCall
+actors/call-an-actor-that-crashes | browser | 3 | the crash itself reaches the caller
+actors/call-an-actor-that-has-finished | browser | 3 | the result is undefined
+actors/constants-that-wait | browser | 3 | no receiveTimeout
 actors/crash-does-not-spread | browser | 3 | the crash reaches whoever sent the message
-actors/mailbox-has-no-limit | native | 3 | blocks after 1024 unread messages
+actors/long-loops | browser | 3 | uses stack for each message
+actors/main-ends-first | browser | 3 | no receiveTimeout
+actors/main-tries-for-ever | browser | 3 | no tryCall
+actors/main-waits-for-ever | browser | 3 | no receiveTimeout
+actors/methods-that-wait | browser | 3 | receive gives undefined unless it is the whole value of a let
+actors/monitor | browser | 3 | no monitor
+actors/own-mailbox-only | browser | 3 | no check
 actors/receive-in-helper | browser | 3 | receive gives undefined unless it is the whole value of a let
 actors/receive-in-if | browser | 3 | receive gives undefined unless it is the whole value of a let
-actors/receive-from-another-actor | both | 3 | reads the mailbox of the caller instead, which can hold values of another type
+actors/receive-in-a-constant | browser | 3 | no check
+actors/receive-in-main | browser | 3 | no check
+actors/receive-timeout | browser | 3 | no receiveTimeout
+actors/try-call | browser | 3 | no tryCall
+actors/waiting-everywhere | browser | 3 | receive gives undefined unless it is the whole value of a let
 data/print-does-not-end-the-line | browser | 3 | print ends the line
 stdlib/bitwise | browser | 3 | no JavaScript version
 stdlib/datetime | browser | 3 | the same, and now has no JavaScript version
@@ -47,8 +59,9 @@ internal/stdlib/rexfiles/List.rex: sort | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/List.rex: sortBy | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/List.rex: sortWith | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/Parallel.rex: numCPU is positive | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Process.rex: monitor type checks | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Process.rex: receiveTimeout type checks | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Process.rex: monitor | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Process.rex: receiveTimeout | browser | 3 | no JavaScript version
+internal/stdlib/rexfiles/Process.rex: tryCall | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/Random.rex: deterministic sequence | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/Random.rex: float range | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/Random.rex: int range | browser | 3 | no JavaScript version
@@ -96,6 +109,7 @@ Std:Net.tcpWrite | browser | 3 | compiles, though browsers cannot offer it
 Std:Parallel.numCPU | browser | 3 | no JavaScript version
 Std:Process.monitor | browser | 3 | no JavaScript version
 Std:Process.receiveTimeout | browser | 3 | no JavaScript version
+Std:Process.tryCall | browser | 3 | no JavaScript version
 Std:Random.randomBool | browser | 3 | no JavaScript version
 Std:Random.randomFloat | browser | 3 | no JavaScript version
 Std:Random.randomInt | browser | 3 | no JavaScript version

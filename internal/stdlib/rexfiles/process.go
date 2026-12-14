@@ -2,33 +2,27 @@
 
 package main
 
-import "time"
+// The functions for actors are part of the runtime (actors.go), because other companion files use them too.
 
-// Process companions are thin wrappers around the concurrency runtime
-// defined in the generated main.go (rex_spawn, rex_send, rex_call, rexGetSelf).
+func Std_Process_spawn(f any) any                      { return rex_spawn(f) }
+func Std_Process_send(pid, msg any) any                { return rex_send(pid, msg) }
+func Std_Process_receive(me any) any                   { return rex_receive(me) }
+func Std_Process_receiveTimeout(me any, ms int64) *any { return rex_receiveTimeout(me, ms) }
+func Std_Process_monitor(watcher, target, msg any)     { rex_monitor(watcher, target, msg) }
 
-func Std_Process_spawn(f any) any      { return rex_spawn(f) }
-func Std_Process_send(pid, msg any) any { return rex_send(pid, msg) }
-func Std_Process_receive(_ any) any    { return <-rexGetSelf().ch }
-func Std_Process_call(pid, fn any) any { return rex_call(pid, fn) }
-
-// monitor watches target and sends msg to watcher when target exits.
-func Std_Process_monitor(watcher, target, msg any) any {
-	go func() {
-		<-target.(*RexPid).done
-		watcher.(*RexPid).ch <- msg
-	}()
-	return nil
+func Std_Process_call(target, f any) any {
+	answer, ok := rex_call(target, f, "call")
+	if !ok {
+		panic(rex_fail("call got no answer, because the actor has ended"))
+	}
+	return answer
 }
 
-// receiveTimeout waits up to ms milliseconds for a message.
-// Returns *any (non-nil = Just, nil = Nothing) — the codegen's Maybe wrapper handles conversion.
-func Std_Process_receiveTimeout(_ any, ms any) *any {
-	timeout := time.Duration(ms.(int64)) * time.Millisecond
-	select {
-	case msg := <-rexGetSelf().ch:
-		return &msg
-	case <-time.After(timeout):
-		return nil
+// The result is made here, because the error is no String.
+func Std_Process_tryCall(target, f any) any {
+	answer, ok := rex_call(target, f, "tryCall")
+	if !ok {
+		return Rex_Result_Err{F0: Rex_CallError_ActorDied{}}
 	}
+	return Rex_Result_Ok{F0: answer}
 }

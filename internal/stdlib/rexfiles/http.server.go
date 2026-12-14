@@ -6,12 +6,19 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 )
 
 // Std_Http_Server_httpServe starts an HTTP server.
 // The handler is a Rex closure: Request -> Response.
 // Returns error for the standard Result () String wrapper.
 func Std_Http_Server_httpServe(port int64, handler any) error {
+	addr := fmt.Sprintf(":%d", port)
+	fmt.Printf("Listening on http://localhost:%d\n", port)
+	return http.ListenAndServe(addr, rexHTTPHandler(handler))
+}
+
+func rexHTTPHandler(handler any) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		// Build header list
@@ -40,8 +47,12 @@ func Std_Http_Server_httpServe(port int64, handler any) error {
 			Query:   query,
 		}
 
-		respV := rex__apply(handler, req)
-		resp := respV.(Rex_Response)
+		var resp Rex_Response
+		if failed := rexCatch(func() { resp = rex__apply(handler, req).(Rex_Response) }); failed != "" {
+			fmt.Fprintln(os.Stderr, "in an HTTP handler: "+failed)
+			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+			return
+		}
 
 		// Write response headers
 		if hdrs, ok := resp.Headers.(*RexList); ok {
@@ -66,8 +77,5 @@ func Std_Http_Server_httpServe(port int64, handler any) error {
 			w.Write([]byte(body))
 		}
 	})
-
-	addr := fmt.Sprintf(":%d", port)
-	fmt.Printf("Listening on http://localhost:%d\n", port)
-	return http.ListenAndServe(addr, mux)
+	return mux
 }

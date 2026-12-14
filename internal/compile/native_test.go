@@ -329,7 +329,7 @@ func TestBuildGoTwice(t *testing.T) {
 	if err := check(t, filepath.Join(dir, "src/Main.rex"), "native").BuildGoIn(out, binary); err != nil {
 		t.Fatal(err)
 	}
-	if got := names(); !slices.Equal(got, []string{"app_nat_rex.go", "externals.go", "extra.go", "go.mod", "main.go", "notes.txt", "runtime.go"}) {
+	if got := names(); !slices.Equal(got, []string{"actors.go", "app_nat_rex.go", "externals.go", "extra.go", "go.mod", "main.go", "notes.txt", "runtime.go", "who"}) {
 		t.Errorf("first: %v", got)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "src/Main.rex"), []byte(hello("second")), 0644); err != nil {
@@ -339,7 +339,7 @@ func TestBuildGoTwice(t *testing.T) {
 	if err := r.BuildGoIn(out, binary); err != nil {
 		t.Fatal(err)
 	}
-	if got := names(); !slices.Equal(got, []string{"externals.go", "extra.go", "go.mod", "main.go", "notes.txt", "runtime.go", "std_io_rex.go"}) {
+	if got := names(); !slices.Equal(got, []string{"actors.go", "externals.go", "extra.go", "go.mod", "main.go", "notes.txt", "runtime.go", "std_io_rex.go", "who"}) {
 		t.Errorf("second: %v", got)
 	}
 	if got, err := exec.Command(binary).Output(); string(got) != "second\n" || err != nil {

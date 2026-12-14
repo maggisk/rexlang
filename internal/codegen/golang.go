@@ -468,15 +468,6 @@ func tupleSizes(modules []*core.Module) map[int]bool {
 }
 
 // ---------------------------------------------------------------------------
-// Runtime helpers
-// ---------------------------------------------------------------------------
-
-// RuntimeSource returns the static Go runtime extracted to every build directory.
-func RuntimeSource() string {
-	return runtimeSource
-}
-
-// ---------------------------------------------------------------------------
 // Dictionaries
 // ---------------------------------------------------------------------------
 
@@ -682,6 +673,9 @@ func (g *goGen) emitDExternal(sym *symbol.Symbol) {
 	}
 	call := fmt.Sprintf("%s(%s)", name, strings.Join(args, ", "))
 	g.w("func %s%s {", g.names[sym], head)
+	if !isInGoRuntime(sym) && slices.ContainsFunc(e.params, func(p types.Type) bool { return g.holdsFunction(p, nil) }) {
+		g.w("\tdefer rexEnterHost()()")
+	}
 	switch returnKind(e.retType) {
 	case "maybe":
 		g.w("\tval := %s", call)
@@ -704,6 +698,29 @@ func (g *goGen) emitDExternal(sym *symbol.Symbol) {
 		}
 	}
 	g.w("}\n")
+}
+
+// isInGoRuntime reports whether an external is a part of the language that only looks like a companion function. If
+// it calls a function that it gets, that is like any other call in the program.
+func isInGoRuntime(s *symbol.Symbol) bool {
+	return s.Module.IsStd("Process") || s.Module.IsStd("Result")
+}
+
+// holdsFunction reports whether there can be a function in a value of a type that somebody can call who
+// knows the type. inside has the types that this one is in.
+func (g *goGen) holdsFunction(ty types.Type, inside []*symbol.Symbol) bool {
+	con, _ := ty.(types.TCon)
+	if con.Sym == symbol.Fun || slices.ContainsFunc(con.Args, func(arg types.Type) bool { return g.holdsFunction(arg, inside) }) {
+		return true
+	}
+	declared := g.of[con.Sym]
+	if declared == nil || slices.Contains(inside, con.Sym) {
+		return false
+	}
+	inside = append(inside, con.Sym)
+	return slices.ContainsFunc(declared.decl.Ctors, func(c *core.Ctor) bool {
+		return slices.ContainsFunc(c.Args, func(arg types.Type) bool { return g.holdsFunction(arg, inside) })
+	})
 }
 
 // fromCompanion returns what the companion function of an external gives as a value of a Go type. It can have

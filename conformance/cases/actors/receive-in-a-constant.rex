@@ -1,7 +1,4 @@
--- A pid says what its own mailbox contains. Reading the caller's mailbox instead
--- would take whatever is there for an Int.
--- expect:
---   start
+-- The same goes for constants. Then main does not start.
 -- fails:
 --   error: receive got the pid of another actor. Only an actor itself can take messages out of its mailbox
 
@@ -11,9 +8,9 @@ import Std:Process (Pid, spawn, receive)
 numbers : Pid Int
 numbers = spawn \_ -> ()
 
+first = receive numbers
+
 export
 main _ =
-    let
-        _ = println "start"
-        _ = println "${receive numbers + 1}"
+    let _ = println "${first}"
     in 0

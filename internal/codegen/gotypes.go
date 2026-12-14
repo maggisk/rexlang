@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/ir"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
@@ -87,6 +88,7 @@ const (
 type goType struct {
 	name  string
 	kind  goKind
+	decl  *core.Type
 	ctors []*goCtor // of a record the only one
 }
 
@@ -117,7 +119,7 @@ type goTypes struct {
 func newGoTypes(declared []ir.DType, names map[*symbol.Symbol]goTypeNames) *goTypes {
 	g := &goTypes{of: map[*symbol.Symbol]*goType{}, ctors: map[*symbol.Symbol]*goCtor{}, kinds: map[string]goKind{}}
 	for _, d := range declared {
-		t := &goType{name: names[d.Sym].name, kind: goInterface}
+		t := &goType{name: names[d.Sym].name, kind: goInterface, decl: d.Decl}
 		switch {
 		case d.Record != nil && d.Public:
 			t.kind = goStruct

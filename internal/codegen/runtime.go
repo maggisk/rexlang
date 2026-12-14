@@ -1,18 +1,45 @@
 package codegen
 
-// runtimeSource is the static Go runtime that gets extracted to every build directory.
-// It provides types and helpers that companion files and generated code both depend on.
+import (
+	"embed"
+	"io/fs"
+	"strings"
+)
+
+// goRuntime has the part of the runtime that runs actors, and the package who that it needs.
+//
+//go:embed goruntime/actors.go goruntime/who/*.go goruntime/who/*.s
+var goRuntime embed.FS
+
+// RuntimeFiles returns the files that are the same in every native program, by name.
+func RuntimeFiles() map[string]string {
+	files := map[string]string{"runtime.go": runtimeSource}
+	err := fs.WalkDir(goRuntime, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		text, err := goRuntime.ReadFile(path)
+		files[strings.TrimPrefix(path, "goruntime/")] = strings.TrimPrefix(string(text), "//go:build ignore\n\n")
+		return err
+	})
+	if err != nil {
+		panic(err) // the files are part of this package
+	}
+	return files
+}
+
+// runtimeSource provides types and helpers that companion files and generated code both depend on.
 const runtimeSource = `package main
 
 import (
 	"fmt"
 	"math"
 	"os"
-	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
-	"sync"
+
+	"rex_program/who"
 )
 
 // ---------------------------------------------------------------------------
@@ -205,6 +232,7 @@ func rexCatch(run func()) (failed string) {
 
 // rexMain runs a program: first its constants, then main, whose result is the exit code.
 func rexMain(constants func(), main func() int64) {
+	rexMainRunner = who.Runs()
 	code := int64(1)
 	failed := rexCatch(func() {
 		constants()
@@ -225,6 +253,7 @@ type rexTest struct {
 // rexTests runs the tests of which the name contains the first argument of the program, or all. What it prints is
 // the same as in JavaScript (emitTestRunner in javascript_testmode.go).
 func rexTests(constants func(), tests []rexTest) {
+	rexMainRunner = who.Runs()
 	if failed := rexCatch(constants); failed != "" {
 		fmt.Fprintf(os.Stderr, "FAIL: the tests did not start — %s\n", failed)
 		os.Exit(1)
@@ -265,85 +294,5 @@ func rex__apply(f any, arg any) any {
 	default:
 		panic("rex__apply: not a function")
 	}
-}
-
-// ---------------------------------------------------------------------------
-// Actor runtime
-// ---------------------------------------------------------------------------
-
-type RexPid struct {
-	ch   chan any
-	id   int64
-	done chan struct{} // closed when the goroutine exits (for monitoring)
-}
-
-var rexPidCounter int64
-var rexPidMu sync.Mutex
-
-var rexGoroutineSelf sync.Map
-
-func rexNextPidID() int64 {
-	rexPidMu.Lock()
-	rexPidCounter++
-	id := rexPidCounter
-	rexPidMu.Unlock()
-	return id
-}
-
-var rexMainPid = &RexPid{ch: make(chan any, 1024), id: 0, done: make(chan struct{})}
-
-func rexGoroutineID() int64 {
-	var buf [64]byte
-	n := runtime.Stack(buf[:], false)
-	s := string(buf[:n])
-	s = s[len("goroutine "):]
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			s = s[:i]
-			break
-		}
-	}
-	id, _ := strconv.ParseInt(s, 10, 64)
-	return id
-}
-
-func init() {
-	rexGoroutineSelf.Store(rexGoroutineID(), rexMainPid)
-}
-
-func rexGetSelf() *RexPid {
-	v, ok := rexGoroutineSelf.Load(rexGoroutineID())
-	if !ok { return rexMainPid }
-	return v.(*RexPid)
-}
-
-func rex_spawn(f any) any {
-	pid := &RexPid{ch: make(chan any, 1024), id: rexNextPidID(), done: make(chan struct{})}
-	go func() {
-		gid := rexGoroutineID()
-		rexGoroutineSelf.Store(gid, pid)
-		defer close(pid.done)
-		defer rexGoroutineSelf.Delete(gid)
-		defer func() {
-			if r := recover(); r != nil {
-				fmt.Fprintln(os.Stderr, r)
-			}
-		}()
-		f.(func(any) any)(pid)
-	}()
-	return pid
-}
-
-func rex_send(pid any, msg any) any {
-	pid.(*RexPid).ch <- msg
-	return nil
-}
-
-func rex_call(targetPid any, msgFn any) any {
-	replyPid := &RexPid{ch: make(chan any, 1), id: rexNextPidID(), done: make(chan struct{})}
-	fn := msgFn.(func(any) any)
-	msg := fn(replyPid)
-	targetPid.(*RexPid).ch <- msg
-	return <-replyPid.ch
 }
 `

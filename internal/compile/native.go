@@ -45,11 +45,9 @@ func (r *Result) Go() (Files, error) {
 	if err != nil {
 		return nil, errorf("%v", err)
 	}
-	files := Files{
-		"main.go":    code.Main,
-		"runtime.go": codegen.RuntimeSource(),
-		"go.mod":     goMod("rex_program", r.goRequires()),
-	}
+	files := Files(codegen.RuntimeFiles())
+	files["main.go"] = code.Main
+	files["go.mod"] = goMod("rex_program", r.goRequires()) // who is imported by that name
 	if code.Externals != "" {
 		files[externalsFile] = code.Externals
 	}
