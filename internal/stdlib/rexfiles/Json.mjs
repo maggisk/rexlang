@@ -269,15 +269,38 @@ function viaJS(s) {
     return isSure && keys === keysIn(s) ? json : null;
 }
 
-// keysIn counts each " with a : after it. That is the number of keys in a JSON text, or more if a string looks like one.
+// keysIn returns how many keys a right JSON text has: each " that ends a string and has a : after it. What is in front of such a " nearly always
+// says that it is an end. If not, the strings before it do, but only those since the last place that is known not to be in a string.
 function keysIn(s) {
-    let n = 0;
+    let n = 0, outside = 0;
     for (let i = s.indexOf(":"); i >= 0; i = s.indexOf(":", i + 1)) {
-        let before = i - 1;
-        while (s.charCodeAt(before) <= 0x20) before--;
-        if (s.charCodeAt(before) === 0x22) n++;
+        let quote = i - 1;
+        while (s.charCodeAt(quote) <= 0x20) quote--;
+        if (s.charCodeAt(quote) !== 0x22) continue;
+        const before = s[quote - 1];
+        if (before === "\\" || before === "," || before === ":" || before === "[" || before === "{" || !(before > " ")) {
+            while (outside <= quote) { // from one string to the next
+                const start = s.indexOf('"', outside);
+                if (start >= quote) break;
+                outside = endOfString(s, start);
+            }
+            if (outside !== quote + 1) continue; // it starts one, or it is in one after a backslash
+        }
+        n++;
+        outside = i + 1;
     }
     return n;
+}
+
+// endOfString returns the place after a string that starts somewhere.
+function endOfString(s, start) {
+    let end = start;
+    for (;;) {
+        end = s.indexOf('"', end + 1);
+        let backslashes = 0;
+        while (s[end - 1 - backslashes] === "\\") backslashes++;
+        if (backslashes % 2 === 0) return end + 1;
+    }
 }
 
 export function jsonParse(s) {

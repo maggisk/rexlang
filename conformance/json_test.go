@@ -18,11 +18,7 @@ import (
 // say the same, and Go's own package says which documents are right and what is in them. REX_SEEDS=5-5 tries others.
 func TestRandomJSON(t *testing.T) {
 	t.Parallel()
-	seed := int64(1)
-	if from, _, ok := strings.Cut(os.Getenv("REX_SEEDS"), "-"); ok {
-		seed, _ = strconv.ParseInt(from, 10, 64)
-	}
-	g := &jsonGen{rand.New(rand.NewSource(seed))}
+	g := newJSONGen()
 	var docs []string
 	for range 600 {
 		doc := g.value(4)
@@ -82,6 +78,76 @@ main _ =
 	}
 	if wrong < len(docs)/5 || wrong > len(docs)*2/3 {
 		t.Errorf("%d of %d documents are wrong", wrong, len(docs))
+	}
+}
+
+// TestKeysInJSON checks how Json.mjs finds out whether a key is there twice: it counts the keys in the text. If the number is too large, that only takes
+// time, but if it is too small, a mistake in a value that another one replaces could be missed.
+func TestKeysInJSON(t *testing.T) {
+	t.Parallel()
+	source, err := os.ReadFile(stdlibDir + "/Json.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := newJSONGen()
+	var docs []string
+	var want []int
+	for range 3000 {
+		doc := g.value(4)
+		docs, want = append(docs, doc), append(want, keysIn(doc))
+	}
+	dir := t.TempDir()
+	list, err := json.Marshal(docs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "docs.json"), string(list))
+	writeFile(t, filepath.Join(dir, "Json.mjs"), string(source)+"\nexport { keysIn };\n")
+	writeFile(t, filepath.Join(dir, "count.mjs"), `import { readFileSync } from "node:fs";
+import { keysIn } from "./Json.mjs";
+console.log(JSON.stringify(JSON.parse(readFileSync("docs.json", "utf8")).map(keysIn)));
+`)
+	r := run(t, dir, runTimeout, "node", "count.mjs")
+	var got []int
+	if err := json.Unmarshal([]byte(r.stdout), &got); err != nil || len(got) != len(want) {
+		t.Fatal(r)
+	}
+	wrong := 0
+	for i, doc := range docs {
+		if got[i] != want[i] && wrong < 5 {
+			wrong++
+			t.Errorf("%d keys, want %d: %.300q", got[i], want[i], doc)
+		}
+	}
+}
+
+// keysIn counts the keys in a document, also those that are there twice.
+func keysIn(doc string) int {
+	d := json.NewDecoder(strings.NewReader(doc))
+	d.UseNumber()
+	n := 0
+	var inObject []bool
+	isKey := false // the next token is one, if it is in an object
+	for {
+		token, err := d.Token()
+		if err != nil {
+			return n
+		}
+		depth := len(inObject)
+		switch token {
+		case json.Delim('{'), json.Delim('['):
+			inObject, isKey = append(inObject, token == json.Delim('{')), true
+			continue
+		case json.Delim('}'), json.Delim(']'):
+			inObject, isKey = inObject[:depth-1], true
+			continue
+		}
+		if depth > 0 && inObject[depth-1] {
+			if isKey {
+				n++
+			}
+			isKey = !isKey
+		}
 	}
 }
 
@@ -158,6 +224,14 @@ func canonical(doc string) (string, bool) {
 
 type jsonGen struct{ *rand.Rand }
 
+func newJSONGen() *jsonGen {
+	seed := int64(1)
+	if from, _, ok := strings.Cut(os.Getenv("REX_SEEDS"), "-"); ok {
+		seed, _ = strconv.ParseInt(from, 10, 64)
+	}
+	return &jsonGen{rand.New(rand.NewSource(seed))}
+}
+
 func (g *jsonGen) pick(choices ...string) string { return choices[g.Intn(len(choices))] }
 
 func (g *jsonGen) space() string { return g.pick("", "", "", "", " ", "\n", "\t", "\r\n", "  ") }
@@ -166,7 +240,8 @@ func (g *jsonGen) str() string {
 	var b strings.Builder
 	for range g.Intn(6) {
 		b.WriteString(g.pick("a", "b", "1", "é", "日本", "😀", " ", "/", `\n`, `\"`, `\\`, `\/`, `\b\f\r\t`, `\u0000`, `\u001F`, `\u00e9`, `\ud83d\ude00`, `\uD83D`, `\ude00`, `\ud83d\n`, `\ud83d\u0041`,
-			`\ud83d\ud83d\ude00`, "\x7f", "\u2028", "__proto__", "\ufeff", "'", "{", "]"))
+			`\ud83d\ud83d\ude00`, "\x7f", "\u2028", "__proto__", "\ufeff", "'", "{", "]",
+			":", ",", `\":`, `\\`, ` :`))
 	}
 	return `"` + b.String() + `"`
 }
