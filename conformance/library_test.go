@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"fmt"
+	"hash/fnv"
 	"math"
 	"math/rand"
 	"os"
@@ -23,7 +24,7 @@ import (
 // they return. The arguments are ordinary ones, empty ones, negative ones, very large ones and texts that are not ASCII. They
 // are made from the types of the exports, so a new export is called without a change here. If one has a type that this does
 // not know, the test says so. And those of one call have to do with each other, since split or lookup say little about a text or a key that is
-// not there. The test also says so if nearly all calls of an export gave the same.
+// not there. The test also says so if nearly all calls of an export gave the same. A new export does not change the calls of the others.
 //
 // REX_SEEDS=10-20 tries other programs, REX_ONLY=Math,List.map only calls these, and REX_KEEP=dir writes the programs there.
 func TestLibraryOnBothTargets(t *testing.T) {
@@ -38,40 +39,56 @@ func TestLibraryOnBothTargets(t *testing.T) {
 	}
 	var lock sync.Mutex
 	results := map[string]map[string]int{} // how often the calls of each export gave what
+	compare := func(t *testing.T, exports []libraryExport, seed, more int) {
+		calls, output := compareLibrary(t, exports, seed, more)
+		lock.Lock()
+		defer lock.Unlock()
+		for i, c := range calls {
+			if results[c.of.String()] == nil {
+				results[c.of.String()] = map[string]int{}
+			}
+			results[c.of.String()][output[i]]++
+		}
+	}
 	t.Run("seeds", func(t *testing.T) {
 		for seed := first; seed < last; seed++ {
 			t.Run(fmt.Sprint(seed), func(t *testing.T) {
 				t.Parallel()
-				calls, output := compareLibrary(t, exports, int64(seed))
-				lock.Lock()
-				defer lock.Unlock()
-				for i, c := range calls {
-					if results[c.of.String()] == nil {
-						results[c.of.String()] = map[string]int{}
-					}
-					results[c.of.String()][output[i]]++
-				}
+				compare(t, exports, seed, 0)
 			})
 		}
 	})
 
 	// A call that looks for something that is not there compares next to nothing. So a tenth of the calls at least has to give something else than
 	// the rest
-	for _, e := range exports {
-		name := e.String()
-		most, all, result := 0, 0, ""
-		for text, n := range results[name] {
+	mostOf := func(e libraryExport) (most, all int, result string) {
+		for text, n := range results[e.String()] {
 			if all += n; n > most {
 				most, result = n, text
 			}
 		}
-		why, isException := alwaysTheSame[name]
+		return most, all, result
+	}
+	var inDoubt []libraryExport
+	for _, e := range exports {
+		most, all, _ := mostOf(e)
+		why, isException := alwaysTheSame[e.String()]
 		switch {
-		case byHand[name] != nil:
+		case byHand[e.String()] != nil:
 		case isException && most < all:
-			t.Errorf("not all calls of %s gave the same, although alwaysTheSame says so: %s", name, why)
+			t.Errorf("not all calls of %s gave the same, although alwaysTheSame says so: %s", e, why)
 		case !isException && most*10 > all*9:
-			t.Errorf("%d of %d calls of %s gave the same, so they compare next to nothing: %s\nTeach callGen to make arguments that have to do with each other", most, all, name, result)
+			inDoubt = append(inDoubt, e)
+		}
+	}
+	if len(inDoubt) == 0 {
+		return
+	}
+	// With as few calls as these, that can be chance: nobody has to look at 19 of 20 for a function that gives the same in 8 of 10. 500 more calls decide it
+	t.Run("in doubt", func(t *testing.T) { compare(t, inDoubt, last, 500) })
+	for _, e := range inDoubt {
+		if most, all, result := mostOf(e); most*10 > all*9 {
+			t.Errorf("%d of %d calls of %s gave the same, so they compare next to nothing: %s\nTeach callGen to make arguments that have to do with each other", most, all, e, result)
 		}
 	}
 }
@@ -119,6 +136,8 @@ var byHand = map[string][]string{
 var (
 	// These come from the host, and the last digits can differ
 	nearly = []string{"Math.sin", "Math.cos", "Math.tan", "Math.asin", "Math.acos", "Math.atan", "Math.atan2", "Math.log", "Math.exp", "Math.pow", "Math.logBase"}
+	// The hosts take an angle modulo pi, and differ in its last digits then. Next to a zero or a pole these are more than the last digits of the result
+	ofAngles = []string{"Math.sin", "Math.cos", "Math.tan"}
 	// Ints beyond 2^53 are the number nearest to the native one
 	nearest = []string{"Bitwise", "Math.round", "Math.floor", "Math.ceiling", "Math.truncate"}
 	// These take large numbers, and all others get numbers with which they cannot go beyond 2^53 or take all memory
@@ -128,15 +147,21 @@ var (
 	takesSmallest = []string{"String.padLeft", "String.padRight", "String.repeat", "List.repeat", "Parallel.pmapN"}
 )
 
+const ( // Ints
+	smallest = "(Math.round (-1.0 / 0.0))"
+	largest  = "(Math.round (1.0 / 0.0))"
+)
+
 func isIn(list []string, e libraryExport) bool {
 	return slices.Contains(list, e.module) || slices.Contains(list, e.String())
 }
 
-// compareLibrary returns the calls that it made, and what they gave.
-func compareLibrary(t *testing.T, exports []libraryExport, seed int64) ([]libraryCall, []string) {
-	g := &callGen{Rand: rand.New(rand.NewSource(seed)), aliases: map[string]string{}}
+// compareLibrary returns the calls that it made, and what they gave. more is how many calls each export gets in addition to the usual ones.
+func compareLibrary(t *testing.T, exports []libraryExport, seed, more int) ([]libraryCall, []string) {
+	g := &callGen{aliases: map[string]string{}}
 	var calls []libraryCall
 	for _, e := range exports {
+		g.Rand = randomFor(e, seed)
 		if hand, ok := byHand[e.String()]; ok {
 			for _, code := range hand {
 				calls = append(calls, libraryCall{e, code})
@@ -147,7 +172,7 @@ func compareLibrary(t *testing.T, exports []libraryExport, seed int64) ([]librar
 		if e.isExternal {
 			count = 40
 		}
-		for range count {
+		for range count + more {
 			code, err := g.call(e)
 			if err != nil {
 				t.Fatalf("%s: %v. Teach callGen how to make a value of this type, or write a call by hand", e, err)
@@ -156,6 +181,13 @@ func compareLibrary(t *testing.T, exports []libraryExport, seed int64) ([]librar
 		}
 	}
 	return calls, g.compare(t, calls, fmt.Sprintf("library%d.rex", seed), "println text")
+}
+
+// randomFor returns the random numbers for the calls of an export. They depend on nothing but its name and the seed.
+func randomFor(e libraryExport, seed int) *rand.Rand {
+	h := fnv.New64a()
+	fmt.Fprintf(h, "%s %d", e, seed)
+	return rand.New(rand.NewSource(int64(h.Sum64())))
 }
 
 // libraryCall is an expression for the text of what an export returns.
@@ -228,7 +260,7 @@ run n f =
 		if byHand[c.of.String()] != nil && strings.HasSuffix(a, "\nfalse\n") {
 			t.Errorf("%s is false", c.code)
 		}
-		if a == b || isIn(nearly, c.of) && sameNumbers(a, b, false) || isIn(nearest, c.of) && sameNumbers(a, b, true) || isBeyond(c.of, a, b) {
+		if a == b || isIn(nearly, c.of) && sameNumbers(a, b, false) || isIn(ofAngles, c.of) && ofSameAngle(a, b) || isIn(nearest, c.of) && sameNumbers(a, b, true) || isBeyond(c.of, a, b) {
 			continue
 		}
 		if wrong[c.of.String()]++; wrong[c.of.String()] <= 3 {
@@ -256,20 +288,29 @@ func isBeyond(of libraryExport, native, browser string) bool {
 // sameNumbers compares the last lines of two results as numbers. With integers, the first one is an Int, and the other one the
 // nearest number that JavaScript has. Otherwise they can differ in the last digits.
 func sameNumbers(native, browser string, integers bool) bool {
-	last := func(s string) string {
-		lines := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
-		return lines[len(lines)-1]
-	}
-	a, errA := strconv.ParseFloat(last(native), 64)
-	b, errB := strconv.ParseFloat(last(browser), 64)
+	a, errA := strconv.ParseFloat(lastLine(native), 64)
+	b, errB := strconv.ParseFloat(lastLine(browser), 64)
 	if errA != nil || errB != nil {
 		return false
 	}
 	if integers {
-		n, err := strconv.ParseInt(last(native), 10, 64)
+		n, err := strconv.ParseInt(lastLine(native), 10, 64)
 		return err == nil && float64(n) == b
 	}
 	return a == b || math.Abs(a-b) <= 1e-13*max(math.Abs(a), math.Abs(b)) || max(math.Abs(a), math.Abs(b)) < 1e-15
+}
+
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
+	return lines[len(lines)-1]
+}
+
+// ofSameAngle reports whether two results of sin, cos or tan are those of the same angle but for 1e-15 of it. tan changes by 1 + tan^2 times as much as
+// the angle, and the others by less than that.
+func ofSameAngle(native, browser string) bool {
+	a, errA := strconv.ParseFloat(lastLine(native), 64)
+	b, errB := strconv.ParseFloat(lastLine(browser), 64)
+	return errA == nil && errB == nil && math.Abs(a-b) <= 1e-15*(1+a*a)
 }
 
 // ---------------------------------------------------------------------------
@@ -365,9 +406,9 @@ func (g *callGen) call(e libraryExport) (code string, err error) {
 		isInt := number.Sym == symbol.Int
 		switch {
 		case isInt && g.Intn(8) == 0 && (isIn(takesAll, e) || isIn(takesSmallest, e)):
-			code += " (Math.round (-1.0 / 0.0))"
+			code += " " + smallest
 		case isInt && g.Intn(8) == 0 && isIn(takesAll, e):
-			code += " (Math.round (1.0 / 0.0))"
+			code += " " + largest
 		default:
 			code += " " + g.value(arg, nil, 0)
 		}
@@ -406,7 +447,11 @@ func (g *callGen) thatFits(e libraryExport, ty types.Type) string {
 		return " " + quoted(g.mistake(g.pick("", "", " ", "\n", "\u2003")+number+g.pick("", "", "\t", "\u00a0")))
 	case "String.substring":
 		start := g.Intn(5) - 1
-		return fmt.Sprintf(" (%d) (%d) %s", start, start+g.Intn(7), quoted(g.newText()+g.newText()))
+		end := fmt.Sprintf("(%d)", start+g.Intn(7))
+		if g.Intn(6) == 0 {
+			end = g.pick(smallest, largest)
+		}
+		return fmt.Sprintf(" (%d) %s %s", start, end, quoted(g.newText()+g.newText()))
 	}
 	return ""
 }
@@ -477,9 +522,10 @@ func (g *callGen) decoderAndDocument(ty types.Type) (decoder, doc string) {
 // stack, and not take time with the square of the length. That would be many seconds, and now none takes more than a fifth of one.
 func TestLongInputs(t *testing.T) {
 	t.Parallel()
-	g := &callGen{Rand: rand.New(rand.NewSource(1)), aliases: map[string]string{}, isSteady: true}
+	g := &callGen{aliases: map[string]string{}, isSteady: true}
 	var calls []libraryCall
 	for _, e := range libraryValues(t) {
+		g.Rand = randomFor(e, 1)
 		if code := longByHand[e.String()]; code != "" {
 			calls = append(calls, libraryCall{e, code})
 			continue
@@ -488,7 +534,7 @@ func TestLongInputs(t *testing.T) {
 			continue
 		}
 		for i := range g.longParams(e) {
-			variants := []int{len(calls) % 3}
+			variants := []int{g.Intn(3)}
 			if g.isText(e, i) { // what a text is made of matters
 				variants = []int{0, 1, 2}
 			}
@@ -948,7 +994,7 @@ func (g *callGen) newText() string {
 // related returns a text that has to do with an earlier one of the same call. other is any text.
 func (g *callGen) related(earlier, other string) string {
 	runes := []rune(earlier)
-	switch g.Intn(12) {
+	switch g.Intn(15) {
 	case 0, 1:
 		return earlier
 	case 2:
@@ -967,6 +1013,8 @@ func (g *callGen) related(earlier, other string) string {
 	case 8: // the start or the end
 		i := g.Intn(len(runes) + 1)
 		return g.pick(string(runes[:i]), string(runes[i:]))
+	case 9, 10, 11: // after what counts differently in code points, UTF-16 and UTF-8
+		return g.pick("😀", "a𐐨b", "👍🏽", "é\u0301") + earlier + g.pick("", other)
 	}
 	// the same letters in upper or lower case
 	if upper := strings.ToUpper(earlier); upper != earlier {
