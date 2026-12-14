@@ -33,6 +33,13 @@ type RexList struct {
 // rex__apply applies a function of Rex to one argument.
 func rex__apply(f any, arg any) any { return f.(func(any) any)(arg) }
 
+// rex_fail returns what a function panics with that fails like error does in Rex: panic(rex_fail("no such row")).
+func rex_fail(msg string) error { return rexFailure(msg) }
+
+type rexFailure string
+
+func (f rexFailure) Error() string { return string(f) }
+
 `, identifier(pkgName))
 	text += newGoTypes(known, newNamer().goTypeNames(known)).emit(known)
 	sizes := tupleSizes(modules)
@@ -157,6 +164,13 @@ export function tuple3(a, b, c) { return [a, b, c]; }
 
 // () is undefined, so a function that returns nothing returns ().
 export const unit = undefined;
+
+// -- Failures --
+
+// fail stops what is running, like error in Rex.
+export function fail(message) {
+    throw Object.assign(new Error("error: " + message), { isRexFailure: true });
+}
 
 // -- Actor bridge --
 

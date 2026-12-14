@@ -232,7 +232,7 @@ test "does not use it" =
     assert true
 `},
 			args: []string{"a.rex"},
-			want: []string{"FAIL: uses it — Std:Bitwise.bitAnd is not available on the browser target", "1 passed, 1 failed"},
+			want: []string{"FAIL: uses it — error: Std:Bitwise.bitAnd is not available on the browser target", "1 passed, 1 failed"},
 		},
 		{
 			// A file is not taken for a stdlib module because of its name.
@@ -243,7 +243,7 @@ test "uses it" =
     assert (bitNot 0 == -1)
 `},
 			args: []string{"Bitwise.rex"},
-			want: []string{"FAIL: uses it — Bitwise.bitNot is not available on the browser target", "0 passed, 1 failed"},
+			want: []string{"FAIL: uses it — error: Bitwise.bitNot is not available on the browser target", "0 passed, 1 failed"},
 		},
 		{
 			name: "waiting for a message outside an actor",
@@ -255,7 +255,7 @@ test "waits" =
     assert (msg == 1)
 `},
 			args: []string{"a.rex"},
-			want: []string{"FAIL: waits — waited for a message that never came", "0 passed, 1 failed"},
+			want: []string{"waited for a message that never came", "0 passed, 1 failed"},
 		},
 		{
 			name: "calling an actor that never answers",
@@ -266,7 +266,7 @@ test "calls" =
     assert (call pid (\me -> me) != 1)
 `},
 			args: []string{"a.rex"},
-			want: []string{"FAIL: calls — waited for a message that never came", "0 passed, 1 failed"},
+			want: []string{"waited for a message that never came", "0 passed, 1 failed"},
 		},
 		{
 			name: "a constant that fails while loading",
@@ -276,7 +276,7 @@ test "t" =
     assert (x == 1)
 `},
 			args: []string{"a.rex"},
-			want: []string{"FAIL: the compiled tests did not load — Error: error: boom"},
+			want: []string{"FAIL: the tests did not start — error: boom"},
 		},
 		{
 			name:  "files for different targets",

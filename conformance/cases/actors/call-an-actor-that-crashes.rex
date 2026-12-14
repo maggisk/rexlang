@@ -2,7 +2,8 @@
 -- expect:
 --   before
 -- fails:
---   actor
+--   in an actor: error: boom
+--   error: call got no answer, because the actor has ended
 
 import Std:IO (println)
 import Std:Process (spawn, send, receive, call)

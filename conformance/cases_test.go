@@ -117,7 +117,7 @@ func runCase(t *testing.T, c testCase, target string) string {
 	if want.warns == nil && compiled.stderr != "" {
 		return "compiled with unexpected output: " + compiled.String()
 	}
-	return want.checkRun(run(t, dir, want.timeout, command[0], command[1:]...), target)
+	return want.checkRun(run(t, dir, want.timeout, command[0], command[1:]...))
 }
 
 // ---------------------------------------------------------------------------
@@ -130,6 +130,7 @@ type expectation struct {
 	rejects []string
 	shows   []string
 	fails   []string
+	logs    []string
 	mayLog  []string
 	warns   []string
 	exit    int
@@ -165,7 +166,7 @@ func parseExpectation(source, target string) (e *expectation, header int, err er
 			continue
 		}
 		switch key {
-		case "expect", "rejects", "shows", "fails", "may log", "warns",
+		case "expect", "rejects", "shows", "fails", "logs", "may log", "warns",
 			"expect native", "expect browser", "rejects native", "rejects browser", "fails native", "fails browser":
 			if value != "" {
 				return nil, 0, fmt.Errorf("the text for '%s:' goes on the next line", key)
@@ -221,17 +222,22 @@ func parseExpectation(source, target string) (e *expectation, header int, err er
 			e.shows = lines
 		case "fails":
 			e.fails = lines
+		case "logs":
+			e.logs = lines
 		case "may log":
 			e.mayLog = lines
 		case "warns":
 			e.warns = lines
 		}
 	}
-	if e.rejects != nil && (e.stdout != "" || e.fails != nil || e.warns != nil) {
+	if e.rejects != nil && (e.stdout != "" || e.fails != nil || e.logs != nil || e.warns != nil) {
 		return nil, 0, fmt.Errorf("a program that is rejected does not run")
 	}
 	if e.shows != nil && e.rejects == nil {
 		return nil, 0, fmt.Errorf("'shows:' goes together with 'rejects:'")
+	}
+	if e.fails != nil && (e.logs != nil || e.exit != 0) {
+		return nil, 0, fmt.Errorf("'fails:' says what is on stderr, and that the exit code is 1")
 	}
 	if targeted != (differs != "") {
 		return nil, 0, fmt.Errorf("'differs:' goes together with an expectation for one target")
@@ -265,48 +271,30 @@ func (e *expectation) checkRejection(compiled result) string {
 // count for rejects.
 var echoedSource = regexp.MustCompile(`(?m)^\s*\d+\s*\|.*\n?`)
 
-func (e *expectation) checkRun(r result, target string) string {
+func (e *expectation) checkRun(r result) string {
 	switch {
 	case r.timedOut:
 		return fmt.Sprintf("did not finish within %s: %s", e.timeout, r)
 	case r.stdout != e.stdout:
 		return fmt.Sprintf("wrong output. Expected:\n%sGot: %s", indent(e.stdout), r)
 	}
+	want, exit := e.logs, e.exit
 	if e.fails != nil {
-		message, controlled := errorMessage(r.stderr, target)
-		switch {
-		case r.exit == 0:
-			return "succeeded, but should fail with: " + strings.Join(e.fails, " / ")
-		case !controlled:
-			return "crashed inside the generated program: " + r.String()
-		}
-		return missingLines("the error", message, e.fails)
+		want, exit = e.fails, 1
 	}
-	if target == "browser" && r.exit != 0 || target == "native" && r.exit != e.exit {
-		return fmt.Sprintf("expected exit code %d: %s", e.exit, r)
-	}
-	for _, line := range strings.Split(strings.TrimSpace(r.stderr), "\n") {
-		if line != "" && !slices.ContainsFunc(e.mayLog, func(text string) bool { return strings.Contains(line, text) }) {
-			return "printed an error: " + r.String()
+	var logged []string
+	for _, line := range strings.Split(strings.TrimSuffix(r.stderr, "\n"), "\n") {
+		if r.stderr != "" && !slices.Contains(e.mayLog, line) {
+			logged = append(logged, line)
 		}
+	}
+	switch {
+	case r.exit != exit:
+		return fmt.Sprintf("expected exit code %d: %s", exit, r)
+	case !slices.Equal(logged, want):
+		return fmt.Sprintf("wrong output on stderr. Expected:\n%sGot: %s", indent(strings.Join(want, "\n")), r)
 	}
 	return ""
-}
-
-var uncaughtError = regexp.MustCompile(`(?ms)^(?:Uncaught )?(\w*Error): (.*?)(?:^    at |\z)`)
-
-// errorMessage finds the message in what a failed program printed, without the
-// stack traces and file names around it. controlled is false when the program
-// did not stop itself: Go's runtime or the JavaScript engine did.
-func errorMessage(stderr, target string) (message string, controlled bool) {
-	if target == "native" {
-		return stderr, !strings.Contains(stderr, "goroutine ")
-	}
-	m := uncaughtError.FindStringSubmatch(stderr)
-	if m == nil {
-		return "", false
-	}
-	return m[2], m[1] == "Error"
 }
 
 func missingLines(where, text string, want []string) string {

@@ -3,7 +3,7 @@
 -- expect:
 --   start
 -- fails:
---   its own
+--   error: receive got the pid of another actor. Only an actor itself can take messages out of its mailbox
 
 import Std:IO (println)
 import Std:Process (Pid, spawn, receive)

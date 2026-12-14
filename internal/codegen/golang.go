@@ -261,13 +261,7 @@ func (g *goGen) emit(prog *ir.Program) (GoCode, error) {
 	// Phase 2: emit
 	out := &strings.Builder{}
 
-	// Emit package + imports (minimal — runtime.go has the heavy imports)
-	out.WriteString("package main\n\n")
-	if g.testMode && len(g.testFuncs) > 0 {
-		out.WriteString("import (\n\t\"fmt\"\n\t\"os\"\n\t\"strings\"\n)\n\n")
-	} else {
-		out.WriteString("import (\n\t\"fmt\"\n\t\"os\"\n)\n\n")
-	}
+	out.WriteString("package main\n\n") // the runtime has all imports
 
 	// Emit type definitions (ADTs, records, tuples)
 	out.WriteString(g.goTypes.emit(Types(prog)))
@@ -309,21 +303,15 @@ func (g *goGen) emit(prog *ir.Program) (GoCode, error) {
 		}
 	}
 
-	// Emit Go main()
 	if g.testMode {
-		g.emitTestMain(out)
+		g.w("\nfunc main() {\n\trexTests(rexInit, []rexTest{")
+		for _, tf := range g.testFuncs {
+			g.w("\t\t{%q, %s},", tf.name, tf.funcName)
+		}
+		g.w("\t})\n}")
 	} else {
-		out.WriteString("\nfunc main() {\n")
-		out.WriteString("\tdefer func() {\n")
-		out.WriteString("\t\tif r := recover(); r != nil {\n")
-		out.WriteString("\t\t\tfmt.Fprintln(os.Stderr, r)\n")
-		out.WriteString("\t\t\tos.Exit(1)\n")
-		out.WriteString("\t\t}\n")
-		out.WriteString("\t}()\n")
-		out.WriteString("\trexInit()\n")
 		code := g.call(*prog.Start, []string{"rexArgs()"}, g.signature(*prog.Start))
-		fmt.Fprintf(out, "\tos.Exit(int(%s))\n", code.as("int64"))
-		out.WriteString("}\n")
+		g.w("\nfunc main() { rexMain(rexInit, func() int64 { return %s }) }", code.as("int64"))
 	}
 
 	code := GoCode{Main: out.String()}
@@ -331,48 +319,6 @@ func (g *goGen) emit(prog *ir.Program) (GoCode, error) {
 		code.Externals = "package main\n\n" + externals.String()
 	}
 	return code, nil
-}
-
-func (g *goGen) emitTestMain(out *strings.Builder) {
-	out.WriteString("\nfunc main() {\n")
-	out.WriteString("\tfunc() {\n")
-	out.WriteString("\t\tdefer func() {\n")
-	out.WriteString("\t\t\tif r := recover(); r != nil {\n")
-	out.WriteString("\t\t\t\tfmt.Fprintf(os.Stderr, \"FAIL: the tests did not start — %v\\n\", r)\n")
-	out.WriteString("\t\t\t\tos.Exit(1)\n")
-	out.WriteString("\t\t\t}\n")
-	out.WriteString("\t\t}()\n")
-	out.WriteString("\t\trexInit()\n")
-	out.WriteString("\t}()\n")
-	if len(g.testFuncs) == 0 {
-		out.WriteString("\tfmt.Println(\"0 passed, 0 failed\")\n")
-		out.WriteString("}\n")
-		return
-	}
-	out.WriteString("\tvar only string\n")
-	out.WriteString("\tif len(os.Args) > 1 { only = os.Args[1] }\n")
-	out.WriteString("\tpassed, failed, skipped := 0, 0, 0\n")
-	for _, tf := range g.testFuncs {
-		fmt.Fprintf(out, "\tif only != \"\" && !strings.Contains(%q, only) {\n", tf.name)
-		fmt.Fprintf(out, "\t\tskipped++\n")
-		fmt.Fprintf(out, "\t} else {\n")
-		fmt.Fprintf(out, "\t\tfunc() {\n")
-		fmt.Fprintf(out, "\t\t\tdefer func() {\n")
-		fmt.Fprintf(out, "\t\t\t\tif r := recover(); r != nil {\n")
-		fmt.Fprintf(out, "\t\t\t\t\tfmt.Fprintf(os.Stderr, \"FAIL: %%s — %%v\\n\", %q, r)\n", tf.name)
-		fmt.Fprintf(out, "\t\t\t\t\tfailed++\n")
-		fmt.Fprintf(out, "\t\t\t\t}\n")
-		fmt.Fprintf(out, "\t\t\t}()\n")
-		fmt.Fprintf(out, "\t\t\t%s()\n", tf.funcName)
-		fmt.Fprintf(out, "\t\t\tpassed++\n")
-		fmt.Fprintf(out, "\t\t}()\n")
-		fmt.Fprintf(out, "\t}\n")
-	}
-	out.WriteString("\tfmt.Printf(\"%d passed, %d failed\", passed, failed)\n")
-	out.WriteString("\tif skipped > 0 { fmt.Printf(\", %d skipped\", skipped) }\n")
-	out.WriteString("\tfmt.Println()\n")
-	out.WriteString("\tif failed > 0 { os.Exit(1) }\n")
-	out.WriteString("}\n")
 }
 
 // ---------------------------------------------------------------------------
@@ -579,7 +525,7 @@ func (g *goGen) emitTrait(t *goTrait) {
 	g.w("type %s struct{}\n", t.never)
 	for _, m := range t.decl.Methods {
 		head, _, _ := g.signatures[m.Sym].named()
-		stop := fmt.Sprintf("panic(%q)", noValueMessage(m.Sym))
+		stop := fmt.Sprintf("panic(rex_fail(%q))", noValueMessage(m.Sym))
 		if m.Params == 0 { // mentioning it is no call yet
 			stop = fmt.Sprintf("return func(any) any { %s }", stop)
 		}
@@ -725,7 +671,7 @@ func (g *goGen) emitDExternal(sym *symbol.Symbol) {
 	e, s, name := g.externals[sym], g.signatures[sym], CompanionName(sym)
 	g.w("%s%s", externalMark, sym.Qualified())
 	if len(e.params) == 0 {
-		g.w("var %s %s = %s\n", g.names[sym], g.variables[sym], fromCompanion(name, g.variables[sym]))
+		g.w("var %s %s = %s\n", g.names[sym], g.variables[sym], fromCompanion(name, g.variables[sym], sym))
 		return
 	}
 	head, _, args := s.named()
@@ -754,20 +700,20 @@ func (g *goGen) emitDExternal(sym *symbol.Symbol) {
 			g.w("\t%s", call)
 			g.w("\treturn nil")
 		} else {
-			g.w("\treturn %s", fromCompanion(call, s.result))
+			g.w("\treturn %s", fromCompanion(call, s.result, sym))
 		}
 	}
 	g.w("}\n")
 }
 
-// fromCompanion returns what a companion function gives as a value of a Go type. It can have that
-// type already, or be an any or a struct.
-func fromCompanion(value, ty string) string {
+// fromCompanion returns what the companion function of an external gives as a value of a Go type. It can have
+// that type already, or be an any or a struct.
+func fromCompanion(value, ty string, of *symbol.Symbol) string {
 	switch ty {
 	case goAny, "int64", "string", "bool", goList: // it has to have this type
 		return value
 	case "float64": // it can be a product, see binop
 		return "float64(" + value + ")"
 	}
-	return fmt.Sprintf("any(%s).(%s)", value, ty)
+	return fmt.Sprintf("rexFromGo[%s](%s, %q)", ty, value, of.Qualified())
 }

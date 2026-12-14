@@ -18,10 +18,6 @@ actors/receive-in-helper | browser | 3 | receive gives undefined unless it is th
 actors/receive-in-if | browser | 3 | receive gives undefined unless it is the whole value of a let
 actors/receive-from-another-actor | both | 3 | reads the mailbox of the caller instead, which can hold values of another type
 data/print-does-not-end-the-line | browser | 3 | print ends the line
-numbers/divide-by-a-literal-zero | browser | 3 | gives Infinity
-numbers/divide-by-zero | browser | 3 | gives Infinity
-numbers/divide-by-zero-without-a-use | browser | 3 | does not stop, and prints after 2
-numbers/modulo-by-zero | browser | 3 | gives NaN
 stdlib/bitwise | browser | 3 | no JavaScript version
 stdlib/datetime | browser | 3 | the same, and now has no JavaScript version
 stdlib/datetime-leap-day | browser | 3 | shows 2024-03-00: DateTime.rex:122 divides by 1461 instead of 1460
@@ -32,8 +28,6 @@ stdlib/list-sort | browser | 3 | no JavaScript version
 stdlib/parse-numbers | browser | 3 | parses the start of "4x"
 stdlib/random-from-a-seed | browser | 3 | no JavaScript version
 stdlib/random-system | browser | 3 | no JavaScript version
-stdlib/result-try | browser | 3 | no JavaScript version
-stdlib/result-try-modulo | both | 3 | reported as DivisionByZero in Go; no JavaScript version
 stdlib/round-half-away-from-zero | browser | 3 | rounds -2.5 to -2
 
 # Step 3: backends on the typed program (test blocks)
@@ -67,9 +61,6 @@ internal/stdlib/rexfiles/Random.rex: rngMake normalizes seed | browser | 3 | no 
 internal/stdlib/rexfiles/Random.rex: shuffle empty list | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/Random.rex: shuffle preserves length | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/Random.rex: shuffle single element | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Result.rex: try catches division by zero | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Result.rex: try catches modulo by zero | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Result.rex: try returns Ok on success | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/String.rex: dedent ignores blank lines | browser | 3 | lines adds an empty line after a final line break
 internal/stdlib/rexfiles/String.rex: dedent preserves relative indentation | browser | 3 | lines adds an empty line after a final line break
 internal/stdlib/rexfiles/String.rex: dedent removes common indentation | browser | 3 | lines adds an empty line after a final line break
@@ -114,7 +105,6 @@ Std:Random.rngFromSystem | browser | 3 | no JavaScript version
 Std:Random.rngInt | browser | 3 | no JavaScript version
 Std:Random.rngMake | browser | 3 | no JavaScript version
 Std:Random.shuffle | browser | 3 | no JavaScript version
-Std:Result.try | browser | 3 | no JavaScript version
 
 # Step 4: derived Encode and Decode
 

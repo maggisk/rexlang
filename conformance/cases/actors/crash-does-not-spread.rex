@@ -1,6 +1,6 @@
 -- A crash ends that actor only.
 -- may log:
---   boom
+--   in an actor: error: boom
 -- expect:
 --   7
 

@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -68,6 +69,22 @@ type Tuple4 struct{ F0, F1, F2, F3 any }
 // rexNumber returns a number, which is no constant for Go then (see notConstant).
 func rexNumber[T int64 | float64](n T) T { return n }
 
+// rexDiv and rexMod divide Ints. They look for zero themselves, because Go's own panic does not say
+// which of the two it was, or that it comes from a Rex program. Go leaves out its own check then.
+func rexDiv(a, b int64) int64 {
+	if b == 0 {
+		panic(rexDivisionByZero)
+	}
+	return a / b
+}
+
+func rexMod(a, b int64) int64 {
+	if b == 0 {
+		panic(rexModuloByZero)
+	}
+	return a % b
+}
+
 // rexNum is arithmetic on a type that the code does not know. It is the dictionary of the
 // trait Num.
 type rexNum interface {
@@ -84,7 +101,7 @@ type rexIntNum struct{}
 func (rexIntNum) add(a, b any) any  { return a.(int64) + b.(int64) }
 func (rexIntNum) sub(a, b any) any  { return a.(int64) - b.(int64) }
 func (rexIntNum) mul(a, b any) any  { return a.(int64) * b.(int64) }
-func (rexIntNum) div(a, b any) any  { return a.(int64) / b.(int64) }
+func (rexIntNum) div(a, b any) any  { return rexDiv(a.(int64), b.(int64)) }
 func (rexIntNum) neg(a any) any     { return -a.(int64) }
 func (rexIntNum) fromInt(n int64) any { return n }
 
@@ -128,12 +145,113 @@ func rex_showFloat(f float64) string {
 	return s
 }
 
-func rex_error(msg string) any {
-	panic("error: " + msg)
+func rex_error(msg string) any { panic(rex_fail(msg)) }
+
+func rex_todo(msg string) any { panic(&rexFailure{"TODO: " + msg}) }
+
+// ---------------------------------------------------------------------------
+// Failures
+// ---------------------------------------------------------------------------
+
+// See docs/actors-spec.md. A failure of a Rex program is a panic with a *rexFailure, which has the line to
+// print. A panic with anything else comes from a companion file.
+type rexFailure struct{ line string }
+
+func (f *rexFailure) Error() string { return f.line }
+
+var (
+	rexDivisionByZero = rex_fail("division by zero")
+	rexModuloByZero   = rex_fail("modulo by zero")
+)
+
+// rex_fail returns what a function panics with that fails like error does.
+func rex_fail(msg string) *rexFailure { return &rexFailure{"error: " + msg} }
+
+// rexAssert is an assert. at says where it is.
+func rexAssert(is bool, at string) {
+	if !is {
+		panic(&rexFailure{"assert failed at " + at})
+	}
 }
 
-func rex_todo(msg string) any {
-	panic("TODO: " + msg)
+// rexFromGo returns what the companion function of an external gave as the type that the external has.
+func rexFromGo[T any](value any, external string) T {
+	if is, ok := value.(T); ok {
+		return is
+	}
+	want := strings.TrimPrefix(fmt.Sprintf("%T", (*T)(nil)), "*")
+	panic(fmt.Sprintf("the Go function for the external %s returned a value of the Go type %T, and not %s", external, value, want))
+}
+
+// rexWhatFailed returns what to print about a panic. It has to run before the functions that the panic has
+// ended are gone, so in a deferred function.
+func rexWhatFailed(reason any) string {
+	if f, ok := reason.(*rexFailure); ok {
+		return f.line
+	}
+	return fmt.Sprintf("%v\n\n%s", reason, debug.Stack())
+}
+
+// rexCatch runs something. If it fails, it returns what to print, and otherwise "".
+func rexCatch(run func()) (failed string) {
+	defer func() {
+		if r := recover(); r != nil {
+			failed = rexWhatFailed(r)
+		}
+	}()
+	run()
+	return ""
+}
+
+// rexMain runs a program: first its constants, then main, whose result is the exit code.
+func rexMain(constants func(), main func() int64) {
+	code := int64(1)
+	failed := rexCatch(func() {
+		constants()
+		code = main()
+	})
+	if failed != "" {
+		fmt.Fprintln(os.Stderr, failed)
+	}
+	os.Exit(int(code))
+}
+
+// rexTest is a test block.
+type rexTest struct {
+	name string
+	run  func()
+}
+
+// rexTests runs the tests of which the name contains the first argument of the program, or all. What it prints is
+// the same as in JavaScript (emitTestRunner in javascript_testmode.go).
+func rexTests(constants func(), tests []rexTest) {
+	if failed := rexCatch(constants); failed != "" {
+		fmt.Fprintf(os.Stderr, "FAIL: the tests did not start — %s\n", failed)
+		os.Exit(1)
+	}
+	only := ""
+	if len(os.Args) > 1 {
+		only = os.Args[1]
+	}
+	passed, failed, skipped := 0, 0, 0
+	for _, t := range tests {
+		if !strings.Contains(t.name, only) {
+			skipped++
+		} else if problem := rexCatch(t.run); problem != "" {
+			fmt.Fprintf(os.Stderr, "FAIL: %s — %s\n", t.name, problem)
+			failed++
+		} else {
+			passed++
+		}
+	}
+	fmt.Printf("%d passed, %d failed", passed, failed)
+	if skipped > 0 {
+		fmt.Printf(", %d skipped", skipped)
+	}
+	fmt.Println()
+	if failed > 0 {
+		os.Exit(1)
+	}
 }
 
 // ---------------------------------------------------------------------------

@@ -53,17 +53,17 @@ func (g *jsGen) emitTestRunner() {
 		g.w("const $mainPid = _currentPid;\n")
 	}
 	fmt.Fprintf(g.buf, `export function runTests(only) {
+  if ($broken !== "") {
+    console.error("FAIL: the tests did not start — " + $broken);
+    return false;
+  }
   let passed = 0, failed = 0, skipped = 0;
   for (const [name, test] of $tests) {
     if (only !== "" && !name.includes(only)) { skipped++; continue; }%s
-    try {
-      test();
-      passed++;
-    } catch (e) {
-      failed++;
-      const reason = !(e instanceof Error) ? String(e) : e.name === "Error" ? e.message : e.name + ": " + e.message;
-      console.error("FAIL: " + name + " — " + reason);
-    }
+    const problem = $catch(test);
+    if (problem === "") { passed++; continue; }
+    failed++;
+    console.error("FAIL: " + name + " — " + problem);
   }
   console.log(passed + " passed, " + failed + " failed" + (skipped > 0 ? ", " + skipped + " skipped" : ""));
   return failed === 0;
@@ -71,9 +71,7 @@ func (g *jsGen) emitTestRunner() {
 `, resetActors)
 }
 
-// emitMissingExternals defines every external that has no JavaScript
-// implementation as something that fails with a readable message. Without it a
-// test would fail on a ReferenceError that names generated code.
+// emitMissingExternals defines every external that has no JavaScript implementation as something that fails.
 func (g *jsGen) emitMissingExternals(prog *ir.Program) string {
 	var b strings.Builder
 	for _, d := range prog.Decls {
@@ -81,12 +79,11 @@ func (g *jsGen) emitMissingExternals(prog *ir.Program) string {
 		if !ok || isInRuntime(ext.Sym) || slices.ContainsFunc(g.companions, func(c JSCompanion) bool { return c.Module == ext.Sym.Module }) {
 			continue
 		}
-		name := g.names[ext.Sym]
-		throw := fmt.Sprintf("{ throw new Error(%s); }", jsString(ext.Sym.Qualified()+" is not available on the browser target"))
+		missing := fmt.Sprintf("$missing(%s)", jsString(ext.Sym.Qualified()))
 		if arityOf(ext.Scheme.Ty) > 0 {
-			fmt.Fprintf(&b, "const %s = () => %s;\n", name, throw)
-		} else {
-			fmt.Fprintf(&b, "Object.defineProperty(globalThis, %s, { get() %s });\n", jsString(name), throw)
+			fmt.Fprintf(&b, "const %s = %s;\n", g.names[ext.Sym], missing)
+		} else { // it fails where it is used
+			fmt.Fprintf(&b, "Object.defineProperty(globalThis, %s, { get: %s });\n", jsString(g.names[ext.Sym]), missing)
 		}
 	}
 	if b.Len() > 0 {

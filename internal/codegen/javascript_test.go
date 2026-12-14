@@ -26,9 +26,7 @@ func jsCodeOf(t *testing.T, r *compile.Result) string {
 	return files["Main.mjs"]
 }
 
-// runJS compiles Rex source to JS and runs it with Node.js, returning the exit code and stdout.
-// The generated JS does not use process.exit (browser target), so we add it for
-// testability with node.
+// runJS compiles Rex source to JS and runs it with Node.js, returning the exit code and what it printed.
 func runJS(t *testing.T, code string) (int, string) {
 	t.Helper()
 	return runNode(t, compileCode(t, "browser", code))
@@ -36,16 +34,20 @@ func runJS(t *testing.T, code string) (int, string) {
 
 func runNode(t *testing.T, r *compile.Result) (int, string) {
 	t.Helper()
-	jsSrc := jsCodeOf(t, r)
-
-	// Replace the module entry point with a node-testable one.
-	// The global module wraps as: ...Rex.main(); — replace with process.exit
-	jsSrc = strings.Replace(jsSrc, "Rex.main();\n", "process.exit(Rex.main());\n", 1)
-	jsFile := filepath.Join(t.TempDir(), "main.js")
-	if err := os.WriteFile(jsFile, []byte(jsSrc), 0644); err != nil {
-		t.Fatalf("write js file: %v", err)
+	dir := t.TempDir()
+	if err := r.BuildJavaScript(dir, "esm"); err != nil {
+		t.Fatal(err)
 	}
-	return runProgram(t, "node", jsFile)
+	return runProgram(t, "node", filepath.Join(dir, "Main.mjs"))
+}
+
+func runJSSource(t *testing.T, js string) (int, string) {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "main.js")
+	if err := os.WriteFile(file, []byte(js), 0644); err != nil {
+		t.Fatal(err)
+	}
+	return runProgram(t, "node", file)
 }
 
 // An Int can be -0 in JavaScript, and no host function may see that in a Float that is made
@@ -653,15 +655,15 @@ func TestJSBrowserHTMLOutput(t *testing.T) {
 	}
 }
 
-func TestJSNoProcessExit(t *testing.T) {
-	src := compileJSCode(t, `
-export main _ = 0
-`)
-	if strings.Contains(src, "process.exit") {
-		t.Error("JS output should not contain process.exit")
+// In Node.js a program ends when main returns, with its exit code. A page stays, also one that a test makes up.
+func TestJSEnd(t *testing.T) {
+	src := compileJSCode(t, "export\nmain _ = 3\n")
+	if code, _ := runJSSource(t, "setInterval(() => {}, 1000);\n"+src); code != 3 {
+		t.Errorf("exit code %d, although main returns 3", code)
 	}
-	if strings.Contains(src, "process.stdout") {
-		t.Error("JS output should not reference process.stdout")
+	page := "globalThis.document = {};\nsetTimeout(() => console.log(\"still here\"), 1);\n" + src
+	if code, out := runJSSource(t, page); code != 0 || out != "still here\n" {
+		t.Errorf("exit code %d, output %q", code, out)
 	}
 }
 
@@ -740,10 +742,10 @@ main _ =
 // A program with a todo only runs while it is being written, and then it says what is missing.
 func TestJSTodoAndError(t *testing.T) {
 	for code, want := range map[string]string{
-		`main _ = todo "the rest"`:    "Error: TODO: the rest",
-		`main _ = error "no such id"`: "Error: no such id",
+		`main _ = todo "the rest"`:    "TODO: the rest",
+		`main _ = error "no such id"`: "error: no such id",
 	} {
-		if exit, out := runJS(t, code+"\n"); exit == 0 || !strings.Contains(out, want+"\n") {
+		if exit, out := runJS(t, code+"\n"); exit != 1 || out != want+"\n" {
 			t.Errorf("%s: want %q, got exit code %d and %s", code, want, exit, out)
 		}
 	}

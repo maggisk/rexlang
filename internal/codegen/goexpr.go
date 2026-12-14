@@ -776,7 +776,7 @@ func (g *goGen) emitCExpr(c ir.CExpr, to goDest) {
 		g.indent--
 		g.w("}")
 	case ir.CAssert:
-		g.w("if !%s { panic(%q) }", g.as(c.Expr, "bool"), "assert failed at "+c.At)
+		g.w("rexAssert(%s, %q)", bare(g.as(c.Expr, "bool")), c.At)
 		g.result(goUnit, to)
 	default:
 		g.result(g.cexpr(c), to)
@@ -1104,10 +1104,13 @@ func (g *goGen) binop(c ir.CBinop) goValue {
 		}
 		return product
 	case "Div":
+		if ty == "int64" && !isNotZero(c.Right) {
+			return goValue{fmt.Sprintf("rexDiv(%s, %s)", left, right), ty}
+		}
 		return arithmetic("/", "div")
 	case "Mod":
-		if c.Right == ir.Atom(ir.AInt{}) { // Go would reject it
-			return goValue{`func() int64 { panic("runtime error: modulo by zero") }()`, ty}
+		if !isNotZero(c.Right) {
+			return goValue{fmt.Sprintf("rexMod(%s, %s)", left, right), ty}
 		}
 		return arithmetic("%", "")
 	case "Eq":
@@ -1242,6 +1245,12 @@ func isLiteral(a ir.Atom) bool {
 		return true
 	}
 	return false
+}
+
+// isNotZero reports whether something is an Int in the source that one can divide by.
+func isNotZero(a ir.Atom) bool {
+	n, ok := a.(ir.AInt)
+	return ok && n.Value != 0
 }
 
 // notConstant returns a number that Go does not know when it compiles the program. What Go

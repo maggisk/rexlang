@@ -56,7 +56,7 @@ func jsParams(m ir.MethodSlot) []string {
 func (g *jsGen) emitNever(t ir.DTrait) {
 	g.w("const %s = {", g.never[t.Sym])
 	for _, m := range t.Methods {
-		stop := fmt.Sprintf("{ throw new Error(%s); }", jsString(noValueMessage(m.Sym)))
+		stop := fmt.Sprintf("{ $error(%s); }", jsString(noValueMessage(m.Sym)))
 		if m.Params == 0 { // mentioning it is no call yet
 			stop = "() => " + stop
 		}
@@ -397,28 +397,39 @@ func (g *jsGen) emitNewDict(d ir.DictDef) {
 
 func (g *jsGen) emitConst(d ir.DConst) {
 	g.startFunction()
-	switch body := d.Body.(type) {
-	case ir.EAtom:
-		if d.Sym.Name != "_" {
-			g.w("const %s = %s;\n", g.names[d.Sym], g.atom(body.A))
-		}
-		return
-	case ir.EComplex:
-		if d.Sym.Name != "_" && !takesStatements(body.C) {
-			g.w("const %s = %s;\n", g.names[d.Sym], g.cexpr(body.C))
-			return
-		}
-	}
-	// It takes statements
 	start := ""
 	if d.Sym.Name != "_" {
 		start = fmt.Sprintf("const %s = ", g.names[d.Sym])
 	}
-	g.w("%s(() => {", start)
+	if value, simple := g.simpleConst(d.Body); simple {
+		if start != "" { // otherwise it does nothing
+			g.w("%s%s;\n", start, value)
+		}
+		return
+	}
+	g.w("%s$constant(() => {", start)
 	g.indent++
 	g.emitExpr(d.Body, jsDest{isReturn: true})
 	g.indent--
-	g.w("})();\n")
+	g.w("});\n")
+}
+
+// simpleConst returns the value of a constant if it is one expression that cannot fail.
+func (g *jsGen) simpleConst(body ir.Expr) (string, bool) {
+	switch e := body.(type) {
+	case ir.EAtom:
+		return g.atom(e.A), true
+	case ir.EComplex:
+		switch c := e.C.(type) {
+		case ir.CPartial, ir.CLambda, ir.CRecord, ir.CList, ir.CTuple:
+			return g.cexpr(c), true
+		case ir.CCall:
+			if c.Sym.Kind == symbol.Constructor {
+				return g.cexpr(c), true
+			}
+		}
+	}
+	return "", false
 }
 
 // ---------------------------------------------------------------------------
@@ -499,9 +510,7 @@ func (g *jsGen) emitCExpr(c ir.CExpr, to jsDest) {
 		g.indent--
 		g.w("}")
 	case ir.CAssert:
-		// Anything but true fails, so a defect that yields undefined cannot pass for a
-		// successful assertion
-		g.w("if (%s !== true) throw new Error(%s);", g.atom(c.Expr), jsString("assert failed at "+c.At))
+		g.w("$assert(%s, %s);", g.atom(c.Expr), jsString(c.At))
 		g.result("undefined", to)
 	default:
 		g.result(g.cexpr(c), to)
@@ -718,12 +727,18 @@ func (g *jsGen) binop(c ir.CBinop) string {
 	case "Mul":
 		return arithmetic("*", "mul")
 	case "Div":
-		if c.Num == nil && !isFloat {
+		switch {
+		case c.Num != nil || isFloat:
+			return arithmetic("/", "div")
+		case isNotZero(c.Right):
 			return fmt.Sprintf("Math.trunc(%s / %s)", left, right)
 		}
-		return arithmetic("/", "div")
+		return fmt.Sprintf("$div(%s, %s)", left, right)
 	case "Mod":
-		return plain("%")
+		if isNotZero(c.Right) {
+			return plain("%")
+		}
+		return fmt.Sprintf("$mod(%s, %s)", left, right)
 	case "Eq":
 		return plain("===")
 	case "Neq":

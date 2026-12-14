@@ -25,11 +25,12 @@
 //	-- rejects:         the message of the compile error contains each of these
 //	                    lines. The source line it shows does not count
 //	-- shows:           that source line contains this. Goes with rejects:
-//	-- fails:           the program stops with an error containing each of these
-//	--                  lines. Can follow expect:, for output before the error
-//	-- may log:         what a program that succeeds may still print to stderr
+//	-- fails:           the program ends with exit code 1, and prints exactly these lines
+//	                    to stderr. Can follow expect:, for output before the failure
+//	-- logs:            the same for a program that succeeds
+//	-- may log:         lines that can be on stderr too, or not
 //	-- warns:           a compiler warning contains each of these lines
-//	-- exit: 3          exit code. Not checked in the browser, which has none
+//	-- exit: 3          exit code, also in the browser: it runs in Node.js here
 //	-- timeout: 4s      how long the program may run (default 10s)
 //	-- expect native:   expect: for one target, when they are allowed to differ
 //	-- expect browser:  (likewise rejects and fails). Requires differs:

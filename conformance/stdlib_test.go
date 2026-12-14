@@ -123,11 +123,11 @@ func checkUnavailable(t *testing.T, module, target string, e export) string {
 
 var (
 	stdlibName    = regexp.MustCompile(`\bStd\$[\w$]+`)
-	stdlibDefined = regexp.MustCompile(`(?:function|const|let|class|as) (Std\$[\w$]+)`)
+	stdlibDefined = regexp.MustCompile(`(?:function|const|let|class|as) (Std\$[\w$]+)( = \$missing\()?`)
 )
 
 // undefinedStdlibNames finds stdlib functions that compiled JavaScript uses but
-// does not define. Merely referring to an export does not run its body, so node
+// does not define, or only as something that fails. Merely referring to an export does not run its body, so node
 // would not notice them.
 func undefinedStdlibNames(t *testing.T, path string) string {
 	t.Helper()
@@ -137,7 +137,7 @@ func undefinedStdlibNames(t *testing.T, path string) string {
 	}
 	defined := map[string]bool{}
 	for _, m := range stdlibDefined.FindAllStringSubmatch(string(code), -1) {
-		defined[m[1]] = true
+		defined[m[1]] = m[2] == ""
 	}
 	var undefined []string
 	for _, name := range stdlibName.FindAllString(string(code), -1) {
