@@ -1,7 +1,7 @@
 import Std:Math (toFloat)
 import Std:Bitwise (bitXor, bitAnd, shiftLeft, shiftRight)
 import Std:Process (Pid, spawn, send, receive, call)
-import Std:List (map, length, take, drop, concat, reverse)
+import Std:List (map, length, reverse, sort, sortBy)
 
 
 -- # Builtins
@@ -190,31 +190,24 @@ test "randomBool works" =
 
 -- # Shuffle
 
--- | Shuffle a list using Fisher-Yates selection.
+-- | Put a list in a random order: each element gets a random number, and they are sorted by those.
 export
 shuffle : [a] -> [a]
 shuffle lst =
-    let n = length lst
+    let
+        number pair = let (n, _) = pair in n
+        element pair = let (_, x) = pair in x
     in
-    if n <= 1 then
-        lst
-    else
-        let rec go acc remaining =
-            match remaining
-                when [] ->
-                    acc
-                when _ ->
-                    let
-                        idx = randomInt 0 (length remaining - 1)
-                        picked = nth idx remaining
-                        rest = removeAt idx remaining
-                    in go (picked :: acc) rest
-        in go [] lst
+    lst
+        |> map (\x -> (randomFloat (), x))
+        |> sortBy number
+        |> map element
 
 test "shuffle preserves length" =
     let original = [1, 2, 3, 4, 5]
     let shuffled = shuffle original
     assert length shuffled == length original
+    assert sort shuffled == original
 
 test "shuffle empty list" =
     let result = shuffle []
@@ -224,27 +217,3 @@ test "shuffle single element" =
     let result = shuffle [42]
     assert result == [42]
 
-
--- # Helpers
-
-nth : Int -> [a] -> a
-nth i lst =
-    match lst
-        when [] ->
-            error "nth: index out of bounds"
-        when [h | t] ->
-            if i == 0 then
-                h
-            else
-                nth (i - 1) t
-
-removeAt : Int -> [a] -> [a]
-removeAt i lst =
-    match lst
-        when [] ->
-            []
-        when [h | t] ->
-            if i == 0 then
-                t
-            else
-                h :: removeAt (i - 1) t

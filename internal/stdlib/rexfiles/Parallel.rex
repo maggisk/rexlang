@@ -4,7 +4,7 @@ export external numCPU : Int
 test "numCPU is positive" =
     assert (numCPU > 0)
 
-import Std:List (map, length, take, drop, concat)
+import Std:List (map, length, take, drop, concat, reverse)
 import Std:Process (spawn, send, receive, call)
 
 
@@ -32,30 +32,31 @@ test "pmap on empty list" =
 
 
 -- | Apply a function to each element in parallel, using at most n workers.
--- The list is split into n chunks; each chunk is processed by one worker.
+-- The list is split into n chunks; each chunk is processed by one worker. There is always at least one, also if n is not positive.
 export
 pmapN : Int -> (a -> b) -> [a] -> [b]
 pmapN n f lst =
     let
         total = length lst
+        workers = if n < 1 then 1 else if n > total then total else n
         size = if total == 0 then
                     1
                 else
-                    (total + n - 1) / n
+                    (total + workers - 1) / workers
     in
-    let rec chunks l =
+    let rec chunks found l =
         match l
             when [] ->
-                []
+                reverse found
             when _ ->
-                take size l :: chunks (drop size l)
+                chunks (take size l :: found) (drop size l)
     in
     let pids = map (\chunk ->
         spawn \me ->
             let result = map f chunk
             in let caller = receive me
             in send caller result
-    ) (chunks lst)
+    ) (chunks [] lst)
     in
     pids |> map (\pid -> call pid (\replyPid -> replyPid)) |> concat
 
@@ -66,6 +67,10 @@ test "pmapN preserves order" =
 test "pmapN on empty list" =
     let result = pmapN 4 (\x -> x + 1) []
     assert (result == [])
+
+test "pmapN without workers" =
+    assert (pmapN 0 (\x -> x + 1) [1, 2, 3] == [2, 3, 4])
+    assert (pmapN (-5) (\x -> x + 1) [1, 2, 3] == [2, 3, 4])
 
 test "pmapN with 1 worker" =
     let result = pmapN 1 (\x -> x * x) [1, 2, 3]

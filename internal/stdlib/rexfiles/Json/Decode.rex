@@ -2,7 +2,7 @@ import Std:Json (Json, JNull, JBool, JStr, JNum, JArr, JObj, parse, getField)
 import Std:Result (Result, Ok, Err)
 import Std:Maybe (Maybe, Just, Nothing)
 import Std:Math (round, toFloat)
-import Std:List (reverse)
+import Std:List (foldr, reverse)
 import Std:Map as Map
 import Std:String (join)
 
@@ -202,11 +202,7 @@ test "field path tracking" =
 export
 at : [String] -> Decoder a -> Decoder a
 at keys decoder =
-    match keys
-        when [] ->
-            decoder
-        when [k|rest] ->
-            field k (at rest decoder)
+    foldr field decoder keys
 
 test "at decoder" =
     let json = """{"user": {"name": "Bob"}}"""

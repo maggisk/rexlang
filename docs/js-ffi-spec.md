@@ -609,6 +609,12 @@ Companions receive and return Rex values in their JS representation:
 tell, but a `Float` can. So a companion that returns an `Int` as a `Float` has to
 return `n + 0`.
 
+**A `String` is a list of code points** in Rex, and a JavaScript string one of UTF-16 units. So a companion that counts, cuts or sorts
+strings has to take care of what is above U+FFFF: `[..."😀"].length` is 1. Half a surrogate pair is no text for Rex, so do not
+return one.
+
+**An `Int` is exact up to ±2^53.**
+
 **ADT field numbering**: constructor arguments are `_0`, `_1`, `_2`, etc.
 Zero-argument constructors have no `_N` fields. A compiled program has one object for
 all `Nothing`, and a companion can make its own. So compare `$tag`, never two objects

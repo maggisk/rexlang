@@ -1,3 +1,4 @@
+import Std:List (reverse)
 import Std:Maybe (Maybe, Just, Nothing)
 
 
@@ -136,10 +137,15 @@ flatMap f s =
         when Empty ->
             Empty
         when Cons h tail ->
-            append (f h) (\_ -> flatMap f (tail ()))
+            match f h
+                when Empty ->
+                    flatMap f (tail ()) -- in append it would use stack for each of these
+                when found ->
+                    append found (\_ -> flatMap f (tail ()))
 
 test "flatMap" =
     assert (fromList [1, 2, 3] |> flatMap (\x -> fromList [x, x * 10]) |> toList == [1, 10, 2, 20, 3, 30])
+    assert (fromList [1, 2, 3] |> flatMap (\x -> if x == 2 then fromList [2] else Empty) |> toList == [2])
 
 
 -- | Append two streams. Second stream is a thunk to preserve laziness.
@@ -183,14 +189,16 @@ test "indexedMap" =
 export
 take : Int -> Stream a -> [a]
 take n s =
-    if n <= 0 then
-        []
-    else
-        match s
-            when Empty ->
-                []
-            when Cons h tail ->
-                h :: take (n - 1) (tail ())
+    let rec go acc left stream =
+        if left <= 0 then
+            reverse acc
+        else
+            match stream
+                when Empty ->
+                    reverse acc
+                when Cons h tail ->
+                    go (h :: acc) (left - 1) (tail ())
+    in go [] n s
 
 test "take" =
     assert (fromList [1, 2, 3, 4, 5] |> take 3 == [1, 2, 3])
@@ -227,14 +235,16 @@ test "drop" =
 export
 takeWhile : (a -> Bool) -> Stream a -> [a]
 takeWhile pred s =
-    match s
-        when Empty ->
-            []
-        when Cons h tail ->
-            if pred h then
-                h :: takeWhile pred (tail ())
-            else
-                []
+    let rec go acc stream =
+        match stream
+            when Empty ->
+                reverse acc
+            when Cons h tail ->
+                if pred h then
+                    go (h :: acc) (tail ())
+                else
+                    reverse acc
+    in go [] s
 
 test "takeWhile" =
     assert (fromList [1, 2, 3, 4, 5] |> takeWhile (\x -> x < 4) == [1, 2, 3])
@@ -269,11 +279,7 @@ test "dropWhile" =
 export
 toList : Stream a -> [a]
 toList s =
-    match s
-        when Empty ->
-            []
-        when Cons h tail ->
-            h :: toList (tail ())
+    foldl (\acc x -> x :: acc) [] s |> reverse
 
 test "toList" =
     assert (fromList [1, 2, 3] |> toList == [1, 2, 3])

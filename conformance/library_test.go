@@ -29,7 +29,7 @@ func TestLibraryOnBothTargets(t *testing.T) {
 		first, _ = strconv.Atoi(from)
 		last, _ = strconv.Atoi(to)
 	}
-	exports := slices.DeleteFunc(libraryValues(t), func(e libraryExport) bool { return isIn(later, e) })
+	exports := libraryValues(t)
 	if only := os.Getenv("REX_ONLY"); only != "" {
 		exports = slices.DeleteFunc(exports, func(e libraryExport) bool { return !isIn(strings.Split(only, ","), e) })
 	}
@@ -40,9 +40,6 @@ func TestLibraryOnBothTargets(t *testing.T) {
 		})
 	}
 }
-
-// What is not the same yet (step 3d).
-var later = []string{"Stream", "DateTime", "Parallel"}
 
 // libraryExport is a value that a module of the standard library exports.
 type libraryExport struct {
@@ -88,15 +85,11 @@ func isIn(list []string, e libraryExport) bool {
 
 func compareLibrary(t *testing.T, exports []libraryExport, seed int64) {
 	g := &callGen{Rand: rand.New(rand.NewSource(seed)), aliases: map[string]string{}}
-	type call struct {
-		of   libraryExport
-		code string
-	}
-	var calls []call
+	var calls []libraryCall
 	for _, e := range exports {
 		if hand, ok := byHand[e.String()]; ok {
 			for _, code := range hand {
-				calls = append(calls, call{e, code})
+				calls = append(calls, libraryCall{e, code})
 			}
 			continue
 		}
@@ -105,10 +98,20 @@ func compareLibrary(t *testing.T, exports []libraryExport, seed int64) {
 			if err != nil {
 				t.Fatalf("%s: %v. Teach callGen how to make a value of this type, or write a call by hand", e, err)
 			}
-			calls = append(calls, call{e, code})
+			calls = append(calls, libraryCall{e, code})
 		}
 	}
+	g.compare(t, calls, fmt.Sprintf("library%d.rex", seed), "println text")
+}
 
+// libraryCall is an expression for the text of what an export returns.
+type libraryCall struct {
+	of   libraryExport
+	code string
+}
+
+// compare runs calls on both targets and compares the results. show prints the text of each.
+func (g *callGen) compare(t *testing.T, calls []libraryCall, file, show string) {
 	var b strings.Builder
 	for _, m := range stdlibModules(t) {
 		if m != "Js" {
@@ -120,13 +123,14 @@ func compareLibrary(t *testing.T, exports []libraryExport, seed int64) {
 run n f =
     let
         _ = println "@@${n}"
+        start = DateTime.toMillis (DateTime.now ())
         worker = Process.spawn \me ->
             let reply = Process.receive me
             in Process.send reply (f ())
     in
     match Process.tryCall worker (\reply -> reply)
         when Result.Ok text ->
-            println text
+            ` + show + `
         when Result.Err _ ->
             println "failed"
 
@@ -146,7 +150,7 @@ run n f =
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "main.rex"), b.String())
 	if keep := os.Getenv("REX_KEEP"); keep != "" {
-		writeFile(t, filepath.Join(keep, fmt.Sprintf("library%d.rex", seed)), b.String())
+		writeFile(t, filepath.Join(keep, file), b.String())
 	}
 	var outputs, errors [2][]string
 	for i, target := range targets {
@@ -154,7 +158,7 @@ run n f =
 		if compiled.exit != 0 {
 			t.Fatal(compiled)
 		}
-		r := run(t, dir, time.Minute, program[0], program[1:]...)
+		r := run(t, dir, time.Minute, "env", append([]string{"TZ=America/New_York"}, program...)...)
 		if r.exit != 0 || r.timedOut {
 			t.Fatalf("%s: %s", target, r)
 		}
@@ -242,10 +246,12 @@ func aliasOf(module string) string { return module[strings.LastIndex(module, "."
 // callGen makes expressions of given types.
 type callGen struct {
 	*rand.Rand
-	large   bool
-	of      libraryExport
-	aliases map[string]string // functions that only have a type, by that type
-	order   []string
+	large bool
+	// isSteady says that a function which gets its own result again and again must not make it larger each time
+	isSteady bool
+	of       libraryExport
+	aliases  map[string]string // functions that only have a type, by that type
+	order    []string
 }
 
 // call returns an expression for the text of what an export returns for random arguments.
@@ -276,6 +282,145 @@ func (g *callGen) call(e libraryExport) (code string, err error) {
 		code += " " + g.value(arg, nil, 0)
 		ty = result
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Long arguments
+// ---------------------------------------------------------------------------
+
+// TestLongInputs calls every export that takes a list, a Map, a Stream, a String or a number of elements with 100,000 of them. That must not use up the
+// stack, and not take time with the square of the length. That would be many seconds, and now none takes more than a fifth of one.
+func TestLongInputs(t *testing.T) {
+	t.Parallel()
+	g := &callGen{Rand: rand.New(rand.NewSource(1)), aliases: map[string]string{}, isSteady: true}
+	var calls []libraryCall
+	for _, e := range libraryValues(t) {
+		if code := longByHand[e.String()]; code != "" {
+			calls = append(calls, libraryCall{e, code})
+			continue
+		}
+		if byHand[e.String()] != nil {
+			continue
+		}
+		for i := range g.longParams(e) {
+			calls = append(calls, libraryCall{e, g.longCall(e, i, len(calls)%3)})
+		}
+	}
+	g.compare(t, calls, "long.rex", `let time = DateTime.toMillis (DateTime.now ()) - start
+            in println "${String.length text} ${String.take 60 text} ... ${String.drop (String.length text - 60) text}${if time > 3000 then " after ${time} ms" else ""}"`)
+}
+
+var longByHand = map[string]string{
+	// These compare each element with all different ones before it, as they say, because they only ask for Eq
+	"List.unique":   `show (List.unique (List.map (\n -> n % 10) (List.range 0 100000)))`,
+	"List.uniqueBy": `show (List.uniqueBy (\n -> n % 10) (List.range 0 100000))`,
+	// The result is random
+	"Random.shuffle": `show (List.sort (Random.shuffle (List.range 0 100000)) == List.range 0 100000)`,
+}
+
+// longParams returns which parameters of an export can be long.
+func (g *callGen) longParams(e libraryExport) []int {
+	var long []int
+	ty := e.scheme.Ty
+	for i := 0; ; i++ {
+		arg, result, ok := types.SplitFun(ty)
+		if !ok {
+			return long
+		}
+		if con, ok := arg.(types.TCon); ok {
+			switch nameOf(con.Sym) {
+			case "List", "String", "Map.Map", "Stream.Stream":
+				long = append(long, i)
+			case "Int":
+				if slices.Contains([]string{"List", "Stream", "String", "Random", "Parallel"}, e.module) && e.name != "fromCharCode" {
+					long = append(long, i)
+				}
+			}
+		}
+		ty = result
+	}
+}
+
+const longLength = 100000
+
+// longCall returns a call in which one of the long parameters has a long argument. variant is a number from 0 on.
+func (g *callGen) longCall(e libraryExport, which, variant int) string {
+	g.of, g.large = e, false
+	args := make([]types.Type, len(e.scheme.Params))
+	for i, p := range e.scheme.Params {
+		args[i] = []types.Type{types.TInt, types.TString, types.TTuple([]types.Type{types.TInt, types.TString})}[variant]
+		for _, c := range e.scheme.Constraints {
+			if c.Param == p && c.Trait == symbol.Num {
+				args[i] = types.TInt
+			}
+		}
+	}
+	ty := types.Substitute(e.scheme.Ty, e.scheme.Params, args)
+	code := aliasOf(e.module) + "." + e.name
+	long := g.longParams(e)[which]
+	for i := 0; ; i++ {
+		arg, result, ok := types.SplitFun(ty)
+		if !ok {
+			return g.show(code, ty)
+		}
+		switch {
+		case i == long:
+			code += " " + g.longValue(arg, variant)
+		case e.String() == "String.repeat" && g.typ(arg) == "Int":
+			code += " 3" // not 40,000 times 100,000
+		case g.typ(arg) == "Int":
+			code += " (" + g.pick("3", "0", "40000") + ")"
+		default:
+			code += " " + g.value(arg, nil, 2)
+		}
+		ty = result
+	}
+}
+
+func (g *callGen) longValue(ty types.Type, variant int) string {
+	con := ty.(types.TCon)
+	list := func(item string) string {
+		return fmt.Sprintf("(List.map (\\n -> %s) (List.range 0 %d))", item, longLength)
+	}
+	switch nameOf(con.Sym) {
+	case "Int":
+		return strconv.Itoa(longLength)
+	case "List":
+		return g.as(ty, list(g.element(con.Args[0])))
+	case "Stream.Stream":
+		return g.as(ty, "Stream.fromList "+list(g.element(con.Args[0])))
+	case "Map.Map":
+		return g.as(ty, fmt.Sprintf("Map.fromList %s", list("("+g.element(con.Args[0])+", "+g.element(con.Args[1])+")")))
+	}
+	switch g.of.String() {
+	case "Json.parse", "Json.Decode.decodeString":
+		return []string{`("[" ++ String.repeat 100000 "1, " ++ "1]")`, `(Json.stringify (Json.JObj (List.map (\n -> ("${n * 7919 % 100003}", Json.JStr "é")) (List.range 0 100000))))`, `("\"" ++ String.repeat 100000 "\\n" ++ "\"")`}[variant]
+	case "DateTime.format", "DateTime.formatLocal", "DateTime.parse":
+		return fmt.Sprintf(`(String.repeat 20000 %s)`, []string{`"YYYY-"`, `"2024-"`, `"é"`}[variant])
+	}
+	return fmt.Sprintf(`(String.repeat %d %s)`, longLength, []string{`"ab, "`, `" "`, `"é😀\n"`}[variant])
+}
+
+// element returns an expression for an element of a long list, where n is its number.
+func (g *callGen) element(ty types.Type) string {
+	con := ty.(types.TCon)
+	switch nameOf(con.Sym) {
+	case "Int":
+		return "n * 7919 % 100003"
+	case "String":
+		return `"é${n * 7919 % 100003}"`
+	case "Tuple":
+		items := make([]string, len(con.Args))
+		for i, a := range con.Args {
+			items[i] = g.element(a)
+		}
+		return "(" + strings.Join(items, ", ") + ")"
+	case "List":
+		return "[" + g.element(con.Args[0]) + "]"
+	case "Json.Json":
+		return "Json.JNum (Math.toFloat n)"
+	}
+	return g.value(ty, nil, 2)
 }
 
 // as returns an expression that has a certain type, also where nothing else would say which.
@@ -412,6 +557,9 @@ func (g *callGen) value(ty types.Type, scope []parameter, depth int) string {
 	case "Decode.DecodeError":
 		return fmt.Sprintf("(Decode.DecodeError { path = %s, message = %s, value = %s })", g.value(types.TList(types.TString), nil, 2), quoted(g.text()), g.json(1))
 	case "DateTime.Instant":
+		if strings.Contains(g.of.name, "Local") { // the targets know the same time zones, but maybe not for all times
+			return fmt.Sprintf("(DateTime.fromMillis %d)", g.Int63n(2e12))
+		}
 		return fmt.Sprintf("(DateTime.fromMillis (%d))", g.Int63n(8e14)-4e14)
 	case "DateTime.Duration":
 		return fmt.Sprintf("(DateTime.milliseconds (%d))", g.Int63n(8e12)-4e12)
@@ -422,8 +570,12 @@ func (g *callGen) value(ty types.Type, scope []parameter, depth int) string {
 			}
 			return g.Intn(limit)
 		}
+		year := g.Intn(15000) - 5000
+		if strings.Contains(g.of.name, "Local") {
+			year = 1975 + g.Intn(60)
+		}
 		return fmt.Sprintf("(DateTime.DateTimeParts { year = %d, month = %d, day = %d, hour = %d, minute = %d, second = %d, millisecond = %d })",
-			g.Intn(15000)-5000, g.Intn(12)+1, n(28)+1, n(24), n(60), n(60), n(1000))
+			year, g.Intn(12)+1, n(28)+1, n(24), n(60), n(60), n(1000))
 	case "DateTime.Weekday":
 		return "DateTime." + g.pick("Monday", "Wednesday", "Sunday")
 	case "Random.Rng":
@@ -448,6 +600,9 @@ func (g *callGen) fromScope(ty types.Type, scope []parameter) string {
 		}
 	case "Int":
 		if same {
+			if g.isSteady {
+				return fmt.Sprintf("(%s)", g.pick(p.name, p.name+" + 1", "0 - "+p.name))
+			}
 			return fmt.Sprintf("(%s)", g.pick(p.name, p.name+" + 1", "0 - "+p.name, p.name+" * 2", p.name+" % 3"))
 		}
 		if g.typ(p.ty) == "String" {
@@ -460,7 +615,7 @@ func (g *callGen) fromScope(ty types.Type, scope []parameter) string {
 			}
 		}
 	case "String":
-		if same {
+		if same && !g.isSteady {
 			return g.pick(p.name, "("+p.name+" ++ \"é\")")
 		}
 		if name := g.typ(p.ty); name == "Int" || name == "Float" || name == "Bool" {

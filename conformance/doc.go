@@ -2,7 +2,10 @@
 // no code of its own, only tests that run the rex command:
 //
 //   - cases/: small programs with their expected result (cases_test.go)
-//   - every export of every stdlib module, imported and used (stdlib_test.go)
+//   - every export of every stdlib module, imported and used (stdlib_test.go), and
+//     called with random and with long arguments (library_test.go, json_test.go,
+//     datetime_test.go)
+//   - what a target does not have (available_test.go)
 //   - the tests inside the stdlib and examples/, on the browser target
 //     (rextests_test.go). make test runs them natively.
 //   - commands that need more than one program (commands_test.go)
