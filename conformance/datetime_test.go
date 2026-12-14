@@ -148,6 +148,46 @@ main _ =
 	}
 }
 
+// TestEndsOfTheCalendar looks at local time where the dates of JavaScript end, 100,000,000 days before and after 1970. The last day there and all beyond
+// it has no offset on either target.
+func TestEndsOfTheCalendar(t *testing.T) {
+	const end, day = 8640000000000000, 86400000
+	for _, zone := range []string{"Europe/Berlin", "America/New_York", "Pacific/Kiritimati"} {
+		t.Run(zone, func(t *testing.T) {
+			t.Parallel()
+			place, err := time.LoadLocation(zone)
+			if err != nil {
+				t.Skip(err)
+			}
+			var instants []int64
+			var want []string
+			for _, ms := range []int64{end, end - 1, end + 1, end - day/2, end - day + 1, end - day, end - day - 1, end + day, end + 1000*day} {
+				for _, ms := range []int64{ms, -ms} {
+					at := time.UnixMilli(ms).UTC()
+					if max(ms, -ms) <= end-day {
+						at = at.In(place)
+					}
+					instants = append(instants, ms)
+					want = append(want, partsOf(at))
+				}
+			}
+			runDateTime(t, zone, fmt.Sprintf(`instants = %s
+
+line ms =
+    let
+        parts = DT.toLocalParts (DT.fromMillis ms)
+        back = DT.toMillis (DT.fromLocalParts parts)
+    in if back - ms > -172800000 && back - ms < 172800000 then text parts else "not a time: ${back}"
+
+export
+main _ =
+    let _ = instants |> map line |> join "\n" |> println
+    in 0
+`, rexInts(instants)), want)
+		})
+	}
+}
+
 // TestTimesThatClocksSkip has the examples of the documentation.
 func TestTimesThatClocksSkip(t *testing.T) {
 	t.Parallel()

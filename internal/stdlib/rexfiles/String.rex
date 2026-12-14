@@ -20,7 +20,8 @@ test "length" =
     assert (length "" == 0)
 
 
--- | Each code point becomes the one that Unicode has for it, and none becomes several: ß stays ß. It does not depend on a language.
+-- | Each code point becomes the one that Unicode has for it, and none becomes several: ß stays ß. It does not depend on a language. Unicode gets
+-- new letters now and then, and then an older browser or an older version of Go does not know how to change these.
 export external toUpper : String -> String
 
 test "toUpper" =

@@ -1,3 +1,9 @@
+-- Dates and times. All that is in UTC is the same everywhere.
+--
+-- What is local comes from the host: the time zone that the computer is set to, and the rules for when its clocks are set. Countries change these
+-- rules, also for days to come. A native program takes them from the files of the system and JavaScript from the browser, so one can know
+-- a change that the other does not know yet. So keep an Instant, and not a local time, if it has to be exact.
+
 import Std:Result (Result, Ok, Err)
 import Std:Maybe (Just, Nothing)
 import Std:List (length, reverse)
@@ -8,8 +14,8 @@ import Std:String (padLeft, parseInt, toList, join)
 
 external dateTimeNow : () -> Int
 
--- | How many seconds the local clock was or will be ahead of UTC at a time, which is given in epoch milliseconds. Beyond 271,821 years from 1970, what
--- JavaScript knows ends, and it is 0.
+-- | How many seconds the local clock was or will be ahead of UTC at a time, which is given in epoch milliseconds. It is 0 at the ends
+-- of the calendar of JavaScript, 100,000,000 days before and after 1970, and beyond.
 external dateTimeUtcOffset : Int -> Int
 
 

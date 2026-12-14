@@ -135,7 +135,9 @@ double 1.75           -- 3.5
 
 `Num` is built in. It stands for `Int` and `Float`, and other types cannot join. A whole number such as `1` is always an `Int`, so write `1.0` for a `Float`, or convert with `toFloat` from `Std:Math`. A function for all numbers can use `fromInt` there: `fromInt 0` is whatever zero its caller needs. `%` works on `Int` only.
 
-An `Int` has 64 bits in a native program. In JavaScript it is a plain number, and exact up to ±2^53 (9007199254740992). Beyond that a result is only close, and `parseInt` returns `Nothing` there. `sin`, `exp`, `pow` and the like come from the host, so their last digits can differ between the targets. Everything else gives the same on both.
+An `Int` has 64 bits in a native program. In JavaScript it is a plain number, and exact up to ±2^53 (9007199254740992). Beyond that a result is only close, and `parseInt` returns `Nothing` there. `sin`, `exp`, `pow` and the like come from the host, so their last digits can differ between the targets.
+
+Three more things come from the host and can differ with its version: the rules of time zones (local times in `Std:DateTime`), upper and lower case of letters that are new in Unicode, and how deep a recursion can go. Everything else in the standard library gives the same on both targets.
 
 ### Strings
 
