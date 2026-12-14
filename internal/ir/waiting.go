@@ -65,6 +65,7 @@ type waiter struct {
 	current node // of the code that is being looked at
 	uses    map[*symbol.Symbol]*use
 	host    map[*types.Param]node // see comesFromHost
+	hosts   bool                  // there are companion files that can keep things
 	tree    *core.Program
 	// What the program declares, with nodes
 	types  map[*symbol.Symbol]*core.Type
@@ -311,6 +312,7 @@ func (w *waiter) program(prog *Program) *Program {
 	}
 	for _, d := range prog.Decls {
 		if d, ok := d.(DExternal); ok && isCompanion(d.Sym) {
+			w.hosts = true
 			w.gives(d.Scheme.Ty, true, map[given]bool{})
 		}
 	}
@@ -516,6 +518,9 @@ func (w *waiter) comesFromHost(p *types.Param) node {
 
 // instance notes what stands for type parameters in a use.
 func (w *waiter) instance(params []*types.Param, args []types.Type) {
+	if !w.hosts {
+		return
+	}
 	for i, p := range params {
 		from := w.comesFromHost(p)
 		for _, a := range arrows(args[i], true, true, nil) {

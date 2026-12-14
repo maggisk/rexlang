@@ -208,7 +208,7 @@ func (p *RexPid) end() {
 	p.mu.Unlock()
 	for calls != nil { // these end first, so nothing that is sent from now on is an answer (12)
 		reply := calls
-		calls, reply.nextCall, reply.beforeCall = reply.nextCall, nil, nil // nobody else uses them after the target has ended
+		calls = reply.nextCall // nobody changes it after the target has ended
 		reply.mu.Lock()
 		reply.ended = true
 		reply.wakeUp()

@@ -350,12 +350,13 @@ main _ =
 func TestHTTPHandler(t *testing.T) {
 	t.Parallel()
 	r := nativeProgram(t, map[string]string{
-		"src/Ask.rex": "import Std:Http.Server (Request, Response)\n\nexport external ask : (Request -> Response) -> String -> String\n\nexport external crash : () -> Int\n\nexport external awake : () -> Int\n",
+		"src/Ask.rex": "import Std:Http.Server (Request, Response)\n\nexport external ask : (Request -> Response) -> String -> String\n\nexport external crash : () -> Int\n\nexport external awake : Int -> Int\n",
 		"src/Ask.go": `package app
 
 import (
 	"fmt"
 	"net/http/httptest"
+	"time"
 )
 
 func app_Ask_ask(handler any, path string) string {
@@ -366,7 +367,16 @@ func app_Ask_ask(handler any, path string) string {
 
 func app_Ask_crash(any) int64 { panic("broken") }
 
-func app_Ask_awake(any) int64 { return rexAwake.Load() }
+// awake is as in TestWhoIsAwake.
+func app_Ask_awake(want int64) int64 {
+	for range 5000 {
+		if rexAwake.Load() == want {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return rexAwake.Load()
+}
 `,
 		"src/Main.rex": `import Std:IO (println)
 import Std:Http.Server (Request, Response, ok, serve)
@@ -398,6 +408,8 @@ handler request =
             ok (receive texts)
         when "/crash" ->
             ok "${crash ()}"
+        when "/awake" ->
+            ok "${awake 2}"
         when "/status" ->
             { ok "" | status = 99 }
         when "/large-status" ->
@@ -422,13 +434,14 @@ main _ =
         _ = println (ask handler "/large-status")
         _ = println (ask handler "/teapot")
         _ = println (ask handler "/crash")
-        -- the actors wait, and all handlers have returned
-        _ = println "${call numbers (\reply -> reply)} ${awake () < 3}"
+        -- main and the handler, then only main
+        _ = println (ask handler "/awake")
+        _ = println "${awake 1}"
     in 0
 `,
 	})
 	failed := "500 Internal Server Error\n\n"
-	want := "200 1\n" + failed + "200 Err ActorDied\n" + failed + failed + "200 2\n" + failed + failed + "418 short and stout\n" + failed + "3 true\n"
+	want := "200 1\n" + failed + "200 Err ActorDied\n" + failed + failed + "200 2\n" + failed + failed + "418 short and stout\n" + failed + "200 2\n1\n"
 	log := `in an HTTP handler: error: no such page
 in an HTTP handler: error: call got no answer, because the actor has ended
 in an HTTP handler: error: receive got the pid of another actor. Only an actor itself can take messages out of its mailbox
@@ -508,7 +521,8 @@ var kept any
 
 func app_Host_keep(f any) { kept = f }
 
-func app_Host_runKept(n int64) int64 { return rex__apply(kept, n).(int64) }
+// Without rex__apply, as some companion files do it
+func app_Host_runKept(n int64) int64 { return kept.(func(any) any)(n).(int64) }
 
 func app_Host_job(f any) any { return f }
 
@@ -916,6 +930,40 @@ in an actor: error: broken
 	}
 }
 
+// TestPageWithOnlyCallbacks checks that a program without companion files says the same about a handler that fails, also if
+// the program itself has started the event.
+func TestPageWithOnlyCallbacks(t *testing.T) {
+	t.Parallel()
+	r := runInPage(t, `import Std:Js (jsGlobal, jsGet, jsSet, jsCall, jsCallback, jsFromString)
+import Std:Result (Ok, Err, andThen)
+
+onEvent name f =
+    match jsGlobal "page" |> andThen (jsGet "handlers")
+        when Ok handlers ->
+            let _ = jsSet name handlers (jsCallback f)
+            in ()
+        when Err e ->
+            error e
+
+export
+main _ =
+    let
+        _ = onEvent "fail" (\_ -> error "no")
+        _ = onEvent "starts" (\_ ->
+            match jsGlobal "page" |> andThen (jsCall "dispatch" [jsFromString "fail"])
+                when Ok _ ->
+                    jsGlobal "page" |> andThen (\page -> jsSet "text" page (jsFromString "went on"))
+                when Err e ->
+                    error e)
+    in 0
+`, `click("fail");
+click("starts");
+`)
+	if line := "in an event handler: error: no\n"; r.exit != 0 || r.stdout != "loaded: \nfail: nothing\nstarts: went on\n" || r.stderr != line+line {
+		t.Error(r)
+	}
+}
+
 // TestPageAfterFailure checks that nothing of a program runs once main has failed, also not for an event.
 func TestPageAfterFailure(t *testing.T) {
 	t.Parallel()
@@ -1052,7 +1100,7 @@ main _ =
                 let _ = receiveTimeout me 5
                 in send pid 7
             in ())}"
-        _ = println "${watch 100000}"
+        _ = println "${watch 300000}"
         _ = println "${call idle (\reply -> let _ = spawn (\me -> let _ = send me 0 in send reply (never0 me 3000000)) in ())}"
     in 0
 
