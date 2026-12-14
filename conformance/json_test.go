@@ -29,6 +29,12 @@ func TestRandomJSON(t *testing.T) {
 		// What is wrong in a value that another one replaces
 		`{"a": 1e400, "a": 1}`, `{"a": `+strings.Repeat("[", 501)+strings.Repeat("]", 501)+`, "a": 1}`, `{"a" : "x\":", "a": 1}`)
 
+	var many []string
+	for i := range 40 {
+		many = append(many, fmt.Sprintf(`"key %d": %d`, i, i))
+	}
+	docs = append(docs, "{"+strings.Join(many, ", ")+`, "key 3": "x", "key 30": "y", "key 0": "z"}`)
+
 	dir := t.TempDir()
 	var b strings.Builder
 	b.WriteString(`import Std:IO (println)
