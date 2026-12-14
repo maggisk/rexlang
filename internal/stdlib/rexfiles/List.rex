@@ -642,7 +642,7 @@ test "interleave" =
 -- # Slice
 
 
--- | Take the first n elements of a list.
+-- | Take the first n elements of a list. With a number below 0 that is none.
 --
 --     take 2 [1, 2, 3, 4] == [1, 2]
 --
@@ -650,7 +650,7 @@ export
 take : Int -> [a] -> [a]
 take n lst =
     let rec go acc left xs =
-        if left == 0 then
+        if left <= 0 then
             reverse acc
         else
             match xs
@@ -663,16 +663,18 @@ take n lst =
 
 test "take" =
     assert ([1, 2, 3, 4] |> take 2 |> sum == 3)
+    assert (take (-1) [1, 2] == [])
+    assert (take 5 [1, 2] == [1, 2])
 
 
--- | Drop the first n elements of a list.
+-- | Drop the first n elements of a list. With a number below 0 that is none.
 --
 --     drop 2 [1, 2, 3, 4] == [3, 4]
 --
 export
 drop : Int -> [a] -> [a]
 drop n lst =
-    if n == 0 then
+    if n <= 0 then
         lst
     else
         match lst
@@ -683,6 +685,8 @@ drop n lst =
 
 test "drop" =
     assert ([1, 2, 3, 4] |> drop 2 |> sum == 7)
+    assert (drop (-1) [1, 2] == [1, 2])
+    assert (drop 5 [1, 2] == [])
 
 
 -- | Take elements while predicate holds.
@@ -802,6 +806,10 @@ test "partition" =
 --
 --     unique [1, 2, 1, 3, 2] == [1, 2, 3]
 --
+-- Each element is compared with all different ones before it. With 10,000 of those that takes a second, and with 100,000 more than a
+-- minute. For long lists, use the elements as keys of a Map (Std:Map), or sort the list and drop each one that is the same as the one
+-- before it. Both need Ord.
+--
 export
 unique : Eq a => [a] -> [a]
 unique lst =
@@ -824,7 +832,7 @@ test "unique" =
 
 
 -- | Remove duplicates by a key function (O(n^2), uses == on keys).
--- Keeps the first element for each distinct key.
+-- Keeps the first element for each distinct key. For long lists, see unique.
 --
 --     uniqueBy (\x -> x % 3) [1, 2, 3, 4, 5] == [1, 2, 3]
 --
