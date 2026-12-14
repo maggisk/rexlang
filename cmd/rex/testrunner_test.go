@@ -223,16 +223,16 @@ func TestBrowserRunnerProblems(t *testing.T) {
 	}{
 		{
 			name: "builtin without a JavaScript version",
-			files: map[string]string{"a.rex": `import Std:Bitwise (bitAnd)
+			files: map[string]string{"a.rex": `import Std:Env (getEnvOr)
 
 test "uses it" =
-    assert (bitAnd 6 3 == 2)
+    assert (getEnvOr "REX_IS_NEVER_SET" "" == "")
 
 test "does not use it" =
     assert true
 `},
 			args: []string{"a.rex"},
-			want: []string{"FAIL: uses it — error: Std:Bitwise.bitAnd is not available on the browser target", "1 passed, 1 failed"},
+			want: []string{"FAIL: uses it — error: Std:Env.getEnvOr is not available on the browser target", "1 passed, 1 failed"},
 		},
 		{
 			// A file is not taken for a stdlib module because of its name.

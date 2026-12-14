@@ -11,7 +11,6 @@
 # Step 3: backends on the typed program
 
 data/print-does-not-end-the-line | browser | 3 | print ends the line
-stdlib/bitwise | browser | 3 | no JavaScript version
 stdlib/datetime | browser | 3 | the same, and now has no JavaScript version
 stdlib/datetime-leap-day | browser | 3 | shows 2024-03-00: DateTime.rex:122 divides by 1461 instead of 1460
 stdlib/datetime-leap-day | native | 3 | as in the browser
@@ -19,37 +18,17 @@ stdlib/env | browser | 3 | no JavaScript version
 stdlib/json | native | 3 | sorts the keys
 stdlib/list-sort | browser | 3 | no JavaScript version
 stdlib/parse-numbers | browser | 3 | parses the start of "4x"
-stdlib/random-from-a-seed | browser | 3 | no JavaScript version
-stdlib/random-system | browser | 3 | no JavaScript version
 stdlib/round-half-away-from-zero | browser | 3 | rounds -2.5 to -2
 
 # Step 3: backends on the typed program (test blocks)
 
-examples/parallel.rex: pmapN | browser | 3 | no JavaScript version
 examples/traits.rex: constraint propagation through sort | browser | 3 | no JavaScript version
 examples/traits.rex: sort with concrete Ord type | browser | 3 | no JavaScript version
 examples/traits.rex: sortBy with derived key | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Bitwise.rex: bitAnd | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Bitwise.rex: bitNot | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Bitwise.rex: bitOr | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Bitwise.rex: bitXor | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Bitwise.rex: shiftLeft | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Bitwise.rex: shiftRight | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/Json/Decode.rex: decodeString with invalid JSON | browser | 3 | expects the wording of Go's JSON parser
 internal/stdlib/rexfiles/List.rex: sort | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/List.rex: sortBy | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/List.rex: sortWith | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Parallel.rex: numCPU is positive | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Random.rex: deterministic sequence | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Random.rex: float range | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Random.rex: int range | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Random.rex: randomBool works | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Random.rex: randomFloat works | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Random.rex: randomInt works | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Random.rex: rngBool returns bool | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Random.rex: rngList generates correct count | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Random.rex: rngMake normalizes seed | browser | 3 | no JavaScript version
-internal/stdlib/rexfiles/Random.rex: shuffle preserves length | browser | 3 | no JavaScript version
 internal/stdlib/rexfiles/String.rex: dedent ignores blank lines | browser | 3 | lines adds an empty line after a final line break
 internal/stdlib/rexfiles/String.rex: dedent preserves relative indentation | browser | 3 | lines adds an empty line after a final line break
 internal/stdlib/rexfiles/String.rex: dedent removes common indentation | browser | 3 | lines adds an empty line after a final line break
@@ -58,12 +37,6 @@ internal/stdlib/rexfiles/String.rex: padRight | browser | 3 | pads with the whol
 
 # Step 3: backends on the typed program (stdlib exports)
 
-Std:Bitwise.bitAnd | browser | 3 | no JavaScript version
-Std:Bitwise.bitNot | browser | 3 | no JavaScript version
-Std:Bitwise.bitOr | browser | 3 | no JavaScript version
-Std:Bitwise.bitXor | browser | 3 | no JavaScript version
-Std:Bitwise.shiftLeft | browser | 3 | no JavaScript version
-Std:Bitwise.shiftRight | browser | 3 | no JavaScript version
 Std:DateTime.formatLocal | browser | 3 | no JavaScript version
 Std:DateTime.fromLocalParts | browser | 3 | no JavaScript version
 Std:DateTime.now | browser | 3 | no JavaScript version
@@ -82,16 +55,6 @@ Std:Net.tcpConnect | browser | 3 | compiles, though browsers cannot offer it
 Std:Net.tcpListen | browser | 3 | compiles, though browsers cannot offer it
 Std:Net.tcpRead | browser | 3 | compiles, though browsers cannot offer it
 Std:Net.tcpWrite | browser | 3 | compiles, though browsers cannot offer it
-Std:Parallel.numCPU | browser | 3 | no JavaScript version
-Std:Random.randomBool | browser | 3 | no JavaScript version
-Std:Random.randomFloat | browser | 3 | no JavaScript version
-Std:Random.randomInt | browser | 3 | no JavaScript version
-Std:Random.rngBool | browser | 3 | no JavaScript version
-Std:Random.rngFloat | browser | 3 | no JavaScript version
-Std:Random.rngFromSystem | browser | 3 | no JavaScript version
-Std:Random.rngInt | browser | 3 | no JavaScript version
-Std:Random.rngMake | browser | 3 | no JavaScript version
-Std:Random.shuffle | browser | 3 | no JavaScript version
 
 # Step 4: derived Encode and Decode
 

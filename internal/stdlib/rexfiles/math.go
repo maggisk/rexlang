@@ -28,15 +28,15 @@ func Std_Math_pow(x, y any) float64 {
 	return rexmath.Pow(xf, yf)
 }
 
-func Std_Math_sin(f float64) float64  { return rexmath.Sin(f) }
-func Std_Math_cos(f float64) float64  { return rexmath.Cos(f) }
-func Std_Math_tan(f float64) float64  { return rexmath.Tan(f) }
-func Std_Math_asin(f float64) float64 { return rexmath.Asin(f) }
-func Std_Math_acos(f float64) float64 { return rexmath.Acos(f) }
-func Std_Math_atan(f float64) float64 { return rexmath.Atan(f) }
+func Std_Math_sin(f float64) float64      { return rexmath.Sin(f) }
+func Std_Math_cos(f float64) float64      { return rexmath.Cos(f) }
+func Std_Math_tan(f float64) float64      { return rexmath.Tan(f) }
+func Std_Math_asin(f float64) float64     { return rexmath.Asin(f) }
+func Std_Math_acos(f float64) float64     { return rexmath.Acos(f) }
+func Std_Math_atan(f float64) float64     { return rexmath.Atan(f) }
 func Std_Math_atan2(y, x float64) float64 { return rexmath.Atan2(y, x) }
-func Std_Math_log(f float64) float64  { return rexmath.Log(f) }
-func Std_Math_exp(f float64) float64  { return rexmath.Exp(f) }
+func Std_Math_log(f float64) float64      { return rexmath.Log(f) }
+func Std_Math_exp(f float64) float64      { return rexmath.Exp(f) }
 
 var Std_Math_pi = rexmath.Pi
 var Std_Math_e = rexmath.E
