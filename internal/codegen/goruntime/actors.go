@@ -7,7 +7,6 @@ import (
 	rexfmt "fmt"
 	rexmath "math"
 	rexos "os"
-	rexruntime "runtime"
 	rexsync "sync"
 	rexatomic "sync/atomic"
 	rextime "time"
@@ -30,12 +29,11 @@ type RexPid struct {
 	mailbox []any         // the oldest message first
 	wake    chan struct{} // gets something if the owner waits and can go on. It is made for the first wait
 	waits   bool          // the owner waits
-	counts  bool          // it waits without a timeout, and is in rexAsleep
-	ended   bool
+	sleeps  bool          // it waits without a timeout, see rexAwake
+	ended   bool          // for a reply: its call has, or the target of it
 	// Calls that wait for an answer of this actor: a list of their replies
 	calls                *RexPid
 	nextCall, beforeCall *RexPid // for a reply: its neighbours in that list, under the lock of the target
-	lostTarget           bool    // for a reply: the target has ended
 	isMonitored          bool    // there are monitors with this as target or watcher
 	monitors, monitoring *rexlist.List
 }
@@ -80,22 +78,19 @@ func (p *RexPid) stopWaiting() bool {
 		return false
 	}
 	p.waits = false
-	if p.counts {
-		rexAsleep.Add(-1) // in this order, see rexNobodyRuns
-		rexWoken.Add(1)
+	if p.sleeps {
+		rexAwake.Add(1)
 	}
 	return true
 }
 
-// startWaiting notes that the owner is about to wait at p.wake. The lock is held.
+// startWaiting notes that the owner is about to wait at p.wake. The lock is held. If there is no timeout, rexFallAsleep has to
+// follow without the lock.
 func (p *RexPid) startWaiting(hasTimeout bool) {
 	if p.wake == nil {
 		p.wake = make(chan struct{}, 1)
 	}
-	p.waits, p.counts = true, !hasTimeout
-	if p.counts {
-		rexAsleep.Add(1)
-	}
+	p.waits, p.sleeps = true, !hasTimeout
 }
 
 // receive returns the oldest message. It waits for one until something comes out of timeout, which can be nil.
@@ -121,6 +116,9 @@ func (p *RexPid) takeAll(timeout <-chan rextime.Time) bool {
 	if len(p.mailbox) == 0 {
 		p.startWaiting(timeout != nil)
 		p.mu.Unlock()
+		if timeout == nil {
+			rexFallAsleep()
+		}
 		select {
 		case <-p.wake:
 			p.mu.Lock()
@@ -187,10 +185,12 @@ func (p *RexPid) isEmpty() bool {
 // rex_spawn starts an actor.
 func rex_spawn(f any) any {
 	p := &RexPid{}
+	rexAwake.Add(1)
 	go func() {
 		p.runner.Store(rexwho.Runs())
+		defer rexFallAsleep()
 		defer p.end()
-		if failed := rexCatch(func() { rex__apply(f, p) }); failed != "" {
+		if failed := rexCatch(func() { f.(func(any) any)(p) }); failed != "" {
 			rexfmt.Fprintln(rexos.Stderr, "in an actor: "+failed) // before anybody sees that it has ended (6)
 		}
 	}()
@@ -206,11 +206,11 @@ func (p *RexPid) end() {
 	calls, isMonitored := p.calls, p.isMonitored
 	p.calls = nil
 	p.mu.Unlock()
-	for calls != nil {
+	for calls != nil { // these end first, so nothing that is sent from now on is an answer (12)
 		reply := calls
-		calls = reply.nextCall // nobody changes it after the target has ended
+		calls, reply.nextCall, reply.beforeCall = reply.nextCall, nil, nil // nobody else uses them after the target has ended
 		reply.mu.Lock()
-		reply.lostTarget = true
+		reply.ended = true
 		reply.wakeUp()
 		reply.mu.Unlock()
 	}
@@ -275,11 +275,10 @@ func rex_send(pid any, msg any) any {
 // target has ended instead. function is call or tryCall.
 func rex_call(target, f any, function string) (answer any, ok bool) {
 	t, reply := target.(*RexPid), &RexPid{}
-	msg := rex__apply(f, reply)
+	msg := f.(func(any) any)(reply)
 	t.mu.Lock()
-	if t.ended {
-		reply.lostTarget = true
-	} else {
+	isLate := t.ended
+	if !isLate {
 		if reply.nextCall = t.calls; t.calls != nil {
 			t.calls.beforeCall = reply
 		}
@@ -290,17 +289,18 @@ func rex_call(target, f any, function string) (answer any, ok bool) {
 	t.mu.Unlock()
 
 	reply.mu.Lock()
-	comes := true // an answer, or the end of the target
-	if len(reply.mailbox) == 0 && !reply.lostTarget {
+	reply.ended = reply.ended || isLate
+	if len(reply.mailbox) == 0 && !reply.ended {
 		reply.startWaiting(false)
 		reply.mu.Unlock()
 		if rexwho.Runs() == rexMainRunner {
-			comes = reply.waitAsMain()
-		} else {
-			<-reply.wake
+			rexMainCall = reply
 		}
+		rexFallAsleep()
+		<-reply.wake
 		reply.mu.Lock()
 	}
+	hasEnded := reply.ended
 	if ok = len(reply.mailbox) > 0; ok { // also if the target has ended since
 		answer = reply.mailbox[0]
 	}
@@ -317,9 +317,10 @@ func rex_call(target, f any, function string) (answer any, ok bool) {
 		if reply.nextCall != nil {
 			reply.nextCall.beforeCall = reply.beforeCall
 		}
+		reply.nextCall, reply.beforeCall = nil, nil // somebody can keep the pid
 	}
 	t.mu.Unlock()
-	if !comes {
+	if !ok && !hasEnded {
 		panic(rex_fail(function + " waits for an answer that cannot come, because everything else waits too"))
 	}
 	return answer, ok
@@ -330,42 +331,34 @@ func rex_call(target, f any, function string) (answer any, ok bool) {
 // ---------------------------------------------------------------------------
 
 // If main waits and nothing can wake it or anybody else, it fails (14). Go would say so too, but with the stack traces
-// of all goroutines. rexAsleep is how many goroutines wait for a message without a timeout. Everything else that is still there, such as
-// a server or the code of a companion file, is a goroutine that is not among them. main looks for that from time to time.
+// of all goroutines.
+//
+// rexAwake is how many can do something: main, the actors, and the handlers of HTTP requests, without those that wait for a
+// message and have no timeout. It is exact. Who starts an actor or wakes somebody counts them before it goes on, and is
+// counted itself until then. Everybody stops to count with the last thing that they do: when others can wake them
+// already, or when all of the end of an actor is done. So if the counter gets to 0, nobody is left who could wake anybody, and
+// whoever was the last one tells main.
+//
+// Only companion files could still do that. If one of them gets something from the program with which it can, rexHostCanWake is true
+// (see hostCanWake in golang.go), and then main just waits.
 var (
-	rexAsleep, rexWoken rexatomic.Int64
-	rexMainRunner       uintptr
-	rexMainTimer        = rextime.NewTimer(rextime.Hour) // main never waits twice at once
+	rexAwake      rexatomic.Int64
+	rexMainRunner uintptr // the goroutine of main
+	rexMainCall   *RexPid // the reply that main waits for
 )
 
-// rexNobodyRuns reports whether all goroutines wait for a message, also the one that calls it. If nobody was woken
-// up between the first and the last line, those that rexAsleep has counted still wait when Go counts
-// all. So if there are no others, nothing can happen any more. Who wakes somebody is not asleep itself, and changes
-// rexAsleep first: if that is not seen here, it counts as running, or rexWoken has changed.
-func rexNobodyRuns() bool {
-	woken, asleep := rexWoken.Load(), rexAsleep.Load()
-	return int64(rexruntime.NumGoroutine()) == asleep && rexWoken.Load() == woken
+// rexStart has to run first.
+func rexStart() {
+	rexMainRunner = rexwho.Runs()
+	rexAwake.Add(1)
 }
 
-// waitAsMain waits like <-reply.wake. It returns false if that would be for ever.
-func (reply *RexPid) waitAsMain() bool {
-	defer rexMainTimer.Stop()
-	for pause := rextime.Millisecond; ; {
-		rexMainTimer.Reset(pause)
-		if pause < 100*rextime.Millisecond {
-			pause *= 2
-		}
-		select {
-		case <-reply.wake:
-			return true
-		case <-rexMainTimer.C:
-		}
-		if rexNobodyRuns() {
-			reply.mu.Lock()
-			reply.stopWaiting()
-			reply.mu.Unlock()
-			return false
-		}
+// rexFallAsleep is the last thing that an actor, main or a handler does before it waits without a timeout, or at its end.
+func rexFallAsleep() {
+	if rexAwake.Add(-1) == 0 && !rexHostCanWake { // main waits too
+		rexMainCall.mu.Lock()
+		rexMainCall.wakeUp()
+		rexMainCall.mu.Unlock()
 	}
 }
 
@@ -375,11 +368,11 @@ func (reply *RexPid) waitAsMain() bool {
 
 // A function of the program that a companion file calls is no actor (15), also if it runs in the goroutine of one.
 var (
-	rexHosts  rexsync.Map // the goroutines that are in a companion function which can call such functions
+	rexHosts  rexsync.Map // the goroutines that are in a companion function, as far as it matters (see emitDExternal in golang.go)
 	rexInHost rexatomic.Int32
 )
 
-// rexEnterHost notes that this goroutine is in such a companion function until leave is called.
+// rexEnterHost notes that this goroutine is in a companion function until leave is called.
 func rexEnterHost() (leave func()) {
 	me := rexwho.Runs()
 	if _, isInside := rexHosts.LoadOrStore(me, true); isInside {
@@ -398,4 +391,13 @@ func rexIsInHost(goroutine uintptr) bool {
 	}
 	_, isInside := rexHosts.Load(goroutine)
 	return isInside
+}
+
+// rex__apply is how companion files call a function of the program. It can be one that such a file has made around it, and that the
+// program calls like any other, so this is not always inside of a companion function.
+func rex__apply(f any, arg any) any {
+	if !rexIsInHost(rexwho.Runs()) {
+		defer rexEnterHost()()
+	}
+	return f.(func(any) any)(arg)
 }

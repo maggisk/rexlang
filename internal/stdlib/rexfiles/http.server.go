@@ -5,6 +5,7 @@ package main
 import (
 	rexfmt "fmt"
 	rexio "io"
+	rexnet "net"
 	rexhttp "net/http"
 	rexos "os"
 )
@@ -15,7 +16,12 @@ import (
 func Std_Http_Server_httpServe(port int64, handler any) error {
 	addr := rexfmt.Sprintf(":%d", port)
 	rexfmt.Printf("Listening on http://localhost:%d\n", port)
-	return rexhttp.ListenAndServe(addr, rexHTTPHandler(handler))
+	listener, err := rexnet.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	rexAwake.Add(1) // and never less: if Serve returns, there can still be connections that ask the handler
+	return rexhttp.Serve(listener, rexHTTPHandler(handler))
 }
 
 func rexHTTPHandler(handler any) rexhttp.Handler {
@@ -47,8 +53,22 @@ func rexHTTPHandler(handler any) rexhttp.Handler {
 			Query:   query,
 		}
 
+		// It can wait for actors and wake them, as they can
+		rexAwake.Add(1)
+		defer rexFallAsleep()
+
 		var resp Rex_Response
-		if failed := rexCatch(func() { resp = rex__apply(handler, req).(Rex_Response) }); failed != "" {
+		status := int64(200)
+		failed := rexCatch(func() {
+			resp = handler.(func(any) any)(req).(Rex_Response)
+			if s, ok := resp.Status.(int64); ok {
+				status = s
+			}
+			if status < 100 || status > 999 {
+				panic(rex_fail(rexfmt.Sprintf("the status of the response is %d, but HTTP only has those from 100 to 999", status)))
+			}
+		})
+		if failed != "" {
 			rexfmt.Fprintln(rexos.Stderr, "in an HTTP handler: "+failed)
 			rexhttp.Error(w, "Internal Server Error", rexhttp.StatusInternalServerError)
 			return
@@ -67,11 +87,7 @@ func rexHTTPHandler(handler any) rexhttp.Handler {
 			}
 		}
 
-		statusCode := int64(200)
-		if s, ok := resp.Status.(int64); ok {
-			statusCode = s
-		}
-		w.WriteHeader(int(statusCode))
+		w.WriteHeader(int(status))
 
 		if body, ok := resp.Body.(string); ok {
 			w.Write([]byte(body))

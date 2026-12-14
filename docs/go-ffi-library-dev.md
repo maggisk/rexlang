@@ -195,17 +195,21 @@ the mistake is in a companion file, with the line, or its own.
 
 **What goes wrong** ([actors-spec.md](actors-spec.md) has the rules): `panic(rex_fail("no such row"))` is like `error "no such row"` in Rex.
 It ends what is running, the program or an actor or a request, and prints `error: no such row`. Any other panic ends the same
-things, but its stack trace is printed too. A panic in a goroutine that the companion has started itself ends the program, as always
-in Go, unless the companion recovers. If a function returns a value of another type than the external says, the message names the external. If
-something can go wrong that the caller may want to handle, return an `error` instead.
+things, but its stack trace is printed too. In a goroutine that the companion has started itself, either of them ends the program with Go's message and exit code 2, as always
+in Go, unless the companion recovers. That is also so for a failure of a Rex function that runs there, such as a division by zero. If something can go wrong that the
+caller may want to handle, return an `error` instead.
+
+**A value of the wrong type**: where the external says that the result is a tuple or of a declared type, Rex checks that it is, and the message names
+the external. It does not look inside: for an external of type `Maybe Int` or `[Int]` with a string inside, the program fails
+where it uses that string, with what Go says about it (`interface conversion: interface {} is string, not int64`) and a stack trace.
 
 **Functions of Rex**: `rex__apply(f, x)` gives one argument to a function that the companion has got, and returns the result
 or the function for the next one. Whatever calls it, such a function is no actor, also not if an actor has called the companion, so
-`receive` fails in it. It can use other actors, and it can run in any goroutine.
+`receive` fails in it. It can use other actors, and it can run in any goroutine, at any time, also from a timer or a thread of C.
 
-**If main waits for an actor**, and all actors wait too, the program fails, because nothing can happen any more. As long as there is another goroutine, Rex
-assumes that it will do something. So what happens later needs one: `go func() { time.Sleep(d); ... }()`. Rex cannot see a timer of
-`time.AfterFunc`.
+**If main waits for an actor**, and all actors wait too, the program fails, because nothing can happen any more. Rex does not know what a companion file is going
+to do, so it does not say that in a program with an external that can get something to wake an actor with: one with a function, a `Pid` or a type parameter anywhere in its
+type. There `main` waits, and only Go can notice that nothing comes (see rule 14 in [actors-spec.md](actors-spec.md)).
 
 **Functions without a result**: a companion function for an external with the result `()`
 can return anything or nothing at all. The program gets `()`.
@@ -263,7 +267,7 @@ either one.
   none. So a Rex function around the external does that and passes on the text, like
   `println` in Std:IO.
 
-- **Actor types** (`RexPid`, channel setup) — if a library needs actor FFI,
+- **Actor types** (`RexPid`) — if a library needs actor FFI,
   we add `RexPid` to `rex_runtime.go` later. Not needed for any current use case.
 
 - **Import statements** — `rex_runtime.go` should have zero imports. The types are

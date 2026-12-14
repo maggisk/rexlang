@@ -168,8 +168,7 @@ func TestCompanionFileWithCommonNames(t *testing.T) {
 	return 0, err
 }
 `
-	dir := t.TempDir()
-	for name, text := range map[string]string{
+	main := writeProject(t, map[string]string{
 		"rex.toml":     "[package]\nname = \"app\"\n",
 		"src/Host.rex": "import Std:Result (Result)\n\nexport external tried : (Int -> Int) -> Int -> Result Int String\n",
 		"src/Host.go":  code,
@@ -189,17 +188,27 @@ main _ =
         _ = println "${map (tried \n -> call double (\reply -> (n, reply))) (sort [1000, 1, 20])} ${parse "[1]"} ${toUpper "a"}"
     in 0
 `,
-	} {
-		os.MkdirAll(filepath.Join(dir, "src"), 0755)
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	r, err := compile.Check(compile.Options{Path: filepath.Join(dir, "src", "Main.rex"), Target: "native", For: compile.Program})
+	})
+	r, err := compile.Check(compile.Options{Path: main, Target: "native", For: compile.Program})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if exit, out := runNative(t, r); exit != 0 || out != "[Err small, Err large, Ok 2000] Ok JArr [JNum 1.0] A\n" {
 		t.Error(exit, out)
 	}
+}
+
+// writeProject writes the files of a project, and returns the path of src/Main.rex.
+func writeProject(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "src"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return filepath.Join(dir, "src", "Main.rex")
 }

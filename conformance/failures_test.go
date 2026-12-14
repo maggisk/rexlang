@@ -89,7 +89,7 @@ func TestFailures(t *testing.T) {
 			trace: []string{"app_Host_crash", "Host.mjs"}},
 		// JavaScript has no types to compare
 		{id: "value-of-a-wrong-type", imports: "import Host (list)", expression: "list 5",
-			native: "the Go function for the external Host.list returned a value of the Go type int64, and not main.Tuple2",
+			native: "what Go has for the external Host.list is a value of the Go type int64, and not main.Tuple2",
 			trace:  []string{"goroutine", ""}},
 		// In Go it takes far longer, and nothing can catch it
 		{id: "recursion-that-is-too-deep", expression: "depth 10000000", browser: "error: the recursion is too deep"},
@@ -122,6 +122,21 @@ func TestFailures(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestExternalConstantOfAWrongType checks that such a constant ends a program like any other that fails.
+func TestExternalConstantOfAWrongType(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		"src/Size.rex": "export external size : (Int, Int)\n\nexport external count : Int\n",
+		"src/Size.go":  "package main\n\nvar Size_size any = Tuple3{}\n\nvar Size_count int64 = 5\n",
+		"src/Main.rex": "import Size (size, count)\n\nexport\nmain _ =\n    match size\n        when (a, b) ->\n            a + b + count\n",
+	}
+	_, r := command(t, files, "src/Main.rex")
+	first, _, _ := strings.Cut(r.stderr, "\n")
+	if want := "what Go has for the external Size.size is a value of the Go type main.Tuple3, and not main.Tuple2"; r.exit != 1 || first != want {
+		t.Errorf("want %q: %s", want, r)
 	}
 }
 
@@ -225,7 +240,7 @@ test "reads another mailbox" =
 test "an actor fails" =
     let pid = spawn \me -> error (receive me)
     let _ = send pid "boom"
-    assert (tryCall pid (\reply -> let _ = reply in "again") == Err ActorDied || true)
+    assert (tryCall pid (\reply -> let _ = reply in "again") == Err ActorDied)
 
 test "goes on" =
     assert (call late (\reply -> reply) == 3)

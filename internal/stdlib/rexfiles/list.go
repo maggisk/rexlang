@@ -9,7 +9,7 @@ func Std_List_sortWith(cmpFn any, lst *RexList) *RexList {
 	for l := lst; l != nil; l = l.Tail {
 		items = append(items, l.Head)
 	}
-	rexMergeSort(cmpFn, items, make([]any, len(items)))
+	rexMergeSort(cmpFn.(func(any) any), items, make([]any, len(items)))
 	var result *RexList
 	for i := len(items) - 1; i >= 0; i-- {
 		result = &RexList{Head: items[i], Tail: result}
@@ -21,11 +21,11 @@ func Std_List_sortWith(cmpFn any, lst *RexList) *RexList {
 //
 // The function takes its arguments one by one, so comparing one element with several others is
 // faster than comparing pairs. That is why the steps are as they are.
-func rexMergeSort(cmpFn any, items, space []any) {
+func rexMergeSort(cmpFn func(any) any, items, space []any) {
 	isBefore := func(item any) func(any) bool {
-		compare := rex__apply(cmpFn, item)
+		compare := cmpFn(item).(func(any) any)
 		return func(other any) bool {
-			_, less := rex__apply(compare, other).(Rex_Ordering_LT)
+			_, less := compare(other).(Rex_Ordering_LT)
 			return less
 		}
 	}

@@ -177,8 +177,9 @@ func newGoGen(testMode bool) *goGen {
 
 // goExternal is the type of an external, split up.
 type goExternal struct {
-	params  []types.Type
-	retType types.Type
+	params    []types.Type
+	retType   types.Type
+	isGeneral bool // it has type parameters
 }
 
 // goTrait describes the dictionaries of a trait: an interface with the methods. never is
@@ -197,13 +198,15 @@ type goGen struct {
 	*namer
 	*goTypes
 	externals map[*symbol.Symbol]*goExternal
-	traits    map[*symbol.Symbol]*goTrait
-	impls     map[*ir.Impl]string // the struct that is the dictionary of an impl
-	constants []ir.DConst
-	data      []string     // the arrays rexData1, rexData2 and so on, see ir.CList in cexpr
-	loops     []*loop      // those of the function that is being emitted which are around this place
-	labels    int          // how many there are
-	tuples    map[int]bool // the sizes of tuples that the program makes or takes apart
+	// hostCanWake says that a companion file can get something with which it can wake an actor, see canWake
+	hostCanWake bool
+	traits      map[*symbol.Symbol]*goTrait
+	impls       map[*ir.Impl]string // the struct that is the dictionary of an impl
+	constants   []ir.DConst
+	data        []string     // the arrays rexData1, rexData2 and so on, see ir.CList in cexpr
+	loops       []*loop      // those of the function that is being emitted which are around this place
+	labels      int          // how many there are
+	tuples      map[int]bool // the sizes of tuples that the program makes or takes apart
 
 	signatures map[*symbol.Symbol]goSignature // of functions, externals and methods of dictionaries
 	variables  map[*symbol.Symbol]string      // the types of variables and constants
@@ -267,12 +270,8 @@ func (g *goGen) emit(prog *ir.Program) (GoCode, error) {
 	out.WriteString(g.goTypes.emit(Types(prog)))
 
 	externals := &strings.Builder{}
-	for _, d := range prog.Decls {
-		if d, ok := d.(ir.DExternal); ok {
-			g.buf = externals
-			g.emitDExternal(d.Sym)
-		}
-	}
+	g.buf = externals
+	g.emitExternals(prog)
 	g.buf = out
 	for _, d := range prog.Decls {
 		switch d := d.(type) {
@@ -293,6 +292,7 @@ func (g *goGen) emit(prog *ir.Program) (GoCode, error) {
 		}
 	}
 	g.emitConstants()
+	g.w("\nconst rexHostCanWake = %t", g.hostCanWake)
 	for i, array := range g.data {
 		g.w("\nvar rexData%d = %s", i+1, array)
 	}
@@ -392,6 +392,9 @@ func (g *goGen) analyze(prog *ir.Program) {
 			}
 		}
 	}
+	for external := range g.externals {
+		g.hostCanWake = g.hostCanWake || g.canWake(external)
+	}
 	g.flow = newGoFlow(prog, g.goTypes, g.signature)
 	for _, d := range prog.Decls {
 		if d, ok := d.(ir.DFuncs); ok {
@@ -403,7 +406,7 @@ func (g *goGen) analyze(prog *ir.Program) {
 }
 
 func analyzeGoExternal(d ir.DExternal) *goExternal {
-	e := &goExternal{retType: d.Scheme.Ty}
+	e := &goExternal{retType: d.Scheme.Ty, isGeneral: len(d.Scheme.Params) > 0}
 	for {
 		param, result, ok := types.SplitFun(e.retType)
 		if !ok {
@@ -613,6 +616,9 @@ func (g *goGen) emitConstants() {
 		g.w("}")
 	}
 	g.w("\nfunc rexInit() {")
+	if g.hasExternalConstants() {
+		g.w("\trexInitExternals()")
+	}
 	for i := range parts {
 		g.w("\trexInit%d()", i)
 	}
@@ -656,15 +662,47 @@ func (g *goGen) emitDTest(d ir.DTest) {
 	g.w("}\n")
 }
 
+// emitExternals emits what is between the program and its companion files.
+func (g *goGen) emitExternals(prog *ir.Program) {
+	var constants []*symbol.Symbol
+	for _, d := range prog.Decls {
+		if d, ok := d.(ir.DExternal); ok {
+			if len(g.externals[d.Sym].params) == 0 {
+				constants = append(constants, d.Sym)
+			} else {
+				g.emitDExternal(d.Sym)
+			}
+		}
+	}
+	if len(constants) == 0 {
+		return
+	}
+	for _, sym := range constants {
+		g.w("var %s %s", g.names[sym], g.variables[sym])
+	}
+	// Not where they are declared, because a value of the wrong type has to end the program like any failure
+	g.w("\nfunc rexInitExternals() {")
+	for _, sym := range constants {
+		g.w("%s%s", externalMark, sym.Qualified())
+		g.w("\t%s = %s", g.names[sym], fromCompanion(CompanionName(sym), g.variables[sym], sym))
+	}
+	g.w("}")
+}
+
+func (g *goGen) hasExternalConstants() bool {
+	for _, e := range g.externals {
+		if len(e.params) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // emitDExternal emits a function that takes and returns values as the program has them, and calls the
 // one in the companion file.
 func (g *goGen) emitDExternal(sym *symbol.Symbol) {
 	e, s, name := g.externals[sym], g.signatures[sym], CompanionName(sym)
 	g.w("%s%s", externalMark, sym.Qualified())
-	if len(e.params) == 0 {
-		g.w("var %s %s = %s\n", g.names[sym], g.variables[sym], fromCompanion(name, g.variables[sym], sym))
-		return
-	}
 	head, _, args := s.named()
 	for i, p := range e.params {
 		if ty := companionType(p); ty != s.params[i] { // it sees an any, whatever the type is here
@@ -673,7 +711,7 @@ func (g *goGen) emitDExternal(sym *symbol.Symbol) {
 	}
 	call := fmt.Sprintf("%s(%s)", name, strings.Join(args, ", "))
 	g.w("func %s%s {", g.names[sym], head)
-	if !isInGoRuntime(sym) && slices.ContainsFunc(e.params, func(p types.Type) bool { return g.holdsFunction(p, nil) }) {
+	if g.entersHost(sym) {
 		g.w("\tdefer rexEnterHost()()")
 	}
 	switch returnKind(e.retType) {
@@ -700,17 +738,39 @@ func (g *goGen) emitDExternal(sym *symbol.Symbol) {
 	g.w("}\n")
 }
 
-// isInGoRuntime reports whether an external is a part of the language that only looks like a companion function. If
-// it calls a function that it gets, that is like any other call in the program.
-func isInGoRuntime(s *symbol.Symbol) bool {
-	return s.Module.IsStd("Process") || s.Module.IsStd("Result")
+// entersHost reports whether a function of the program can run while a companion function does, so that it is no
+// actor (rule 15 in docs/actors-spec.md).
+func (g *goGen) entersHost(external *symbol.Symbol) bool {
+	m := external.Module
+	switch {
+	case m.Package != symbol.StdPackage:
+		return g.hostCanWake // one function can have kept what another one got
+	case m.IsStd("Process") || m.IsStd("Result"):
+		return false // they are a part of the language, and only look like companion functions
+	}
+	return slices.ContainsFunc(g.externals[external].params, func(p types.Type) bool { return g.holds(p, isFunction, nil) })
 }
 
-// holdsFunction reports whether there can be a function in a value of a type that somebody can call who
-// knows the type. inside has the types that this one is in.
-func (g *goGen) holdsFunction(ty types.Type, inside []*symbol.Symbol) bool {
-	con, _ := ty.(types.TCon)
-	if con.Sym == symbol.Fun || slices.ContainsFunc(con.Args, func(arg types.Type) bool { return g.holdsFunction(arg, inside) }) {
+func isFunction(ty types.TCon) bool { return ty.Sym == symbol.Fun }
+
+// canWake reports whether the companion function of an external can get something from the program with which it can
+// wake an actor, whenever it likes. That is a function, or the address of an actor, or something of which it does not know what
+// it is. If it gives back a function or something like that, it can get one through that.
+func (g *goGen) canWake(external *symbol.Symbol) bool {
+	if external.Module.Package == symbol.StdPackage {
+		return false // these keep nothing. The handler of Std:Http.Server counts in rexAwake
+	}
+	wakes := func(ty types.TCon) bool { return ty.Sym == symbol.Fun || ty.Sym.IsStd("Process", "Pid") }
+	e := g.externals[external]
+	return e.isGeneral || slices.ContainsFunc(append(slices.Clip(e.params), e.retType), func(ty types.Type) bool { return g.holds(ty, wakes, nil) })
+}
+
+// holds reports whether a value of a type can have something in it for which is returns true and that somebody can
+// take out who knows the type. inside has the types that this one is in.
+func (g *goGen) holds(ty types.Type, is func(types.TCon) bool, inside []*symbol.Symbol) bool {
+	con, isKnown := ty.(types.TCon)
+	holds := func(part types.Type) bool { return g.holds(part, is, inside) }
+	if isKnown && is(con) || slices.ContainsFunc(con.Args, holds) {
 		return true
 	}
 	declared := g.of[con.Sym]
@@ -718,9 +778,7 @@ func (g *goGen) holdsFunction(ty types.Type, inside []*symbol.Symbol) bool {
 		return false
 	}
 	inside = append(inside, con.Sym)
-	return slices.ContainsFunc(declared.decl.Ctors, func(c *core.Ctor) bool {
-		return slices.ContainsFunc(c.Args, func(arg types.Type) bool { return g.holdsFunction(arg, inside) })
-	})
+	return slices.ContainsFunc(declared.decl.Ctors, func(c *core.Ctor) bool { return slices.ContainsFunc(c.Args, holds) })
 }
 
 // fromCompanion returns what the companion function of an external gives as a value of a Go type. It can have

@@ -53,6 +53,7 @@ main _ =
    | `receive` with the pid of somebody else (9) | `error: receive got the pid of another actor. Only an actor itself can take messages out of its mailbox` |
    | `call` without an answer (12) | `error: call got no answer, because the actor has ended` |
    | `main` waits for ever (14) | `error: call waits for an answer that cannot come, because everything else waits too` |
+   | a response of an HTTP handler with a status that HTTP does not have | `error: the status of the response is 99, but HTTP only has those from 100 to 999` |
    | an external that this target does not have | `error: Std:Env.getEnv is not available on the browser target` |
    | recursion that is too deep, in JavaScript | `error: the recursion is too deep` |
    | `call` where JavaScript cannot wait, see below | `error: call cannot wait here, because JavaScript called this code and has to go on first` |
@@ -82,7 +83,8 @@ function that this one calls. All other failures go through it.
     several for the same two.
 12. `call target f` makes a new pid, sends `f reply` to the target, and waits for the first message to `reply`. If the target has ended, or ends before
     there is an answer, the call fails, and so does who called. That is also so if the target has given `reply` to another
-    actor. An answer that is there in time counts, even if the target has ended since. `reply` ends with the call: later messages to it are dropped.
+    actor. An answer that is there in time counts, even if the target has ended since. `reply` ends with the call, or with the target, before monitors hear
+    of that end. Later messages to it are dropped, also one that a monitor sends.
 13. `tryCall` is `call` with a result: `Ok answer`, or `Err ActorDied` where `call` fails because the target has ended. Everything else that can go wrong in a
     `call` is a failure here too.
 
@@ -92,18 +94,24 @@ function that this one calls. All other failures go through it.
     tryCall : Pid b -> (Pid a -> b) -> Result a CallError
     ```
 14. If `main`, a constant or a test waits in a `call`, all actors wait too, and nothing else can wake one of them, then it fails. What can wake them
-    is a timer (`receiveTimeout`), a connection, a server, reading input, or a companion file that is still doing
-    something. In a browser there can always be another event, so there it waits on.
+    is a timer (`receiveTimeout`), a connection, a server or reading input. In a browser there can always be another event, so there it waits on.
+
+    A companion file can wake an actor too, whenever it likes, if it knows something of the program: a function, a `Pid`, or a value of which it does not know
+    what it is. Rex cannot see what such a file is going to do. So if a native program uses an external with one of these in its type, also inside of
+    other types or as a type parameter, then `main` just waits. If Go finds out that nothing can happen any more, it ends the program with its own message (`fatal error: all
+    goroutines are asleep`) and exit code 2. If a companion file uses C, Go does not find out. The externals of the standard library do not count.
 
 ## Code that the host runs
 
-A handler of `Std:Http.Server`, a callback of an event (`jsCallback`) and any function of Rex that a companion file calls.
+A handler of `Std:Http.Server`, a callback of an event (`jsCallback`) and any function of Rex that a companion file calls, now or later, wherever it
+has it from.
 
 15. Such code is no actor, also if an actor has called the companion file. So `receive` and `receiveTimeout` fail in it (9). `send`, `spawn`, `monitor`, `call`
     and `tryCall` work.
 16. A failure in an HTTP handler gives the status 500 and prints `in an HTTP handler: ` and its line, and the server goes on. A
     failure in an event of a browser prints `in an event handler: ` and its line, and the page goes on. If a companion file calls a function while somebody waits
-    for that companion file, a failure goes through it to who called.
+    for that companion file, a failure goes through it to who called. In a goroutine that a companion file in Go has started itself there is nobody to go to: Go ends the
+    program with the message of a panic and exit code 2.
 
 ## What is different in JavaScript
 

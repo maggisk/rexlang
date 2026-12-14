@@ -16,5 +16,5 @@ func Std_Result_try(f any) (result any) {
 			panic(r)
 		}
 	}()
-	return Rex_Result_Ok{F0: rex__apply(f, nil)}
+	return Rex_Result_Ok{F0: f.(func(any) any)(nil)}
 }

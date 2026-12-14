@@ -28,8 +28,8 @@ func nativeProgram(t *testing.T, files map[string]string) result {
 
 // TestActorsHaveNoRaces runs cases with Go's race detector. Go tests of random programs do the same with others.
 func TestActorsHaveNoRaces(t *testing.T) {
-	for _, name := range []string{"answer-from-another-actor", "long-loops", "main-waits-for-ever", "monitor", "order-of-messages",
-		"own-mailbox-only", "receive-timeout", "try-call"} {
+	for _, name := range []string{"answer-from-another-actor", "ends-at-the-same-time", "long-loops", "main-waits-for-ever", "monitor", "order-of-messages",
+		"own-mailbox-only", "receive-timeout", "reply-as-watcher", "try-call"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			source, err := os.ReadFile(filepath.Join("cases", "actors", name+".rex"))
@@ -73,7 +73,7 @@ import (
 // An actor has answered a moment before its goroutine is gone.
 func app_Stats_goroutines(any) int64 {
 	for range 1000 {
-		if runtime.NumGoroutine() <= 3 {
+		if runtime.NumGoroutine() <= 4 {
 			break
 		}
 		time.Sleep(time.Millisecond)
@@ -90,6 +90,7 @@ func app_Stats_megabytes(any) int64 {
 `,
 		"src/Main.rex": `import Std:IO (println)
 import Std:List (map, range, length)
+import Std:Parallel (pmap)
 import Std:Process (Pid, spawn, send, receive, receiveTimeout, call, monitor)
 import Stats (goroutines, megabytes)
 
@@ -175,7 +176,44 @@ main _ =
         _ = call busy Fill
         _ = call (spawn pause) (\reply -> reply) -- until it waits
         _ = println "${megabytes () < 20}"
+        -- calls of which always one starts before another one ends. Somebody keeps the reply of the first one
+        _ = call server Keep
+        _ = pmap (askOften 200000) [1, 2]
+        _ = println "${megabytes () < 20} ${call server Kept}"
     in 0
+
+type Request = Plain (Pid Int) | Keep (Pid Int) | Kept (Pid Int) | Done
+
+-- answers one call when the next one has come, until somebody is done
+server = spawn \me ->
+    let rec loop kept held isPatient =
+        match receive me
+            when Keep reply ->
+                let _ = send reply 1
+                in loop (reply :: kept) held isPatient
+            when Plain reply ->
+                let _ = map (\other -> send other 1) held
+                in
+                if isPatient then
+                    loop (if length kept == 1 then reply :: kept else kept) [reply] true
+                else
+                    let _ = send reply 1
+                    in loop kept [] false
+            when Done ->
+                let _ = map (\other -> send other 1) held
+                in loop kept [] false
+            when Kept reply ->
+                let _ = send reply (length kept)
+                in loop kept held isPatient
+    in loop [] [] true
+
+askOften : Int -> Int -> ()
+askOften n client =
+    if n == 0 then
+        send server Done
+    else
+        let _ = call server Plain
+        in askOften (n - 1) client
 
 pause me =
     let
@@ -197,8 +235,113 @@ busy2 = spawn \me ->
     in loop ()
 `,
 	})
-	if r.exit != 0 || r.stdout != "20000 3 true\ntrue\ntrue\ntrue\n" || r.stderr != "" {
+	if r.exit != 0 || r.stdout != "20000 4 true\ntrue\ntrue\ntrue\ntrue 2\n" || r.stderr != "" {
 		t.Error(r)
+	}
+}
+
+// TestWhoIsAwake checks the number on which it depends whether main waits for ever (rule 14): how many actors can do something, with main.
+// If it were too low at any time, a wait of main in this program would fail. If it stayed too high, main would not notice in others.
+func TestWhoIsAwake(t *testing.T) {
+	t.Parallel()
+	r := nativeProgram(t, map[string]string{
+		"src/Stats.rex": "export external awake : Int -> Int\n\nexport external quit : () -> Int\n",
+		"src/Stats.go": `package app
+
+import (
+	"runtime"
+	"time"
+)
+
+// awake returns the number. An actor has answered a moment before it waits again, so this waits until it is the right one.
+func app_Stats_awake(want int64) int64 {
+	for range 5000 {
+		if rexAwake.Load() == want {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return rexAwake.Load()
+}
+
+// quit ends a goroutine in a way that nothing catches.
+func app_Stats_quit(any) int64 {
+	runtime.Goexit()
+	return 1
+}
+`,
+		"src/Main.rex": `import Std:IO (println)
+import Std:List (range)
+import Std:Parallel (pmap)
+import Std:Process (Pid, spawn, send, receive, receiveTimeout, call, tryCall, monitor)
+import Std:Http.Server (Request, Response, ok, serve)
+import Std:Result (Ok, Err)
+import Stats (awake, quit)
+
+double = spawn \me ->
+    let rec loop _ =
+        let
+            (n, reply) = receive me
+            _ = send reply (2 * n)
+        in loop ()
+    in loop ()
+
+-- what actors do, and how they end
+some : Int -> Int
+some n =
+    let
+        pid = spawn \me ->
+            let (reply, how) = receive me
+            in
+            match how
+                when 0 ->
+                    send reply (call double (\own -> (n, own)))
+                when 1 ->
+                    let _ = receiveTimeout me 1
+                    in send reply (2 * n)
+                when 2 ->
+                    send reply (2 * n + quit ())
+                when _ ->
+                    ()
+        watcher = spawn \me ->
+            let
+                reply = receive me
+                _ = monitor me pid reply
+            in send (receive me) (2 * n)
+    in
+    match tryCall pid (\reply -> (reply, n % 4))
+        when Ok m ->
+            m - 2 * n
+        when Err _ ->
+            call watcher (\reply -> reply) - 2 * n
+
+handler : Request -> Response
+handler _ = ok ""
+
+export
+main _ =
+    let
+        _ = println "${awake 1}"
+        waits = spawn \me ->
+            let
+                reply = receive me
+                _ = receiveTimeout me 100000
+            in send reply 1
+        _ = println "${awake 1}"
+        _ = send waits (spawn receive)
+        _ = println "${awake 2}"
+        _ = send waits (spawn receive)
+        _ = println "${awake 1}"
+        _ = println "${pmap some (range 0 20)}"
+        _ = pmap some (range 0 20000)
+        _ = println "${awake 1}"
+        _ = println "${serve (0 - 5) handler} ${awake 1}"
+    in call waits (\reply -> reply)
+`,
+	})
+	want := "1\n1\n2\n1\n[" + strings.TrimSuffix(strings.Repeat("0, ", 20), ", ") + "]\n1\nListening on http://localhost:-5\nErr listen tcp: address -5: invalid port 1\n"
+	if r.exit != 1 || r.stdout != want || r.stderr != "error: call got no answer, because the actor has ended\n" {
+		t.Errorf("want\n%s%s", want, r)
 	}
 }
 
@@ -207,7 +350,7 @@ busy2 = spawn \me ->
 func TestHTTPHandler(t *testing.T) {
 	t.Parallel()
 	r := nativeProgram(t, map[string]string{
-		"src/Ask.rex": "import Std:Http.Server (Request, Response)\n\nexport external ask : (Request -> Response) -> String -> String\n\nexport external crash : () -> Int\n",
+		"src/Ask.rex": "import Std:Http.Server (Request, Response)\n\nexport external ask : (Request -> Response) -> String -> String\n\nexport external crash : () -> Int\n\nexport external awake : () -> Int\n",
 		"src/Ask.go": `package app
 
 import (
@@ -222,11 +365,13 @@ func app_Ask_ask(handler any, path string) string {
 }
 
 func app_Ask_crash(any) int64 { panic("broken") }
+
+func app_Ask_awake(any) int64 { return rexAwake.Load() }
 `,
 		"src/Main.rex": `import Std:IO (println)
 import Std:Http.Server (Request, Response, ok, serve)
 import Std:Process (Pid, spawn, send, receive, call, tryCall)
-import Ask (ask, crash)
+import Ask (ask, crash, awake)
 
 numbers = spawn \me ->
     let rec loop n =
@@ -253,6 +398,12 @@ handler request =
             ok (receive texts)
         when "/crash" ->
             ok "${crash ()}"
+        when "/status" ->
+            { ok "" | status = 99 }
+        when "/large-status" ->
+            { ok "" | status = 1000 }
+        when "/teapot" ->
+            { ok "short and stout" | status = 418 }
         when _ ->
             match serve 0 handler
                 when _ ->
@@ -267,15 +418,22 @@ main _ =
         _ = println (ask handler "/call")
         _ = println (ask handler "/receive")
         _ = println (ask handler "/number")
+        _ = println (ask handler "/status")
+        _ = println (ask handler "/large-status")
+        _ = println (ask handler "/teapot")
         _ = println (ask handler "/crash")
+        -- the actors wait, and all handlers have returned
+        _ = println "${call numbers (\reply -> reply)} ${awake () < 3}"
     in 0
 `,
 	})
 	failed := "500 Internal Server Error\n\n"
-	want := "200 1\n" + failed + "200 Err ActorDied\n" + failed + failed + "200 2\n" + failed
+	want := "200 1\n" + failed + "200 Err ActorDied\n" + failed + failed + "200 2\n" + failed + failed + "418 short and stout\n" + failed + "3 true\n"
 	log := `in an HTTP handler: error: no such page
 in an HTTP handler: error: call got no answer, because the actor has ended
 in an HTTP handler: error: receive got the pid of another actor. Only an actor itself can take messages out of its mailbox
+in an HTTP handler: error: the status of the response is 99, but HTTP only has those from 100 to 999
+in an HTTP handler: error: the status of the response is 1000, but HTTP only has those from 100 to 999
 in an HTTP handler: broken
 
 goroutine `
@@ -301,10 +459,26 @@ export external applyWrapped : Wrapped -> Int -> Int
 
 export external giveBack : (Int -> Int) -> Maybe (Int -> Int)
 
+export external keep : (Int -> Int) -> ()
+
+export external runKept : Int -> Int
+
+export external type Job
+
+export external job : (Int -> Int) -> Job
+
+export external runJob : Job -> Int -> Int
+
+export external around : (Int -> Int) -> Maybe (Int -> Int)
+
+export external afterwards : (() -> ()) -> ()
+
 export
 wrap f n = applyWrapped (Wrapped f) n
 `,
 		"src/Host.go": `package app
+
+import "time"
 
 func app_Host_apply(f any, n int64) int64 { return rex__apply(f, n).(int64) }
 
@@ -316,17 +490,41 @@ func app_Host_later(f any) int64 {
 
 func app_Host_giveBack(f any) *any { return &f }
 
+var kept any
+
+func app_Host_keep(f any) { kept = f }
+
+func app_Host_runKept(n int64) int64 { return rex__apply(kept, n).(int64) }
+
+func app_Host_job(f any) any { return f }
+
+func app_Host_runJob(j any, n int64) int64 { return rex__apply(j, n).(int64) }
+
+func app_Host_around(f any) *any {
+	var g any = func(n any) any { return rex__apply(f, n) }
+	return &g
+}
+
+func app_Host_afterwards(f any) { time.AfterFunc(50*time.Millisecond, func() { rex__apply(f, nil) }) }
+
 func app_Host_applyWrapped(w any, n int64) int64 { return rex__apply(w.(Rex_Wrapped_Wrapped).F0, n).(int64) }
 `,
 		"src/Host.mjs": `export function apply(f, n) { return f(n); }
 export function later(f) { return f(5); }
 export function applyWrapped(w, n) { return w._0(n); }
 export function giveBack(f) { return { $tag: "Just", _0: f }; }
+let kept;
+export function keep(f) { kept = f; }
+export function runKept(n) { return kept(n); }
+export function job(f) { return f; }
+export function runJob(j, n) { return j(n); }
+export function around(f) { return { $tag: "Just", _0: (n) => f(n) }; }
+export function afterwards(f) { setTimeout(() => f(), 50); }
 `,
 		"src/Main.rex": `import Std:IO (println)
 import Std:Process (Pid, spawn, send, receive, receiveTimeout, call, tryCall)
 import Std:Maybe (Just, Nothing)
-import Host (apply, later, wrap, giveBack)
+import Host (apply, later, wrap, giveBack, keep, runKept, job, runJob, around, afterwards)
 
 doubler = spawn \me ->
     let rec loop _ =
@@ -365,8 +563,35 @@ main _ =
                     f 1000
                 when Nothing ->
                     0)}"
-        _ = spawnAll [apply, wrap]
+        _ = spawnAll [apply, wrap, storeAndRun, makeAndRun, runAround, runInside]
+        -- nothing but the companion file can wake main
+        _ = println (call never (\reply -> afterwards (\_ -> send reply "afterwards")))
     in 0
+
+-- The companion file has got the function earlier, or it is in something of which only that file knows what it is
+storeAndRun f n =
+    let _ = keep f
+    in runKept n
+
+makeAndRun f n = runJob (job f) n
+
+-- The program calls a function of the companion file, which calls the one of the program
+runAround f n =
+    match around f
+        when Just g ->
+            g n
+        when Nothing ->
+            0
+
+-- The companion function that has returned was inside of another one
+runInside f n = apply (\k -> let _ = apply double k in f k) n
+
+never : Pid ()
+never = spawn \me ->
+    let rec loop _ =
+        let _ = receive me
+        in loop ()
+    in loop ()
 
 spawnAll list =
     match list
@@ -399,10 +624,35 @@ waitFor pid = tryCall pid (\reply -> let _ = reply in 1)
 			}
 			r := run(t, dir, runTimeout, program[0], program[1:]...)
 			line := "in an actor: error: receive got the pid of another actor. Only an actor itself can take messages out of its mailbox\n"
-			if r.exit != 0 || r.stdout != "2 10 14\nOk 103\nOk 1101\n" || r.stderr != line+line {
+			if r.exit != 0 || r.stdout != "2 10 14\nOk 103\nOk 1101\nafterwards\n" || r.stderr != strings.Repeat(line, 6) {
 				t.Error(r)
 			}
 		})
+	}
+}
+
+// TestMainWaitsForACompanionFile checks that main waits on if a companion file knows something of the program, even if only Go can find
+// out that nothing comes. Rex does not know what that file is going to do.
+func TestMainWaitsForACompanionFile(t *testing.T) {
+	t.Parallel()
+	r := nativeProgram(t, map[string]string{
+		"src/Host.rex": "import Std:Process (Pid)\n\nexport external register : Pid a -> ()\n",
+		"src/Host.go":  "package app\n\nfunc app_Host_register(any) {}\n",
+		"src/Main.rex": `import Std:Process (Pid, spawn, receive, call)
+import Host (register)
+
+export
+main _ =
+    let
+        _ = register (spawn receive)
+        never = spawn \me ->
+            let _ = receive me
+            in receive me
+    in call never (\reply -> reply)
+`,
+	})
+	if r.exit != 2 || !strings.HasPrefix(r.stderr, "fatal error: all goroutines are asleep - deadlock!\n") {
+		t.Error(r)
 	}
 }
 

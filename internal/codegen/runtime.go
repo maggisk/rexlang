@@ -38,8 +38,6 @@ import (
 	rexdebug "runtime/debug"
 	rexstrconv "strconv"
 	rexstrings "strings"
-
-	rexwho "rex_program/who"
 )
 
 // ---------------------------------------------------------------------------
@@ -202,13 +200,13 @@ func rexAssert(is bool, at string) {
 	}
 }
 
-// rexFromGo returns what the companion function of an external gave as the type that the external has.
+// rexFromGo returns what a companion file gave for an external as the type that the external has.
 func rexFromGo[T any](value any, external string) T {
 	if is, ok := value.(T); ok {
 		return is
 	}
 	want := rexstrings.TrimPrefix(rexfmt.Sprintf("%T", (*T)(nil)), "*")
-	panic(rexfmt.Sprintf("the Go function for the external %s returned a value of the Go type %T, and not %s", external, value, want))
+	panic(rexfmt.Sprintf("what Go has for the external %s is a value of the Go type %T, and not %s", external, value, want))
 }
 
 // rexWhatFailed returns what to print about a panic. It has to run before the functions that the panic has
@@ -233,7 +231,7 @@ func rexCatch(run func()) (failed string) {
 
 // rexMain runs a program: first its constants, then main, whose result is the exit code.
 func rexMain(constants func(), main func() int64) {
-	rexMainRunner = rexwho.Runs()
+	rexStart()
 	code := int64(1)
 	failed := rexCatch(func() {
 		constants()
@@ -254,7 +252,7 @@ type rexTest struct {
 // rexTests runs the tests of which the name contains the first argument of the program, or all. What it prints is
 // the same as in JavaScript (emitTestRunner in javascript_testmode.go).
 func rexTests(constants func(), tests []rexTest) {
-	rexMainRunner = rexwho.Runs()
+	rexStart()
 	if failed := rexCatch(constants); failed != "" {
 		rexfmt.Fprintf(rexos.Stderr, "FAIL: the tests did not start — %s\n", failed)
 		rexos.Exit(1)
@@ -281,19 +279,6 @@ func rexTests(constants func(), tests []rexTest) {
 	rexfmt.Println()
 	if failed > 0 {
 		rexos.Exit(1)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Function application
-// ---------------------------------------------------------------------------
-
-func rex__apply(f any, arg any) any {
-	switch fn := f.(type) {
-	case func(any) any:
-		return fn(arg)
-	default:
-		panic("rex__apply: not a function")
 	}
 }
 `
