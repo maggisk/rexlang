@@ -128,6 +128,9 @@ impl Next Int where
 nextOf : Next a => a -> Int
 nextOf x = later 1 x
 
+nextOfInt : Int -> Int
+nextOfInt n = nextOf n
+
 -- never ends, and never answers itself
 idle : Pid ()
 idle = spawn \me ->
@@ -334,7 +337,7 @@ func (g *actorGen) of(choices ...string) string { return choices[g.Intn(len(choi
 func (g *actorGen) program() {
 	for range 1 + g.Intn(2) {
 		name := g.prefix + fmt.Sprintf("fh%d", len(g.higher))
-		fmt.Fprintf(&g.code, "%s f n =\n%s\n\n", name, g.body(4, actorScope{ints: []string{"n"}, funs: []string{"f"}, depth: 2}))
+		fmt.Fprintf(&g.code, "%s : (Int -> Int) -> Int -> Int\n%s f n =\n%s\n\n", name, name, g.body(4, actorScope{ints: []string{"n"}, funs: []string{"f"}, depth: 2}))
 		g.higher = append(g.higher, name)
 	}
 	for range 2 + g.Intn(2) {
@@ -457,7 +460,7 @@ func (g *actorGen) int(s actorScope) string {
 		return fmt.Sprintf("runIn (%s) %s", g.ops(in), arg())
 	case 16:
 		if g.Intn(3) == 0 { // an impl that never waits
-			return fmt.Sprintf("%s %s", g.of("next", "nextOf"), arg())
+			return "nextOfInt " + arg()
 		}
 		return fmt.Sprintf("%s (%s)", g.of("next", "nextOf", "later 3"), g.source(in))
 	case 17:
