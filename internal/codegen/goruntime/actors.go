@@ -111,11 +111,11 @@ func (p *RexPid) receive(timeout <-chan time.Time) (msg any, ok bool) {
 
 // takeAll empties the mailbox into p.taken, which is used up. If there is nothing, it waits.
 func (p *RexPid) takeAll(timeout <-chan time.Time) bool {
-	empty := p.taken[:0]
-	if cap(empty) > mostKept {
-		empty = nil
+	var empty []any // the next messages go there. Go gets the memory of a large one back before this waits
+	if cap(p.taken) <= mostKept {
+		empty = p.taken[:0]
 	}
-	p.taken, p.next = nil, 0 // Go can have the memory of a large one while this waits
+	p.taken, p.next = nil, 0
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if len(p.mailbox) == 0 {

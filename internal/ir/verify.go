@@ -699,6 +699,9 @@ func (v *verifier) group(g *FuncGroup, outer *loopInfo) *loopInfo {
 		fail("Loop is %v for %d functions, and that they jump to each other %v", g.Loop, len(g.Funcs), jump)
 	}
 	for _, f := range g.Funcs {
+		if !g.Joined && f.Waits != g.Funcs[0].Waits {
+			fail("%s waits for a message: %v, but not %s, which shares its loop", f.Sym.Name, f.Waits, g.Funcs[0].Sym.Name)
+		}
 		fixed := func(s *symbol.Symbol, is bool) {
 			if is != (g.Loop && len(g.Funcs) == 1 && !loop.changed[s]) {
 				fail("Fixed is %v for %s", is, s.Name)

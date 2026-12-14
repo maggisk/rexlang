@@ -90,10 +90,10 @@ func app_Stats_megabytes(any) int64 {
 `,
 		"src/Main.rex": `import Std:IO (println)
 import Std:List (map, range, length)
-import Std:Process (Pid, spawn, send, receive, call, monitor)
+import Std:Process (Pid, spawn, send, receive, receiveTimeout, call, monitor)
 import Stats (goroutines, megabytes)
 
-type Msg = Text [Int] | End (Pid ()) | Ask (Pid ()) | Wait
+type Msg = Text [Int] | End (Pid ()) | Ask (Pid ()) | Fill (Pid ()) | Wait
 
 -- ends with messages that it has not read
 busy = spawn \me ->
@@ -103,6 +103,11 @@ busy = spawn \me ->
                 send reply ()
             when Ask reply ->
                 let _ = send reply ()
+                in loop ()
+            when Fill reply ->
+                let
+                    _ = fill me 2000000
+                    _ = send me (Ask reply)
                 in loop ()
             when _ ->
                 loop ()
@@ -167,10 +172,16 @@ main _ =
         _ = call counter (\reply -> reply)
         _ = println "${megabytes () < 20}"
         -- an actor that has had many messages, and waits for more
-        _ = fill busy 2000000
-        _ = call busy Ask
+        _ = call busy Fill
+        _ = call (spawn pause) (\reply -> reply) -- until it waits
         _ = println "${megabytes () < 20}"
     in 0
+
+pause me =
+    let
+        reply = receive me
+        _ = receiveTimeout me 50
+    in send reply ()
 
 fill pid n =
     if n == 0 then
