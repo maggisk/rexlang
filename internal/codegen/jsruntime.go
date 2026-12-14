@@ -181,14 +181,18 @@ const jsCompanionEvents = `if ($hasPage && typeof addEventListener === "function
 //
 // A function value that may wait is made by $fn: a plain function for JavaScript to call, with the generator
 // function as its property gen. The code of the program asks for that and uses it.
-const jsActors = `class $Pid { // the address of an actor, or of who waits for the answer to a call
+const jsActors = `const $none = []; // for who has nothing yet, so that a new actor takes little room. Nobody changes it
+
+class $Pid { // the address of an actor, or of who waits for the answer to a call
   constructor(task) {
     this.task = task;
-    this.messages = []; // those before next are gone
+    this.messages = $none; // those before next are gone
     this.next = 0;
     this.ended = false;
-    this.target = null; // of a reply: who should answer
-    this.calls = null; // the replies of calls that wait for this actor
+    this.calls = null; // a list of the replies of calls that wait for this actor
+    this.target = null; // for a reply: who should answer, and its neighbours in that list
+    this.beforeCall = null;
+    this.nextCall = null;
     this.monitors = null; // those with this as target
     this.monitoring = null; // and as watcher
   }
@@ -198,9 +202,9 @@ const jsActors = `class $Pid { // the address of an actor, or of who waits for t
 class $Task {
   constructor(gen, pid, end) {
     this.gen = gen;
-    this.callers = []; // the generators that wait for gen
+    this.callers = $none; // the generators that wait for gen
     this.pid = pid; // null if this is no actor
-    this.end = end; // gets whether it has failed, and the error or the result
+    this.end = end; // gets whether it has failed, the error or the result, and the task
     this.at = null; // the pid that it waits for a message to
     this.waits = ""; // the function that does so
     this.value = undefined; // what it goes on with
@@ -238,7 +242,7 @@ function $step(task) {
   const outer = $task, left = $left;
   $task = task;
   $left = $mostMessages;
-  let { gen, callers, value, isError } = task;
+  let { gen, value, isError } = task;
   task.value = undefined;
   task.isError = false;
   for (;;) {
@@ -249,12 +253,13 @@ function $step(task) {
     } catch (e) {
       value = e;
       isError = true;
-      if (callers.length > 0) { gen = callers.pop(); continue; }
+      if (task.callers.length > 0) { gen = task.callers.pop(); continue; }
       break;
     }
     if (!step.done) {
       if (step.value === $waits) { task.gen = gen; break; }
-      callers.push(gen);
+      if (task.callers === $none) task.callers = [];
+      task.callers.push(gen);
       gen = step.value;
       value = undefined;
     } else if (step.value === $tailCall) {
@@ -262,13 +267,13 @@ function $step(task) {
       value = undefined;
     } else {
       value = step.value;
-      if (callers.length === 0) { gen = null; break; }
-      gen = callers.pop();
+      if (task.callers.length === 0) { gen = null; break; }
+      gen = task.callers.pop();
     }
   }
   if (isError || gen === null) {
     task.gen = null;
-    task.end(isError, value);
+    task.end(isError, value, task);
   }
   $task = outer;
   $left = left;
@@ -338,7 +343,12 @@ function $now(gen) {
 
 function $send(pid, msg) {
   if (pid.ended) return;
-  if (pid.task.at === pid) $wake(pid.task, msg); else pid.messages.push(msg);
+  if (pid.task.at === pid) {
+    $wake(pid.task, msg);
+  } else {
+    if (pid.messages === $none) pid.messages = [];
+    pid.messages.push(msg);
+  }
   if (!$isRunning) $run();
 }
 
@@ -402,8 +412,10 @@ function* $receiveTimeout(me, ms) {
 function $ask(target, reply, msg, name) {
   $send(target, msg);
   if (reply.messages.length > 0 || target.ended) return false;
-  (target.calls ??= new Set()).add(reply);
   reply.target = target;
+  reply.nextCall = target.calls;
+  if (target.calls !== null) target.calls.beforeCall = reply;
+  target.calls = reply;
   $task.at = reply;
   $task.waits = name;
   return true;
@@ -418,7 +430,11 @@ function $answer(reply, hasWaited, msg) {
 
 // $giveUp ends the wait for an answer.
 function $giveUp(reply) {
-  reply.target?.calls?.delete(reply);
+  const { target, beforeCall, nextCall } = reply;
+  if (target !== null && !target.ended) {
+    if (beforeCall !== null) beforeCall.nextCall = nextCall; else target.calls = nextCall;
+    if (nextCall !== null) nextCall.beforeCall = beforeCall;
+  }
   $endPid(reply);
 }
 
@@ -439,11 +455,13 @@ function* $tryCall(target, f) {
 
 // ---- start and end
 
+function $endActor(isError, value, task) {
+  if (isError) console.error("in an actor: " + $describe(value));
+  $endPid(task.pid);
+}
+
 function $spawn(f) {
-  const task = new $Task(null, null, (isError, value) => {
-    if (isError) console.error("in an actor: " + $describe(value));
-    $endPid(task.pid);
-  });
+  const task = new $Task(null, null, $endActor);
   task.pid = new $Pid(task);
   task.gen = f.gen ? f.gen(task.pid) : $plain(f, task.pid);
   $queue(task);
@@ -456,7 +474,7 @@ function $endPid(pid) {
   const { calls, monitors, monitoring } = pid;
   pid.ended = true;
   pid.task = pid.messages = pid.calls = pid.monitors = pid.monitoring = null;
-  if (calls !== null) for (const reply of calls) if (reply.task.at === reply) $wake(reply.task, $gone);
+  for (let reply = calls; reply !== null; reply = reply.nextCall) if (reply.task.at === reply) $wake(reply.task, $gone);
   if (monitors !== null) for (const m of monitors) { m.watcher.monitoring.delete(m); $send(m.watcher, m.msg); }
   if (monitoring !== null) for (const m of monitoring) m.target.monitors.delete(m);
 }

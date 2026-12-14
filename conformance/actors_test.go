@@ -349,3 +349,332 @@ waitFor pid = tryCall pid (\reply -> let _ = reply in 1)
 		})
 	}
 }
+
+// pageFiles is a project for a page. The companion file lets a program react to clicks, in two ways.
+var pageFiles = map[string]string{
+	"rex.toml": "[package]\nname = \"app\"\n",
+	"src/Page.rex": `import Std:Process (Pid)
+
+export external onClick : String -> (() -> ()) -> ()
+
+export external sendLater : Int -> Pid a -> a -> ()
+
+export external show : String -> ()
+`,
+	"src/Page.mjs": `import { send } from "./rex_prelude.mjs";
+
+export function onClick(name, f) { globalThis.page.handlers[name] = f; }
+export function sendLater(ms, pid, msg) { setTimeout(() => send(pid, msg), ms); }
+export function show(text) { globalThis.page.text = text; }
+`,
+	// click does what a browser does with an event: if a handler throws, it tells others about it, and goes on
+	"page.mjs": `const listeners = [];
+globalThis.page = { handlers: {}, text: "" };
+globalThis.document = {};
+globalThis.addEventListener = (type, f) => { if (type === "error") listeners.push(f); };
+function report(error) {
+    let isHandled = false;
+    for (const f of listeners) f({ error, preventDefault() { isHandled = true; } });
+    if (!isHandled) console.error("uncaught: " + error.message);
+}
+export function click(name) {
+    page.text = "nothing";
+    try { page.handlers[name](); } catch (e) { report(e); }
+    console.log(name + ": " + page.text);
+}
+export const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+await import("./dist/Main.mjs");
+console.log("loaded: " + page.text);
+`,
+}
+
+// runInPage compiles a program for the browser, and runs a script that can click.
+func runInPage(t *testing.T, program, script string) result {
+	t.Helper()
+	dir := t.TempDir()
+	for name, text := range pageFiles {
+		writeFile(t, filepath.Join(dir, name), text)
+	}
+	writeFile(t, filepath.Join(dir, "src", "Main.rex"), program)
+	writeFile(t, filepath.Join(dir, "script.mjs"), "import { click, wait } from \"./page.mjs\";\n"+script)
+	compiled, _ := compile(t, dir, "browser", "src/Main.rex")
+	if compiled.exit != 0 {
+		t.Fatal(compiled)
+	}
+	return run(t, dir, runTimeout, "node", "script.mjs")
+}
+
+// TestEventsInAPage checks that main does not end the program in a page, that an event has had its effect when its handler
+// returns, and what happens if one fails or has to wait.
+func TestEventsInAPage(t *testing.T) {
+	t.Parallel()
+	r := runInPage(t, `import Std:Js (JsRef, jsGlobal, jsGet, jsSet, jsCallback)
+import Std:Process (Pid, spawn, send, receive, receiveTimeout, call, tryCall)
+import Std:Result (Ok, Err)
+import Page (onClick, sendLater, show)
+
+type Msg = Inc | Get (Pid Int) | Break
+
+counter = spawn \me ->
+    let rec loop n =
+        let _ = show "count ${n}"
+        in
+        match receive me
+            when Inc ->
+                loop (n + 1)
+            when Get reply ->
+                let _ = send reply n
+                in loop n
+            when Break ->
+                error "broken"
+    in loop 0
+
+-- answers when a timer has run out
+slow = spawn \me ->
+    let rec loop _ =
+        let
+            reply = receive me
+            own = spawn \other ->
+                let _ = receiveTimeout other 5
+                in send reply "at last"
+        in loop ()
+    in loop ()
+
+-- the other way to react to an event: an actor for it, which can wait
+whenAnswered _ =
+    let _ = spawn \_ -> show (call slow (\reply -> reply))
+    in ()
+
+-- as Std:Js does it
+onEvent name f =
+    match jsGlobal "page"
+        when Ok page ->
+            match jsGet "handlers" page
+                when Ok handlers ->
+                    let _ = jsSet name handlers (jsCallback f)
+                    in ()
+                when Err e ->
+                    error e
+        when Err e ->
+            error e
+
+never = spawn \me -> receive me
+
+-- two actors that keep each other busy for ever
+play _ =
+    let
+        a = spawn bounce
+        b = spawn bounce
+    in send a (Ball b)
+
+type Ball = Ball (Pid Ball)
+
+bounce : Pid Ball -> ()
+bounce me =
+    match receive me
+        when Ball other ->
+            let _ = send other (Ball me)
+            in bounce me
+
+export
+main _ =
+    let
+        _ = onClick "inc" (\_ -> send counter Inc)
+        _ = onClick "two" (\_ -> let _ = send counter Inc in send counter Inc)
+        _ = onClick "ask" (\_ -> show "asked ${call counter Get}")
+        _ = onClick "slow" (\_ -> show (call slow (\reply -> reply)))
+        _ = onEvent "slow too" (\_ -> show "${tryCall slow (\reply -> reply)}")
+        _ = onClick "actor" whenAnswered
+        _ = onClick "later" (\_ -> sendLater 5 counter Inc)
+        _ = onClick "fail" (\_ -> error "no")
+        _ = onEvent "fail too" (\_ -> error "no ${1 / 0}")
+        _ = onClick "receive" (\_ -> show "${receive never}")
+        _ = onClick "play" play
+        _ = onClick "break" (\_ -> send counter Break)
+        _ = onClick "try" (\_ -> show "${tryCall counter Get}")
+    in 5
+`, `click("inc");
+click("two");
+click("ask");
+click("slow");
+click("slow too");
+click("actor");
+await wait(20);
+console.log("later: " + page.text);
+click("later");
+await wait(20);
+console.log("later: " + page.text);
+click("fail");
+click("fail too");
+click("receive");
+click("inc");
+let turns = 0;
+const timer = setInterval(() => turns++, 1);
+click("play");
+await wait(300);
+clearInterval(timer);
+console.log("the page gets turns: " + (turns > 2));
+click("ask");
+click("break");
+click("try");
+process.exit(0);
+`)
+	want := `loaded: count 0
+inc: count 1
+two: count 3
+ask: asked 3
+slow: nothing
+slow too: nothing
+actor: nothing
+later: at last
+later: nothing
+later: count 4
+fail: nothing
+fail too: nothing
+receive: nothing
+inc: count 5
+play: nothing
+the page gets turns: true
+ask: asked 5
+break: nothing
+try: Err ActorDied
+`
+	log := `in an event handler: error: call cannot wait here, because JavaScript called this code and has to go on first
+in an event handler: error: tryCall cannot wait here, because JavaScript called this code and has to go on first
+in an event handler: error: no
+in an event handler: error: division by zero
+in an event handler: error: receive got the pid of another actor. Only an actor itself can take messages out of its mailbox
+in an actor: error: broken
+`
+	if r.exit != 0 || r.stdout != want || r.stderr != log {
+		t.Errorf("want\n%s%s%s", want, log, r)
+	}
+}
+
+// TestPageAfterFailure checks that nothing of a program runs once main has failed, also not for an event.
+func TestPageAfterFailure(t *testing.T) {
+	t.Parallel()
+	r := runInPage(t, `import Std:Js (jsGlobal, jsGet, jsSet, jsCallback)
+import Std:Process (spawn, send, receive, receiveTimeout)
+import Std:Result (Ok, Err)
+import Page (show)
+
+onEvent name f =
+    match jsGlobal "page"
+        when Ok page ->
+            match jsGet "handlers" page
+                when Ok handlers ->
+                    let _ = jsSet name handlers (jsCallback f)
+                    in ()
+                when Err e ->
+                    error e
+        when Err e ->
+            error e
+
+export
+main _ =
+    let
+        pid = spawn \me ->
+            let rec loop _ =
+                let _ = show (receive me)
+                in loop ()
+            in loop ()
+        _ = spawn \me ->
+            let _ = receiveTimeout me 5
+            in show "a timer"
+        _ = onEvent "send" (\_ -> send pid "sent")
+        _ = onEvent "show" (\_ -> show "shown")
+    in error "main is broken"
+`, `click("send");
+click("show");
+await wait(20);
+console.log("later: " + page.text);
+`)
+	if want := "loaded: \nsend: nothing\nshow: nothing\nlater: nothing\n"; r.exit != 0 || r.stdout != want || r.stderr != "error: main is broken\n" {
+		t.Errorf("want\n%s%s", want, r)
+	}
+}
+
+// TestLongLoopsInJavaScript runs loops with little memory: an actor that sends to itself, one whose states are
+// functions that call the next one, and one that looks into its mailbox again and again. The third also has to give
+// the others a turn.
+func TestLongLoopsInJavaScript(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "main.rex"), `import Std:IO (println)
+import Std:Maybe (Just, Nothing)
+import Std:Process (Pid, spawn, send, receive, receiveTimeout, call)
+
+type Msg = Next Int | Ask (Pid Int)
+
+own me reply =
+    match receive me
+        when Next n ->
+            if n == 1000000 then
+                send reply n
+            else
+                let _ = send me (Next (n + 1))
+                in own me reply
+        when Ask other ->
+            let _ = send me (Next 0)
+            in own me other
+
+type Step = Step (Pid Int -> Pid Int -> Int -> ())
+
+step : Step -> Step -> Pid Int -> Pid Int -> Int -> ()
+step first second me reply n =
+    let
+        _ = send me n
+        last = receive me
+    in
+    if last == 1000000 then
+        send reply last
+    else
+        match first
+            when Step go ->
+                go me reply (last + 1)
+
+red me reply n = step (Step green) (Step red) me reply n
+
+green me reply n = step (Step red) (Step green) me reply n
+
+look : Pid Int -> Int -> Int
+look me n =
+    match receiveTimeout me 0
+        when Just m ->
+            m
+        when Nothing ->
+            look me (n + 1)
+
+idle = spawn \me ->
+    let rec loop _ =
+        let _ = receive me
+        in loop ()
+    in loop ()
+
+export
+main _ =
+    let
+        _ = println "${call (spawn (\me -> own me never)) Ask}"
+        _ = println "${call idle (\reply -> let _ = spawn (\me -> red me reply 0) in ())}"
+        _ = println "${call idle (\reply ->
+            let pid = spawn \me -> send reply (look me 0)
+            in
+            let _ = spawn \me ->
+                let _ = receiveTimeout me 5
+                in send pid 7
+            in ())}"
+    in 0
+
+never : Pid Int
+never = spawn \_ -> ()
+`)
+	compiled, program := compile(t, dir, "browser", "main.rex")
+	if compiled.exit != 0 {
+		t.Fatal(compiled)
+	}
+	r := run(t, dir, runTimeout, "node", "--max-old-space-size=24", "--max-semi-space-size=1", program[1])
+	if r.exit != 0 || r.stdout != "1000000\n1000000\n7\n" || r.stderr != "" {
+		t.Error(r)
+	}
+}
