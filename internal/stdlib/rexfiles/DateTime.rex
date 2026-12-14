@@ -1,13 +1,16 @@
 import Std:Result (Result, Ok, Err)
 import Std:Maybe (Just, Nothing)
-import Std:String (padLeft, substring, parseInt, length)
+import Std:List (length, reverse)
+import Std:String (padLeft, parseInt, toList, join)
 
 
 -- # Builtins
 
 external dateTimeNow : () -> Int
 
-external dateTimeUtcOffset : () -> Int
+-- | How many seconds the local clock was or will be ahead of UTC at a time, which is given in epoch milliseconds. Beyond 271,821 years from 1970, what
+-- JavaScript knows ends, and it is 0.
+external dateTimeUtcOffset : Int -> Int
 
 
 -- # Types
@@ -92,12 +95,12 @@ test "daysInMonth" =
     assert daysInMonth 2024 4 == 30
 
 
--- | Convert epoch milliseconds + UTC offset (minutes) to date/time parts.
+-- | Convert epoch milliseconds + UTC offset (seconds) to date/time parts.
 -- Uses the civil time algorithm from Howard Hinnant (public domain).
 millisToParts : Int -> Int -> DateTimeParts
-millisToParts epochMs offsetMin =
+millisToParts epochMs offset =
     let
-        ms = epochMs + offsetMin * 60000
+        ms = epochMs + offset * 1000
         -- Split into days and time-of-day
         totalSec =
             if ms >= 0 then
@@ -119,13 +122,7 @@ millisToParts epochMs offsetMin =
             else
                 (z - 146096) / 146097
         doe = z - era * 146097
-        yoeRaw = (doe - doe / 1461 + doe / 36524 - doe / 146096) / 365
-        -- Clamp to [0, 399]: the formula gives 400 at the exact era boundary (doe=146096)
-        yoe =
-            if yoeRaw > 399 then
-                399
-            else
-                yoeRaw
+        yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
         y = yoe + era * 400
         doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
         mp = (5 * doy + 2) / 153
@@ -177,7 +174,7 @@ test "millisToParts known date" =
 
 test "millisToParts with offset" =
     -- Epoch + 5:30 offset = 1970-01-01 05:30:00
-    let p = millisToParts 0 330
+    let p = millisToParts 0 19800
     assert p.year == 1970
     assert p.month == 1
     assert p.day == 1
@@ -190,11 +187,15 @@ test "millisToParts leap day" =
     assert p.year == 2000
     assert p.month == 2
     assert p.day == 29
+    let q = millisToParts 1709164800000 0
+    assert q.year == 2024
+    assert q.month == 2
+    assert q.day == 29
 
 
--- | Convert date/time parts + UTC offset (minutes) to epoch milliseconds.
+-- | Convert date/time parts + UTC offset (seconds) to epoch milliseconds.
 partsToMillis : DateTimeParts -> Int -> Int
-partsToMillis parts offsetMin =
+partsToMillis parts offset =
     let
         -- Shift March-based year
         y =
@@ -218,7 +219,7 @@ partsToMillis parts offsetMin =
         daysSinceEpoch = era * 146097 + doe - 719468
         timeMs = parts.hour * 3600000 + parts.minute * 60000 + parts.second * 1000 + parts.millisecond
     in
-    daysSinceEpoch * 86400000 + timeMs - offsetMin * 60000
+    daysSinceEpoch * 86400000 + timeMs - offset * 1000
 
 test "partsToMillis epoch" =
     let p = DateTimeParts { year = 1970, month = 1, day = 1, hour = 0, minute = 0, second = 0, millisecond = 0 }
@@ -231,7 +232,7 @@ test "partsToMillis round-trip" =
 
 test "partsToMillis with offset" =
     let p = DateTimeParts { year = 1970, month = 1, day = 1, hour = 5, minute = 30, second = 0, millisecond = 0 }
-    assert partsToMillis p 330 == 0
+    assert partsToMillis p 19800 == 0
 
 test "partsToMillis leap day" =
     let p = DateTimeParts { year = 2000, month = 2, day = 29, hour = 0, minute = 0, second = 0, millisecond = 0 }
@@ -255,29 +256,27 @@ padNum width n =
 -- | Replace format tokens in a pattern with values from DateTimeParts.
 formatParts : String -> DateTimeParts -> String
 formatParts fmt parts =
-    let rec go i acc =
-        if i >= length fmt then
-            acc
-        else
-            let remaining = length fmt - i
-            in
-            if remaining >= 4 && substring i (i + 4) fmt == "YYYY" then
-                go (i + 4) (acc ++ padNum 4 parts.year)
-            else if remaining >= 3 && substring i (i + 3) fmt == "SSS" then
-                go (i + 3) (acc ++ padNum 3 parts.millisecond)
-            else if remaining >= 2 && substring i (i + 2) fmt == "MM" then
-                go (i + 2) (acc ++ padNum 2 parts.month)
-            else if remaining >= 2 && substring i (i + 2) fmt == "DD" then
-                go (i + 2) (acc ++ padNum 2 parts.day)
-            else if remaining >= 2 && substring i (i + 2) fmt == "HH" then
-                go (i + 2) (acc ++ padNum 2 parts.hour)
-            else if remaining >= 2 && substring i (i + 2) fmt == "mm" then
-                go (i + 2) (acc ++ padNum 2 parts.minute)
-            else if remaining >= 2 && substring i (i + 2) fmt == "ss" then
-                go (i + 2) (acc ++ padNum 2 parts.second)
-            else
-                go (i + 1) (acc ++ substring i (i + 1) fmt)
-    in go 0 ""
+    let rec go texts chars =
+        match chars
+            when [] ->
+                join "" (reverse texts)
+            when ["Y", "Y", "Y", "Y"|rest] ->
+                go (padNum 4 parts.year :: texts) rest
+            when ["S", "S", "S"|rest] ->
+                go (padNum 3 parts.millisecond :: texts) rest
+            when ["M", "M"|rest] ->
+                go (padNum 2 parts.month :: texts) rest
+            when ["D", "D"|rest] ->
+                go (padNum 2 parts.day :: texts) rest
+            when ["H", "H"|rest] ->
+                go (padNum 2 parts.hour :: texts) rest
+            when ["m", "m"|rest] ->
+                go (padNum 2 parts.minute :: texts) rest
+            when ["s", "s"|rest] ->
+                go (padNum 2 parts.second :: texts) rest
+            when [char|rest] ->
+                go (char :: texts) rest
+    in go [] (toList fmt)
 
 test "formatParts ISO" =
     let p = DateTimeParts { year = 2024, month = 6, day = 15, hour = 12, minute = 30, second = 45, millisecond = 123 }
@@ -290,85 +289,68 @@ test "formatParts date only" =
 
 -- # Parsing (internal)
 
--- | Try to extract n digits from input at position i.
-readNum : Int -> Int -> String -> Result (Int, Int) String
-readNum i width input =
-    if i + width > length input then
-        Err "input too short"
-    else
-        let chunk = substring i (i + width) input
-        in
-        match parseInt chunk
-            when Just n ->
-                Ok (n, i + width)
-            when Nothing ->
-                Err ("expected number, got " ++ chunk)
+-- | Read a number with a certain number of characters. The result has the rest too.
+readNum : Int -> [String] -> Result (Int, [String]) String
+readNum width input =
+    let rec go left digits chars =
+        if left == 0 then
+            let text = join "" (reverse digits)
+            in
+            match parseInt text
+                when Just n ->
+                    Ok (n, chars)
+                when Nothing ->
+                    Err ("expected number, got " ++ text)
+        else
+            match chars
+                when [] ->
+                    Err "input too short"
+                when [char|rest] ->
+                    go (left - 1) (char :: digits) rest
+    in go width [] input
 
 -- | Parse a date/time string using a format pattern.
 -- Returns Ok DateTimeParts or Err message.
 parseParts : String -> String -> Result DateTimeParts String
 parseParts fmt input =
-    let rec go fi ii yr mo dy hr mi sc ms =
-        if fi >= length fmt then
-            if ii >= length input then
-                Ok (DateTimeParts { year = yr, month = mo, day = dy, hour = hr, minute = mi, second = sc, millisecond = ms })
-            else
-                Err "input has extra characters"
-        else
-            let remaining = length fmt - fi
-            in
-            if remaining >= 4 && substring fi (fi + 4) fmt == "YYYY" then
-                match readNum ii 4 input
-                    when Ok (n, ii2) ->
-                        go (fi + 4) ii2 n mo dy hr mi sc ms
-                    when Err e ->
-                        Err e
-            else if remaining >= 3 && substring fi (fi + 3) fmt == "SSS" then
-                match readNum ii 3 input
-                    when Ok (n, ii2) ->
-                        go (fi + 3) ii2 yr mo dy hr mi sc n
-                    when Err e ->
-                        Err e
-            else if remaining >= 2 && substring fi (fi + 2) fmt == "MM" then
-                match readNum ii 2 input
-                    when Ok (n, ii2) ->
-                        go (fi + 2) ii2 yr n dy hr mi sc ms
-                    when Err e ->
-                        Err e
-            else if remaining >= 2 && substring fi (fi + 2) fmt == "DD" then
-                match readNum ii 2 input
-                    when Ok (n, ii2) ->
-                        go (fi + 2) ii2 yr mo n hr mi sc ms
-                    when Err e ->
-                        Err e
-            else if remaining >= 2 && substring fi (fi + 2) fmt == "HH" then
-                match readNum ii 2 input
-                    when Ok (n, ii2) ->
-                        go (fi + 2) ii2 yr mo dy n mi sc ms
-                    when Err e ->
-                        Err e
-            else if remaining >= 2 && substring fi (fi + 2) fmt == "mm" then
-                match readNum ii 2 input
-                    when Ok (n, ii2) ->
-                        go (fi + 2) ii2 yr mo dy hr n sc ms
-                    when Err e ->
-                        Err e
-            else if remaining >= 2 && substring fi (fi + 2) fmt == "ss" then
-                match readNum ii 2 input
-                    when Ok (n, ii2) ->
-                        go (fi + 2) ii2 yr mo dy hr mi n ms
-                    when Err e ->
-                        Err e
-            else
-                -- Literal character: must match
-                if ii >= length input then
-                    Err "input too short"
-                else if substring fi (fi + 1) fmt == substring ii (ii + 1) input then
-                    go (fi + 1) (ii + 1) yr mo dy hr mi sc ms
+    let rec go parts format text =
+        let number width set rest =
+            match readNum width text
+                when Ok (n, left) ->
+                    go (set n) rest left
+                when Err e ->
+                    Err e
+        in
+        match format
+            when [] ->
+                if text == [] then
+                    Ok parts
                 else
-                    Err "unexpected character"
-    in
-    go 0 0 0 1 1 0 0 0 0
+                    Err "input has extra characters"
+            when ["Y", "Y", "Y", "Y"|rest] ->
+                number 4 (\n -> { parts | year = n }) rest
+            when ["S", "S", "S"|rest] ->
+                number 3 (\n -> { parts | millisecond = n }) rest
+            when ["M", "M"|rest] ->
+                number 2 (\n -> { parts | month = n }) rest
+            when ["D", "D"|rest] ->
+                number 2 (\n -> { parts | day = n }) rest
+            when ["H", "H"|rest] ->
+                number 2 (\n -> { parts | hour = n }) rest
+            when ["m", "m"|rest] ->
+                number 2 (\n -> { parts | minute = n }) rest
+            when ["s", "s"|rest] ->
+                number 2 (\n -> { parts | second = n }) rest
+            when [char|rest] ->
+                match text
+                    when [] ->
+                        Err "input too short"
+                    when [same|left] ->
+                        if same == char then
+                            go parts rest left
+                        else
+                            Err "unexpected character"
+    in go (DateTimeParts { year = 0, month = 1, day = 1, hour = 0, minute = 0, second = 0, millisecond = 0 }) (toList fmt) (toList input)
 
 test "parseParts ISO" =
     let p =
@@ -445,9 +427,23 @@ test "fromParts known date" =
 
 
 -- | Create an Instant from date/time parts (interpreted as local time).
+--
+-- When clocks are set forward, some times do not exist. They move on by as much as the clock does: 2:30 on such a night is 3:30. When clocks
+-- are set back, some times exist twice. Then it is the first one.
 export
 fromLocalParts : DateTimeParts -> Instant
-fromLocalParts parts = Instant (partsToMillis parts (dateTimeUtcOffset ()))
+fromLocalParts parts =
+    let
+        ms = partsToMillis parts 0
+        -- A day before and after that the clock has been set for sure, or will be
+        before = ms - dateTimeUtcOffset (ms - 86400000) * 1000
+        after = ms - dateTimeUtcOffset (ms + 86400000) * 1000
+        isRight instant = instant + dateTimeUtcOffset instant * 1000 == ms
+    in Instant (if isRight after && not (isRight before) then after else before)
+
+test "local time there and back" =
+    let parts = DateTimeParts { year = 2024, month = 6, day = 15, hour = 12, minute = 30, second = 45, millisecond = 6 }
+    assert toLocalParts (fromLocalParts parts) == parts
 
 
 -- | Parse a date/time string using a format pattern.
@@ -504,13 +500,14 @@ test "toParts epoch" =
     assert p.millisecond == 0
 
 
--- | Decompose an Instant into date/time parts (local timezone).
+-- | Decompose an Instant into date/time parts (local timezone). The clock of that time counts, not the one of now, so a day in
+-- summer has summer time.
 export
 toLocalParts : Instant -> DateTimeParts
 toLocalParts instant =
     match instant
         when Instant ms ->
-            millisToParts ms (dateTimeUtcOffset ())
+            millisToParts ms (dateTimeUtcOffset ms)
 
 
 -- | Format an Instant using a format pattern (UTC).
@@ -544,7 +541,7 @@ formatLocal : String -> Instant -> String
 formatLocal fmt instant =
     match instant
         when Instant ms ->
-            formatParts fmt (millisToParts ms (dateTimeUtcOffset ()))
+            formatParts fmt (millisToParts ms (dateTimeUtcOffset ms))
 
 
 -- # Weekday

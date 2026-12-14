@@ -8,22 +8,6 @@
 #   Std:Module.name      using one export of a stdlib module
 #   path/File.rex: name  one test block of that file, compiled for the browser
 
-# Step 3: backends on the typed program
-
-stdlib/datetime | browser | 3 | the same, and now has no JavaScript version
-stdlib/datetime-leap-day | browser | 3 | shows 2024-03-00: DateTime.rex:122 divides by 1461 instead of 1460
-stdlib/datetime-leap-day | native | 3 | as in the browser
-
-# Step 3: backends on the typed program (test blocks)
-
-
-# Step 3: backends on the typed program (stdlib exports)
-
-Std:DateTime.formatLocal | browser | 3 | no JavaScript version
-Std:DateTime.fromLocalParts | browser | 3 | no JavaScript version
-Std:DateTime.now | browser | 3 | no JavaScript version
-Std:DateTime.toLocalParts | browser | 3 | no JavaScript version
-
 # Step 4: derived Encode and Decode
 
 derive/decode-what-was-encoded | both | 4 | no derived Encode and Decode
