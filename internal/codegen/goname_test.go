@@ -1,9 +1,11 @@
 package codegen_test
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,11 +24,12 @@ import (
 // that the author of a companion file knows about.
 var reservedInGo = regexp.MustCompile(`^(rex|Rex|Std_|Tuple[0-9]+$|main$)`)
 
-// Functions of Go that a companion file can have its own version of.
-var goFunctions = []string{"clear", "close", "complex", "copy", "delete", "imag", "max", "min", "new", "print", "println", "real"}
+// namesOfTheirOwn are what Go always has, but for what Rex needs. A companion file can declare them, as many do with min or cap.
+var namesOfTheirOwn = slices.DeleteFunc(types.Universe.Names(), func(name string) bool { return slices.Contains(codegen.NamesOfGo, name) })
 
 // TestNamesThatCompanionFilesCannotUse goes through everything that is in one package with a companion file.
 func TestNamesThatCompanionFilesCannotUse(t *testing.T) {
+	used := map[string]bool{}
 	files := codegen.RuntimeFiles()
 	companions, err := filepath.Glob("../stdlib/rexfiles/*.go")
 	if err != nil || len(companions) == 0 {
@@ -38,6 +41,10 @@ func TestNamesThatCompanionFilesCannotUse(t *testing.T) {
 			t.Fatal(err)
 		}
 		files[filepath.Base(path)] = string(text)
+	}
+	large := make([]string, 300) // constructors, so many that it takes a larger number to tell them apart
+	for i := range large {
+		large[i] = fmt.Sprint("L", i)
 	}
 	for _, purpose := range []compile.Purpose{compile.Program, compile.Tests} {
 		r, err := compile.Check(compile.Options{Path: programtest.Path("Main"), Target: "native", For: purpose, Contents: programtest.Contents(map[string]string{"Main": `
@@ -53,6 +60,8 @@ trait Sized a where
 type Shape a = Circle Float | Square a (Shape a) | Nothing
 
 type Color = Red | Green
+
+type Large = ` + strings.Join(large, " | ") + `
 
 type Point = { x : Int, y : Float }
 
@@ -141,9 +150,14 @@ main _ = S.length all
 			}
 		}
 		for _, n := range file.Unresolved {
-			if slices.Contains(goFunctions, n.Name) {
+			if used[n.Name] = true; slices.Contains(namesOfTheirOwn, n.Name) {
 				t.Errorf("%s: this uses %s of Go, which a companion file can replace", fset.Position(n.Pos()), n.Name)
 			}
+		}
+	}
+	for _, name := range codegen.NamesOfGo {
+		if !used[name] {
+			t.Errorf("nothing uses %s of Go, so a companion file could declare it", name)
 		}
 	}
 }
@@ -154,13 +168,13 @@ func TestCompanionFileWithCommonNames(t *testing.T) {
 	names := []string{"atomic", "compare", "debug", "e", "failure", "fmt", "goruntime", "http", "impl_Show_Int_show", "json", "jsonToRex", "list", "math",
 		"mergeSort", "monitor", "mostKept", "os", "program", "runtime", "send", "strconv", "strings", "sync", "time", "trait_Show", "dict_Show_Int", "who"}
 	code := "package app\n\nimport \"errors\"\n\nvar " + strings.Join(names, ", ") + " string\n\n"
-	for _, name := range goFunctions {
+	for _, name := range namesOfTheirOwn {
 		code += "func " + name + "(a, b string) error { return errors.New(a + b) }\n\n"
 	}
 	code += `func app_Host_tried(f any, n int64) (int64, error) {
 	err := rex_fail("small")
 	if n > 10 {
-		err = min("lar", "ge")
+		err = cap("lar", "ge")
 	}
 	if n > 100 {
 		return rex__apply(f, n).(int64), nil

@@ -72,6 +72,11 @@ func (p *Project) CheckGo() (bool, error) {
 	if len(dirs) == 0 {
 		return false, nil
 	}
+	for _, m := range p.Program.Entries {
+		if err := checkNamesInGo(m.Source); err != nil {
+			return true, err
+		}
+	}
 	name := p.manifest.Package.Name
 	var known []ir.DType // every companion file can use these
 	for _, m := range p.Types.Program.Modules {

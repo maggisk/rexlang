@@ -1,7 +1,6 @@
 package compile
 
 import (
-	"go/ast"
 	"go/parser"
 	"go/token"
 	"regexp"
@@ -78,7 +77,23 @@ func (r *Result) goCompanions(prog *ir.Program) ([]*modules.Module, error) {
 		return nil, m.Report(diag.Errorf(kind, ext.Sym.Line,
 			"the external '%s' is a function in Go, but %s does not have it:\n\n%s", ext.Sym.Name, m.Companion.Name, signature))
 	}
+	for _, m := range needed {
+		if err := checkNamesInGo(m); err != nil {
+			return nil, err
+		}
+	}
 	return needed, nil
+}
+
+// checkNamesInGo makes sure that the Go file of a module can be a part of a program.
+func checkNamesInGo(m *modules.Module) error {
+	if m.Companion == nil || m.ID.Package == symbol.StdPackage {
+		return nil
+	}
+	if err := codegen.CheckNamesInGo(m.Companion.Name, m.Companion.Text); err != nil {
+		return errorf("%v", err)
+	}
+	return nil
 }
 
 // sourceOf returns the module with an identity.
@@ -93,29 +108,13 @@ func definesInGo(text, name string) bool {
 	return regexp.MustCompile(`(?m)^(func|var|const) ` + regexp.QuoteMeta(name) + `\b`).MatchString(text)
 }
 
-// goDefinitions returns the functions, variables and constants that a Go file
-// defines. If it is not correct, everything before the error counts, and go build
+// goDefinitions returns what a Go file defines: functions, variables, constants and types. If it is not correct, everything before the error counts, and go build
 // says what is wrong.
 func goDefinitions(text string) map[string]bool {
 	names := map[string]bool{}
-	file, _ := parser.ParseFile(token.NewFileSet(), "", text, parser.SkipObjectResolution)
-	if file == nil {
-		return names
-	}
-	for _, decl := range file.Decls {
-		switch d := decl.(type) {
-		case *ast.FuncDecl:
-			if d.Recv == nil {
-				names[d.Name.Name] = true
-			}
-		case *ast.GenDecl:
-			for _, spec := range d.Specs {
-				if values, ok := spec.(*ast.ValueSpec); ok {
-					for _, n := range values.Names {
-						names[n.Name] = true
-					}
-				}
-			}
+	if file, _ := parser.ParseFile(token.NewFileSet(), "", text, parser.SkipObjectResolution); file != nil {
+		for _, n := range codegen.GoDeclarations(file) {
+			names[n.Name] = true
 		}
 	}
 	return names

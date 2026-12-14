@@ -277,3 +277,37 @@ func TestCheckNamesOfTypes(t *testing.T) {
 		})
 	}
 }
+
+// A companion file cannot declare what the code of Rex needs of Go. rex check and the compiler say the same about it.
+func TestNamesOfGoInCompanionFiles(t *testing.T) {
+	for _, tt := range []struct {
+		declares string
+		want     string // a part of the error, or ""
+	}{
+		{"func len(text string) int { return 1 }", "src/Db.go, line 5: a companion file cannot declare len. "},
+		{"type (\n\trow struct{}\n\terror interface{ text() string }\n)", "src/Db.go, line 7: a companion file cannot declare error. "},
+		{"const x, true = 1, 2", "cannot declare true"},
+		{"func main() {}", "cannot declare main"},
+		{"func cap(text string) string { return text }\n\ntype uint32 string\n\ntype row struct{}\n\nfunc (row) len() int { return 1 }", ""},
+		{"func size() int {\n\tlen := 1\n\treturn len\n}", ""},
+	} {
+		dir := project(t, map[string]string{
+			"rex.toml":     "[package]\nname = \"lib\"\n",
+			"src/Db.rex":   "export external make : Int -> Int\n",
+			"src/Db.go":    "package lib\n\nfunc lib_Db_make(n int64) int64 { return n }\n\n" + tt.declares + "\n",
+			"src/Main.rex": "import Db (make)\n\nexport\nmain _ = make 0\n",
+		})
+		t.Chdir(dir)
+		_, programErr := check(t, filepath.Join(dir, "src/Main.rex"), "native").Go()
+		p, err := CheckProject(dir, "native")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, checkErr := p.CheckGo()
+		for _, err := range []error{programErr, checkErr} {
+			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+				t.Errorf("want %q, got %v", tt.want, err)
+			}
+		}
+	}
+}

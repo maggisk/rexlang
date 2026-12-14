@@ -232,6 +232,109 @@ main _ =
 	}
 }
 
+// TestExternalConstants checks that external constants have their values before anything of the program uses them: other constants,
+// also in other modules and in long lists, which can be data of the Go program, methods without arguments, and what runs
+// when the program starts. The companion file can work them out when Go starts it.
+func TestExternalConstants(t *testing.T) {
+	files := map[string]string{
+		"rex.toml": "[package]\nname = \"app\"\n",
+		"src/Host.rex": `export type Mode = Fast Int | Slow
+
+export external size : Int
+
+export external name : String
+
+export external pair : (Int, Int)
+
+export external mode : Mode
+
+export external things : [Int]
+
+export external ratio : Float
+
+export
+doubled = size * 2
+`,
+		"src/Host.go": `package app
+
+var app_Host_size = int64(len(app_Host_name)) + 2
+
+var app_Host_name = "size"
+
+var app_Host_pair any = Tuple2{F0: app_Host_size, F1: int64(7)}
+
+var app_Host_mode any
+
+var app_Host_things *RexList
+
+var app_Host_ratio float64
+
+func init() {
+	app_Host_mode, app_Host_ratio = Rex_Mode_Fast{F0: int64(3)}, 1.5
+	app_Host_things = &RexList{Head: int64(1), Tail: &RexList{Head: int64(2)}}
+}
+`,
+		"src/Host.mjs": `export const name = "size";
+export const size = name.length + 2;
+export const pair = [size, 7];
+export const mode = { $tag: "Fast", _0: 3 };
+export const things = { $tag: "Cons", head: 1, tail: { $tag: "Cons", head: 2, tail: null } };
+export const ratio = 1.5;
+`,
+		"src/Middle.rex": `import Host (size, name, pair, mode, things, doubled, ratio)
+
+export trait Sized a where
+    least : a
+
+impl Sized Int where
+    least = size
+
+export
+long = [size, ` + strings.Repeat("0, ", 40) + `doubled]
+
+export
+names = [name, ` + strings.Repeat(`"", `, 40) + `name]
+
+export
+all = (pair, mode, things, ratio * 2.0)
+`,
+		"src/Main.rex": `import Std:IO (println)
+import Std:List (sum, head, last)
+import Host (size, doubled)
+import Middle (Sized, least, long, names, all)
+
+_ = println "starts with ${size} ${doubled}"
+
+seen = sum long + least
+
+test "constants" =
+    assert (seen == 24 && doubled == 12)
+
+export
+main _ =
+    let _ = println "${seen} ${head names} ${last names} ${all}"
+    in 0
+`,
+	}
+	for _, target := range targets {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			dir, r := command(t, files, "--test", "--target="+target, "src/Main.rex")
+			if r.exit != 0 || r.stdout != "starts with 6 12\n1 passed, 0 failed\n" {
+				t.Error(r)
+			}
+			compiled, program := compile(t, dir, target, "src/Main.rex")
+			if compiled.exit != 0 {
+				t.Fatal(compiled)
+			}
+			r = run(t, dir, runTimeout, program[0], program[1:]...)
+			if r.exit != 0 || r.stdout != "starts with 6 12\n24 Just size Just size ((6, 7), Fast 3, [1, 2], 3.0)\n" {
+				t.Error(r)
+			}
+		})
+	}
+}
+
 // TestFailuresInTests checks that what fails in a test ends that one, and that the others run.
 func TestFailuresInTests(t *testing.T) {
 	const code = `import Std:Result (try)

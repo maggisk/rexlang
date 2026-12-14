@@ -2,6 +2,10 @@ package codegen
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -43,7 +47,58 @@ import (
 //
 // All Go files of a program are one package. So whatever the runtime, the generated code and the companion
 // files of the standard library declare or import starts with rex, Rex, Std_ or Tuple, and other companion files can
-// use every other name but main. goname_test.go checks it.
+// use every other name but main and those in namesOfGo. goname_test.go checks it.
+
+// namesOfGo has the types, functions and values that Go always has and that the runtime or a program uses. If a companion file
+// declares one of them, that is the one in the whole package, and the code of Rex does not work.
+var namesOfGo = []string{
+	"any", "bool", "byte", "error", "float64", "int", "int64", "rune", "string", "uint", "uint8", "uint16", "uintptr",
+	"append", "len", "make", "panic", "recover",
+	"false", "nil", "true",
+}
+
+// CheckNamesInGo requires that a companion file declares nothing that only Rex or Go can declare. Go would say something
+// about code that its author has never seen, and rex check would not notice it.
+func CheckNamesInGo(file, text string) error {
+	places := token.NewFileSet()
+	parsed, _ := parser.ParseFile(places, "", text, parser.SkipObjectResolution)
+	if parsed == nil {
+		return nil // go build says what is wrong
+	}
+	for _, name := range GoDeclarations(parsed) {
+		line := places.Position(name.Pos()).Line
+		switch {
+		case name.Name == "main":
+			return fmt.Errorf("%s, line %d: a companion file cannot declare main. All Go files of a program are one package, and Rex writes the main function. Call it something else", file, line)
+		case slices.Contains(namesOfGo, name.Name):
+			return fmt.Errorf("%s, line %d: a companion file cannot declare %s. All Go files of a program are one package, and what Rex writes there needs the %[3]s that Go has. Call it something else", file, line, name.Name)
+		}
+	}
+	return nil
+}
+
+// GoDeclarations returns the names that a Go file declares at package level, without methods and imports.
+func GoDeclarations(file *ast.File) []*ast.Ident {
+	var names []*ast.Ident
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if d.Recv == nil {
+				names = append(names, d.Name)
+			}
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				switch s := spec.(type) {
+				case *ast.TypeSpec:
+					names = append(names, s.Name)
+				case *ast.ValueSpec:
+					names = append(names, s.Names...)
+				}
+			}
+		}
+	}
+	return names
+}
 
 // namer gives symbols the names that they have in the generated code. No two
 // symbols get the same one.

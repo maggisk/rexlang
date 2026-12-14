@@ -178,8 +178,9 @@ same name. Two modules with companions and a type of the same name cannot be in 
 program: the compiler says so. `rex check` uses the same names.
 
 **Names in companion files**: in a program, all Go files are one package. Whatever Rex adds to it starts with `rex`, `Rex`, `Std_` or `Tuple`, also
-the names of its imports. A companion file can call its own functions, types, variables and imports anything else, but not `main`. It should not
-declare a type or function that Go always has, such as `string` or `len` (`min`, `max`, `copy` and `print` are fine). Two
+the names of its imports. A companion file can call its own functions, types, variables and imports anything else, but not `main`, and not what the code of Rex
+needs of Go: the types `any`, `bool`, `byte`, `error`, `float64`, `int`, `int64`, `rune`, `string`, `uint`, `uint8`, `uint16` and `uintptr`, the functions `append`, `len`,
+`make`, `panic` and `recover`, and `true`, `false` and `nil`. `rex check` says so, and so does the compiler. Other names of Go are fine, such as `min`, `cap`, `copy` or `print`. Two
 companion files in one program still must not declare the same thing.
 
 **The types of companion functions** are those of the table in the README, for parameters and for results: an

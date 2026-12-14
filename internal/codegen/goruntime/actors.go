@@ -48,7 +48,7 @@ type rexMonitor struct {
 	inTarget, inWatcher *rexlist.Element
 }
 
-// rexMostKept is how many messages a mailbox has room for that is empty. A larger one gives its memory back.
+// rexMostKept is how many messages a mailbox can have had that keeps its memory for the next ones.
 const rexMostKept = 1024
 
 // ---------------------------------------------------------------------------
@@ -106,8 +106,10 @@ func (p *RexPid) receive(timeout <-chan rextime.Time) (msg any, ok bool) {
 
 // takeAll empties the mailbox into p.taken, which is used up. If there is nothing, it waits.
 func (p *RexPid) takeAll(timeout <-chan rextime.Time) bool {
-	var empty []any // the next messages go there. Go gets the memory of a large one back before this waits
-	if cap(p.taken) <= rexMostKept {
+	// The next messages go to empty. If there were many, Go gets that memory back before this waits. There is never room for many more
+	// than there were
+	var empty []any
+	if len(p.taken) <= rexMostKept {
 		empty = p.taken[:0]
 	}
 	p.taken, p.next = nil, 0
