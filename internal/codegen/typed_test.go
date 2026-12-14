@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/maggisk/rexlang/internal/compile"
+	"github.com/maggisk/rexlang/internal/diag"
 )
 
 // TestRandomPrograms makes random programs that use values of many types in many ways, and requires
@@ -62,9 +63,10 @@ func TestRandomPrograms(t *testing.T) {
 				mostRejected = together / 2
 				prelude = strings.Replace(prelude, "    make n = n + 1\n", "    make n = asked (n + 1)\n", 1) + askingPrelude
 			}
-			complete := func(code, calls string) string {
+			with := func(prelude, code, calls string) string {
 				return prelude + code + "export\nmain _ =\n    let\n        _ = 0\n" + calls + "    in 0\n"
 			}
+			complete := func(code, calls string) string { return with(prelude, code, calls) }
 			rejected := 0
 			for seed := from; seed < min(from+together, last); seed++ {
 				g := newProgramGen(int64(seed))
@@ -72,12 +74,17 @@ func TestRandomPrograms(t *testing.T) {
 				for i, result := range g.results {
 					show += fmt.Sprintf("        _ = println \"%d.%d: ${%s}\"\n", seed, i, result)
 				}
-				// A program can leave a type open that a trait or a field needs to know. And what uses call is not always
-				// general, because call can start actors. All others are right
+				// A program can leave a type open that a trait or a field needs to know. All others are right, but for what
+				// uses call: that is not always general, because call can start actors. Then it is right without that
+				leavesOpen := func(err error) bool {
+					return err != nil && (strings.Contains(err.Error(), "cannot tell which impl") || strings.Contains(err.Error(), "of a value of unknown type"))
+				}
 				if _, err := checkProgram("native", complete(own, show)); err != nil {
-					if !strings.Contains(err.Error(), "cannot tell which impl") && !strings.Contains(err.Error(), "of a value of unknown type") &&
-						!(waits && strings.Contains(err.Error(), "only works if")) {
-						t.Fatalf("%v\nin\n%s", err, own)
+					if !leavesOpen(err) {
+						_, other := checkProgram("native", with(programPrelude, own, show))
+						if !waits || diag.Of(err).Kind == "Compiler error" || other != nil && !leavesOpen(other) {
+							t.Fatalf("%v\nin\n%s", err, own)
+						}
 					}
 					rejected++
 					continue
