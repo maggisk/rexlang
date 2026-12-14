@@ -272,18 +272,26 @@ export function tuple3(a, b, c) { return [a, b, c]; }
 
 export const unit = undefined;
 
+// -- Failures --
+
+export function fail(message) {
+    throw Object.assign(new Error("error: " + message), { isRexFailure: true });
+}
+
 // -- Actor bridge --
 
 export function send(pid, msg) {
-    if (pid._resume) {
-        const fn = pid._resume;
-        pid._resume = null;
-        fn(msg);
-    } else {
-        pid.ch.push(msg);
-    }
+    pid.send(msg);
 }
 ```
+
+### `fail` in the prelude
+
+A companion function that cannot go on calls `fail("no such row")`. That is like `error` in Rex: it ends what is
+running, and prints `error: no such row` without a stack trace. Anything else that a companion throws ends the same things, but
+prints its stack trace too. [actors-spec.md](actors-spec.md) has the rules.
+
+If something can go wrong that the caller may want to handle, return a `Result` instead.
 
 ### `send` in the prelude
 
@@ -353,113 +361,70 @@ Only modules with `type` declarations produce output. Pure external modules
 
 ## Async without async/await
 
-Rex has no async/await keywords. Async JS interop works through the existing
-actor system and CPS-transformed `receive`.
+Rex has no async/await keywords. An actor waits with `receive`, and a companion sends it a message when something
+is done. [actors-spec.md](actors-spec.md) has the rules for actors.
 
 ### How it works
 
-The JS backend CPS-transforms `receive` — code after `receive` becomes a
-callback:
-
 ```rex
--- Rex code (inside an actor)
-httpFetch "https://example.com" (self ())
-let result = receive ()
-in handleResult result
+external httpFetch : String -> Pid (Result String String) -> ()
+
+-- Rex code: an actor that waits for the page
+load url appPid =
+    spawn \me ->
+        let
+            _ = httpFetch url me
+            result = receive me
+        in send appPid result
 ```
 
-```javascript
-// Compiled JS
-httpFetch("https://example.com", $self());
-$receive_cps($self(), (result) => {
-    handleResult(result);
-});
-// execution returns here — actor is suspended
+1. The actor calls `httpFetch(url, me)`, which starts the fetch and returns.
+2. `receive me` waits. The other actors go on, and once all of them wait, the browser gets its turn.
+3. `fetch` resolves and calls `send(pid, ok(text))`.
+4. `send` puts the message into the mailbox and runs the actors until everybody waits again. Then it returns.
+
+So an event has had its whole effect when its handler returns: a click has changed the page. If that takes long
+(50 ms), the page gets a turn, and the rest comes after it.
+
+### Functions of Rex in a companion
+
+A function that a companion gets takes one argument and returns the result, or the function for the next argument:
+`f(1)(2)`. An external itself gets all its arguments at once.
+
+Whatever calls it, such a function is **no actor**, not even if an actor has called the companion. So `receive` fails
+in it. `send`, `spawn`, `monitor`, `call` and `tryCall` work, but JavaScript has one stack: the function has to return before anything else can
+happen. A `call` in it runs the other actors until the answer is there. If they all wait and it is not, because it
+needs a timer, an event or something that is being loaded, it fails:
+
+```
+error: call cannot wait here, because JavaScript called this code and has to go on first
 ```
 
-The companion starts an async operation and calls `send` when done:
+Start an actor for that, as above.
 
-```javascript
-import { send, ok, err } from "./rex_prelude.mjs";
+A failure in such a function is an exception, which goes through the companion. If nobody catches it, because an event has called
+the function, the page prints its line with `in an event handler: ` in front, and goes on.
 
-export function httpFetch(url, pid) {
-    fetch(url)
-        .then(r => r.text())
-        .then(text => send(pid, ok(text)))
-        .catch(e => send(pid, err(e.message)));
-    return null;
-}
-```
+### What the compiler does
 
-Flow:
-1. Actor calls `httpFetch(url, self())` — starts fetch, returns immediately.
-2. Actor hits `receive()` — no message yet. Registers callback, returns.
-3. Synchronous execution ends. Browser event loop runs.
-4. `fetch` resolves. `.then` fires. Calls `send(pid, ok(text))`.
-5. `send` sees `_resume` is set, invokes it. Actor code resumes.
+JavaScript cannot stop in the middle of a function, unless that is a generator. So a function that may wait for a message becomes
+one, and a small scheduler runs it (`internal/codegen/jsruntime/actors.mjs`). All others stay plain functions. `ir.Waiting` finds out which may wait,
+from the types: it follows functions through arguments, fields, lists and messages. A function value that
+may wait is a plain function with a property `$gen`, which the code of the program uses. Companions do not need to know: they call the function.
 
-No async/await. No Promises in Rex. The CPS transform + actor messaging is
-sufficient.
-
-### `main` has no pid
-
-`main` cannot call `receive` — it has no actor identity. This is a feature:
-top-level code is always synchronous and deterministic. Async requires
-explicitly entering the actor world via `spawn`.
+A companion function itself never waits for a message of Rex. An `external` with the type `Pid a -> a` returns at once, or blocks the page.
 
 ### TEA integration (tea-rex)
 
-In the TEA architecture, `update` returns a command as a function:
+In tea-rex, `update` returns a command, which is a function that gets `dispatch`:
 
 ```rex
-update : Msg -> Model -> (Model, Pid Msg -> ())
+update : Msg -> Model -> (Model, Cmd Msg)
+
+Cmd (\dispatch -> httpFetch request (\result -> dispatch (GotResponse result)))
 ```
 
-The second element is a function that the framework spawns in an actor. It
-receives the app's pid (for sending results back) and runs in an actor context
-where `receive` works:
-
-```rex
-update msg model =
-    match msg
-        when FetchClicked ->
-            (model, \appPid ->
-                httpFetch "/api/data" (self ())
-                let result = receive ()
-                in send appPid (GotResponse result))
-        when GotResponse (Ok text) ->
-            ({ model | data = text }, noCmd)
-
-noCmd : Pid msg -> ()
-noCmd _ = ()
-```
-
-The framework handles the spawn:
-```rex
--- tea-rex internals
-let (newModel, cmd) = update msg model
-in spawn \_ -> cmd appPid
-```
-
-This means:
-- `update` itself is synchronous — it constructs a closure and returns.
-- The closure can't accidentally block — it only runs inside a spawned actor.
-- No special `Cmd` type needed — commands are just `Pid Msg -> ()` functions.
-
-The framework provides convenience helpers:
-
-```rex
-httpGet : String -> (Result String String -> msg) -> Pid msg -> ()
-httpGet url toMsg appPid =
-    httpFetch url (self ())
-    let result = receive ()
-    in send appPid (toMsg result)
-```
-
-User writes:
-```rex
-(model, httpGet "/api/data" GotResponse)
-```
+`dispatch` sends a message to the actor of the app, so it can be called at any time. A command that waits for something starts an actor.
 
 ---
 
@@ -509,6 +474,10 @@ companions. Those can then only import the two generated files, with
 `import { a, b as c } from` or `import * as Name from`, and have to export each
 function where it is defined. Anything else is a compile error.
 
+A program starts by itself when it is loaded, except with `--module=cjs`. There its `main()` starts it, and returns the exit
+code, or `undefined` if `main` still waits for an actor. In Node.js the process ends when `main` of Rex returns, with that exit
+code, unless somebody else has called it (`cjs`) or there is a `document`, as in a test with a fake page.
+
 ---
 
 ## Stdlib migration
@@ -531,9 +500,9 @@ The JS codegen currently inlines ~40 stdlib builtins as hand-written JS in
 (property access, method calls, constructor invocation). These are codegen
 transforms, not function calls.
 
-**Actor runtime** — `spawn`, `send`, `receive`, `self`, `call` require CPS
-transformation of surrounding code. The `receive` call restructures the
-continuation. Must stay in codegen.
+**Actor runtime** — the functions of `Std:Process` work together with the code that the compiler
+makes of what may wait for a message (see "Async without async/await"). `try` of `Std:Result` is there too, because
+its argument may wait.
 
 **Core runtime** — `$not`, `$showFloat`, `$error` and the like are internal runtime
 functions, not external builtins. None of them compares or shows values of any type: that
@@ -755,12 +724,14 @@ export function httpFetch(url, pid) {
 Rex usage:
 ```rex
 import Http (httpFetch)
-import Std:Process (spawn, self, receive, send)
+import Std:Process (spawn, receive, send)
 
-fetchAndPrint url appPid =
-    httpFetch url (self ())
-    let result = receive ()
-    in send appPid result
+fetchFor url appPid =
+    spawn \me ->
+        let
+            _ = httpFetch url me
+            result = receive me
+        in send appPid result
 ```
 
 ### Companion with npm dependency
@@ -843,11 +814,11 @@ function vdomToNode(vdom) {
   Committed to repo.
 
 - **`rex_prelude.mjs` generated and committed.** Contains list conversion,
-  Maybe/Result constructors, and `send` for actor bridge. Generated by
+  Maybe/Result constructors, `fail`, and `send` for the actor bridge. Generated by
   `rex check --target=browser`, committed for dev-time imports.
 
 - **Std:Js stays intercepted in codegen.** The JS FFI primitives are codegen
-  transforms, not function implementations. Same for actor CPS runtime.
+  transforms, not function implementations. Same for the actor runtime.
 
 - **Currying handled by compiler.** Companions are always uncurried — they
   receive all arguments. Where one is used as a value, the codegen wraps it in
@@ -855,11 +826,10 @@ function vdomToNode(vdom) {
 
 - **Async via actors, not language keywords.** No async/await in Rex.
   Companions use Promises and call `send` to push results into the actor
-  system. TEA commands are `Pid Msg -> ()` functions — the framework
-  spawns actors to run them.
+  system.
 
-- **`main` has no pid.** Top-level code is synchronous. Async requires
-  `spawn`. This is a deliberate boundary, not a limitation.
+- **`main` has no pid.** It can `call` actors and wait for the answer, but it has no mailbox, so `receive` fails in it.
+  That is the same natively.
 
 ---
 
@@ -882,8 +852,3 @@ function vdomToNode(vdom) {
    the entire file is still copied to the output. JS bundlers handle dead code
    elimination well, but in unbundled dev mode there's no tree-shaking.
    Acceptable?
-
-5. **`send` in prelude vs runtime.** The prelude duplicates the `send`
-   implementation from the actor runtime in `Main.mjs`. Should they share
-   a single implementation (prelude is authoritative, runtime imports from
-   it)? Or is duplication acceptable for simplicity?

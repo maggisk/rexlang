@@ -7,7 +7,8 @@
 
 import Std:IO (println)
 import Std:String (toString)
-import Std:Process (Pid, spawn, send, receive, call)
+import Std:Process (Pid, ActorDied, spawn, send, receive, call, tryCall)
+import Std:Result (Ok, Err)
 
 type Msg = Inc | Get (Pid Int) | Stop
 
@@ -34,3 +35,25 @@ _ = send counter Stop
 main _ =
     let _ = n |> toString |> println
     in 0
+
+
+-- An actor that fails ends alone. The others go on, and tryCall says that there is no answer.
+
+divider _ =
+    spawn \me ->
+        let rec loop _ =
+            let
+                (replyTo, n) = receive me
+                _ = send replyTo (100 / n)
+            in loop ()
+        in
+        loop ()
+
+ask pid n = tryCall pid (\replyTo -> (replyTo, n))
+
+test "an actor that fails" =
+    let pid = divider ()
+    assert (ask pid 5 == Ok 20)
+    assert (ask pid 0 == Err ActorDied)
+    assert (ask pid 5 == Err ActorDied)
+    assert (ask (divider ()) 5 == Ok 20)

@@ -35,10 +35,10 @@ main _ =
 ## Programs
 
 1. A program ends when `main` returns, and the result is its exit code. Actors that still run then are stopped, wherever
-   they are. A browser is different: there is no exit code, the page stays, and actors go on whenever something wakes them. What
-   counts as a browser is that there is a `document`. So a program for the browser that runs in Node.js ends when `main` returns.
-2. If `main` or a constant fails, the program ends with exit code 1. In a browser nothing of the program runs any more after that.
-   Actors are stopped, and events do not reach it.
+   they are. A browser is different: there is no exit code, the page stays, and actors go on whenever something wakes them. A
+   program for the browser that runs in Node.js ends like a native one, unless there is a `document`.
+2. If `main` or a constant fails, the program ends with exit code 1. In a browser, actors are stopped then too, and callbacks of
+   events (`jsCallback`) do nothing any more.
 3. These are **failures**. Each prints one line on stderr, without a stack trace. (It only becomes more if the text of an `error` has line breaks.)
 
    | | Line |

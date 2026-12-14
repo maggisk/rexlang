@@ -607,9 +607,40 @@ import Std:Result (withDefault)
 contents = withDefault "" (readFile "data.txt")
 ```
 
+### Actors
+
+An actor is a function that runs on its own and has a mailbox. `spawn` starts one and returns its address, a `Pid a` for messages of type `a`. The actor gets the same address, to read its mailbox with `receive`:
+
+```
+import Std:Process (Pid, spawn, send, receive, call)
+
+type Msg = Inc | Get (Pid Int)
+
+counter = spawn \me ->
+    let rec loop n =
+        match receive me
+            when Inc ->
+                loop (n + 1)
+            when Get reply ->
+                let _ = send reply n
+                in loop n
+    in loop 0
+
+export
+main _ =
+    let
+        _ = send counter Inc
+        _ = println "${call counter Get}"       -- 1
+    in 0
+```
+
+`send` never waits. `call` sends a message that says where the answer goes, and waits for it. `receiveTimeout` waits for a limited time, and `monitor` sends a message once another actor has ended.
+
+If an actor fails, it prints why, and the others go on. A `call` of an actor that has ended fails too, and `tryCall` returns `Err ActorDied` instead. The same program does the same in a browser. [docs/actors-spec.md](docs/actors-spec.md) has all the rules.
+
 ### `todo` — development placeholders
 
-Use `todo` as a placeholder for unfinished code. It type-checks as any type but throws at runtime:
+Use `todo` as a placeholder for unfinished code. It type-checks as any type but fails at runtime:
 
 ```
 handle x = todo "implement error handling"
@@ -651,9 +682,10 @@ What the type system catches today:
 - One actor used with two types of messages
 - A trait method for which nothing says which impl to use
 
-What can still fail at runtime:
+What can still fail at runtime (each prints one line, such as `error: division by zero`, and a program ends with exit code 1):
 
-- **`todo`** — development placeholder; throws at runtime. The compiler warns, and `build`/`test`/`compile` reject it
+- **`error`** — stops what is running, with a text of your own
+- **`todo`** — development placeholder. The compiler warns, and `build`/`test`/`compile` reject it
 - **Division by zero** — `x / 0` (value-dependent, inherently runtime). Use `try` from `Std:Result` to recover:
 
 ```
@@ -668,9 +700,10 @@ match try (\_ -> 10 / 0)
         0
 ```
 
-- **Deep recursion** — a function that calls itself at its end is a loop and needs no stack, and neither do functions that call each other there. Other recursion uses the stack: some millions of calls are fine in a native binary, some thousands in JavaScript. That includes calls for which the compiler does not know the function: a trait method for a type parameter, as in `step x` with `x : a`, and a value, as in `let next = count (n - 1) in next acc`.
-- **Full mailboxes** — in a native binary an actor's mailbox holds 1024 messages. After that `send` waits until the actor reads one.
-- **Reading another actor's mailbox** — `receive pid` always reads the mailbox of the actor that calls it, whatever `pid` is. Only pass it your own.
+- **Deep recursion** — a function that calls itself at its end is a loop and needs no stack, and neither do functions that call each other there. Other recursion uses the stack: some millions of calls are fine in a native binary, some thousands in JavaScript (more in code that can wait for a message). That includes calls for which the compiler does not know the function: a trait method for a type parameter, as in `step x` with `x : a`, and a value, as in `let next = count (n - 1) in next acc`.
+- **An actor that has ended** — `call` fails if it gets no answer any more. `tryCall` returns a `Result`.
+- **Reading another actor's mailbox** — only an actor itself can `receive` from its mailbox, so `main` cannot at all.
+- **Waiting for ever** — if `main` waits for an answer, and every actor waits too, the program fails and says so.
 
 IO operations like `readFile` and `getEnv` don't crash — they return `Result` or `Maybe`.
 
@@ -689,7 +722,7 @@ IO operations like `readFile` and `getEnv` don't crash — they return `Result` 
 | `Std:Math` | `fromInt`, `toFloat`, `abs`, `min`, `max`, `pow`, `sqrt`, trig, `log`, `exp`, `pi`, `e`, `clamp`, `degrees`, `radians`, `logBase` |
 | `Std:IO` | `print`, `println`, `readLine`, `fileExists`; `readFile`, `writeFile`, `appendFile`, `listDir` (return `Result`) |
 | `Std:Env` | `getEnv` (returns `Maybe`), `getEnvOr` |
-| `Std:Process` | `spawn`, `send`, `receive`, `receiveTimeout`, `call`, `monitor` — actor-model concurrency with typed messages |
+| `Std:Process` | `spawn`, `send`, `receive`, `receiveTimeout`, `call`, `tryCall`, `monitor` — actor-model concurrency with typed messages ([rules](docs/actors-spec.md)) |
 | `Std:Parallel` | `pmap`, `pmapN`, `numCPU` — parallel map over lists using actors; bounded parallelism via chunking |
 | `Std:Stream` | Lazy streams: `fromList`, `repeat`, `iterate`, `from`, `range`, `map`, `filter`, `flatMap`, `take`, `drop`, `takeWhile`, `dropWhile`, `zip`, `zipWith`, `toList`, `foldl`, `head`, `isEmpty`, `indexedMap` — supports infinite sequences |
 | `Std:Net` | TCP networking: `tcpListen`, `tcpAccept`, `tcpConnect`, `tcpRead`, `tcpWrite`, `tcpClose`, `tcpCloseListener` — opaque `Listener`/`Conn` types; all operations return `Result` |
@@ -726,7 +759,7 @@ IO operations like `readFile` and `getEnv` don't crash — they return `Result` 
 | `examples/annotations.rex` | Optional type annotations |
 | `examples/type_alias.rex` | Type aliases: simple, parametric, function types |
 | `examples/records.rex` | Records: creation, access, update, nested dot-paths |
-| `examples/actors.rex` | Actor-model concurrency with `Std:Process` |
+| `examples/actors.rex` | Actor-model concurrency with `Std:Process`: a counter, and an actor that fails |
 | `examples/parallel.rex` | Parallel map with `Std:Parallel` |
 | `examples/stream.rex` | Lazy streams with `Std:Stream` |
 | `examples/multiline.rex` | Multi-line strings with `"""` |
@@ -792,8 +825,8 @@ make test                                        # everything; needs Node.js
 ### Compilation
 
 - [x] IR (A-normal form) — calls with all arguments, traits as dictionaries and tail calls as loops, for both backends
-- [x] Go backend — `rex file.rex` compiles to Go, builds a native binary, and runs it; all stdlib and user modules supported; actors via goroutines
-- [x] JS backend — `--compile --target=browser` emits `Main.mjs` + `index.html`; actors via synchronous CPS; `Std:Js` FFI for browser APIs
+- [x] Go backend — `rex file.rex` compiles to Go, builds a native binary, and runs it; all stdlib and user modules supported; actors as goroutines with mailboxes of any size
+- [x] JS backend — `--compile --target=browser` emits `Main.mjs` + `index.html`; actors run by a small scheduler; `Std:Js` FFI for browser APIs
 
 ## Simmering
 

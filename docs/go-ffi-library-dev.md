@@ -95,10 +95,11 @@ type Tuple3 struct{ F0, F1, F2 any }
 type Tuple4 struct{ F0, F1, F2, F3 any }
 
 func rex__apply(f any, arg any) any // applies a function of Rex to one argument
+func rex_fail(msg string) error     // panic(rex_fail("no such row")) fails like error does in Rex
 ```
 
 No `rex_showFloat`, actor primitives, etc. — those are called by generated code,
-never by companions.
+not by companions.
 
 **3. `go.mod`** — at library root, from `[go.requires]`
 
@@ -187,11 +188,25 @@ its companion files. An error there means that a companion function does not hav
 type that the external asks for, and the compiler shows the right one. It also says if
 the mistake is in a companion file, with the line, or its own.
 
+**What goes wrong** ([actors-spec.md](actors-spec.md) has the rules): `panic(rex_fail("no such row"))` is like `error "no such row"` in Rex.
+It ends what is running, the program or an actor or a request, and prints `error: no such row`. Any other panic ends the same
+things, but its stack trace is printed too. A panic in a goroutine that the companion has started itself ends the program, as always
+in Go, unless the companion recovers. If a function returns a value of another type than the external says, the message names the external. If
+something can go wrong that the caller may want to handle, return an `error` instead.
+
+**Functions of Rex**: `rex__apply(f, x)` gives one argument to a function that the companion has got, and returns the result
+or the function for the next one. Whatever calls it, such a function is no actor, also not if an actor has called the companion, so
+`receive` fails in it. It can use other actors, and it can run in any goroutine.
+
+**If main waits for an actor**, and all actors wait too, the program fails, because nothing can happen any more. As long as there is another goroutine, Rex
+assumes that it will do something. So what happens later needs one: `go func() { time.Sleep(d); ... }()`. Rex cannot see a timer of
+`time.AfterFunc`.
+
 **Functions without a result**: a companion function for an external with the result `()`
 can return anything or nothing at all. The program gets `()`.
 
 Types and runtime are generated centrally in the build dir:
-- `runtime.go` — full runtime (superset of `rex_runtime.go`)
+- `runtime.go`, `actors.go` and the package `who` — full runtime (superset of `rex_runtime.go`)
 - Type definitions emitted in `main.go` — covers ALL modules from app + deps
 
 Library-local `rex_runtime.go` and `*.types.go` are NOT copied to the build dir.
@@ -236,7 +251,7 @@ either one.
 
 ### What `rex_runtime.go` must NOT contain
 
-- **Functions** other than `rex__apply` (`rex_showFloat`, etc.) — companions never call
+- **Functions** other than `rex__apply` and `rex_fail` (`rex_showFloat`, etc.) — companions never call
   these. Including them would create a maintenance surface. If we later change
   their implementation, we'd need to worry about library-local copies. To show or
   compare a value of any type, a companion would need the impl for it, and it gets
@@ -263,6 +278,7 @@ The minimal set of types that companion code references:
 | `Tuple5`, … | Larger ones, for the sizes that the types and externals of the library have |
 | `Rex_Ordering`, `Rex_Maybe`, `Rex_Result` and their constructors | Results of external functions |
 | `rex__apply` | Functions that an external gets |
+| `rex_fail` | Failures that look like those of Rex |
 
 If we later find companions need more runtime types, we add them to
 `rex_runtime.go` AND ensure `runtime.go` still defines the same types (which
