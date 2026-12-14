@@ -582,7 +582,7 @@ func (g *jsGen) cexpr(c ir.CExpr) string {
 	case ir.CRecord:
 		fields := make([]string, len(c.Fields))
 		for i, f := range c.Fields {
-			fields[i] = fmt.Sprintf("%s: %s", f.Name, g.atom(f.Value))
+			fields[i] = fmt.Sprintf("%s: %s", jsField(f.Name), g.atom(f.Value))
 		}
 		return "{" + strings.Join(fields, ", ") + "}"
 	case ir.CFieldAccess:
@@ -631,11 +631,19 @@ func (g *jsGen) lambda(c ir.CLambda) string {
 	return "(" + strings.Join(params, "") + body + ")"
 }
 
+// jsField returns a field of a record as a literal of an object has it. {__proto__: x} would not make a field.
+func jsField(name string) string {
+	if name == "__proto__" {
+		return `["__proto__"]`
+	}
+	return name
+}
+
 func (g *jsGen) recordUpdate(c ir.CRecordUpdate) string {
 	if !slices.ContainsFunc(c.Updates, func(u ir.FieldUpdate) bool { return len(u.Path) > 1 }) {
 		text := "{..." + g.atom(c.Record)
 		for _, u := range c.Updates {
-			text += fmt.Sprintf(", %s: %s", u.Path[0], g.atom(u.Value))
+			text += fmt.Sprintf(", %s: %s", jsField(u.Path[0]), g.atom(u.Value))
 		}
 		return text + "}"
 	}
@@ -752,7 +760,7 @@ func (c *jsCtorInfo) value(args []string) string {
 	}
 	for i, arg := range args {
 		if c.fields != nil {
-			fields = append(fields, fmt.Sprintf("%s: %s", c.fields[i], arg))
+			fields = append(fields, fmt.Sprintf("%s: %s", jsField(c.fields[i]), arg))
 		} else {
 			fields = append(fields, fmt.Sprintf("_%d: %s", i, arg))
 		}
