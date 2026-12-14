@@ -95,9 +95,9 @@ type definition struct {
 func (r *Result) cannotReach(prog *ir.Program, way []*symbol.Symbol) error {
 	definitions := r.definitions(prog)
 	ext := way[len(way)-1]
-	isUser := func(s *symbol.Symbol) bool {
+	isUser := func(s *symbol.Symbol) bool { // something that the user wrote, and no derived impl
 		d := definitions[s]
-		return d.binding != nil && (d.module.ID.Own || d.module.ID.Package == r.Entry.ID.Package)
+		return d.binding != nil && (d.impl == nil || !d.impl.Derived) && (d.module.ID.Own || d.module.ID.Package == r.Entry.ID.Package)
 	}
 	at := len(way) - 2
 	for at > 0 && !isUser(way[at]) {
@@ -231,12 +231,42 @@ func (r *Result) howToWrite(prog *ir.Program, ext *symbol.Symbol) string {
 	return fmt.Sprintf("\n\nIt is an external, and %s, which has those for this target, does not have it. If it can exist there, write it:\n\n%s", m.Companion.Name, text)
 }
 
-// isOnlyForBrowsers reports whether somebody has written an external in JavaScript. It is for one that has no function in Go.
-func (r *Result) isOnlyForBrowsers(ext *symbol.Symbol) bool {
-	m := r.sourceOf(ext.Module)
-	if ext.Module.Package == symbol.StdPackage || m.CompanionName == "" {
+// isHere reports whether the target has an external.
+func (r *Result) isHere(ext *symbol.Symbol) bool {
+	if r.Target == "native" {
+		return r.implementsInGo(ext) != nil
+	}
+	if codegen.IsInJSRuntime(ext) {
+		return true
+	}
+	file := r.sourceOf(ext.Module).Companion
+	if file == nil {
 		return false
 	}
-	text, err := os.ReadFile(nextTo(m, ".mjs"))
-	return err == nil && codegen.JSExportNames(string(text))(ext.Name)
+	if r.inJS[file] == nil {
+		if r.inJS == nil {
+			r.inJS = map[*modules.File]func(string) bool{}
+		}
+		r.inJS[file] = codegen.JSExportNames(file.Text)
+	}
+	return r.inJS[file](ext.Name)
+}
+
+// isForOtherTarget reports whether the other target has an external that this one does not have. Those of the standard library are native.
+func (r *Result) isForOtherTarget(ext *symbol.Symbol) bool {
+	own := r.sourceOf(ext.Module)
+	if ext.Module.Package == symbol.StdPackage || own.CompanionName == "" {
+		return r.Target == "browser" && ext.Module.Package == symbol.StdPackage
+	}
+	if r.Target == "native" {
+		text, err := os.ReadFile(nextTo(own, ".mjs"))
+		return err == nil && codegen.JSExportNames(string(text))(ext.Name)
+	}
+	return slices.ContainsFunc(r.Source.Modules, func(m *modules.Module) bool { // all Go files of a package are one, see implementsInGo
+		if m.ID.Package != ext.Module.Package {
+			return false
+		}
+		text, err := os.ReadFile(nextTo(m, ".go"))
+		return err == nil && (definesInGo(string(text), codegen.CompanionName(ext)) || goDefinitions(string(text))[codegen.CompanionName(ext)])
+	})
 }

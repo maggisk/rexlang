@@ -35,7 +35,7 @@ func (r *Result) Go() (Files, error) {
 	}
 	defer r.phase("Go code")()
 	prog, err = r.onlyAvailable(prog, func(ext *symbol.Symbol) bool {
-		return r.implementsInGo(ext) == nil && r.isOnlyForBrowsers(ext)
+		return !r.isHere(ext) && r.isForOtherTarget(ext)
 	})
 	if err != nil {
 		return nil, err

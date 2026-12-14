@@ -532,12 +532,16 @@ rex check --target=browser  # validate JS companions (new)
 ### What it does
 
 1. Parse all `.rex` files, collect `external` declarations per module.
-2. For each module with externals, look for `<Module>.mjs`.
-3. Check that each expected function name exists as a top-level
-   `export function` declaration in the companion.
+2. For each module with externals, look for `<Module>.mjs`, and check that it exports
+   each of them, in any of the ways that JavaScript has.
+3. List those that only have a Go version: `Only for the native target: Db.open`. That is
+   no error, because a library can have externals for one target. An external that
+   neither file has is one.
 4. Generate `rex_prelude.mjs` in `src/` (committed, for dev-time imports).
 5. Generate `<Module>.types.mjs` for each module with type declarations.
-6. Report missing companions and missing function names.
+
+`rex check` without a target does the same the other way round: it lists the externals that only a
+`.mjs` file has.
 
 ### What it does NOT do
 
@@ -665,8 +669,7 @@ In `rex --test --target=browser`, tests that can reach one do not run and count 
 SKIP: draws a picture — Canvas.draw is not available on the browser target
 ```
 
-`rex check --target=browser` looks at a whole library instead, and lists every external that has no
-function in its companion.
+`rex check` looks at a whole library instead, and lists the externals that only the other target has.
 
 ---
 

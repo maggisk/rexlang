@@ -120,38 +120,35 @@ func (p *Project) CheckGo() (bool, error) {
 	return true, runGo(p.Dir, "build", "./src/...")
 }
 
-// CheckJavaScript makes sure that every external has a function in a JavaScript
-// file, and writes the files that those can import. It returns the paths of what
-// it wrote.
-func (p *Project) CheckJavaScript() ([]string, error) {
-	var problems []string
+// CheckExternals looks at the externals that the target does not have. It returns those that only the other target has, sorted by name. If no
+// target has one, that is an error.
+func (p *Project) CheckExternals() ([]string, error) {
+	var others, problems []string
 	for _, m := range p.Program.Entries {
-		if len(m.Externals) == 0 {
-			continue
-		}
-		expected := nextTo(m.Source, ".mjs")
-		if m.Source.Companion == nil {
-			text := fmt.Sprintf("Module %q has %d external declarations but no JS companion.\n       Expected: %s\n\n       Externals without implementations:\n", m.ID.Path, len(m.Externals), expected)
-			for _, e := range m.Externals {
-				text += "         " + e.Name + "\n"
-			}
-			problems = append(problems, text)
-			continue
-		}
-		exported := codegen.JSExports(m.Source.Companion.Text)
-		var missing string
+		missing := ""
 		for _, e := range m.Externals {
-			if !slices.Contains(exported, e.Name) {
-				missing += "         " + e.Name + "\n"
+			switch {
+			case p.isHere(e.Sym):
+			case p.isForOtherTarget(e.Sym):
+				others = append(others, e.Sym.Qualified())
+			default:
+				missing += "    " + e.Name + "\n"
 			}
 		}
 		if missing != "" {
-			problems = append(problems, fmt.Sprintf("%s is missing implementation for externals:\n%s\n       The companion exports: %s\n", expected, missing, strings.Join(exported, ", ")))
+			base := strings.TrimSuffix(strings.TrimSuffix(m.Source.CompanionName, ".go"), ".mjs")
+			problems = append(problems, fmt.Sprintf("The module %s has externals that neither %s.go nor %s.mjs has:\n\n%s\nWrite each of them for at least one target.", m.ID.Path, base, base, missing))
 		}
 	}
+	slices.Sort(others)
 	if len(problems) > 0 {
-		return nil, errorf("%s", strings.Join(problems, "\n"))
+		return others, errorf("%s", strings.Join(problems, "\n\n"))
 	}
+	return others, nil
+}
+
+// CheckJavaScript writes the files that companion files in JavaScript can import. It returns their paths.
+func (p *Project) CheckJavaScript() ([]string, error) {
 	prelude := filepath.Join(p.Dir, "src", "rex_prelude.mjs")
 	written := []string{prelude}
 	if err := writeGenerated(prelude, codegen.GenerateJSPrelude()); err != nil {

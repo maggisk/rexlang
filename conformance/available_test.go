@@ -1,6 +1,8 @@
 package conformance
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -139,6 +141,63 @@ func TestExternalsThatATargetDoesNotHave(t *testing.T) {
 			for _, want := range tt.want {
 				if !strings.Contains(r.stderr, want) {
 					t.Errorf("want %q: %s", want, r)
+				}
+			}
+		})
+	}
+}
+
+// TestCheckExternalsOfOneTarget checks a library that has some externals for one target only. rex check lists those of the other one, and it is
+// an error if an external has no version at all.
+func TestCheckExternalsOfOneTarget(t *testing.T) {
+	t.Parallel()
+	const host = "export external both : Int -> Int\n\nexport external onlyInGo : Int -> Int\n\nexport external onlyInJS : Int -> Int\n"
+	complete := map[string]string{
+		"rex.toml":     "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n",
+		"src/Host.rex": host,
+		"src/Host.go":  "package lib\n\nfunc lib_Host_both(n int64) int64 { return n }\n\nfunc lib_Host_onlyInGo(n int64) int64 { return n }\n",
+		"src/Host.mjs": "const same = (n) => n;\n// export const onlyInGo = same;\nexport { same as both, same as onlyInJS };\n",
+		"src/Dom.rex":  "export external draw : Int -> ()\n",
+		"src/Dom.mjs":  "export function draw(n) {}\n",
+		"src/File.rex": "export external open : String -> Int\n",
+		"src/File.go":  "package lib\n\nvar lib_File_open = func(path string) int64 { return 1 }\n",
+	}
+	for _, tt := range []struct {
+		name, target, file, text string
+		exit                     int
+		want                     []string
+	}{
+		{"native", "native", "", "", 0, []string{"Only for the browser target: Dom.draw, Host.onlyInJS\n", "Go compilation passed\n"}},
+		{"browser", "browser", "", "", 0, []string{"Only for the native target: File.open, Host.onlyInGo\n", "JS companion check passed\n"}},
+		{"one that nobody has, natively", "native", "src/Host.rex", host + "\nexport external none : Int -> Int\n", 1, []string{"Host", "none", "src/Host.go", "src/Host.mjs"}},
+		{"one that nobody has, browser", "browser", "src/Host.rex", host + "\nexport external none : Int -> Int\n", 1, []string{"Host", "none", "src/Host.go", "src/Host.mjs"}},
+		{"a module without files, natively", "native", "src/New.rex", "export external draw : Int -> Int\n", 1, []string{"New", "draw", "src/New.go"}},
+		{"a module without files, browser", "browser", "src/New.rex", "export external draw : Int -> Int\n", 1, []string{"New", "draw", "src/New.mjs"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			files := map[string]string{}
+			for name, text := range complete {
+				files[name] = text
+			}
+			if tt.file != "" {
+				files[tt.file] = tt.text
+			}
+			dir, r := command(t, files, "check", "--target="+tt.target)
+			if r.exit != tt.exit {
+				t.Error(r)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(r.stdout+r.stderr, want) {
+					t.Errorf("want %q: %s", want, r)
+				}
+			}
+			if tt.exit == 1 && strings.Contains(r.stderr, "onlyIn") {
+				t.Errorf("one target is enough: %s", r)
+			}
+			if tt.target == "native" { // the author needs this file to write the missing function
+				if _, err := os.Stat(filepath.Join(dir, "src", "rex_runtime.go")); err != nil {
+					t.Error(err)
 				}
 			}
 		})

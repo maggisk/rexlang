@@ -304,6 +304,16 @@ func (o options) checkProject() {
 	}
 	fmt.Println("Rex type-check passed")
 
+	// Those that only the other target has. That no target has one is only said when the files are written that companion files need
+	others, problem := p.CheckExternals()
+	if len(others) > 0 {
+		other := "browser"
+		if o.target == "browser" {
+			other = "native"
+		}
+		fmt.Printf("Only for the %s target: %s\n", other, strings.Join(others, ", "))
+	}
+
 	if o.target == "browser" {
 		written, err := p.CheckJavaScript()
 		if err != nil {
@@ -312,6 +322,9 @@ func (o options) checkProject() {
 		for _, path := range written {
 			fmt.Printf("Generated %s\n", path)
 		}
+		if problem != nil {
+			fail(problem)
+		}
 		fmt.Println("JS companion check passed")
 		return
 	}
@@ -319,6 +332,8 @@ func (o options) checkProject() {
 	switch {
 	case err != nil:
 		fail(err)
+	case problem != nil:
+		fail(problem)
 	case found:
 		fmt.Println("Go compilation passed")
 	default:

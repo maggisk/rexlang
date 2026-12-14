@@ -62,8 +62,9 @@ type Result struct {
 	Warnings []*diag.Diagnostic
 
 	ir         *ir.Program
-	companions map[string]*modules.File          // the companion files in a Go program, by their names there
-	inGo       map[*modules.File]map[string]bool // what companion files define, where that took a parser
+	companions map[string]*modules.File            // the companion files in a Go program, by their names there
+	inGo       map[*modules.File]map[string]bool   // what companion files define, where that took a parser
+	inJS       map[*modules.File]func(string) bool // what those in JavaScript export
 }
 
 func (o Options) phase(name string) func() {

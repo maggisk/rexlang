@@ -155,7 +155,8 @@ cd rex-db && rex check
 4. Generate `go.mod` at library root from `[go.requires]`
 5. Run `go mod tidy` (fetches third-party Go deps)
 6. Run `go build ./src/...` to verify compilation
-7. Report success or Go compiler errors
+7. Report success or Go compiler errors, and list the externals that only a `.mjs` file has: `Only for the browser target: Dom.draw`. An external that
+   neither file has is an error
 
 For CI: `rex check` exits non-zero if Rex type-checking or Go compilation fails.
 
