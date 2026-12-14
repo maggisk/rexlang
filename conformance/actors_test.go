@@ -122,6 +122,20 @@ start _ =
         _ = send pid (Text (range 0 100))
     in pid
 
+-- actors that watch one that goes on, and end
+watch n =
+    if n == 0 then
+        ()
+    else
+        let
+            brief = spawn \me ->
+                let
+                    reply = receive me
+                    _ = monitor me busy reply
+                in send reply ()
+            _ = call brief (\reply -> reply)
+        in watch (n - 1)
+
 -- runs for long
 count me n =
     if n == 0 then
@@ -140,6 +154,8 @@ main _ =
         left = goroutines ()
         size = megabytes ()
         _ = println "${length pids} ${left} ${size < 20}"
+        _ = watch 200000
+        _ = println "${megabytes () < 20}"
         counter = spawn \me ->
             let
                 reply = receive me
@@ -156,7 +172,7 @@ busy2 = spawn \me ->
     in loop ()
 `,
 	})
-	if r.exit != 0 || r.stdout != "20000 3 true\ntrue\n" || r.stderr != "" {
+	if r.exit != 0 || r.stdout != "20000 3 true\ntrue\ntrue\n" || r.stderr != "" {
 		t.Error(r)
 	}
 }
@@ -596,14 +612,14 @@ console.log("later: " + page.text);
 }
 
 // TestLongLoopsInJavaScript runs loops with little memory: an actor that sends to itself, one whose states are
-// functions that call the next one, and one that looks into its mailbox again and again. The third also has to give
-// the others a turn.
+// functions that call the next one, and one that looks into its mailbox again and again, which also has to give
+// the others a turn. And many actors that watch or ask another one for a moment, which has to forget them.
 func TestLongLoopsInJavaScript(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "main.rex"), `import Std:IO (println)
 import Std:Maybe (Just, Nothing)
-import Std:Process (Pid, spawn, send, receive, receiveTimeout, call)
+import Std:Process (Pid, spawn, send, receive, receiveTimeout, call, monitor)
 
 type Msg = Next Int | Ask (Pid Int)
 
@@ -638,6 +654,29 @@ red me reply n = step (Step green) (Step red) me reply n
 
 green me reply n = step (Step red) (Step green) me reply n
 
+-- the watched actor goes on, and nothing is left of the others
+watch : Int -> Int
+watch n =
+    if n == 0 then
+        n
+    else
+        let
+            brief = spawn \me ->
+                let
+                    reply = receive me
+                    _ = monitor me watched idle2
+                in send reply ()
+            _ = call brief (\reply -> reply)
+        in watch (n - 1)
+
+idle2 = spawn \_ -> ()
+
+watched = spawn \me ->
+    let rec loop _ =
+        let _ = send (receive me) ()
+        in loop ()
+    in loop ()
+
 look : Pid Int -> Int -> Int
 look me n =
     match receiveTimeout me 0
@@ -664,6 +703,7 @@ main _ =
                 let _ = receiveTimeout me 5
                 in send pid 7
             in ())}"
+        _ = println "${watch 100000}"
     in 0
 
 never : Pid Int
@@ -674,7 +714,7 @@ never = spawn \_ -> ()
 		t.Fatal(compiled)
 	}
 	r := run(t, dir, runTimeout, "node", "--max-old-space-size=24", "--max-semi-space-size=1", program[1])
-	if r.exit != 0 || r.stdout != "1000000\n1000000\n7\n" || r.stderr != "" {
+	if r.exit != 0 || r.stdout != "1000000\n1000000\n7\n0\n" || r.stderr != "" {
 		t.Error(r)
 	}
 }

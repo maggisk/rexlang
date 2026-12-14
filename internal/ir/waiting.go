@@ -56,7 +56,6 @@ type waiter struct {
 	whenSet map[node][]func()
 	queue   []node // set, but what follows from them is not yet
 	todo    []func()
-	always  node // is set
 	current node // of the code that is being looked at
 	uses    map[*symbol.Symbol]*use
 	tree    *core.Program
@@ -82,8 +81,7 @@ type waitingFunc struct {
 // versions has the two versions of a group of functions at top level.
 type versions struct {
 	quiet, waiting *FuncGroup // the second is nil as long as nothing needs it
-	// The same with nodes, which the first walk makes
-	quietDone, waitingDone *FuncGroup
+	marked         *FuncGroup // the waiting version with nodes
 }
 
 // use is a mention of a known function. While this runs, it has a symbol of its own.
@@ -101,16 +99,13 @@ func Waiting(prog *Program) *Program {
 	}) {
 		return prog
 	}
-	w := &waiter{
+	return (&waiter{
 		isSet: map[node]bool{}, then: map[node][]node{}, whenSet: map[node][]func(){},
 		uses:  map[*symbol.Symbol]*use{},
 		tree:  prog.Tree,
 		types: map[*symbol.Symbol]*core.Type{}, ctors: map[*symbol.Symbol]types.Scheme{},
 		slots: map[*symbol.Symbol]waitingFunc{}, funcs: map[*symbol.Symbol]waitingFunc{}, values: map[*symbol.Symbol]types.Scheme{},
-	}
-	w.always = w.newNode()
-	w.set(w.always)
-	return w.program(prog)
+	}).program(prog)
 }
 
 // waitsItself reports whether an external waits for a message.
@@ -182,16 +177,14 @@ func (w *waiter) settle() {
 // ---------------------------------------------------------------------------
 
 // marked returns a type in which each arrow has a new node.
-func (w *waiter) marked(ty types.Type) types.Type { return withNodes(ty, w.newNode) }
-
-func withNodes(ty types.Type, next func() node) types.Type {
+func (w *waiter) marked(ty types.Type) types.Type {
 	con, ok := ty.(types.TCon)
 	if !ok {
 		return ty
 	}
-	args := each(con.Args, func(arg types.Type) types.Type { return withNodes(arg, next) })
+	args := each(con.Args, w.marked)
 	if con.Sym == symbol.Fun {
-		args = append(args, next())
+		args = append(args, w.newNode())
 	}
 	return types.TCon{Sym: con.Sym, Args: args}
 }
@@ -270,19 +263,10 @@ func (w *waiter) found(ty types.Type) types.Type {
 	if !ok {
 		return ty
 	}
-	args := con.Args
-	for i, arg := range args {
-		n, isNode := arg.(node)
-		if con.Sym == symbol.Fun && i == 2 && isNode {
-			sym := symbol.Fun
-			if w.isSet[n] {
-				sym = symbol.WaitingFun
-			}
-			return types.TCon{Sym: sym, Args: args[:2:2]}
-		}
-		if with := w.found(arg); !core.Equal(with, arg) {
-			args = slices.Clone(args)
-			args[i] = with
+	args := each(con.Args, w.found)
+	if con.Sym == symbol.Fun && len(args) == 3 { // some parts of a program that are no functions are never marked
+		if args = args[:2:2]; w.isSet[con.Args[2].(node)] {
+			return types.TCon{Sym: symbol.WaitingFun, Args: args}
 		}
 	}
 	return types.TCon{Sym: con.Sym, Args: args}
@@ -325,11 +309,7 @@ func (w *waiter) program(prog *Program) *Program {
 		case DImpl:
 			w.impl(d.Impl)
 		case DFuncs:
-			group := w.group(&d.FuncGroup)
-			if v := ofGroup[d.Funcs[0].Sym]; v != nil {
-				v.quietDone = group
-			}
-			marked[i] = DFuncs{*group}
+			marked[i] = DFuncs{*w.group(&d.FuncGroup)}
 		case DConst:
 			constWaits[d.Sym] = w.newNode()
 			w.current = constWaits[d.Sym]
@@ -365,8 +345,8 @@ func (w *waiter) program(prog *Program) *Program {
 			out.Decls = append(out.Decls, d)
 		case DFuncs:
 			groups := []*FuncGroup{&d.FuncGroup}
-			if v := ofGroup[d.Funcs[0].Sym]; v != nil && v.waitingDone != nil {
-				groups = append(groups, v.waitingDone)
+			if v := ofGroup[d.Funcs[0].Sym]; v != nil && v.waiting != nil {
+				groups = append(groups, v.marked)
 			}
 			for _, g := range groups {
 				out.Decls = append(out.Decls, DFuncs{FuncGroup{Funcs: each(g.Funcs, c.function), Loop: g.Loop, Joined: g.Joined}})
@@ -622,7 +602,7 @@ func (w *waiter) waitingVersion(v *versions, s *symbol.Symbol) *symbol.Symbol {
 		for _, f := range v.waiting.Funcs {
 			w.declareFunc(f, nil)
 		}
-		v.waitingDone = w.group(v.waiting)
+		v.marked = w.group(v.waiting)
 	}
 	return v.waiting.Funcs[slices.IndexFunc(v.quiet.Funcs, func(f *Func) bool { return f.Sym == s })].Sym
 }

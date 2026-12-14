@@ -87,7 +87,7 @@ function $byZero(e) {
   throw e;
 }
 function* $tryWaiting(f) {
-  try { return {$tag: "Ok", _0: f.gen ? yield f.gen(undefined) : f(undefined)}; } catch (e) { return $byZero(e); }
+  try { return {$tag: "Ok", _0: f.$gen ? yield f.$gen(undefined) : f(undefined)}; } catch (e) { return $byZero(e); }
 }
 
 // ---- the dictionaries of Num, for arithmetic on a type that the code does not know

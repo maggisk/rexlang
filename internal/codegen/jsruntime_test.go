@@ -22,7 +22,7 @@ func TestJSRuntime(t *testing.T) {
 	}
 	for _, d := range jsRuntime {
 		for _, name := range d.mentions {
-			if !slices.Contains(defined, name) && name != "$tag" {
+			if !slices.Contains(defined, name) && name != "$tag" && name != "$gen" {
 				t.Errorf("%s mentions %s, which is not defined", d.names[0], name)
 			}
 		}

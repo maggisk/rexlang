@@ -7,6 +7,7 @@
 --   [failed]
 --   [from outside]
 --   [still there]
+--   [only this one]
 -- logs:
 --   in an actor: error: boom
 
@@ -98,4 +99,15 @@ main _ =
                     [msg]
                 when Nothing ->
                     ["still there"])}"
+        -- Here the first watcher ends after it was told to watch, but before the worker
+        _ = println "${inActor (\me ->
+            let
+                worker = spawn receive
+                brief = spawn receive
+                _ = monitor brief worker "nobody gets this"
+                _ = send brief "end"
+                _ = waitFor brief
+                _ = monitor me worker "only this one"
+                _ = send worker ()
+            in take me 1)}"
     in 0

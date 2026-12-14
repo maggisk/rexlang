@@ -5,7 +5,7 @@
 // recursion uses no stack. What cannot wait is a plain function, as everywhere else.
 //
 // A function value that may wait is made by $fn: a plain function for JavaScript to call, with the generator
-// function as its property gen. The code of the program asks for that and uses it.
+// function as its property $gen. The code of the program asks for that and uses it.
 
 const $none = []; // for who has nothing yet, so that a new actor takes little room. Nobody changes it
 
@@ -54,7 +54,7 @@ let $isLater = false; // $run was asked to go on later
 
 function $fn(gen) {
   const f = (x) => $now(gen(x));
-  f.gen = gen;
+  f.$gen = gen;
   return f;
 }
 
@@ -224,6 +224,7 @@ function* $receiveTimeout(me, ms) {
     const part = Math.min(ms, 2 ** 31 - 1);
     ms -= part;
     timer = setTimeout(() => {
+      if (task.at !== me) return; // a message has come, but the task had no turn yet
       if (ms > 0) return wait();
       $wake(task, $late);
       $run();
@@ -269,7 +270,7 @@ function $giveUp(reply) {
 }
 
 function* $call(target, f) {
-  const reply = new $Pid($task), msg = f.gen ? yield f.gen(reply) : f(reply);
+  const reply = new $Pid($task), msg = f.$gen ? yield f.$gen(reply) : f(reply);
   const waits = $ask(target, reply, msg, "call");
   const answer = $answer(reply, waits, waits ? yield : undefined);
   if (answer === $gone) $error("call got no answer, because the actor has ended");
@@ -277,7 +278,7 @@ function* $call(target, f) {
 }
 
 function* $tryCall(target, f) {
-  const reply = new $Pid($task), msg = f.gen ? yield f.gen(reply) : f(reply);
+  const reply = new $Pid($task), msg = f.$gen ? yield f.$gen(reply) : f(reply);
   const waits = $ask(target, reply, msg, "tryCall");
   const answer = $answer(reply, waits, waits ? yield : undefined);
   return answer === $gone ? {$tag: "Err", _0: {$tag: "ActorDied"}} : {$tag: "Ok", _0: answer};
@@ -293,7 +294,7 @@ function $endActor(isError, value, task) {
 function $spawn(f) {
   const task = new $Task(null, null, $endActor);
   task.pid = new $Pid(task);
-  task.gen = f.gen ? f.gen(task.pid) : $plain(f, task.pid);
+  task.gen = f.$gen ? f.$gen(task.pid) : $plain(f, task.pid);
   $queue(task);
   if (!$isRunning) $run();
   return task.pid;

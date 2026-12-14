@@ -517,7 +517,7 @@ func (g *jsGen) emitCExpr(c ir.CExpr, to jsDest) {
 	default:
 		if to.isReturn {
 			if f, generator, plain := g.waitsFor(c); f != "" {
-				g.w("return %s.gen ? $tail(%s) : %s;", f, generator, plain)
+				g.w("return %s.$gen ? $tail(%s) : %s;", f, generator, plain)
 				return
 			} else if generator != "" {
 				g.w("return $tail(%s);", generator) // it takes the place of this function
@@ -540,7 +540,7 @@ func (g *jsGen) waitsFor(c ir.CExpr) (f, generator, plain string) {
 		if ir.Waits(ir.TypeOf(c.Func), 1) {
 			arg := g.atom(c.Arg)
 			f = g.atom(c.Func)
-			generator, plain = fmt.Sprintf("%s.gen(%s)", f, arg), fmt.Sprintf("%s(%s)", f, arg)
+			generator, plain = fmt.Sprintf("%s.$gen(%s)", f, arg), fmt.Sprintf("%s(%s)", f, arg)
 		}
 	}
 	if generator != "" && !g.waits {
@@ -552,7 +552,7 @@ func (g *jsGen) waitsFor(c ir.CExpr) (f, generator, plain string) {
 // cexpr returns a complex expression that takes no statements.
 func (g *jsGen) cexpr(c ir.CExpr) string {
 	if f, generator, plain := g.waitsFor(c); f != "" {
-		return fmt.Sprintf("(%s.gen ? yield %s : %s)", f, generator, plain)
+		return fmt.Sprintf("(%s.$gen ? yield %s : %s)", f, generator, plain)
 	} else if generator != "" {
 		return "(yield " + generator + ")"
 	}
