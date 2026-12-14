@@ -612,6 +612,7 @@ contents = withDefault "" (readFile "data.txt")
 An actor is a function that runs on its own and has a mailbox. `spawn` starts one and returns its address, a `Pid a` for messages of type `a`. The actor gets the same address, to read its mailbox with `receive`:
 
 ```
+import Std:IO (println)
 import Std:Process (Pid, spawn, send, receive, call)
 
 type Msg = Inc | Get (Pid Int)

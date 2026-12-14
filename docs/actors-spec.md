@@ -12,6 +12,8 @@ a `Pid a` for messages of type `a`. The function gets the same pid, so it can re
 to send to.
 
 ```rex
+import Std:IO (println)
+
 type Msg = Add Int | Get (Pid Int)
 
 counter = spawn \me ->
