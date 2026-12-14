@@ -119,11 +119,13 @@ type jsGen struct {
 	labels      int     // how many there are
 	waits       bool    // the function that is being emitted may wait for a message, so it is a generator
 
-	usesActors bool        // of Std:Process
-	late       []ir.DConst // the constants from the first one on that may wait
-	companions []JSCompanion
-	imports    []companionImport // one for each companion
-	moduleMode string            // module compilation mode
+	usesActors   bool        // of Std:Process
+	hasCallbacks bool        // of Std:Js
+	late         []ir.DConst // the constants from the first one on that may wait
+	companions   []JSCompanion
+	imports      []companionImport // one for each companion
+	calls        string            // makes functions of companion files ones that say when they run, see $calls
+	moduleMode   string            // module compilation mode
 
 	// test mode support
 	testMode  bool
@@ -189,12 +191,13 @@ func (g *jsGen) emit(prog *ir.Program) (string, error) {
 	}
 
 	code := g.buf.String()
-	missing := g.emitMissingExternals(prog)
-	if slices.ContainsFunc(g.companions, func(c JSCompanion) bool { return c.Module.Package != symbol.StdPackage }) {
-		missing = "$listen();\n" + missing
+	// What does not come from the program, but has names like its definitions
+	others := g.calls + g.emitMissingExternals(prog)
+	if g.hasCallbacks || slices.ContainsFunc(g.companions, func(c JSCompanion) bool { return c.Module.Package != symbol.StdPackage }) {
+		others = "$listen();\n" + others
 	}
-	body.WriteString(runtimeFor(missing + code + start))
-	body.WriteString(missing)
+	body.WriteString(runtimeFor(others + code + start))
+	body.WriteString(others)
 	for _, s := range g.shared { // before everything that can use them when the program starts
 		fmt.Fprintf(body, "const %s = %s;\n", g.names[s], g.ctors[s].value(nil))
 	}
@@ -320,6 +323,8 @@ func (g *jsGen) analyze(prog *ir.Program) {
 				g.returnsUnit[d.Sym] = isType(resultOf(d.Scheme.Ty), symbol.Unit)
 			} else if d.Sym.Module.IsStd("Process") {
 				g.usesActors = true
+			} else if d.Sym.IsStd("Js", "jsCallback") {
+				g.hasCallbacks = true
 			}
 
 		case ir.DTest:
@@ -339,10 +344,17 @@ func (g *jsGen) useCompanions(prog *ir.Program) {
 	for _, c := range g.companions {
 		var imp companionImport
 		for _, d := range prog.Decls {
-			if ext, ok := d.(ir.DExternal); ok && ext.Sym.Module == c.Module && !isInRuntime(ext.Sym) {
-				imp.functions = append(imp.functions, ext.Sym.Name)
-				imp.names = append(imp.names, g.names[ext.Sym])
+			ext, ok := d.(ir.DExternal)
+			if !ok || ext.Sym.Module != c.Module || isInRuntime(ext.Sym) {
+				continue
 			}
+			name := g.names[ext.Sym]
+			if g.hasCallbacks && c.Module.Package != symbol.StdPackage && arityOf(ext.Scheme.Ty) > 0 {
+				name = g.unique("$host_" + name)
+				g.calls += fmt.Sprintf("const %s = $calls(%s);\n", g.names[ext.Sym], name)
+			}
+			imp.functions = append(imp.functions, ext.Sym.Name)
+			imp.names = append(imp.names, name)
 		}
 		g.imports = append(g.imports, imp)
 	}

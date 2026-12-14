@@ -45,6 +45,7 @@ const $gone = {}; // comes instead of a message if the target of a call has ende
 const $late = {}; // and this if the time is over
 const $mostMessages = 1000; // that an actor takes before the others get a turn
 const $slice = 50; // milliseconds after which the page gets one
+const $longest = 5000; // milliseconds that $now lets others run
 let $task = null; // that runs now
 let $left = 0; // how many messages it can still take
 let $isRunning = true; // some task runs, or the program has not started
@@ -152,23 +153,30 @@ function $run() {
 }
 
 // $now runs a function of the program that may wait although JavaScript has called it (15). It cannot return before
-// the function does, so all that the function can wait for is what other tasks do now.
+// the function does, so all that the function can wait for is what other tasks do now. Nothing else happens in the meantime, so
+// they do not get for ever.
 function $now(gen) {
   if ($ended) return;
   let isDone = false, isError, result;
   const task = new $Task(gen, null, (failed, value) => { isDone = true; isError = failed; result = value; });
-  const wasRunning = $isRunning;
+  const wasRunning = $isRunning, outer = $task;
   $isRunning = true;
-  $step(task);
-  while (!isDone) {
-    if ($first === null) { // nobody does anything
-      $giveUp(task.at);
-      task.isError = true;
-      $wake(task, $failure("error: " + task.waits + " cannot wait here, because JavaScript called this code and has to go on first"));
+  try {
+    $step(task);
+    for (let end = Date.now() + $longest; !isDone;) {
+      if (task.at !== null && ($first === null || Date.now() > end)) { // it waits, and nobody does anything, or not this
+        $giveUp(task.at);
+        task.isError = true;
+        $wake(task, $failure("error: " + task.waits + " cannot wait here, because JavaScript called this code and has to go on first"));
+      }
+      const next = $dequeue();
+      $step(next);
+      if (next === task) end = Date.now() + $longest;
     }
-    $step($dequeue());
+  } finally {
+    $isRunning = wasRunning;
+    $task = outer;
   }
-  $isRunning = wasRunning;
   $run();
   if (isError) throw result;
   return result;
@@ -338,12 +346,14 @@ function $start(gen, end) {
   $run();
 }
 
-// If main waits, and Node.js has nothing more to do, nothing can wake it (14).
+// If main waits, and Node.js has nothing more to do, nothing can wake it (14). It ends in a timer, because Node.js only asks
+// again after one of those, and the next test can be stuck too.
 function $isStuck() {
   if ($main === null) return;
-  $giveUp($main.at);
-  $main.at = null;
-  $main.end(true, $failure("error: " + $main.waits + " waits for an answer that cannot come, because everything else waits too"));
+  const main = $main;
+  $giveUp(main.at);
+  main.at = null;
+  setTimeout(() => main.end(true, $failure("error: " + main.waits + " waits for an answer that cannot come, because everything else waits too")), 0);
 }
 
 // $actorProgram is $program for a program with actors. main is a generator function. The result is the exit code if main

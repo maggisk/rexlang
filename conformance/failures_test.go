@@ -140,6 +140,98 @@ func TestExternalConstantOfAWrongType(t *testing.T) {
 	}
 }
 
+// TestFailureOfACallback checks that a failure is never a value: if the program calls JavaScript, and that calls a function of the
+// program before it returns, then what ends this function goes through to the program.
+func TestFailureOfACallback(t *testing.T) {
+	const callNow = "error: two is not allowed\n"
+	for _, tt := range []struct{ name, expression, stdout, stderr string }{
+		{"jsCall", `jsCall "map" [jsCallback small] array`, "", callNow},
+		{"jsNew", `jsNew "Caller" [jsCallback small]`, "", callNow},
+		{"jsSet", `jsSet "calls" page (jsCallback small)`, "", callNow},
+		{"jsGet", `let _ = jsSet "kept" page (jsCallback small) in jsGet "called" page`, "", callNow},
+		{"a companion file", `let _ = calls (jsCallback small) in Ok jsNull`, "", callNow},
+		{"a callback in a callback", `jsCall "map" [jsCallback (\_ -> jsCall "map" [jsCallback small] array |> orFail)] array`, "", callNow},
+		{"in an actor", `call (spawn \me -> let _ = jsCall "map" [jsCallback small] array in send (receive me) (Ok jsNull)) (\reply -> reply)`, "",
+			"in an actor: " + callNow + "error: call got no answer, because the actor has ended\n"},
+		{"too deep", `jsCall "map" [jsCallback (\_ -> depth 10000000)] array`, "", "error: the recursion is too deep\n"},
+		{"try", `let _ = println "${try (\_ -> let _ = jsCall "map" [jsCallback (\_ -> 1 / zero)] array in 1)}" in Ok jsNull`, "Err DivisionByZero\nok\n", ""},
+		// What JavaScript throws itself is an Err, also after a callback
+		{"an exception", `jsCall "map" [jsNull] array`, "object null is not a function\n", ""},
+		{"an exception after a callback", `jsNew "Breaks" [jsCallback (\_ -> 1)]`, "broken\n", ""},
+		{"no failure", `jsCall "map" [jsCallback (\_ -> 1)] array`, "ok\n", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			for name, text := range map[string]string{
+				"rex.toml":     "[package]\nname = \"app\"\n",
+				"src/Host.rex": "import Std:Js (JsRef)\n\nexport external calls : JsRef -> Int\n\nexport external load : () -> ()\n",
+				"src/Host.mjs": `globalThis.page = { set calls(f) { f(2); }, get called() { return this.kept(2); } };
+globalThis.Caller = class { constructor(f) { f(2); } };
+globalThis.Breaks = class { constructor(f) { f(2); throw new Error("broken"); } };
+export function calls(f) { f(2); return 1; }
+export function load() {}
+`,
+				"src/Main.rex": `import Std:IO (println)
+import Std:Js (JsRef, jsGlobal, jsGet, jsSet, jsCall, jsNew, jsCallback, jsNull, jsFromInt, jsToInt)
+import Std:Process (spawn, send, receive, call)
+import Std:Result (Result, Ok, Err, try)
+import Host (calls, load)
+
+zero = 0
+
+small : JsRef -> Int
+small x =
+    if jsToInt x == Ok 2 then
+        error "two is not allowed"
+    else
+        1
+
+depth : Int -> Int
+depth n = if n == 0 then 0 else 1 + depth (n - 1)
+
+orFail r =
+    match r
+        when Ok x ->
+            x
+        when Err e ->
+            error "it was an Err: ${e}"
+
+array = jsNew "Array" [jsFromInt 1, jsFromInt 2] |> orFail
+
+page = jsGlobal "page" |> orFail
+
+export
+main _ =
+    let
+        _ = load ()
+        result = ` + tt.expression + `
+        _ = match result
+            when Ok _ ->
+                println "ok"
+            when Err e ->
+                println e
+    in 0
+`,
+			} {
+				writeFile(t, filepath.Join(dir, name), text)
+			}
+			compiled, program := compile(t, dir, "browser", "src/Main.rex")
+			if compiled.exit != 0 {
+				t.Fatal(compiled)
+			}
+			r := run(t, dir, runTimeout, program[0], program[1:]...)
+			exit := 0
+			if tt.stdout == "" {
+				exit = 1
+			}
+			if r.exit != exit || r.stdout != tt.stdout || r.stderr != tt.stderr {
+				t.Errorf("want %q, %q: %s", tt.stdout, tt.stderr, r)
+			}
+		})
+	}
+}
+
 // TestFailuresInTests checks that what fails in a test ends that one, and that the others run.
 func TestFailuresInTests(t *testing.T) {
 	const code = `import Std:Result (try)
@@ -197,7 +289,7 @@ test "passes too" =
 // TestActorsInTests checks tests that wait for actors, and what is left of them for the next one.
 func TestActorsInTests(t *testing.T) {
 	const code = `import Std:Process (Pid, spawn, send, receive, receiveTimeout, call, tryCall)
-import Std:Result (Err)
+import Std:Result (Ok, Err)
 
 -- answers after a while
 late = spawn \me ->
@@ -234,6 +326,9 @@ test "waits for a timer" =
 test "waits for ever" =
     assert (call idle (\reply -> let _ = reply in ()) == 1)
 
+test "waits for ever too" =
+    assert (tryCall idle (\reply -> let _ = reply in ()) == Ok 1)
+
 test "reads another mailbox" =
     assert (receive idle == ())
 
@@ -250,10 +345,11 @@ test "goes on" =
 			t.Parallel()
 			_, r := command(t, map[string]string{"a.rex": strings.Replace(code, "tryCall)", "tryCall, ActorDied)", 1)}, "--test", "--target="+target, "a.rex")
 			want := `FAIL: waits for ever — error: call waits for an answer that cannot come, because everything else waits too
+FAIL: waits for ever too — error: tryCall waits for an answer that cannot come, because everything else waits too
 FAIL: reads another mailbox — error: receive got the pid of another actor. Only an actor itself can take messages out of its mailbox
 in an actor: error: boom
 `
-			if r.exit != 1 || r.stdout != "4 passed, 2 failed\n" || r.stderr != want {
+			if r.exit != 1 || r.stdout != "4 passed, 3 failed\n" || r.stderr != want {
 				t.Errorf("want\n%s%s", want, r)
 			}
 		})

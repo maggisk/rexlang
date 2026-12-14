@@ -55,7 +55,7 @@ main _ =
    | `main` waits for ever (14) | `error: call waits for an answer that cannot come, because everything else waits too` |
    | a response of an HTTP handler with a status that HTTP does not have | `error: the status of the response is 99, but HTTP only has those from 100 to 999` |
    | an external that this target does not have | `error: Std:Env.getEnv is not available on the browser target` |
-   | recursion that is too deep, in JavaScript | `error: the recursion is too deep` |
+   | recursion that is too deep, in JavaScript, see below | `error: the recursion is too deep` |
    | `call` where JavaScript cannot wait, see below | `error: call cannot wait here, because JavaScript called this code and has to go on first` |
 
    `receiveTimeout` and `tryCall` say the same with their own names.
@@ -109,9 +109,14 @@ has it from.
 15. Such code is no actor, also if an actor has called the companion file. So `receive` and `receiveTimeout` fail in it (9). `send`, `spawn`, `monitor`, `call`
     and `tryCall` work.
 16. A failure in an HTTP handler gives the status 500 and prints `in an HTTP handler: ` and its line, and the server goes on. A
-    failure in an event of a browser prints `in an event handler: ` and its line, and the page goes on. If a companion file calls a function while somebody waits
-    for that companion file, a failure goes through it to who called. In a goroutine that a companion file in Go has started itself there is nobody to go to: Go ends the
-    program with the message of a panic and exit code 2.
+    failure in an event of a browser prints `in an event handler: ` and its line, and the page goes on.
+
+    Only `Result.try` ever makes a value of a failure. If the program calls a companion file or JavaScript (`jsCall`, `jsNew`, `jsGet`, `jsSet`), and that calls a function of the program before it
+    returns, then a failure of this function goes through it to who called. So `jsCall` does not make an `Err` of it. JavaScript can catch it on the way, and that is its
+    decision: `jsCall "click"` on an element returns `Ok`, because a browser treats what a handler throws like in any other event. The line with `in an event
+    handler: ` is there then.
+
+    In a goroutine that a companion file in Go has started itself there is nobody to go to. Go ends the program with the message of a panic and exit code 2.
 
 ## What is different in JavaScript
 
@@ -121,7 +126,9 @@ JavaScript does one thing at a time. The actors take turns, and one that compute
   when the handler of the click returns. If that does not end, the page gets a turn now and then.
 - Code that the host runs has to return before anything else can happen. So a `call` in it only works if the actors can answer right away. If
   the answer needs a timer, an event or something that is being loaded, or an actor that itself waits for a companion file to return, the
-  `call` fails with the last line of the table. An event handler that needs such an answer starts an actor for it.
-- The rules say what happens if recursion is too deep. In a native program that takes far longer, but Go then ends the whole program with a message of its own.
+  `call` fails with the last line of the table. If other actors always have something to do, that takes 5 seconds, in which nothing else happens. An event
+  handler that needs such an answer starts an actor for it.
+- Recursion can be too deep, and that is a failure. But code that may wait for a message uses no stack of JavaScript, so there the only limit is the memory: endless recursion
+  there ends Node.js or the page, as it does with a native program, where recursion can be far deeper and Go then ends the program with a message of its own.
 
 In a native program the actors run at the same time, on all processors.

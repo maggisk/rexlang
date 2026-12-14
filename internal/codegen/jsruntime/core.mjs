@@ -98,7 +98,11 @@ const $intNum = {
 };
 const $floatNum = { ...$intNum, div: (a, b) => a / b, fromInt: (n) => n + 0 }; // an Int can be -0
 
-// ---- Std:Js. What JavaScript throws becomes an Err, but a failure of the program stays one
+// ---- Std:Js. What JavaScript throws becomes an Err. But a failure of the program stays one, also if JavaScript has called the
+// function that failed. Everything that ends such a function counts, see $jsCallback
+
+let $isCalled = false; // the program has called JavaScript, and that has not returned yet
+let $thrown; // what a callback threw at such a time
 
 function $listToArray(lst) {
   const arr = [];
@@ -108,10 +112,12 @@ function $listToArray(lst) {
 function $jsOk(v) { return {$tag: "Ok", _0: v}; }
 function $jsErr(msg) { return {$tag: "Err", _0: msg}; }
 function $jsTry(get) {
+  const outer = $isCalled;
+  $isCalled = true;
   try { return $jsOk(get()); } catch (e) {
-    if (e?.isRexFailure) throw e;
+    if (e?.isRexFailure || e === $thrown) throw e;
     return $jsErr(e.message);
-  }
+  } finally { $isCalled = outer; }
 }
 function $jsGlobal(name) {
   return $jsTry(() => globalThis[name] ?? (globalThis[name] === undefined ? $jsNotFound("global", name) : null));
@@ -124,11 +130,25 @@ function $jsNew(name, args) {
   return $jsTry(() => new (globalThis[name] || $jsNotFound("constructor", name))(...$listToArray(args)));
 }
 
-// An event calls f. If that fails, it says so, and the page goes on.
+// $jsCallback makes a function for JavaScript. If the program has called JavaScript itself, and that calls the function at once, a failure
+// goes through it to who called. Otherwise this is an event: it says what has failed, and the page goes on (16).
 function $jsCallback(f) {
   return (value) => {
     if ($ended) return;
-    try { return f(value === undefined ? null : value); } catch (e) { console.error("in an event handler: " + $describe(e)); }
+    try { return f(value === undefined ? null : value); } catch (e) {
+      if (!$isCalled) return console.error("in an event handler: " + $describe(e));
+      $thrown = e;
+      throw e;
+    }
+  };
+}
+
+// $calls makes a function of a companion file one that says when it runs, for programs that have callbacks.
+function $calls(f) {
+  return (...args) => {
+    const outer = $isCalled;
+    $isCalled = true;
+    try { return f(...args); } finally { $isCalled = outer; }
   };
 }
 function $jsFromInt(n) { return n + 0; } // an Int can be -0
@@ -138,8 +158,9 @@ function $jsToInt(v) { return $jsIs(Number.isInteger(v), "integer", v); }
 function $jsToFloat(v) { return $jsIs(typeof v === "number", "number", v); }
 function $jsToBool(v) { return $jsIs(typeof v === "boolean", "boolean", v); }
 
-// $listen is for programs with companion files that are not of the standard library. An event can call a function that such
-// a file has got from the program, and that can fail too.
+// $listen is for programs with callbacks or with companion files that are not of the standard library. An event can call a
+// function that such a file has got from the program, and that can fail too. And if the program itself starts an event, as with
+// jsCall "click", the page does not let a failure of its handler through.
 function $listen() {
   if (!$hasPage || typeof addEventListener !== "function") return;
   for (const type of ["error", "unhandledrejection"]) addEventListener(type, (event) => {

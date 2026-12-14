@@ -675,7 +675,7 @@ export function show(text) { globalThis.page.text = text; }
 `,
 	// click does what a browser does with an event: if a handler throws, it tells others about it, and goes on
 	"page.mjs": `const listeners = [];
-globalThis.page = { handlers: {}, text: "" };
+globalThis.page = { handlers: {}, text: "", dispatch };
 globalThis.document = {};
 globalThis.addEventListener = (type, f) => { if (type === "error") listeners.push(f); };
 function report(error) {
@@ -683,9 +683,12 @@ function report(error) {
     for (const f of listeners) f({ error, preventDefault() { isHandled = true; } });
     if (!isHandled) console.error("uncaught: " + error.message);
 }
+function dispatch(name) {
+    try { page.handlers[name](); } catch (e) { report(e); }
+}
 export function click(name) {
     page.text = "nothing";
-    try { page.handlers[name](); } catch (e) { report(e); }
+    dispatch(name);
     console.log(name + ": " + page.text);
 }
 export const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -714,9 +717,9 @@ func runInPage(t *testing.T, program, script string) result {
 // returns, and what happens if one fails or has to wait.
 func TestEventsInAPage(t *testing.T) {
 	t.Parallel()
-	r := runInPage(t, `import Std:Js (JsRef, jsGlobal, jsGet, jsSet, jsCallback)
+	r := runInPage(t, `import Std:Js (JsRef, jsGlobal, jsGet, jsSet, jsCall, jsCallback, jsFromString)
 import Std:Process (Pid, spawn, send, receive, receiveTimeout, call, tryCall)
-import Std:Result (Ok, Err)
+import Std:Result (Ok, Err, andThen)
 import Page (onClick, sendLater, show)
 
 type Msg = Inc | Get (Pid Int) | Break
@@ -802,6 +805,10 @@ main _ =
         _ = onClick "receive" (\_ -> show "${receive never}")
         _ = onClick "play" play
         _ = onClick "break" (\_ -> send counter Break)
+        _ = onClick "actor fails" (\_ -> let _ = spawn (\_ -> error "nobody sees this") in ())
+        _ = onEvent "starts an event" (\_ ->
+            let _ = jsGlobal "page" |> andThen (jsCall "dispatch" [jsFromString "fail too"])
+            in show "went on")
         _ = onClick "try" (\_ -> show "${tryCall counter Get}")
     in 5
 `, `click("inc");
@@ -821,6 +828,11 @@ click("fail too");
 click("receive");
 try { page.handlers["fail too"](); console.log("no exception"); } catch (e) { console.log("exception"); }
 click("inc");
+click("starts an event");
+const print = console.error;
+console.error = () => { console.error = print; throw new Error("the console is broken"); };
+click("actor fails");
+click("inc");
 let turns = 0;
 const timer = setInterval(() => turns++, 1);
 click("play");
@@ -828,6 +840,7 @@ await wait(300);
 clearInterval(timer);
 console.log("the page gets turns: " + (turns > 2));
 click("ask");
+click("slow");
 click("break");
 click("try");
 process.exit(0);
@@ -848,9 +861,13 @@ fail too: nothing
 receive: nothing
 no exception
 inc: count 7
+starts an event: went on
+actor fails: nothing
+inc: count 8
 play: nothing
 the page gets turns: true
-ask: asked 7
+ask: asked 8
+slow: nothing
 break: nothing
 try: Err ActorDied
 `
@@ -860,6 +877,9 @@ in an event handler: error: no
 in an event handler: error: division by zero
 in an event handler: error: receive got the pid of another actor. Only an actor itself can take messages out of its mailbox
 in an event handler: error: division by zero
+in an event handler: error: division by zero
+uncaught: the console is broken
+in an event handler: error: call cannot wait here, because JavaScript called this code and has to go on first
 in an actor: error: broken
 `
 	if r.exit != 0 || r.stdout != want || r.stderr != log {
