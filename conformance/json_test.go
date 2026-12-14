@@ -257,11 +257,15 @@ func (g *jsonGen) value(depth int) string {
 		value = "[" + g.space() + strings.Join(items, ",") + "]"
 	case depth > 0 && k < 7:
 		pairs := make([]string, g.Intn(7))
-		if g.Intn(20) == 0 {
-			pairs = make([]string, 40)
+		isLarge := g.Intn(20) == 0 // the parsers find keys in another way there
+		if isLarge {
+			pairs = make([]string, 60)
 		}
 		for i := range pairs {
 			key := g.pick(`"a"`, `"b"`, `"1"`, `"2"`, `"10"`, `"01"`, `"-1"`, `"__proto__"`, `"constructor"`, `"toString"`, `""`, `"\u0061"`, g.str(), strconv.Quote(strconv.Itoa(g.Intn(30))))
+			if isLarge && g.Intn(4) > 0 {
+				key = fmt.Sprintf(`"key %d"`, g.Intn(50))
+			}
 			pairs[i] = g.space() + key + g.space() + ":" + g.value(depth-1)
 		}
 		value = "{" + g.space() + strings.Join(pairs, ",") + "}"
