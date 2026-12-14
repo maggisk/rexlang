@@ -2,6 +2,7 @@ import Std:Json (Json, JNull, JBool, JStr, JNum, JArr, JObj, parse, getField)
 import Std:Result (Result, Ok, Err)
 import Std:Maybe (Maybe, Just, Nothing)
 import Std:Math (round, toFloat)
+import Std:List (reverse)
 import Std:Map as Map
 import Std:String (join)
 
@@ -51,7 +52,7 @@ decodeString decoder str =
             run decoder json
 
 test "decodeString with invalid JSON" =
-    assert (decodeString string "not json" == Err (DecodeError { path = [], message = "invalid character 'o' in literal null (expecting 'u')", value = JNull }))
+    assert (decodeString string "not json" == Err (DecodeError { path = [], message = "line 1, column 1: expected a value, but found 'not'", value = JNull }))
 
 
 -- # Base decoders
@@ -279,25 +280,21 @@ test "index path tracking" =
 export
 list : Decoder a -> Decoder [a]
 list decoder =
-    let rec decodeAll idx items =
+    let rec decodeAll idx decoded items =
         match items
             when [] ->
-                Ok []
+                Ok (reverse decoded)
             when [h|t] ->
                 match run decoder h
                     when Err e ->
                         Err ({ e | path = "[${idx}]" :: e.path })
                     when Ok val ->
-                        match decodeAll (idx + 1) t
-                            when Err e ->
-                                Err e
-                            when Ok rest ->
-                                Ok (val :: rest)
+                        decodeAll (idx + 1) (val :: decoded) t
     in
     Decoder \json ->
         match json
             when JArr arr ->
-                decodeAll 0 arr
+                decodeAll 0 [] arr
             when _ ->
                 Err (DecodeError { path = [], message = "expected an Array", value = json })
 
@@ -336,29 +333,25 @@ test "list path tracking" =
 -- # Dict decoder
 
 
--- | Decode a JSON object into a Map String a.
+-- | Decode a JSON object into a Map String a. If a key is there twice, which parse does not let happen, the first value counts, as in field.
 export
 dict : Decoder a -> Decoder (Map.Map String a)
 dict decoder =
-    let rec decodeEntries pairs =
+    let rec decodeEntries decoded pairs =
         match pairs
             when [] ->
-                Ok Map.empty
+                Ok (Map.fromList decoded) -- the last one comes first here
             when [(k, v)|rest] ->
                 match run decoder v
                     when Err e ->
                         Err ({ e | path = k :: e.path })
                     when Ok val ->
-                        match decodeEntries rest
-                            when Err e ->
-                                Err e
-                            when Ok m ->
-                                Ok (Map.insert k val m)
+                        decodeEntries ((k, val) :: decoded) rest
     in
     Decoder \json ->
         match json
             when JObj pairs ->
-                decodeEntries pairs
+                decodeEntries [] pairs
             when _ ->
                 Err (DecodeError { path = [], message = "expected an Object", value = json })
 

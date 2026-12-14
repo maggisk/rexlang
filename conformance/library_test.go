@@ -42,7 +42,7 @@ func TestLibraryOnBothTargets(t *testing.T) {
 }
 
 // What is not the same yet (step 3d).
-var later = []string{"Json", "Json.Decode", "Stream", "DateTime", "Parallel"}
+var later = []string{"Stream", "DateTime", "Parallel"}
 
 // libraryExport is a value that a module of the standard library exports.
 type libraryExport struct {
@@ -494,9 +494,12 @@ func (g *callGen) integer() string {
 }
 
 func (g *callGen) float() string {
+	if g.large && g.Intn(8) == 0 {
+		return g.pick("9223372036854775807.0", "(-9223372036854775808.0)", "9007199254740993.0")
+	}
 	if g.Intn(3) == 0 {
 		return g.pick("0.0", "1.0", "(-1.0)", "0.5", "(-0.5)", "2.5", "(-2.5)", "(-0.0)", "1.5", "0.49999999999999994", "(0.0 / 0.0)", "(1.0 / 0.0)", "(-1.0 / 0.0)",
-			"4503599627370495.5", "9007199254740993.0", "9223372036854775807.0", "(-9223372036854775808.0)", "(1.0 * 10.0 * 10.0 / 3.0)", "0.1", "0.000001", "0.0000001")
+			"4503599627370495.5", "(1.0 * 10.0 * 10.0 / 3.0)", "0.1", "0.000001", "0.0000001")
 	}
 	x := (g.Float64() - 0.5) * math.Pow(10, float64(g.Intn(8)))
 	if g.large && g.Intn(4) == 0 {

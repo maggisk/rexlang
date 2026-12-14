@@ -13,11 +13,9 @@
 stdlib/datetime | browser | 3 | the same, and now has no JavaScript version
 stdlib/datetime-leap-day | browser | 3 | shows 2024-03-00: DateTime.rex:122 divides by 1461 instead of 1460
 stdlib/datetime-leap-day | native | 3 | as in the browser
-stdlib/json | native | 3 | sorts the keys
 
 # Step 3: backends on the typed program (test blocks)
 
-internal/stdlib/rexfiles/Json/Decode.rex: decodeString with invalid JSON | browser | 3 | expects the wording of Go's JSON parser
 
 # Step 3: backends on the typed program (stdlib exports)
 

@@ -1,13 +1,15 @@
-import Std:String (replace, endsWith, substring)
-import Std:String as String
+import Std:String (endsWith, join, length, take)
 import Std:Maybe (Maybe, Just, Nothing)
-import Std:List (intersperse, map, foldl)
-import Std:Result (Result)
+import Std:List (reverse)
+import Std:Result (Result, Ok, Err)
 
 
 -- # Builtins
 
 external jsonParse : String -> Result Json String
+
+-- | A string as JSON has it, with the quotes.
+external quote : String -> String
 
 
 -- # Types
@@ -19,11 +21,15 @@ export type Json = JNull | JBool Bool | JStr String | JNum Float | JArr [Json] |
 -- # Parse
 
 
--- | Parse a JSON string. Returns Ok Json on success, Err String on failure.
+-- | Read a JSON text. If it is wrong, the error says where, and what was expected there.
 --
 --     parse "null" == Ok JNull
 --     parse "{\"x\": 1}" == Ok (JObj [("x", JNum 1.0)])
+--     parse "[1 2]" == Err "line 1, column 4: expected ',' or ']', but found '2'"
 --
+-- Objects keep the order of the text. If a key is there twice, the last value counts, at the place of the first one. It is an error if a number
+-- is too large for a Float, or if there are more than 1000 lists and objects inside each other. Half a surrogate pair, as in
+-- "\ud800", becomes U+FFFD.
 export
 parse : String -> Result Json String
 parse s =
@@ -45,11 +51,19 @@ test "parse invalid JSON" =
     assert ("invalid" |> parse |> isErr)
     assert ("{unclosed" |> parse |> isErr)
 
+test "errors say where" =
+    assert (parse "[1 2]" == Err "line 1, column 4: expected ',' or ']', but found '2'")
+    assert (parse "{\n  \"a\": nul\n}" == Err "line 2, column 8: expected a value, but found 'nul'")
+    assert (parse "[" == Err "line 1, column 2: expected a value, but the text ends here")
+
+test "order and keys that are there twice" =
+    assert (parse "{\"b\": 1, \"10\": 2, \"2\": 3, \"b\": 4}" == Ok (JObj [("b", JNum 4.0), ("10", JNum 2.0), ("2", JNum 3.0)]))
+
 
 -- # Stringify
 
 
--- | Serialize a Json value to a JSON string.
+-- | Write a Json value as text. NaN and infinity are null, because JSON does not have them.
 --
 --     stringify JNull == "null"
 --     stringify (JBool true) == "true"
@@ -58,54 +72,56 @@ test "parse invalid JSON" =
 export
 stringify : Json -> String
 stringify j =
-    let escapeStr s =
-        s
-            |> replace "\\" "\\\\"
-            |> replace "\"" "\\\""
-            |> replace "\n" "\\n"
-            |> replace "\r" "\\r"
-            |> replace "\t" "\\t"
-    in
-    let rec strArr items =
-        items
-            |> map (\x -> stringify x)
-            |> intersperse ", "
-            |> foldl (\acc x -> acc ++ x) ""
-    in
-    let rec strObj pairs =
-        pairs
-            |> map (\pair ->
-                let (k, v) = pair
-                in "\"${escapeStr k}\": ${stringify v}")
-            |> intersperse ", "
-            |> foldl (\acc x -> acc ++ x) ""
-    in
+    write j [] |> reverse |> join ""
+
+-- | Put the parts of a text in front of a list, the last one first. Joining them at the end takes far less time than making
+-- a longer text for each.
+write : Json -> [String] -> [String]
+write j parts =
     match j
         when JNull ->
-            "null"
+            "null" :: parts
         when JBool b ->
-            if b then
-                "true"
-            else
-                "false"
+            (if b then "true" else "false") :: parts
         when JNum n ->
-            numberText n
+            numberText n :: parts
         when JStr s ->
-            "\"${escapeStr s}\""
-        when JArr arr ->
-            "[${strArr arr}]"
-        when JObj obj ->
-            "{${strObj obj}}"
+            quote s :: parts
+        when JArr [] ->
+            "[]" :: parts
+        when JArr items ->
+            writeItems "[" items parts
+        when JObj [] ->
+            "{}" :: parts
+        when JObj pairs ->
+            writePairs "{" pairs parts
+
+writeItems before items parts =
+    match items
+        when [] ->
+            "]" :: parts
+        when [item|rest] ->
+            writeItems ", " rest (write item (before :: parts))
+
+writePairs before pairs parts =
+    match pairs
+        when [] ->
+            "}" :: parts
+        when [(key, value)|rest] ->
+            writePairs ", " rest (write value (": " :: quote key :: before :: parts))
 
 -- | A number as JSON has it: without a decimal point if it is whole.
 numberText : Float -> String
 numberText n =
-    let text = show n
-    in
-    if endsWith ".0" text then
-        substring 0 (String.length text - 2) text
+    if n - n != 0.0 then
+        "null"
     else
-        text
+        let text = show n
+        in
+        if endsWith ".0" text then
+            take (length text - 2) text
+        else
+            text
 
 test "stringify primitives" =
     assert (stringify JNull == "null")
@@ -117,6 +133,7 @@ test "stringify number" =
     assert (stringify (JNum 0.0) == "0")
     assert (stringify (JNum 3.14) == "3.14")
     assert (stringify (JNum (-20.0)) == "-20")
+    assert (stringify (JArr [JNum (0.0 / 0.0), JNum (1.0 / 0.0)]) == "[null, null]")
 
 test "stringify array" =
     assert (stringify (JArr []) == "[]")
