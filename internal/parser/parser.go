@@ -900,15 +900,14 @@ func (p *parser) parseFun() (ast.Expr, error) {
 	}
 	// Trailing lambda: bound body by indentation so it terminates
 	// when the next token drops to/below the body's start column.
-	var saved int
-	if p.trailingLambda {
-		saved = p.caseArmCol
+	// The flag is only about this lambda, and not about those in its body.
+	saved, trailing := p.caseArmCol, p.trailingLambda
+	p.trailingLambda = false
+	if trailing {
 		p.caseArmCol = p.peek().Col - 1
 	}
 	body, err := p.parseExpr()
-	if p.trailingLambda {
-		p.caseArmCol = saved
-	}
+	p.caseArmCol = saved
 	if err != nil {
 		return nil, err
 	}
