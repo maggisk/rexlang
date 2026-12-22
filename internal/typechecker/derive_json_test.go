@@ -220,6 +220,7 @@ func TestMethodsThatNeedThemselves(t *testing.T) {
 		{"through a constant for each use", "listOf : Decode a => Decoder [a]\nlistOf = list decoder\n\nimpl Decode T where\n    decoder = map T listOf", false},
 		{"in one branch", "impl Decode T where\n    decoder =\n        if 1 > 2 then\n            map T (list decoder)\n        else\n            succeed (T [])", true},
 		{"in both branches", "impl Decode T where\n    decoder =\n        if 1 > 2 then\n            map T (list decoder)\n        else\n            decoder", false},
+		{"in both branches, through the same impl", "type Box a = Box a\n\nimpl Decode (Box a) where\n    decoder = map Box decoder\n\ntype U = U (Box U)\n\nimpl Decode U where\n    decoder =\n        if 1 > 2 then\n            map U decoder\n        else\n            map (\\b -> U b) decoder", false},
 		{"in a condition", "impl Decode T where\n    decoder =\n        if run decoder JNull == Ok (T []) then\n            succeed (T [])\n        else\n            succeed (T [])", false},
 		{"after and", "impl Decode T where\n    decoder =\n        if 1 > 2 && run decoder JNull == Ok (T []) then\n            succeed (T [])\n        else\n            succeed (T [])", true},
 		{"a function that lacks arguments", other + "wrap f t = \"\"\n\nimpl Own T where\n    own = wrap own", true},
@@ -228,6 +229,7 @@ func TestMethodsThatNeedThemselves(t *testing.T) {
 		{"a function that is worked out", other + "impl Own T where\n    own =\n        let f = own\n        in f", false},
 		{"itself", other + "impl Own T where\n    own = own", true},
 		{"a function that has all arguments", other + "wrap f = f\n\nimpl Own T where\n    own = wrap own", false},
+		{"a function that lacks arguments, but gets a value", other + "keep v t = \"\"\n\nnone f = T:value\n\nimpl Other T where\n    other = keep T:value\n    value = none T:other", false},
 		{"evidence that grows", "type Nest a = End | Nest a (Nest [a])\n\nimpl Decode (Nest a) where\n    decoder = map2 Nest decoder decoder", false},
 		{"the decoder of something else", "type U = U Int\n\nimpl Decode T where\n    decoder = map (\\u -> T []) (field \"u\" U:decoder)", true},
 	} {

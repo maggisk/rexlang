@@ -56,7 +56,7 @@ func (tc *checker) needsItselfFirst(b *core.Binding) bool {
 type working struct {
 	tc     *checker
 	target *core.Binding
-	seen   map[use]bool
+	seen   map[use]bool          // whether it leads to the target
 	takes  map[*core.Binding]int // see missing
 	known  map[mentionOf]*surroundings
 }
@@ -160,11 +160,12 @@ func (w *working) mentions(v *core.Var, in *surroundings) bool {
 	if next.body == w.target {
 		return true
 	}
-	if w.seen[next] || len(w.seen) == maxSteps {
-		return false
+	if known, ok := w.seen[next]; ok || len(w.seen) == maxSteps {
+		return known
 	}
-	w.seen[next] = true
-	return w.leadsTo(next.body.Body, next.in)
+	w.seen[next] = false // while it is not known
+	w.seen[next] = w.leadsTo(next.body.Body, next.in)
+	return w.seen[next]
 }
 
 func methodIn(impl *core.Impl, method *symbol.Symbol) *core.Binding {
