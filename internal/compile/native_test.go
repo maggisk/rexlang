@@ -306,6 +306,28 @@ func TestBuildInBrokenRepository(t *testing.T) {
 	}
 }
 
+// The code is a Go module of its own, so a workspace around the project does not matter.
+func TestBuildInWorkspace(t *testing.T) {
+	dir := project(t, map[string]string{
+		"go.work":          "go 1.24\n\nuse ./other\n",
+		"other/go.mod":     "module other\n\ngo 1.24\n",
+		"app/rex.toml":     app,
+		"app/src/Main.rex": "external double : Int -> Int\n" + strings.ReplaceAll(hello("${double 21}"), `\"`, `"`),
+		"app/src/Main.go":  "package app\n\nfunc app_Main_double(n int64) int64 { return 2 * n }\n",
+	})
+	t.Setenv("GOWORK", "") // found from the current directory
+	if got, err := build(t, filepath.Join(dir, "app"), "src/Main.rex"); got != "42\n" || err != nil {
+		t.Errorf("%q, %v", got, err)
+	}
+	p, err := CheckProject(filepath.Join(dir, "app"), "native")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.CheckGo(); err != nil {
+		t.Error(err)
+	}
+}
+
 // The folder of --compile-go belongs to the user, who can also put files there.
 // Only those from the last time have to go.
 func TestBuildGoTwice(t *testing.T) {

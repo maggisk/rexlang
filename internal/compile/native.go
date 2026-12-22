@@ -254,9 +254,7 @@ func (r *Result) goBuild(dir string, files Files, binary string) error {
 	}
 	run := func(phase, what string, args ...string) error {
 		defer r.phase(phase)()
-		cmd := exec.Command("go", args...)
-		cmd.Dir = dir
-		if out, err := cmd.CombinedOutput(); err != nil {
+		if out, err := goCommand(dir, args...).CombinedOutput(); err != nil {
 			return &goError{what, err, string(out)}
 		}
 		return nil
@@ -269,6 +267,15 @@ func (r *Result) goBuild(dir string, files Files, binary string) error {
 	// Without these, the binary would depend on the folder and on the repository
 	// that it is in
 	return run("go build", "go build", "build", "-trimpath", "-buildvcs=false", "-o", binary, ".")
+}
+
+// goCommand returns a go command for a folder with generated code. That is a module of its own, and
+// a workspace (go.work) in a folder above, which does not list it, must not make a difference.
+func goCommand(dir string, args ...string) *exec.Cmd {
+	cmd := exec.Command("go", args...)
+	cmd.Dir = dir
+	cmd.Env = append(cmd.Environ(), "GOWORK=off")
+	return cmd
 }
 
 // goError is a go command that failed.
@@ -389,9 +396,7 @@ func (r *Result) explain(err error, files Files, dir string, more int) error {
 
 // runGo runs a go command in a folder that the user knows.
 func runGo(dir string, args ...string) error {
-	cmd := exec.Command("go", args...)
-	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := goCommand(dir, args...).CombinedOutput(); err != nil {
 		return errorf("go %s failed: %v\n%s", strings.Join(args, " "), err, out)
 	}
 	return nil
