@@ -474,8 +474,11 @@ var dateToken = regexp.MustCompile("YYYY|SSS|MM|DD|HH|mm|ss")
 func (g *callGen) date(format string) string {
 	return dateToken.ReplaceAllStringFunc(format, func(token string) string {
 		limit := map[string]int{"YYYY": 10000, "SSS": 1000, "MM": 12, "DD": 28, "HH": 24, "mm": 60, "ss": 60}[token]
+		if g.Intn(8) == 0 {
+			limit = map[int]int{4: 10000, 3: 1000, 2: 100}[len(token)] // so that some do not exist
+		}
 		n := g.Intn(limit)
-		if token == "MM" || token == "DD" {
+		if (token == "MM" || token == "DD") && n < 99 {
 			n++
 		}
 		return fmt.Sprintf("%0*d", len(token), n)

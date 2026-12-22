@@ -297,7 +297,7 @@ test "formatParts date only" =
 
 -- # Parsing (internal)
 
--- | Read a number with a certain number of characters. The result has the rest too.
+-- | Read a number with a certain number of digits. The result has the rest too.
 readNum : Int -> [String] -> Result (Int, [String]) String
 readNum width input =
     let rec go left digits chars =
@@ -314,8 +314,27 @@ readNum width input =
                 when [] ->
                     Err "input too short"
                 when [char|rest] ->
-                    go (left - 1) (char :: digits) rest
+                    if char >= "0" && char <= "9" then
+                        go (left - 1) (char :: digits) rest
+                    else
+                        Err ("expected a digit, got " ++ char)
     in go width [] input
+
+-- | Return the parts if there is such a day and time, or else say what does not exist.
+checkParts : DateTimeParts -> Result DateTimeParts String
+checkParts p =
+    if p.month < 1 || p.month > 12 then
+        Err "there is no month ${p.month}"
+    else if p.day < 1 || p.day > daysInMonth p.year p.month then
+        Err "there is no day ${p.day} in ${formatParts "YYYY-MM" p}"
+    else if p.hour > 23 then
+        Err "there is no hour ${p.hour}"
+    else if p.minute > 59 then
+        Err "there is no minute ${p.minute}"
+    else if p.second > 59 then
+        Err "there is no second ${p.second}"
+    else
+        Ok p
 
 -- | Parse a date/time string using a format pattern.
 -- Returns Ok DateTimeParts or Err message.
@@ -332,7 +351,7 @@ parseParts fmt input =
         match format
             when [] ->
                 if text == [] then
-                    Ok parts
+                    checkParts parts
                 else
                     Err "input has extra characters"
             when ["Y", "Y", "Y", "Y"|rest] ->
@@ -455,7 +474,8 @@ test "local time there and back" =
 
 
 -- | Parse a date/time string using a format pattern.
--- Supported tokens: YYYY, MM, DD, HH, mm, ss, SSS.
+-- Supported tokens: YYYY, MM, DD, HH, mm, ss, SSS. Each stands for as many digits as it has letters.
+-- A day or time that does not exist is an error, such as 2023-02-29, 24:00 or a leap second.
 export
 parse : String -> String -> Result Instant String
 parse fmt input =
@@ -476,6 +496,13 @@ test "parse ISO date" =
     assert p.year == 2024
     assert p.month == 6
     assert p.day == 15
+
+test "parse dates that do not exist" =
+    assert parse "YYYY-MM-DD" "2023-02-29" == Err "there is no day 29 in 2023-02"
+    assert parse "YYYY-MM-DD" "2024-13-01" == Err "there is no month 13"
+    assert parse "HH:mm" "24:00" == Err "there is no hour 24"
+    assert parse "YYYY-MM-DD" "-001-01-01" == Err "expected a digit, got -"
+    assert parse "MM-DD" "02-29" == parse "YYYY-MM-DD" "0000-02-29"
 
 
 -- # Instant accessors

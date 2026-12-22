@@ -210,3 +210,52 @@ main _ =
     in 0
 `, []string{"03-10 01:59 06:59", "03-10 03:30 07:30", "03-10 03:00 07:00", "11-03 00:59 04:59", "11-03 01:30 05:30", "11-03 02:00 07:00", "07-04 12:00 16:00", "01-04 12:00 17:00"})
 }
+
+// TestParseDates has all days from 0 to 32 in the months from 0 to 13, and all times around the largest ones.
+func TestParseDates(t *testing.T) {
+	t.Parallel()
+	var texts, want []string
+	add := func(text string, ms int64, exists bool) {
+		texts = append(texts, quoted(text))
+		if exists {
+			want = append(want, fmt.Sprint(text, " ", ms))
+		} else {
+			want = append(want, text+" none")
+		}
+	}
+	for _, year := range []int{0, 1900, 2000, 2023, 2024, 9999} {
+		for month := range 14 {
+			for day := range 33 {
+				at := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
+				add(fmt.Sprintf("%04d-%02d-%02d 00:00:00", year, month, day), at.UnixMilli(), at.Year() == year && int(at.Month()) == month && at.Day() == day)
+			}
+		}
+	}
+	for _, hour := range []int{0, 23, 24, 99} {
+		for _, minute := range []int{0, 59, 60, 99} {
+			for _, second := range []int{0, 59, 60, 99} {
+				at := time.Date(2024, 2, 29, hour, minute, second, 0, time.UTC)
+				add(fmt.Sprintf("2024-02-29 %02d:%02d:%02d", hour, minute, second), at.UnixMilli(), hour < 24 && minute < 60 && second < 60)
+			}
+		}
+	}
+	for _, text := range []string{"-001-01-01 00:00:00", "+024-01-01 00:00:00", "2024-+1-01 00:00:00", "2024- 1-01 00:00:00", "2024-01-1  00:00:00", "2024-01-01 -1:00:00"} {
+		add(text, 0, false)
+	}
+	runDateTime(t, "America/New_York", fmt.Sprintf(`import Std:Result (Ok, Err)
+
+texts = [%s]
+
+line text =
+    match DT.parse "YYYY-MM-DD HH:mm:ss" text
+        when Ok at ->
+            "${text} ${DT.toMillis at}"
+        when Err _ ->
+            "${text} none"
+
+export
+main _ =
+    let _ = println (join "\n" (map line texts))
+    in 0
+`, strings.Join(texts, ", ")), want)
+}

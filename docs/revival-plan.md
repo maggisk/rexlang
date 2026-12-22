@@ -278,15 +278,13 @@ higher-kinded types, macros, reviving WasmGC.
   `Card { id = 1, title = x }`.
 - Each step gets its own detailed implementation plan when we reach it.
 
-### Open questions for the owner
+### Decided by the owner on 2026-12-22
 
-- **Should a type with an `Eq` of its own still get a derived `Ord`?** Today it does, and the two can disagree: `==` can say that two
-  values are equal while `compare` puts one before the other. Then a `Std:Map` has both as keys, and sorting does not bring
-  equal values together. It is also why `List.unique` asks for `Eq` only and compares each element with all others (O(n²)): a
-  version with `Ord` would silently keep elements that `==` calls equal. If such a type had no `Ord` until somebody writes one,
-  `unique` could ask for it and take time with n log n.
-- **Should `DateTime.parse` reject dates that do not exist?** Today 2023-02-29 becomes March 1, month 13 becomes January of the
-  next year, and numbers can have a sign. The proposal is an error for all of these. It changes what the library accepts.
+- A type with an `Eq` of its own has no derived `Ord`. Done. `List.unique` still asks for `Eq` only and compares each element
+  with all others (O(n²)). It could now ask for `Ord` and take time with n log n, but then it would not work for types without one.
+- `DateTime.parse` gives an error for dates and times that do not exist, and for numbers with a sign. Done.
+
+### For the next steps
 
 For the talk about step 5, points of the language that came up (what to write today is in the README, "Where the grammar needs help"):
 
