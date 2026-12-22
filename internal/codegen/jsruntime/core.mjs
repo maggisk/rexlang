@@ -9,6 +9,18 @@ function $listOf(items) {
   return list;
 }
 
+// $oneByOne returns a function that takes n arguments one by one, for one that takes them together. The same function value can be
+// used several times, so what it has got so far is a list.
+function $oneByOne(n, f, given = null) {
+  return a => {
+    const all = {a, given};
+    if (n > 1) return $oneByOne(n - 1, f, all);
+    const args = [];
+    for (let at = all; at !== null; at = at.given) args.push(at.a);
+    return f(...args.reverse());
+  };
+}
+
 // A failure is an exception that has the line to print as its message. Whatever else is thrown comes from
 // a companion file, or from JavaScript itself.
 function $failure(line, byZero) { return Object.assign(new Error(line), {isRexFailure: true, byZero}); }

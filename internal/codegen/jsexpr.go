@@ -716,10 +716,18 @@ func (g *jsGen) partial(c ir.Callee, args []string) string {
 	return jsLambda(missing, g.callStr(c, slices.Concat(args, missing)), c.Waits)
 }
 
+// mostNestedFunctions is how many functions jsLambda writes inside each other. An engine reads such code with a
+// function that calls itself, and it can do so when there is little stack left: when a decoder of a
+// type with many fields runs for the first time, for example.
+const mostNestedFunctions = 32
+
 // jsLambda returns a function value that takes parameters one by one. If it waits, the result is a generator.
 func jsLambda(params []string, result string, waits bool) string {
 	if len(params) > 0 && strings.HasPrefix(result, "{") {
 		result = "(" + result + ")"
+	}
+	if len(params) > mostNestedFunctions && !waits {
+		return fmt.Sprintf("$oneByOne(%d, (%s) => %s)", len(params), strings.Join(params, ", "), result)
 	}
 	for i, p := range slices.Backward(params) {
 		result = fmt.Sprintf("((%s) => %s)", p, result)

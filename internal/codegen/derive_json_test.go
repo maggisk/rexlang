@@ -329,3 +329,55 @@ func (v *deriveValue) spoiled(g *rand.Rand) (doc *jsonDoc, path string) {
 		return doc, strings.Join(keys, ".")
 	}
 }
+
+// TestJSONOfLargeTypes has types with much in them, whose values are 500 levels deep. In JavaScript every
+// variable of a function takes stack, so it matters how the work is spread over functions.
+// conformance/cases/derive/json-limits.rex has the ordinary types.
+func TestJSONOfLargeTypes(t *testing.T) {
+	list := func(n int, sep, format string) string {
+		items := make([]string, n)
+		for i := range items {
+			items[i] = strings.ReplaceAll(format, "#", strconv.Itoa(i))
+		}
+		return strings.Join(items, sep)
+	}
+	var code, calls strings.Builder
+	want := ""
+	for _, tt := range []struct{ name, decl, start, next string }{
+		{"Fields", "Fields = { next : Maybe Fields, " + list(300, ", ", "f# : Int") + " }",
+			"Fields Nothing " + list(300, " ", "#"), "Fields (Just t) " + list(300, " ", "#")},
+		{"Maybes", "Maybes = { next : Maybe Maybes, " + list(200, ", ", "f# : Maybe Int") + " }",
+			"Maybes Nothing " + list(200, " ", "Nothing"), "Maybes (Just t) " + list(200, " ", "(Just #)")},
+		{"Ctors", "Ctors = End | " + list(200, " | ", "C# Ctors Int String"), "End", `C199 t 1 "x"`},
+		{"Args", "Args = Stop | More Args" + strings.Repeat(" Int", 60), "Stop", "More t " + list(60, " ", "#")},
+	} {
+		fmt.Fprintf(&code, "type %s\n\nnext%s : %s -> %s\nnext%s t = %s\n\n", tt.decl, tt.name, tt.name, tt.name, tt.name, tt.next)
+		fmt.Fprintf(&calls, "        _ = println \"%s ${same (times 499 next%s (%s))}\"\n", tt.name, tt.name, tt.start)
+		want += tt.name + " true\n"
+	}
+	program := "import Std:IO (println)\nimport Std:Json (Encode, encodeString)\nimport Std:Json.Decode (Decode, decodeString, decoder)\nimport Std:Maybe (Maybe, Just, Nothing)\nimport Std:Result (Result, Ok, Err)\n\n" +
+		"times n f x =\n    if n == 0 then\n        x\n    else\n        times (n - 1) f (f x)\n\n" +
+		"same : (Encode a, Decode a) => a -> Bool\nsame x =\n    let text = encodeString x\n    in\n    match decodeString decoder text |> andSame x\n        when Ok y ->\n            encodeString y == text\n        when Err _ ->\n            false\n\nandSame : a -> Result a b -> Result a b\nandSame _ result = result\n\n" +
+		code.String() + "export\nmain _ =\n    let\n" + calls.String() + "    in 0\n"
+	for target, run := range map[string]func(*testing.T, string) (int, string){"native": runGo, "browser": runJS} {
+		t.Run(target, func(t *testing.T) {
+			if exit, out := run(t, program); exit != 0 || out != want {
+				t.Errorf("exit code %d, got\n%s\nwant\n%s", exit, out, want)
+			}
+		})
+	}
+}
+
+// A function value for many arguments can be used again after each of them.
+func TestManyArgumentsOneByOne(t *testing.T) {
+	program := "import Std:IO (println)\n\ntype Many = Many" + strings.Repeat(" Int", 40) + "\n\n" +
+		"export\nmain _ =\n    let\n        from n = Many n 1\n        from2 = from 2\n        from7 = from 7\n        rest f = f" + strings.Repeat(" 0", 37) +
+		"\n        _ = println (rest (from2 3))\n        _ = println (rest (from7 4))\n        _ = println (rest (from2 5))\n    in 0\n"
+	zeros := strings.Repeat(" 0", 37) + "\n"
+	want := "Many 2 1 3" + zeros + "Many 7 1 4" + zeros + "Many 2 1 5" + zeros
+	for target, run := range map[string]func(*testing.T, string) (int, string){"native": runGo, "browser": runJS} {
+		if exit, out := run(t, program); exit != 0 || out != want {
+			t.Errorf("%s: exit code %d, got\n%s\nwant\n%s", target, exit, out, want)
+		}
+	}
+}
