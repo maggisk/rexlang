@@ -2,6 +2,7 @@
 package manifest
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"os"
@@ -9,8 +10,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/BurntSushi/toml"
+	"github.com/maggisk/rexlang/internal/diag"
 )
 
 // Manifest represents a rex.toml file.
@@ -70,7 +73,11 @@ func Read(dir string) (*Manifest, error) {
 		return nil, err
 	}
 	var m Manifest
-	if err := toml.Unmarshal(data, &m); err != nil {
+	meta, err := toml.Decode(string(data), &m)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := checkSections(meta, "package", "dependencies"); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if err := m.check(); err != nil {
@@ -94,6 +101,42 @@ func (m *Manifest) check() error {
 		}
 		if err := CheckGit(m.Deps[name].Git, m.Deps[name].Ref); err != nil {
 			return fmt.Errorf("the dependency '%s': %w", name, err)
+		}
+	}
+	for _, path := range slices.Sorted(maps.Keys(m.Go.Requires)) {
+		// They become lines of a go.mod file
+		for _, text := range []string{path, m.Go.Requires[path]} {
+			if text == "" || strings.ContainsFunc(text, func(c rune) bool { return unicode.IsSpace(c) || unicode.IsControl(c) }) {
+				return fmt.Errorf("[go.requires] has %q, which is no path of a Go module and no version. Write it like this:\n\n    [go.requires]\n    \"example.com/module\" = \"v1.2.3\"", text)
+			}
+		}
+	}
+	return nil
+}
+
+// checkSections reports a section that a file does not have. It would do nothing, and nobody would notice.
+// known has those that can also have keys which are ignored, such as the author of a package.
+func checkSections(meta toml.MetaData, known ...string) error {
+	isLocal := known[0] == "overrides"
+	for _, key := range meta.Undecoded() {
+		first := strings.ToLower(key[0])
+		if len(key) > 1 && slices.Contains(known, first) {
+			continue
+		}
+		isSection := len(key) > 1 || meta.Type(key...) == "Hash"
+		if first != "go" { // [dependencies.lib]
+			key = key[:1]
+		}
+		switch section := key.String(); {
+		case !isSection:
+			return fmt.Errorf("'%s' is outside of the sections. Write it below the name of one, such as [%s]", section, known[0])
+		case isLocal:
+			return fmt.Errorf("there is no section [%s] in a rex.local.toml. It is called [overrides]:\n\n    [overrides]\n    lib = { path = \"../lib\" }", section)
+		case first == "overrides":
+			return fmt.Errorf("[overrides] belongs in rex.local.toml, a file next to rex.toml that is only for you")
+		default:
+			guess := cmp.Or(diag.DidYouMean(section, []string{"package", "dependencies", "go.requires"}), ".")
+			return fmt.Errorf("there is no section [%s] in a rex.toml%s The sections are [package], [dependencies] and [go.requires]", section, guess)
 		}
 	}
 	return nil
@@ -161,22 +204,29 @@ func CheckGit(url, ref string) error {
 // Overrides reads the rex.local.toml in a directory, if there is one. It returns
 // the absolute paths of the packages to use instead of what rex.toml files say.
 func Overrides(dir string) (map[string]string, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "rex.local.toml"))
-	if err != nil {
+	file := filepath.Join(dir, "rex.local.toml")
+	data, err := os.ReadFile(file)
+	if os.IsNotExist(err) {
 		return nil, nil
+	} else if err != nil {
+		return nil, err
 	}
 	var local LocalOverrides
-	if err := toml.Unmarshal(data, &local); err != nil {
-		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "rex.local.toml"), err)
+	meta, err := toml.Decode(string(data), &local)
+	if err == nil {
+		err = checkSections(meta, "overrides")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
 	}
 	paths := map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(local.Overrides)) {
 		dep := local.Overrides[name]
 		if err := checkKey("overrides", name, Dependency{Path: dep.Path}); err != nil {
-			return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "rex.local.toml"), err)
+			return nil, fmt.Errorf("%s: %w", file, err)
 		}
 		if dep.Path == "" {
-			continue
+			return nil, fmt.Errorf("%s: the override of '%s' needs a path, as in %[2]s = { path = \"../%[2]s\" }", file, name)
 		}
 		path, err := absolute(dir, dep.Path)
 		if err != nil {
