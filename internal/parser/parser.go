@@ -900,9 +900,10 @@ func (p *parser) parseFun() (ast.Expr, error) {
 	}
 	// Trailing lambda: bound body by indentation so it terminates
 	// when the next token drops to/below the body's start column.
-	// The flag is only about this lambda, and not about those in its body.
+	// The flag stays set for the body, so a lambda in there sets a limit of its own. It can start on this
+	// line and have its body on the next one, which is left of the limit of this one. A trailing lambda in the
+	// body clears the flag, so what was there before is kept here.
 	saved, trailing := p.caseArmCol, p.trailingLambda
-	p.trailingLambda = false
 	if trailing {
 		p.caseArmCol = p.peek().Col - 1
 	}

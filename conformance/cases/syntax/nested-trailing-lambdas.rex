@@ -20,9 +20,15 @@
 --   in parentheses on one line: [13, 14]
 --   an argument in parentheses comes first: Ok 14
 --   actors: 42
+--   body on the next line: 3, 14, [2, 3]
+--   in an arm: 3, 14, [2, 3], 13
+--   the arm after it: 0, 0, [], 0
+--   in then: 3, 14, [2, 3], 13
+--   in else: 2, 13, [1, 1], 3
 
 import Std:IO (println)
 import Std:List (map)
+import Std:Math (max, min)
 import Std:Process (Pid, call, receive, send, spawn)
 import Std:Result (Ok, Err, Result, andThen, withDefault)
 
@@ -177,6 +183,117 @@ answerWith : Pid b -> (Pid (Pid b) -> c) -> ()
 answerWith asker f =
     send asker (call (spawn f) (\me -> me))
 
+-- A lambda that starts on the line of an outer one can have its body on the next line. That is left of the
+-- body of the outer one.
+
+both : (Int -> Int -> a) -> a
+both f =
+    f 1 2
+
+on : a -> (a -> b) -> b
+on x f =
+    f x
+
+same : a -> a
+same x =
+    x
+
+add : Int -> Int -> Int
+add x y =
+    x + y
+
+directly : Int
+directly =
+    both \x -> \y ->
+        add x y
+
+inCall : Int
+inCall =
+    on 3 \x -> add 6 (same (\y ->
+        add x y) (add 2 3))
+
+curried : [Int]
+curried =
+    let fs = [1, 3] |> map \x -> \y ->
+        max x y
+    in fs |> map (\f -> f 2)
+
+directlyIn : Int -> Int
+directlyIn n =
+    match n
+        when 1 ->
+            both \x -> \y ->
+                add x y
+        when _ ->
+            0
+
+inCallIn : Int -> Int
+inCallIn n =
+    match n
+        when 1 ->
+            on 3 \x -> add 6 (same (\y ->
+                add x y) (add 2 3))
+        when _ ->
+            0
+
+curriedIn : Int -> [Int -> Int]
+curriedIn n =
+    match n
+        when 1 ->
+            [1, 3] |> map \x -> \y ->
+                max x y
+        when _ ->
+            []
+
+pipedIn : Int -> Result Int String
+pipedIn n =
+    match n
+        when 1 ->
+            step 1 |> andThen \v -> step 12 |> andThen \w ->
+                step (add v w)
+        when _ ->
+            step 0
+
+directlyIf : Bool -> Int
+directlyIf b =
+    if b then
+        both \x -> \y ->
+            add x y
+    else
+        both \x -> \y ->
+            max x y
+
+inCallIf : Bool -> Int
+inCallIf b =
+    if b then
+        on 3 \x -> add 6 (same (\y ->
+            add x y) (add 2 3))
+    else
+        on 2 \x -> add 6 (same (\y ->
+            add x y) (add 2 3))
+
+curriedIf : Bool -> [Int -> Int]
+curriedIf b =
+    if b then
+        [1, 3] |> map \x -> \y ->
+            max x y
+    else
+        [1, 1] |> map \x -> \y ->
+            min x y
+
+pipedIf : Bool -> Result Int String
+pipedIf b =
+    if b then
+        step 1 |> andThen \v -> step 12 |> andThen \w ->
+            step (add v w)
+    else
+        step 1 |> andThen \v -> step 2 |> andThen \w ->
+            step (add v w)
+
+atTwo : [Int -> Int] -> [Int]
+atTwo fs =
+    map (\f -> f 2) fs
+
 export
 main : List String -> Int
 main _ =
@@ -200,4 +317,9 @@ main _ =
         _ = println "in parentheses on one line: ${oneLineInParentheses 1}"
         _ = println "an argument in parentheses comes first: ${mixed 1}"
         _ = println "actors: ${call (doubler 1) (\asker -> (asker, 21))}"
+        _ = println "body on the next line: ${directly}, ${inCall}, ${curried}"
+        _ = println "in an arm: ${directlyIn 1}, ${inCallIn 1}, ${atTwo (curriedIn 1)}, ${withDefault 0 (pipedIn 1)}"
+        _ = println "the arm after it: ${directlyIn 2}, ${inCallIn 2}, ${atTwo (curriedIn 2)}, ${withDefault 1 (pipedIn 2)}"
+        _ = println "in then: ${directlyIf true}, ${inCallIf true}, ${atTwo (curriedIf true)}, ${withDefault 0 (pipedIf true)}"
+        _ = println "in else: ${directlyIf false}, ${inCallIf false}, ${atTwo (curriedIf false)}, ${withDefault 0 (pipedIf false)}"
     in 0
