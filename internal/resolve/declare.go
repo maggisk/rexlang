@@ -277,7 +277,7 @@ func (r *resolver) declare(d *declarations) error {
 		}
 		tests[t.Name] = t.Line
 		if r.Source.Entry {
-			r.Tests = append(r.Tests, &Test{Name: t.Name, Line: t.Line, Body: t.Body})
+			r.Tests = append(r.Tests, &Test{Name: t.Name, Line: t.Line, Body: t.Body, Lines: t.Lines})
 		}
 	}
 	return nil

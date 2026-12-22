@@ -34,11 +34,19 @@ A line of a `let` block is one of these, in any order. Each sees the names of th
 | `name <- e`, `_ <- e`, `(pattern) <- e` | the value in an `Ok` or a `Just`. On an `Err` or `Nothing` the `let` ends there |
 | `e` | do it. Its type has to be `()` |
 
+All lines start in the same column, and what is further to the right belongs to the line above. Two things follow from that:
+
+- All parameters of a definition have to be in the line of its name. `add a` with `b = a + b` further right in the next line is an error,
+  because it looks the same as a call `add a` with a definition below it.
+- A negative number without a space, such as `-1`, can begin a line, also in a `test`. It is not subtracted from the line above, unless it is in `(...)`,
+  `[...]` or `{...}` that began there. `- 1` with a space goes on with the line above, like `|>` and `++` in the same column.
+
 The same can stand directly after `let` if there is only one: `let println e in 1`, `let conn <- open path in Ok conn`.
 
 ## 3. Effect lines
 
-- The type of the line has to be `()`. A type that is not decided yet becomes `()`.
+- The type of the line has to be `()`. A type that nothing in the definition around it decides, before or after the line, becomes `()`. So it makes no
+  difference in which order the arms or functions are that decide it.
 - Any other type is an error at that line. It says what the line gives and what to do:
   - `Result` or `Maybe`: handle it with `match`, pass the `Err` (or `Nothing`) on with `_ <- ...`, or ignore it with `_ = ...`.
   - a function: an argument could be missing.

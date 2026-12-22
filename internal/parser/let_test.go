@@ -37,6 +37,8 @@ func linesOf(t *testing.T, code string) []string {
 				t.Errorf("the arrow is at %q", arrow)
 			}
 			line, e = fmt.Sprintf("%v <- %s", ast.PatternNames(let.Pat), text(let.Body)), let.InExpr
+		case ast.LetRec:
+			line, e = "rec", let.InExpr
 		default:
 			return append(lines, "in "+text(e))
 		}
@@ -52,6 +54,10 @@ func TestLinesOfLet(t *testing.T) {
 		{"f = let (a, b) <- g y in x", "[a b] <- g y; in x"},
 		{"f = let (Task { name = n }) <- g y in x", "[n] <- g y; in x"},
 		{"f =\n    let\n        a = 1\n        -2 |> g\n        b = a\n            -1\n        c = a\n        - 1\n    in b", "a = 1; do -2 |> g; b = a -1; c = a - 1; in b"},
+		{"f =\n    let\n        a = g (b\n        -1) [b\n        -1] (b,\n        -1)\n        g { r | a = b\n        -1 }\n        g (let\n            b\n            -1\n            in 2)\n        -1\n    in b",
+			"a = g (b -1) [b -1] (b, -1); do g { r | a = b -1 }; do g (let b -1 in 2); do -1; in b"},
+		{"f =\n    (let\n        b\n        -1\n    in 2)", "do b; do -1; in 2"},
+		{"f =\n    let rec go n =\n            n\n        and stop n = n\n    in\n    let\n        rec a n = n\n        and b n = n\n    in a", "rec; rec; in a"},
 		{"f = let x<-1 in x", "[x] <- 1; in x"},
 		{"f = let\n    g x\nin 1", "do g x; in 1"},
 		{`
@@ -139,6 +145,7 @@ func TestComparisonsWithNegativeNumbers(t *testing.T) {
 
 func TestMistakesInLet(t *testing.T) {
 	const (
+		belowRec      = "after 'let rec', there can only be definitions with 'and' between them. This line goes into a let of its own, after 'in'"
 		noIn          = "this let has no 'in': write 'in' below its lines, and then what the let gives"
 		inOrLine      = "there should be an 'in' before this, or it is a line of the let above and has to start in the same column as the others"
 		parentheses   = "a pattern in a let has to be in parentheses: (...) = ..."
@@ -164,11 +171,17 @@ func TestMistakesInLet(t *testing.T) {
 		{"too far to the left, and does something", "f =\n    let\n        a = 1\n      g 2\n    in a", 4, inOrLine},
 		{"too far to the right", "f =\n    let\n        a = 1\n          b = 2\n    in a", 4, tooFarRight},
 		{"too far to the right after a call", "f =\n    let\n        g 1\n          b = 2\n    in b", 4, tooFarRight},
-		{"too far to the right after a name", "f =\n    let\n        g\n          b = 2\n    in 1", 4, tooFarRight},
+		{"too far to the right after a name", "f =\n    let\n        g\n          b = 2\n    in 1", 4, tooFarRight + parametersInOneLine},
 		{"too far to the right, with an arrow", "f =\n    let\n        g 1\n          b <- h\n    in b", 4, tooFarRight},
 		{"too far to the right, with a match", "f =\n    let\n        g 1\n          match 1\n            when _ -> 1\n    in b", 4, tooFarRight},
 		{"several lines next to let", "f =\n    let a = 1\n        b = 2\n    in b", 3, linesNextToLet},
 		{"several lines next to let, that do something", "f =\n    let g 1\n        b = 2\n    in b", 3, linesNextToLet},
+		{"parameters in the next line", "f x =\n    let\n        add a\n            b = a + b\n    in add x 2", 4, tooFarRight + parametersInOneLine},
+		{"parameters in the next line, next to let", "f x =\n    let add a\n            b = a + b\n    in add x 2", 3, linesNextToLet + parametersInOneLine},
+		{"a definition below a call with a name", "f x =\n    let\n        g x\n          b = 2\n    in b", 4, tooFarRight + parametersInOneLine},
+		{"a line below rec", "f =\n    let\n        rec go n = n\n        g 1\n    in 0", 4, belowRec},
+		{"a definition below rec", "f =\n    let\n        rec go n = n\n        a = 1\n    in 0", 4, belowRec},
+		{"a line below let rec", "f =\n    let rec\n        go n = n\n        and stop n = n\n        g 1\n    in 0", 5, belowRec},
 		{"left of the let", "f = let\n    a = 1\n    b = 2\nin a", 2, "the lines of a let have to be further to the right than the 'let'"},
 		{"an empty let", "f =\n    let\n    in 1", 2, "this let is empty: write a definition after it, or something to do"},
 		{"no value", "f =\n    let\n        a =\n        b = 1\n    in a", 3, noValue("'a'", "=")},

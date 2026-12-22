@@ -28,6 +28,7 @@ type parser struct {
 	tokens         []lexer.Token
 	pos            int
 	caseArmCol     int  // offside rule column; -1 = unrestricted
+	lineStart      int  // the token that starts the innermost line of a let or a test
 	trailingLambda bool // when true, parseFun bounds body by indentation
 }
 
@@ -463,13 +464,6 @@ func (p *parser) parseMult() (ast.Expr, error) {
 // ---------------------------------------------------------------------------
 // Additive
 // ---------------------------------------------------------------------------
-
-// negativeAtStartOfLine reports whether the next token is the minus of a number such as -1 that begins a line
-// of a let or a test. It takes nothing away from the line above.
-func (p *parser) negativeAtStartOfLine() bool {
-	minus, before, after := p.peek(), p.tokens[p.pos-1], p.tokens[p.pos+1]
-	return p.caseArmCol >= 0 && minus.Col <= p.caseArmCol && before.Line < minus.Line && after.Line == minus.Line && after.Col == minus.Col+1
-}
 
 func (p *parser) parseAdd() (ast.Expr, error) {
 	start := p.peek()
@@ -1626,7 +1620,9 @@ func (p *parser) parseTest() (ast.Expr, error) {
 	saved := p.caseArmCol
 	p.caseArmCol = bodyCol
 	var body []ast.Expr
+	var lines []int
 	for p.peek().Kind != lexer.TokEOF && p.peek().Col >= bodyCol {
+		lines = append(lines, p.peek().Line)
 		e, err := p.parseTestLine(bodyCol)
 		if err != nil {
 			return nil, err
@@ -1637,14 +1633,15 @@ func (p *parser) parseTest() (ast.Expr, error) {
 	if len(body) == 0 {
 		return nil, &ParseError{Msg: fmt.Sprintf("test '%s' has empty body", name), Line: testLine}
 	}
-	return ast.TestDecl{Name: name, Line: testLine, Body: body}, nil
+	return ast.TestDecl{Name: name, Line: testLine, Body: body, Lines: lines}, nil
 }
 
 // parseTestLine parses a line of a test: a definition, or something to do. Lines start at
 // bodyCol.
 func (p *parser) parseTestLine(bodyCol int) (ast.Expr, error) {
+	defer p.startsLine()()
 	start := p.peek()
-	switch p.lineKind(bodyCol) {
+	switch kind, _ := p.leftSide(bodyCol); kind {
 	case arrowLine:
 		return nil, p.arrowWithoutLet("in a test")
 	case definitionLine:
@@ -1801,7 +1798,7 @@ func parseTokens(tokens []lexer.Token, patternPrefix string) ([]ast.Expr, error)
 			exprs = append(exprs, ann)
 			continue
 		}
-		if p.lineKind(0) == arrowLine {
+		if kind, _ := p.leftSide(0); kind == arrowLine {
 			return nil, p.arrowWithoutLet("at the top level")
 		}
 		// Check for bare top-level binding: name [params] =

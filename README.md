@@ -771,6 +771,8 @@ Some things that one would expect to work are syntax errors, and the message doe
 | `when -1 ->` | `when n -> if n == -1 then ... else ...` |
 | `let Task { name = n } = task` | `let (Task { name = n }) = task` |
 | `x<-1` at the start of a line of a `let` or a test | `x < -1`. There, `<-` takes a value out of a `Result`. Everywhere else, `x<-1` compares |
+| a definition in a `let` with parameters in the next line | all parameters in the line of the name, or it looks like a call with a definition below it |
+| `-1` in the column of a `let` or a test, to go on with the line above | `- 1`. Without the space, `-1` begins a line of its own there, except inside `(...)`, `[...]` and `{...}` |
 | `(owner task).name` | `let o = owner task in o.name` |
 | a signature for a local definition, such as `y : Int` in a `let` | none there. A definition at the top level can have one |
 | `import Std:List` | `import Std:List (map)` or `import Std:List as List` |

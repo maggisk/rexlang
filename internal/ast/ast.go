@@ -429,9 +429,10 @@ type ImplMethod struct {
 // Test declarations
 
 type TestDecl struct {
-	Name string
-	Line int
-	Body []Expr
+	Name  string
+	Line  int
+	Body  []Expr
+	Lines []int // where each of Body starts. The place of a let-block is only its first line
 }
 
 type Assert struct {

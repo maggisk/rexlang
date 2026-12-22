@@ -344,7 +344,7 @@ func (r *resolver) bind(name string, at diag.Span) *symbol.Symbol {
 
 // localDefinition resolves a let with what comes after its in.
 func (r *resolver) localDefinition(expr ast.Expr) (ast.Expr, error) {
-	noIn := errorAt(0, "this let has no 'in': write 'in' and what to do with the definition")
+	noIn := errorAt(0, "this let has no 'in': write 'in', and then what the let gives")
 	mark := r.locals.mark()
 	defer func() { r.locals.reset(mark) }()
 	switch e := expr.(type) {

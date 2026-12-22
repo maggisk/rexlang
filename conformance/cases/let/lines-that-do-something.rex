@@ -17,6 +17,7 @@
 --   -2 is less than -1
 --   -2 is less than -1
 --   -7
+--   9
 --   undecided
 --   only lines
 --   nothing else
@@ -88,6 +89,8 @@ main _ =
         if x<-1 then println "wrong" else println "-2 is less than -1"
         if (x - 3)<-1 then println "-2 is less than -1" else println "wrong"
         -7 |> println
+        println (10
+        -1)
         run (\_ -> error "never runs" |> (\y -> y)) |> (\_ -> println "undecided")
         n = onlyLines ()
     in

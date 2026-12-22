@@ -187,6 +187,7 @@ type Test struct {
 	Name    string
 	Line    int
 	Body    []ast.Expr
+	Lines   []int // where each of Body starts
 	Imports []*Module
 
 	scope moduleScope
