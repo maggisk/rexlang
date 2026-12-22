@@ -1,9 +1,7 @@
 # Auto-Derive Spec — Show, Eq, Ord, Encode, Decode
 
 Status: **accepted**. Show, Eq and Ord are step 4a of `revival-plan.md`, Encode and
-Decode step 4b. Parts that are only about those two are marked *(step 4b)*. They were
-written before the owner decided that impls are chosen from types (plan, section 6), so
-step 4b updates them first.
+Decode step 4b.
 
 ## 1. Summary
 
@@ -15,8 +13,8 @@ opt-in and no `deriving` keyword:
 | `Show` | `show : a -> String` | every type that is declared, and tuples |
 | `Eq` | `eq : a -> a -> Bool` | the same, unless a value can contain a function or something from the host language |
 | `Ord` | `compare : a -> a -> Ordering` | as `Eq` |
-| `Encode` *(step 4b)* | `encode : a -> Json` | as `Eq` |
-| `Decode` *(step 4b)* | `decoder : Decoder a` | as `Eq`, see also §4.7 |
+| `Encode` | `encode : a -> Json` | as `Eq` |
+| `Decode` | `decoder : Decoder a` | as `Eq`, see also §4.7 |
 
 A derived impl is an impl like any other. Which one a use has follows from the types when
 the program is compiled, and nothing looks at values to find out. Operators, `"${...}"`,
@@ -32,9 +30,10 @@ Goals:
 
 - `"${anyValue}"`, `==`, `<` and `sort` work for types of one's own, the same on both
   targets.
-- *(step 4b)* No hand-written `repoToJson`, and no decoders that match on `JObj` in
-  application code. For every type `T` that can be encoded and value `x : T`,
-  `Type:decode (encodeString x) == Ok x`. The JSON is the same on both targets.
+- No hand-written `repoToJson`, and no decoders that match on `JObj` in application
+  code. For every type `T` that can be encoded and decoded and value `x : T`,
+  `T:decode (encodeString x) == Ok x`, but for the values listed in §5. The JSON is the same
+  on both targets.
 
 Non-goals:
 
@@ -52,7 +51,7 @@ that is used at another type (`type Nested a = Flat a | Nest (Nested [a])`).
 
 ### 4.1 Traits
 
-`Show`, `Eq` and `Ord` are in the Prelude. *(step 4b)* In `Std:Json`:
+`Show`, `Eq` and `Ord` are in the Prelude. In `Std:Json`:
 
 ```rex
 export trait Encode a where
@@ -71,10 +70,10 @@ export trait Decode a where
     decoder : Decoder a
 ```
 
-Written by hand are only the impls of Show, Eq and Ord for numbers, `String`, `Bool`, `()`,
-lists and `Map`, which are about what is in a map and not about its tree, and `Show` for
-`Instant` and `Duration`. All others are derived, also those for tuples of any size,
-`Ordering`, `Maybe`, `Result` and `Weekday`.
+Written by hand are only the impls for numbers, `String`, `Bool`, `()`, lists and `Map`, which
+are about what is in a map and not about its tree, those of Encode and Decode for `Json`, and
+those of Show, Encode and Decode for `Instant` and `Duration`. All others are derived, also those
+for tuples of any size, `Ordering`, `Maybe`, `Result` and `Weekday`.
 
 ### 4.2 Trait methods
 
@@ -82,9 +81,16 @@ lists and `Map`, which are about what is in a map and not about its tree, and `S
 derived or not. A function that calls them for a type that its callers choose has a
 constraint: `describe : Show a => a -> String`.
 
-*(step 4b)* A bare `decoder` is fine wherever something decides the type, such as a
-signature or how the result is used. If nothing decides it, the error asks for a
-signature or `Card:decoder`.
+`decoder` takes no argument, so its type follows from what is expected of it: a signature, or
+how the result is used.
+
+```rex
+load : String -> Result Card DecodeError
+load body = decodeString decoder body
+```
+
+If nothing decides it, that is an error, which suggests a signature or `Card:decoder`. There is
+no bare function `decode`: in `Std:Json.Decode` that name starts a pipeline of decoders.
 
 ### 4.3 `Type:member` — static member access
 
@@ -92,7 +98,7 @@ An expression: `PascalCaseIdent ':' lowercaseIdent`, written without whitespace.
 
 ```rex
 Card:show card                   -- Card -> String
-Card:encode card                 -- Card -> Json                (step 4b)
+Card:encode card                 -- Card -> Json
 Card:decode body                 -- String -> Result Card DecodeError
 Card:decoder                     -- Decoder Card
 ```
@@ -104,9 +110,13 @@ compile error naming both traits (expected to be rare; no disambiguation
 syntax in v1). A hand-written impl comes before a derived one, so a trait of one's own can
 have a method called `show` too.
 
-*(step 4b)* Special member: `T:decode` is generated sugar for
-`Std:Json.Decode.decodeString T:decoder`, with type
-`String -> Result T DecodeError`.
+Special member: `T:decode` means `Std:Json.Decode.decodeString T:decoder`, with type
+`String -> Result T DecodeError`. If the module knows a trait of somebody else that has a method
+called `decode` and an impl for `T`, that one is meant.
+
+A module that writes `T:decode` or `T:decoder` does not have to import `Std:Json.Decode`. It is
+loaded as if it were imported without names, so `Decoder` and `DecodeError` need an import only
+where they are mentioned.
 
 `T:m` is a first-class value — it can be passed to higher-order functions
 (`Http.expectJson Card:decoder GotCard`).
@@ -130,48 +140,36 @@ Line}`.
 `Card` and a type `Card` coexist: `Card.helper` is the module function,
 `Card:decode` is the type member.
 
-### 4.4 Generated decode signatures *(step 4b)*
+### 4.4 Types of the decoders
 
-For a monomorphic type `T`:
+For a type `T` without parameters:
 
 ```rex
 T:decoder : Decoder T
 T:decode  : String -> Result T DecodeError
 ```
 
-(`Decoder` and `DecodeError` are the existing `Std:Json.Decode` types;
-`Decoder a = Decoder (Json -> Result a DecodeError)`. Using a `T:` form makes
-the compiler propagate these type defs as if `Std:Json.Decode` were imported;
-the user imports `Std:Json.Decode` explicitly only when referencing the types
-by name, e.g. in annotations.)
+`Decoder` and `DecodeError` are the types of `Std:Json.Decode`, so everything there works with
+derived decoders too: `field "cards" (list Card:decoder)`.
 
-### 4.5 Parametric types *(step 4b)*
+### 4.5 Types with parameters
 
-Generated members of parametric types take the element functions explicitly —
-this is deliberate, visible dictionary passing and the entire library-author
-story:
+Nobody passes the coders of elements by hand. They follow from the types, like the impls of
+every other trait:
 
 ```rex
-Maybe:encode  : (a -> Json) -> Maybe a -> Json
-Maybe:decoder : Decoder a -> Decoder (Maybe a)
-List:decoder  : Decoder a -> Decoder (List a)
-Map:decoder   : Ord k => Decoder k -> Decoder v -> Decoder (Map k v)
+Maybe:encode  : Encode a => Maybe a -> Json
+Maybe:decoder : Decode a => Decoder (Maybe a)
+List:decoder  : Decode a => Decoder [a]
+Map:decoder   : (Decode k, Ord k, Decode v) => Decoder (Map k v)
 
--- decode a List Card from a string:
-decodeString (List:decoder Card:decoder) body
+-- a list of cards from a string:
+load : String -> Result [Card] DecodeError
+load body = decodeString List:decoder body      -- or: decodeString decoder body
 ```
 
-Note this explicit composition is needed only when the *top-level* decoded
-type is parametric. `Card:decoder` for a record containing lists, Maybes, and
-nested records composes everything internally.
-
-For uniformity, primitives also get members, aliasing the existing
-combinators: `Int:decoder = int`, `String:decoder = string`, `Bool:decoder =
-bool`, `Float:decoder = float`, and corresponding `Int:encode` etc.
-
-Tuples are supported *inside* derived structures (the generator emits internal
-anonymous coders) but have no standalone `Type:` form in v1 — use
-`Json.Decode` combinators for a top-level tuple.
+If nothing decides the type of the elements, `List:decoder` is an error like a bare `decoder`.
+Tuples have no name to write before the `:`, so there it is `decoder`.
 
 ### 4.6 Overriding
 
@@ -181,7 +179,7 @@ A hand-written impl takes the place of the derived one:
 impl Show Card where
     show c = "#" ++ show c.id
 
-impl Encode Card where                            -- (step 4b)
+impl Encode Card where
     encode c = JObj [("id", JNum (toFloat c.id))]
 ```
 
@@ -189,8 +187,8 @@ impl Encode Card where                            -- (step 4b)
 
 An impl of one of these traits for a type can only be in the module of the type. Anywhere
 else it is an error that says where to write it: the code in that module could already use
-the derived one, and then one program would show a type in two ways. An impl of
-`Show`, `Eq` or `Ord` for a built-in type or a tuple is an error for the same reason.
+the derived one, and then one program would show a type in two ways. An impl of one of them
+for a built-in type or a tuple is an error for the same reason.
 Impls of other traits can also be in the module of the trait.
 
 In an impl of `Eq` for a type, `==` on two values of that type is the impl itself, so it has
@@ -207,9 +205,11 @@ For `export opaque type T = ...`:
   importers. Yes, `show`/`encode` reveal the internal representation — same
   tradeoff as Elm's `Debug.toString`. A module that must hide internals writes an
   impl (§4.6).
-- **`Decode`** *(step 4b)*: the derived impl is usable only **within the defining module**
-  (directly or as part of a containing type's derived decoder). Outside it,
-  any type embedding `T` is not decodable, and `T:decoder` is an error:
+- **`Decode`**: the derived impl is usable only **within the defining module**, directly
+  or as a part of another type. What counts is the module of the use that chooses the
+  impl, also if that only passes it on, to a function with `Decode a =>`. In any other module
+  a type that contains `T` has no derived decoder either, wherever it is declared, and
+  `T:decoder` is an error:
 
   ```
   Email is opaque — its derived decoder would bypass the module's smart
@@ -225,7 +225,7 @@ break every invariant smart constructors protect. Encode/show only read.
 
 ### 4.8 Which types have an impl
 
-| A value contains | Show | Eq, Ord | Encode, Decode *(step 4b)* |
+| A value contains | Show | Eq, Ord | Encode, Decode |
 |---|---|---|---|
 | only data (incl. recursive) | ✓ | ✓ | ✓ |
 | a function | ✓ (`<function>`) | ✗ | ✗ |
@@ -256,7 +256,7 @@ App has no Eq, because its field config contains a function: App -> Config -> on
 
 `Std:DateTime` ships hand-written impls of `Encode` and `Decode` for `Instant` and
 `Duration` (milliseconds as a JSON number) so timestamps in records are serializable
-despite being opaque. *(step 4b)*
+despite being opaque.
 
 ### 4.9 What the impls do, and what uses them
 
@@ -289,47 +289,72 @@ last argument of a constructor has the type itself. Then `eq`, `compare` and `sh
 loops, and `show` takes time that grows with the length of the text, for every shape of a
 value that contains its own type directly.
 
-## 5. Wire format *(step 4b)*
+## 5. Wire format
 
-Settled here and frozen — both backends must produce byte-identical
-`encodeString` output for the same value.
+Settled here and frozen: `encodeString` gives the same text for the same value on both targets,
+byte for byte.
 
 | Rex value | JSON |
 |---|---|
-| `Int` | number (see precision note) |
-| `Float` | number |
+| `Int`, `Float` | number. Whole ones without a decimal point: `2`, also for the Float 2.0 |
 | `String` | string |
-| `Bool` | true / false |
-| `()` | null |
-| `List a` | array |
-| tuple | fixed-length array `[a, b]` |
-| record | bare object, fields in declaration order: `{"id": 1, "title": "x"}` |
-| ADT, no payload | `{"$tag": "Todo"}` |
-| ADT, payloads | `{"$tag": "Just", "0": 42}` — positional string keys |
-| `Map k v` | array of `[k, v]` pairs |
+| `Bool` | `true`, `false` |
+| `()` | `null` |
+| `[a]` | array |
+| tuple | array with one element for each part: `[1, "x"]` |
+| record | object, fields in the order of the declaration: `{"id": 1, "title": "x"}` |
+| a type of which no constructor has arguments | string: `"Todo"` |
+| any other type | object with the constructor in `$tag` and the arguments by position: `{"$tag": "Rgb", "0": 1, "1": 2, "2": 3}`, `{"$tag": "Nothing"}` |
+| `Map k v` | array of pairs, sorted by key: `[["a", 1], ["b", 2]]` |
+| `Json` | itself. An object that has a key twice is no JSON that `parse` would give back: there the last value counts |
+| `Instant`, `Duration` | number: milliseconds |
 
-Rules:
+### Writing
 
-- **`$tag`** is reserved; a record field named `$tag` is impossible (field
-  names are lowercase idents), so no collision exists.
-- **Records carry no `$tag`.** The decoder knows the target type statically;
-  bare objects interop cleanly with external consumers and JS clients.
-- **Maybe-typed record fields** get the idiomatic JSON treatment:
-  - encode: `Nothing` → key omitted; `Just x` → `"key": <x>` (unwrapped).
-  - decode: key absent **or** `null` → `Nothing`; present → `Just <value>`.
-  - This is the schema-evolution story: adding a `Maybe` field to a record
-    keeps old stored JSON decodable.
-  - Exception: a field of type `Maybe (Maybe a)` (or deeper) uses the plain
-    `$tag` encoding for the *inner* Maybe — the unwrapping rule applies one
-    level only, so `Just Nothing` and `Nothing` stay distinguishable.
-  - Everywhere else (list elements, tuple slots, ADT payloads, top level),
-    `Maybe` uses the ordinary `$tag` form.
-- **Decode is lenient on objects**: unknown fields ignored (forward compat),
-  field order irrelevant. Missing non-Maybe field → `DecodeError` with path.
-  Unknown `$tag` → `DecodeError` listing expected tags.
-- **Int precision**: `Json` carries numbers as `Float`, so `Int` round-trips
-  exactly only within ±2^53. Decoding a fractional number into `Int` is a
-  `DecodeError`. Document the limit; do not silently truncate.
+- **`$tag`** cannot be the name of a field, because those start with a lowercase letter.
+- **Records carry no `$tag`.** The decoder knows the type, and other programs get plain objects.
+- **Fields that are a Maybe** are written the way it is usual in JSON: nothing at all for
+  `Nothing`, and `"key": <x>` for `Just x`.
+  - What counts is the declared type of the field, with aliases replaced, and only the Maybe of
+    `Std:Maybe`. The field of `type Box a = { v : a }` is no Maybe, also not in a
+    `Box (Maybe Int)`: `{"v": {"$tag": "Just", "0": 1}}`.
+  - Only one Maybe is left out. In a field of type `Maybe (Maybe a)` the inner one has its
+    `$tag`, so that `Just Nothing` and `Nothing` differ.
+  - Everywhere else (in lists, tuples, constructors or alone), a Maybe is a type like others:
+    `{"$tag": "Just", "0": 1}`.
+
+### Reading
+
+- **Constructors without arguments** are read in both forms, `"Todo"` and
+  `{"$tag": "Todo"}`, whatever the others of the type are. So stored JSON can still be read after
+  a constructor of the type got its first argument, or the last one lost it.
+- **Fields**: unknown ones are ignored, and their order does not matter. One that is missing is an
+  error, unless it is a Maybe: then it is `Nothing`. So a type can get another Maybe field, and
+  stored JSON can still be read.
+- **A Maybe field with `null`** is `Nothing` too, because other programs write that. The
+  exception is a value that is `null` itself, such as `()` and `JNull`: in a field of type
+  `Maybe Json`, `null` is `Just JNull`. In general, `null` is `Nothing` if the decoder of the value
+  refuses it.
+- **An array for a tuple** has to have the right length.
+- **An array for a Map** can have any order. Of several pairs with the same key the last one counts.
+- **Errors** say where: `path` has the keys and indices that lead to the wrong or missing part, such
+  as `["cards", "[2]", "column"]`. An unknown constructor is an error that lists those that there are.
+
+### What does not come back
+
+`T:decode (encodeString x)` is `Ok x`, but for this:
+
+- An `Int` beyond ±2^53 (9,007,199,254,740,992) is rounded when it is written, because the numbers
+  of `Json` are Floats. The decoder of `Int` refuses numbers beyond that, and those with a fraction.
+- A `Float` that is NaN or infinite is written as `null`. The decoder of `Float` refuses that, and in
+  a Maybe field it comes back as `Nothing`.
+- A value that becomes more than 500 lists and objects inside each other is written, but
+  `parse` refuses it with an `Err`. That protects every decoder from documents that somebody else
+  wrote. The way out is a list, which is one level however long it is: `[Step]` in place of
+  `type Steps = Done | Next Step Steps`.
+
+`encode` of a recursive value uses stack for each level, like `show` and `==`. 500 levels are no
+problem on either target, and neither are they for a derived decoder.
 
 ## 6. In the compiler
 
@@ -339,13 +364,18 @@ Rules:
   the trait, is worked out at the end of the module together with the needs of
   hand-written impls.
 - The body of a derived impl is made when evidence in the typed program refers to it, in
-  the module of the type. It is an ordinary `core.Impl`: the order of constants, the
+  the module of the type or that of the trait, whichever is checked later. So everything that
+  the impl refers to comes before it, and it does not matter who asks first. It is an ordinary `core.Impl`: the order of constants, the
   rule about actors, dictionaries, loops, the verifiers and both backends treat it like one
   that was written. What nothing uses costs nothing, and is not in the output.
-- Tuples belong to no module. Their impls are in the Prelude, one for each size that is used.
+- Tuples belong to no module. Their impls are in the module of the trait, one for each size
+  that is used.
 - `Type:member` is a direct reference to the method of the impl.
-- *(step 4b)* `T:decoder` for a recursive `T` refers to itself inside the `Decoder`
-  wrapper's lambda, so evaluation is delayed behind a function.
+- A derived `decoder` refers to other decoders only inside of the function in the `Decoder`,
+  so making one does nothing, also for a recursive type. The decoder for the elements of a
+  list is made once for each list.
+- Whether a `Decode` goes through a derived decoder of an opaque type is looked at where a module
+  chooses an impl, because it depends on the module that asks.
 - Values do not say which type they have at run time: records carry no `$type` in JavaScript.
 
 ## 7. Implementation phases
@@ -362,12 +392,12 @@ Rules:
 - Show, Eq and Ord: random types and values of which the test knows how they compare and what
   they look like, in compiled programs on both targets.
 - Cases for each rule of §4.6 to §4.9, errors included.
-- *(step 4b)* Round-trip property per shape: enums, positional payloads, records, nested
-  records, recursive ADTs, parametric containers, Maybe-field
-  presence/absence/null, Map with non-String keys.
-- *(step 4b)* Golden wire-format files shared by Go and JS backend tests.
-- *(step 4b)* Errors: function field, opaque decode outside module, unknown `$tag`,
-  missing field path in `DecodeError`, fractional-to-Int, bare `decoder` call.
+- Encode and Decode: the same with the JSON that the test expects. What is decoded is what was
+  encoded, also with unknown fields and another order of fields, and a missing or wrong part gives an
+  error with its path.
+- One file of expected JSON for both targets, with every row of the table in §5.
+- Errors: function field, opaque type outside of its module, unknown `$tag`, missing field,
+  fraction for an Int, `decoder` of which nothing decides the type.
 
 ## 9. Deviations from the April 2026 memo
 
