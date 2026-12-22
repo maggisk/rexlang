@@ -122,7 +122,9 @@ func TestDecodingOpaqueTypes(t *testing.T) {
 // TestMethodsThatNeedThemselves checks that a method without parameters which would never be complete is an
 // error, and that one that uses itself in a function is none.
 func TestMethodsThatNeedThemselves(t *testing.T) {
-	const start = "import Std:Json.Decode (Decode, Decoder, andThen, decoder, field, list, map, map2, optionalField, run, succeed)\nimport Std:Maybe (Maybe)\n\ntype T = T [T]\n\n"
+	const waits = "type Wait a = Wait [a]\n\nimpl Decode (Wait a) where\n    decoder = Decoder (\\json -> run (map Wait (list decoder)) json)"
+	const other = "trait Own a where\n    own : a -> String\n\ntrait Other a where\n    other : a -> String\n    value : Maybe a\n\n"
+	const start = "import Std:Json.Decode (Decode, Decoder, andThen, decoder, field, list, map, map2, optionalField, run, succeed)\nimport Std:Json (JNull)\nimport Std:Maybe (Maybe)\nimport Std:Result (Ok)\n\ntype T = T [T]\n\n"
 	for _, tt := range []struct {
 		name, code string
 		ends       bool
@@ -134,6 +136,25 @@ func TestMethodsThatNeedThemselves(t *testing.T) {
 		{"in a function", "impl Decode T where\n    decoder = succeed () |> andThen (\\_ -> map T (list decoder))", true},
 		{"in the function of a decoder", "impl Decode T where\n    decoder = Decoder (\\json -> run (map T (list decoder)) json)", true},
 		{"through a derived one", "type U = U Int [T]\n\nimpl Decode T where\n    decoder = map (\\u -> T []) U:decoder", true},
+		{"through a derived one that is in the value", "type U = U Int (Maybe U)\n\nimpl Decode U where\n    decoder = map2 U (field \"n\" decoder) (field \"next\" decoder)", true},
+		{"through a derived one with an argument", "type U a = U a | V\n\ntype V = W (U V)\n\nimpl Decode V where\n    decoder = map W decoder", true},
+		{"through an own impl that waits", waits + "\n\nimpl Decode T where\n    decoder = map (\\w -> T []) decoderOfWait\n\ndecoderOfWait : Decoder (Wait T)\ndecoderOfWait = succeed (Wait [])", true},
+		{"in an own impl that waits", waits + "\n\ntype U = U (Wait U)\n\nimpl Decode U where\n    decoder = map U decoder", true},
+		{"in an own impl that does not wait", "type Box a = Box a\n\nimpl Decode (Box a) where\n    decoder = map Box decoder\n\ntype U = U (Box U)\n\nimpl Decode U where\n    decoder = map U decoder", false},
+		{"two impls away", "type Box a = Box a\n\nimpl Decode (Box a) where\n    decoder = map Box decoder\n\ntype U = U (Box [Box U])\n\nimpl Decode U where\n    decoder = map U decoder", false},
+		{"behind an impl that waits", waits + "\n\ntype U = U [Wait [U]]\n\nimpl Decode U where\n    decoder = map U decoder", true},
+		{"through a constant for each use", "listOf : Decode a => Decoder [a]\nlistOf = list decoder\n\nimpl Decode T where\n    decoder = map T listOf", false},
+		{"in one branch", "impl Decode T where\n    decoder =\n        if 1 > 2 then\n            map T (list decoder)\n        else\n            succeed (T [])", true},
+		{"in both branches", "impl Decode T where\n    decoder =\n        if 1 > 2 then\n            map T (list decoder)\n        else\n            decoder", false},
+		{"in a condition", "impl Decode T where\n    decoder =\n        if run decoder JNull == Ok (T []) then\n            succeed (T [])\n        else\n            succeed (T [])", false},
+		{"after and", "impl Decode T where\n    decoder =\n        if 1 > 2 && run decoder JNull == Ok (T []) then\n            succeed (T [])\n        else\n            succeed (T [])", true},
+		{"a function that lacks arguments", other + "wrap f t = \"\"\n\nimpl Own T where\n    own = wrap own", true},
+		{"a function that gets a value of itself", other + "pick m = m\n\nwrap f t = \"\"\n\nimpl Other T where\n    other = wrap T:other\n    value = pick value", false},
+		{"functions of two impls", other + "type U = U\n\nwrap f t = \"\"\n\nimpl Own T where\n    own = wrap U:own\n\nimpl Own U where\n    own = wrap T:own", true},
+		{"a function that is worked out", other + "impl Own T where\n    own =\n        let f = own\n        in f", false},
+		{"itself", other + "impl Own T where\n    own = own", true},
+		{"a function that has all arguments", other + "wrap f = f\n\nimpl Own T where\n    own = wrap own", false},
+		{"evidence that grows", "type Nest a = End | Nest a (Nest [a])\n\nimpl Decode (Nest a) where\n    decoder = map2 Nest decoder decoder", false},
 		{"the decoder of something else", "type U = U Int\n\nimpl Decode T where\n    decoder = map (\\u -> T []) (field \"u\" U:decoder)", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
