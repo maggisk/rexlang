@@ -365,6 +365,8 @@ sort [Done, Todo]                       -- [Todo, Done]
 
 An impl of your own takes the place of the derived one, also where the type is in another one. It has to be in the module of the type. In an impl of `Eq` for a type, `==` between two values of that type is the impl itself, so compare what is in them (`eq a b = a == b` is an error). The same goes for `<` in `Ord`, and for `"${x}"`, `toString x` and `println x` in `Show`.
 
+A type with an `Eq` of your own has no derived `Ord`, because that could put one of two values before the other that are equal. To sort such values, compare them with `<`, or use them as keys of a `Map`, write an impl of `Ord` too.
+
 ```
 type Money = Cents Int
 

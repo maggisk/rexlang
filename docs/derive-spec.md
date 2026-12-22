@@ -12,7 +12,7 @@ opt-in and no `deriving` keyword:
 |---|---|---|
 | `Show` | `show : a -> String` | every type that is declared, and tuples |
 | `Eq` | `eq : a -> a -> Bool` | the same, unless a value can contain a function or something from the host language |
-| `Ord` | `compare : a -> a -> Ordering` | as `Eq` |
+| `Ord` | `compare : a -> a -> Ordering` | as `Eq`, but not for a type with a written impl of `Eq`, see §4.8 |
 | `Encode` | `encode : a -> Json` | as `Eq` |
 | `Decode` | `decoder : Decoder a` | as `Eq`, see also §4.7 |
 
@@ -239,6 +239,17 @@ break every invariant smart constructors protect. Encode/show only read.
 
 What counts is the impls, so a type that contains another one with a hand-written impl is
 fine, whatever that contains.
+
+**A written `Eq`.** A type with an impl of `Eq` in the source has no derived `Ord`, because that could put one
+of two values before the other that are equal. If it should have one, somebody has to write it. Until
+then a type that contains it has no derived `Ord` either:
+
+```
+T has no Ord, because it has an impl of Eq of its own, which a derived order could
+contradict. Write an impl of Ord for T, or compare something else
+```
+
+The other way round, a type with a written `Ord` still has a derived `Eq`.
 
 **Functions.** A function has no `Show` impl, so `show f`, `show [f]` and `"${f}"` are
 errors. In the derived `Show` of a type, a field that is or contains a function shows as

@@ -428,6 +428,10 @@ func (tc *checker) lacksInstance(trait *symbol.Symbol, ty types.Type, line int) 
 		why = fmt.Sprintf(", because functions cannot be %s", how.Done)
 	} else if how != nil && info != nil && info.Kind == externalType {
 		why = fmt.Sprintf(", because its values come from the host language and cannot be %s", how.Done)
+	} else if tc.ownEq(trait, con.Target()) {
+		advice := tc.writeImpl(trait, con.Sym, tc.print.Symbols(con.Sym)[0], con.Sym.Module) + somethingElse(how)
+		return errorAt(line, "%s has no %s, because it has an impl of Eq of its own, which a derived order could contradict. %s",
+			tc.print.Type(ty), name, upperFirst(advice))
 	}
 	return errorAt(line, "no %s instance for type %s%s", name, tc.print.Type(ty), why)
 }

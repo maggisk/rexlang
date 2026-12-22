@@ -291,6 +291,12 @@ func TestNoImpl(t *testing.T) {
 			"an impl of Eq for Maybe a can only be in Std:Maybe, the module of the type. The derived impl could already be in use there, and a program must not compare a type in two ways. To compare it in another way, put it into a type of your own", 3},
 		{"an impl for a built-in type", "impl Show Int where\n    show _ = \"\"", "Int already has an impl of Show, as all built-in types do, so there cannot be another one", 1},
 		// These worked as long as == and ${...} looked at what is in a value
+		{"order with an own Eq", "type T = T Int\n\nimpl Eq T where\n    eq _ _ = true\n\nx = T 1 < T 2",
+			"T has no Ord, because it has an impl of Eq of its own, which a derived order could contradict. Write an impl of Ord for T, or compare something else", 6},
+		{"order with an own Eq in a value", "type T = T Int\n\ntype Crate = { part : T }\n\nimpl Eq T where\n    eq _ _ = true\n\nx = compare (Crate { part = T 1 }) (Crate { part = T 2 })",
+			"Crate has no Ord, because its field part is a value of type T, which has an impl of Eq of its own. Write an impl of Ord for T, or compare something else", 8},
+		{"order with an own Eq that comes later", "type T a = T a\n\nx = compare [T 1] [T 2]\n\nimpl Eq (T a) where\n    eq _ _ = true",
+			"T Int has no Ord, because it has an impl of Eq of its own, which a derived order could contradict. Write an impl of Ord for T, or compare something else", 3},
 		{"an impl that is ==", "type T = T Int\n\nimpl Eq T where\n    eq a b = a == b",
 			"in impl Eq T, 'eq' uses (==) for the values that it gets, and that is this impl again, so it would never end. Use what is in the values, or leave the impl out: then T gets one that does that", 4},
 		{"an impl that starts with <", "type T = T Int\n\nimpl Ord T where\n    compare a b = if not (b < a) then LT else GT",
@@ -347,7 +353,7 @@ func TestNoImpl(t *testing.T) {
 // that do not get there each time.
 func TestImplsThatUseOperators(t *testing.T) {
 	for _, code := range []string{
-		"impl Eq T where\n    eq a b = compare a b == EQ",
+		"impl Eq T where\n    eq a b = compare a b == EQ\n\nimpl Ord T where\n    compare _ _ = EQ",
 		"impl Ord T where\n    compare a b = if a == b then EQ else LT",
 		"isEnd x =\n    match x\n        when End -> true\n        when _ -> false\n\nimpl Eq T where\n    eq a b = isEnd a && isEnd b || isEnd b && b == a",
 		"impl Eq T where\n    eq a b =\n        match (a, b)\n            when (End, End) -> true\n            when (T _ _, End) -> false\n            when (End, _) -> b == a\n            when (T m x, T n y) -> m == n && x == y",
@@ -516,7 +522,7 @@ func TestNeedsOfRandomDerivedImpls(t *testing.T) {
 		check(exported, imports+strings.Join(asks, "\n"))
 		for _, ask := range wrong {
 			for _, err := range []error{typecheck(strings.Join(decls, "\n") + "\n" + ask), func() error { _, err := checkWith(exported, imports+ask); return err }()} {
-				if err == nil || !strings.Contains(err.Error(), " has no ") || !strings.Contains(err.Error(), " a function") {
+				if err == nil || !strings.Contains(err.Error(), " has no ") || !strings.Contains(err.Error(), " a function") && !strings.Contains(err.Error(), " has an impl of Eq of its own") {
 					t.Fatalf("seed %d: got %v\n%s\n%s", seed, err, strings.Join(decls, "\n"), ask)
 				}
 			}
@@ -558,7 +564,7 @@ type randomTypes struct {
 	types [][]partType // what is in a value
 	// What the impls in the source need, by trait and type, or nil
 	written [3][]map[paramNeed]bool
-	// What all need, and whether one is missing because of a function
+	// What all need, and whether one is missing because of a function, or for Ord because of an impl of Eq in the source
 	needs [3][]map[paramNeed]bool
 	lacks [3][]bool
 }
@@ -601,6 +607,9 @@ func randomNeeds(r *rand.Rand) *randomTypes {
 			g.needs[trait] = append(g.needs[trait], map[paramNeed]bool{})
 			g.lacks[trait] = append(g.lacks[trait], false)
 		}
+	}
+	for i := range g.types {
+		g.lacks[2][i] = g.written[1][i] != nil && g.written[2][i] == nil
 	}
 	for changed := true; changed; {
 		changed = false

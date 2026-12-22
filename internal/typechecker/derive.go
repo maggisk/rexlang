@@ -92,8 +92,17 @@ func (tc *checker) derivable(key instanceKey) *derive.Trait {
 		return nil
 	case info.Kind == externalType && !how.SaysLittle:
 		return nil
+	case tc.ownEq(key.trait, key.target):
+		return nil
 	}
 	return how
+}
+
+// ownEq reports that a trait is Ord and somebody wrote the impl of Eq for a type. Such a type has no derived
+// impl of Ord, which could put one of two values before the other that are equal.
+func (tc *checker) ownEq(trait *symbol.Symbol, target types.Target) bool {
+	prelude := tc.source.Prelude
+	return trait == prelude.Ord && tc.instances[instanceKey{prelude.Eq, target}] != nil
 }
 
 // head makes the head of a derived impl.
@@ -347,7 +356,10 @@ func (tc *checker) cannotDerive(s *requirementSolver, inst *instance, ty types.T
 	} else if info != nil && info.Kind == externalType {
 		what = "a value of the external type " + tc.print.Symbols(o.what.Sym)[0]
 	}
-	if o.lacks != inst.trait.Sym {
+	ownEq := tc.ownEq(o.lacks, o.what.Target())
+	if ownEq {
+		what += ", which has an impl of Eq of its own"
+	} else if o.lacks != inst.trait.Sym {
 		what += ", which has no " + tc.print.Symbols(o.lacks)[0]
 	}
 	because := strings.TrimSpace(o.first + " contains " + what)
@@ -363,8 +375,8 @@ func (tc *checker) cannotDerive(s *requirementSolver, inst *instance, ty types.T
 	}
 
 	advice := ""
-	if tc.derivation(o.lacks) == nil && o.lacks != symbol.Num && o.what.Sym != symbol.Fun {
-		// The trait that is missing is of a kind that somebody has to write impls of. Num has none
+	if (tc.derivation(o.lacks) == nil || ownEq) && o.lacks != symbol.Num && o.what.Sym != symbol.Fun {
+		// Somebody has to write the impl that is missing. Num has none
 		advice = tc.writeImpl(o.lacks, o.what.Sym, obstacleInGeneral, o.what.Sym.Module, o.lacks.Module)
 	}
 	// Otherwise whoever can write an impl for the type with the obstacle, or the one that is used
