@@ -259,17 +259,20 @@ func replaceJSCode(source string, re *regexp.Regexp, replace func(groups []strin
 type jsToken struct {
 	text    string // of a literal "
 	newLine bool   // it is the first one on its line
+	at      int    // where it starts
 }
 
 // jsTokens returns the words and signs in a file, and whether it is sure of them. What is in the ${} of a template is in parentheses here.
 func jsTokens(source string) (tokens []jsToken, isSure bool) {
 	kinds, isSure := jsKinds(source)
 	newLine := true
+	at := 0
 	add := func(text string) {
-		tokens = append(tokens, jsToken{text, newLine})
+		tokens = append(tokens, jsToken{text, newLine, at})
 		newLine = false
 	}
 	for i := 0; i < len(source); {
+		at = i
 		size, endsLine := jsSpace(source, i)
 		switch kind := kinds[i]; {
 		case kind == jsLiteral:
@@ -295,6 +298,24 @@ func jsTokens(source string) (tokens []jsToken, isSure bool) {
 		}
 	}
 	return tokens, isSure
+}
+
+// jsModuleCode returns where the imports and exports in a JavaScript file start, which only a module can have. import("./a.mjs") is none of them, and
+// neither are properties with these names.
+func jsModuleCode(source string) []int {
+	var found []int
+	tokens, _ := jsTokens(source)
+	for i, t := range tokens[:max(len(tokens)-1, 0)] {
+		if i > 0 && (tokens[i-1].text == "." || tokens[i-1].text == "#") {
+			continue
+		}
+		next := tokens[i+1].text
+		starts := isJSWord(next[0]) || strings.Contains("{*", next)
+		if t.text == "export" && starts || t.text == "import" && (starts || next == "\"" || next == ".") {
+			found = append(found, t.at)
+		}
+	}
+	return found
 }
 
 // JSExportNames finds out what a JavaScript file exports, in any of the ways that JavaScript has. The result reports whether it exports

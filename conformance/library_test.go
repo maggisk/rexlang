@@ -305,8 +305,8 @@ func lastLine(s string) string {
 	return lines[len(lines)-1]
 }
 
-// ofSameAngle reports whether two results of sin, cos or tan are those of the same angle but for 1e-15 of it. tan changes by 1 + tan^2 times as much as
-// the angle, and the others by less than that.
+// ofSameAngle reports whether two results of sin, cos or tan are those of two angles that differ by at most 1e-15, however large the angle is. tan changes
+// by 1 + tan^2 times as much as the angle, and the others by less than that.
 func ofSameAngle(native, browser string) bool {
 	a, errA := strconv.ParseFloat(lastLine(native), 64)
 	b, errB := strconv.ParseFloat(lastLine(browser), 64)

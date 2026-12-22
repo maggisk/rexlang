@@ -85,7 +85,6 @@ var (
 	jsExported    = regexp.MustCompile(`(?m)^export\s+((?:function|const)\s+(\w+))`)
 	jsNamedImport = regexp.MustCompile(`(?m)^import\s*\{([^}]*)\}\s*from\s*["']\./([^"']+)["'];?`)
 	jsWholeImport = regexp.MustCompile(`(?m)^import\s*\*\s*as\s+(\w+)\s+from\s*["']\./([^"']+)["'];?`)
-	jsModuleCode  = regexp.MustCompile(`(?m)^(?:import|export)\b.*`)
 )
 
 // JSExports returns the functions and constants that a JavaScript file exports
@@ -135,15 +134,14 @@ func (c JSCompanion) withoutImports() (string, error) {
 		return "{" + regexp.MustCompile(`\s+as\s+`).ReplaceAllString(names, ": ") + "}"
 	})
 	source = inline(jsWholeImport, source, func(name string) string { return name })
-	left := ""
-	replaceJSCode(replaceJSCode(source, jsExported, func([]string) string { return "" }), jsModuleCode, func(groups []string) string {
-		if left == "" {
-			left = strings.TrimSpace(groups[0])
+	// The exports that asObject takes away are fine
+	exports := jsExported.FindAllStringIndex(source, -1)
+	for _, at := range jsModuleCode(source) {
+		if slices.ContainsFunc(exports, func(export []int) bool { return export[0] == at }) {
+			continue
 		}
-		return ""
-	})
-	if left != "" {
-		return "", fmt.Errorf("the JavaScript file of %s has:\n\n    %s\n\nWithout --module=esm, which is the default, that file becomes part of the program. Then it can only import the files that Rex generates, and has to export each function where it defines it: export function name(...)", c.Module, left)
+		start, end := strings.LastIndex(source[:at], "\n")+1, at+strings.IndexByte(source[at:]+"\n", '\n')
+		return "", fmt.Errorf("the JavaScript file of %s has:\n\n    %s\n\nWithout --module=esm, which is the default, that file becomes part of the program. Then it can only import the files that Rex generates, and has to export each function where it defines it, at the start of a line: export function name(...)", c.Module, strings.TrimSpace(source[start:end]))
 	}
 	return source, nil
 }

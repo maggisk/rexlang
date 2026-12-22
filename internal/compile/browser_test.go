@@ -25,6 +25,47 @@ func node(t *testing.T, dir string, args ...string) string {
 	return string(out)
 }
 
+// Without --module=esm, a companion file becomes part of the program, and then the engine refuses an import or export that is left in it.
+// So that is an error here, wherever it stands on its line.
+func TestExportsThatOnlyModulesCanHave(t *testing.T) {
+	main := `import Std:IO (println)
+
+export external draw : Int -> Int
+
+export
+main _ =
+    let _ = println "${draw 1}"
+    in 0
+`
+	for _, tt := range []struct {
+		name, file string
+		left       string // what the error shows, or "" if there is none
+	}{
+		{"at the start of a line", "export const draw = (n) => n;", ""},
+		{"after a blank", " export const draw = (n) => n;", "export const draw = (n) => n;"},
+		{"after a statement", "const a = 1; export const draw = (n) => n + a;", "const a = 1; export const draw = (n) => n + a;"},
+		{"after a comment", "/* it draws */ export function draw(n) { return n; }", "/* it draws */ export function draw(n) { return n; }"},
+		{"a list after a blank", "const draw = (n) => n;\n  export { draw };", "export { draw };"},
+		{"an import after a blank", " import { nothing } from './rex_prelude.mjs';\nexport const draw = (n) => n;", "import { nothing } from './rex_prelude.mjs';"},
+		{"an import for what it does", "export const draw = (n) => n; import './other.mjs';", "export const draw = (n) => n; import './other.mjs';"},
+		{"a default import", "export const draw = (n) => n;\n\timport other from 'other';", "import other from 'other';"},
+		{"what only a module knows about itself", "export const draw = (n) => import.meta.url.length;", "export const draw = (n) => import.meta.url.length;"},
+		{"other uses of the words", "const o = { import: 1, export: (x) => x }; class A { export(n) { return n; } import(n) { return n; } }\n" +
+			"export const draw = (n) => o.export(o.import) && new A().export(n); // export { draw }\nconst load = () => import('./other.mjs');\nimport('node:fs');", ""},
+	} {
+		dir := project(t, map[string]string{"rex.toml": "[package]\nname = \"app\"\n", "src/Main.rex": main, "src/Main.mjs": tt.file})
+		r := check(t, filepath.Join(dir, "src/Main.rex"), "browser")
+		for _, mode := range []string{"cjs", "global"} {
+			err := r.BuildJavaScript(filepath.Join(dir, mode), mode)
+			if tt.left != "" && (err == nil || !strings.Contains(err.Error(), "\n\n    "+tt.left+"\n\n")) {
+				t.Errorf("%s, %s: %v", tt.name, mode, err)
+			} else if tt.left == "" && err != nil {
+				t.Errorf("%s, %s: %v", tt.name, mode, err)
+			}
+		}
+	}
+}
+
 // Companion files are part of the program in every kind of module, with the
 // generated files that they import.
 func TestModuleKinds(t *testing.T) {

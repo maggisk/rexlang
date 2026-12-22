@@ -480,7 +480,7 @@ function where it is defined.
 | A companion exports with | `--module=esm`, the default | `--module=cjs`, `--module=global` |
 |---|---|---|
 | `export function a`, `export const a = 1, b = 2`, at the start of a line | yes | yes |
-| `export { a }`, `export { a as b }`, `export let`, `export async function`, `export class`, `export default` and the rest | yes | a compile error |
+| `export { a }`, `export { a as b }`, `export let`, `export async function`, `export class`, `export default` and the rest, and the first row after a blank or another statement | yes | a compile error |
 
 `rex check --target=browser` accepts all of them, because it checks for `--module=esm`. So a library that should work with
 every `--module` uses only those in the first row.
