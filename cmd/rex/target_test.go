@@ -135,7 +135,7 @@ func TestHelp(t *testing.T) {
 
 // Some editors write a byte order mark at the start of a file. It is no part of the text.
 func TestByteOrderMark(t *testing.T) {
-	const mark, code = "\ufeff", "import Std:IO (println)\nimport Lib (f)\n\nmain _ =\n    let _ = println \"${f 1}\"\n    in 0\n"
+	const mark, code = "\ufeff", "import Lib (f)\nimport Std:IO (println)\n\nmain _ =\n    let _ = println \"${f 1}\"\n    in 0\n"
 	files := map[string]string{
 		"rex.toml":      "[package]\nname = \"app\"\n",
 		"src/Main.rex":  mark + code,
