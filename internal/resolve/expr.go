@@ -101,8 +101,8 @@ func (r *resolver) tests() error {
 
 func (r *resolver) test(t *Test) error {
 	outer := r.top
-	defer func() { r.top, r.locals = outer, scope{} }()
-	r.top.inTest = true
+	defer func() { r.top, r.locals, r.testing = outer, scope{}, nil }()
+	r.top.inTest, r.testing = true, t
 	r.top.aliases = map[string]*Module{}
 	for alias, m := range outer.aliases {
 		r.top.aliases[alias] = m
@@ -234,6 +234,13 @@ func (r *resolver) exprInside(expr ast.Expr) (ast.Expr, error) {
 			d := diag.Of(err)
 			d.Msg = fmt.Sprintf("in '%s:%s': %s", e.TypeName, e.Member, d.Msg)
 			return nil, d
+		}
+		if m := r.modules[r.Source.DecodeImport()]; m != nil && e.Decodes() {
+			if r.testing != nil {
+				r.testing.Imports = appendNew(r.testing.Imports, m)
+			} else {
+				r.Imports = appendNew(r.Imports, m)
+			}
 		}
 		return e, nil
 

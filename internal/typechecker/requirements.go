@@ -425,9 +425,9 @@ func (tc *checker) lacksInstance(trait *symbol.Symbol, ty types.Type, line int) 
 	why, how := "", tc.derivation(trait)
 	con, _ := types.Prune(ty).(types.TCon) // it can be known only since a variable was worked out
 	if info := tc.types[con.Sym]; how != nil && con.Sym == symbol.Fun {
-		why = fmt.Sprintf(", because functions cannot be %s", how.Verb)
+		why = fmt.Sprintf(", because functions cannot be %s", how.Done)
 	} else if how != nil && info != nil && info.Kind == externalType {
-		why = fmt.Sprintf(", because its values come from the host language and cannot be %s", how.Verb)
+		why = fmt.Sprintf(", because its values come from the host language and cannot be %s", how.Done)
 	}
 	return errorAt(line, "no %s instance for type %s%s", name, tc.print.Type(ty), why)
 }

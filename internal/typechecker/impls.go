@@ -375,8 +375,15 @@ func (tc *checker) rigid(name string) *types.Var {
 
 // exampleOfMember returns an example of Type:member for a method, for a type that
 // has an impl, with the import that it may need. It prefers one without. If there is
-// no example, it returns "".
+// no example, it returns "". If types of the module have derived impls, it is the first of them.
 func (tc *checker) exampleOfMember(method *symbol.Symbol) string {
+	if tc.derivation(method.Owner) != nil {
+		for _, d := range tc.module.Types {
+			if len(d.Params) == 0 && tc.types[d.Sym].Kind != aliasType && tc.hasImpl(method.Owner, types.TCon{Sym: d.Sym}) {
+				return fmt.Sprintf(", such as %s:%s", d.Name, method.Name)
+			}
+		}
+	}
 	best, needsImport := "", true
 	for key, inst := range tc.instances {
 		if key.trait != method.Owner || len(inst.tree.Scheme.Params) > 0 { // that needs more than the type
@@ -441,7 +448,11 @@ func (tc *checker) exampleOfUse(at *core.Var) string {
 
 // hasImpl reports whether a type without variables has an impl of a trait.
 func (tc *checker) hasImpl(trait *symbol.Symbol, ty types.Type) bool {
-	return len(tc.solveRequirements([]requirement{{trait: trait, ty: ty}}).lacking()) == 0
+	if len(tc.solveRequirements([]requirement{{trait: trait, ty: ty}}).lacking()) > 0 {
+		return false
+	}
+	con, ok := ty.(types.TCon)
+	return !ok || trait == symbol.Num || con.Sym == symbol.Never || tc.closed(tc.instance(trait, con.Target()), ty, 0) == nil
 }
 
 // ---------------------------------------------------------------------------
@@ -449,16 +460,21 @@ func (tc *checker) hasImpl(trait *symbol.Symbol, ty types.Type) bool {
 // ---------------------------------------------------------------------------
 
 // methodOf finds the method that Type:member stands for: the one of the only trait
-// that has a method with that name and an impl for the type.
-func (tc *checker) methodOf(e ast.TypeMember) (method traitMethod, err error) {
+// that has a method with that name and an impl for the type. For Card:decode that is decoder of the
+// trait Decode, and isDecode is true: it is decodeString Card:decoder. But if somebody wrote a trait that
+// has a method called decode, and an impl of it for the type, it is that one.
+func (tc *checker) methodOf(e ast.TypeMember) (method traitMethod, isDecode bool, err error) {
 	form := e.TypeName + ":" + e.Member
+	if e.Member == "decode" && tc.traits[tc.source.Json.Decode] != nil && !tc.hasMethod(e.Sym, e.Member) {
+		e.Member, isDecode = "decoder", true
+	}
 	if tc.types[e.Sym].Kind == aliasType {
-		return method, errorAt(e.Line, "'%s' is a type alias — use the concrete type name in '%s'", e.TypeName, form)
+		return method, false, errorAt(e.Line, "'%s' is a type alias — use the concrete type name in '%s'", e.TypeName, form)
 	}
 	var providing, defining []*symbol.Symbol
 	written := false
 	for s, trait := range tc.traits {
-		if _, ok := trait.method(e.Member); !ok || tc.module.Hides(s) {
+		if _, ok := trait.method(e.Member); !ok || tc.hides(s) {
 			continue
 		}
 		defining = append(defining, s)
@@ -485,20 +501,36 @@ func (tc *checker) methodOf(e ast.TypeMember) (method traitMethod, err error) {
 	slices.SortFunc(defining, compareSymbols)
 	switch {
 	case len(defining) == 0:
-		return method, errorAt(e.Line, "unknown member '%s' in '%s' — no trait in scope defines a method '%s'", e.Member, form, e.Member)
+		return method, false, errorAt(e.Line, "unknown member '%s' in '%s' — no trait in scope defines a method '%s'", e.Member, form, e.Member)
 	case len(providing) == 0:
-		return method, errorAt(e.Line, "no impl provides '%s' — trait %s defines '%s' but has no impl for type %s", form, strings.Join(tc.print.Symbols(defining...), " or "), e.Member, e.TypeName)
+		return method, false, errorAt(e.Line, "no impl provides '%s' — trait %s defines '%s' but has no impl for type %s", form, strings.Join(tc.print.Symbols(defining...), " or "), e.Member, e.TypeName)
 	case len(providing) > 1:
-		return method, errorAt(e.Line, "'%s' is ambiguous — traits %s both define '%s' with an impl for %s", form, joinAnd(tc.print.Symbols(providing...)), e.Member, e.TypeName)
+		return method, false, errorAt(e.Line, "'%s' is ambiguous — traits %s both define '%s' with an impl for %s", form, joinAnd(tc.print.Symbols(providing...)), e.Member, e.TypeName)
 	}
 	method, _ = tc.traits[providing[0]].method(e.Member)
-	return method, nil
+	return method, isDecode, nil
+}
+
+// hides reports whether the module has another trait with the name of one, so that Type:member does not
+// mean this one. Std:Json.Decode is loaded for Card:decode without an import, so its trait has no name.
+func (tc *checker) hides(trait *symbol.Symbol) bool {
+	return trait != tc.source.Json.Decode && tc.module.Hides(trait)
+}
+
+// hasMethod reports whether some trait has a method with that name and an impl for the type.
+func (tc *checker) hasMethod(of *symbol.Symbol, name string) bool {
+	for s, trait := range tc.traits {
+		if _, ok := trait.method(name); ok && !tc.hides(s) && tc.instance(s, types.Target{Type: of}) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // inferTypeMember returns Type:member as a mention of the method, with the type as it
 // is written.
-func (tc *checker) inferTypeMember(e ast.TypeMember) (*core.Var, error) {
-	method, err := tc.methodOf(e)
+func (tc *checker) inferTypeMember(e ast.TypeMember) (core.Expr, error) {
+	method, isDecode, err := tc.methodOf(e)
 	if err != nil {
 		return nil, err
 	}
@@ -514,5 +546,14 @@ func (tc *checker) inferTypeMember(e ast.TypeMember) (*core.Var, error) {
 		return nil, tc.explain(c, expected{ty: self}, target, e)
 	}
 	tc.mentionsTrait(method.sym.Owner)
-	return &core.Var{Node: node(ty, e.At), Sym: method.sym, Types: vars, ByType: true}, nil
+	member := &core.Var{Node: node(ty, e.At), Sym: method.sym, Types: vars, ByType: true}
+	if !isDecode {
+		return member, nil
+	}
+	decodeString := tc.use(tc.source.Json.DecodeString, e.At)
+	_, result, _ := types.SplitFun(decodeString.Ty)
+	if c := tc.unify(decodeString.Ty, types.TFun(ty, result)); c != nil {
+		return nil, tc.explain(c, expected{ty: decodeString.Ty}, ty, e)
+	}
+	return &core.App{Node: node(result, e.At), Func: decodeString, Arg: member}, nil
 }

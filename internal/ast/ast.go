@@ -363,6 +363,9 @@ type TypeMember struct {
 	At       diag.Span
 }
 
+// Decodes reports whether this is Card:decode or Card:decoder, for which nobody has to import anything.
+func (t TypeMember) Decodes() bool { return t.Member == "decode" || t.Member == "decoder" }
+
 type Export struct {
 	Names []string
 	Line  int

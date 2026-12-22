@@ -74,8 +74,9 @@ type resolver struct {
 	methods map[*symbol.Symbol]map[string]*symbol.Symbol // of each trait
 
 	*Module
-	top    moduleScope
-	locals scope
+	top     moduleScope
+	locals  scope
+	testing *Test // or nil outside of tests
 }
 
 // moduleScope is what a module can use at its top level.

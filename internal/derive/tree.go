@@ -13,6 +13,7 @@ import (
 // maker makes the trees of one method. All of it has the same place in the source.
 type maker struct {
 	prelude  resolve.Prelude
+	json     resolve.Json
 	at       diag.Span
 	evidence func(*symbol.Symbol, types.Type) core.Evidence
 }

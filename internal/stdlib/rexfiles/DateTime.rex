@@ -4,6 +4,8 @@
 -- rules, also for days to come. A native program takes them from the files of the system and JavaScript from the browser, so one can know
 -- a change that the other does not know yet. So keep an Instant, and not a local time, if it has to be exact.
 
+import Std:Json (Encode, encode, encodeString)
+import Std:Json.Decode as Decode
 import Std:Result (Result, Ok, Err)
 import Std:Maybe (Just, Nothing)
 import Std:List (reverse)
@@ -720,6 +722,27 @@ impl Show Duration where
         match d
             when Duration ms ->
                 "${ms}ms"
+
+-- | As JSON, both are a number of milliseconds.
+impl Encode Instant where
+    encode instant =
+        encode (toMillis instant)
+
+impl Encode Duration where
+    encode d =
+        encode (toMilliseconds d)
+
+impl Decode.Decode Instant where
+    decoder =
+        Decode.map fromMillis Decode.int
+
+impl Decode.Decode Duration where
+    decoder =
+        Decode.map milliseconds Decode.int
+
+test "JSON" =
+    assert encodeString (fromMillis 1700000000000, seconds 5) == "[1700000000000, 5000]"
+    assert Decode.decodeString Decode.decoder "[1700000000000, 5000]" == Ok (fromMillis 1700000000000, seconds 5)
 
 test "show instant" =
     let i = fromMillis 0

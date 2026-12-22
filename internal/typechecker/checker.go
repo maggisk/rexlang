@@ -26,7 +26,7 @@
 //	coverage.go    missing and unreachable match arms
 //	unify.go       making types equal, and the traits types must have
 //	impls.go       impls
-//	derive.go      impls of Show, Eq and Ord that nobody wrote
+//	derive.go      impls of Show, Eq, Ord, Encode and Decode that nobody wrote
 //	requirements.go which traits type variables need
 //	values.go      constants, and what working them out does
 //	finish.go      the typed tree: final types, and which impls each use needs
@@ -74,7 +74,7 @@ func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, erro
 		known:    map[*resolve.Module]knowledge{},
 		trees:    map[*symbol.Symbol]*core.Binding{},
 		mentions: map[*core.Binding]*mentioned{},
-		derives:  derive.Traits(p.Prelude),
+		derives:  derive.Traits(p),
 		derived:  map[instanceKey]*instance{},
 		modules:  map[*symbol.Module]*core.Module{},
 	}
@@ -147,6 +147,7 @@ type checker struct {
 	unfinished   []unfinishedType               // see finishTypes
 	needs        map[instanceKey][]need         // what impls need, if the module was checked before, see requirements.go
 	heads        map[instanceKey]*instance      // derived impls of which this is not known, see derive.go
+	notClosed    map[*instance]bool             // derived impls of Decode that this module can use, see closed
 	derivedHere  []*instance                    // derived impls that belong to this module
 	held         []heldBack                     // see keepOneType
 	endless      []endless                      // see usesItself
@@ -220,6 +221,7 @@ func (p *program) checker(m *resolve.Module) *checker {
 		general:      map[*symbol.Symbol]*binding{},
 		needs:        map[instanceKey][]need{},
 		heads:        map[instanceKey]*instance{},
+		notClosed:    map[*instance]bool{},
 		typesInScope: m.TypesInScope(),
 		print:        types.Printer{In: m.Names()},
 		uses:         m.Uses(),

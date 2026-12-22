@@ -3,7 +3,7 @@
 
 import Std:IO (println)
 import Std:Json (encodeString)
-import Std:Maybe (Just, Nothing)
+import Std:Maybe (Maybe, Just, Nothing)
 import Std:Result (Ok, Err)
 
 type Column = Todo | Doing Int

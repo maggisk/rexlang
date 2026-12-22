@@ -48,6 +48,45 @@ type Program struct {
 	// Prelude holds what operators and string interpolation stand for, and what derived
 	// impls are made of.
 	Prelude Prelude
+	Json    Json
+}
+
+// Json holds what derived impls of Encode and Decode are made of. In a program without Std:Json all
+// of it is nil, and without Std:Json.Decode everything from Decode on.
+type Json struct {
+	Encode, EncodeMethod    *symbol.Symbol // the trait and encode
+	Json                    *symbol.Symbol // the type
+	JNull, JStr, JArr, JObj *symbol.Symbol
+	Maybe                   *symbol.Symbol // the type
+	Optional, Apart         *symbol.Symbol // functions of Std:Json that only derived impls use
+
+	Decode, DecoderMethod *symbol.Symbol // the trait and decoder
+	Decoder, MakeDecoder  *symbol.Symbol // the type and its constructor
+	DecodeError           *symbol.Symbol // the type
+	Result, Ok            *symbol.Symbol // the type and a constructor
+	DecodeString          *symbol.Symbol
+	// Functions of Std:Json.Decode that only derived impls use
+	Part, OptionalPart, Element, Exactly, TagOf, NoneOf *symbol.Symbol
+}
+
+// add notes what a module of the standard library has of that.
+func (j *Json) add(m *Module) {
+	values, types := m.all.values, m.all.types
+	switch {
+	case m.ID.IsStd("Maybe"):
+		j.Maybe = types["Maybe"]
+	case m.ID.IsStd("Result"):
+		j.Result, j.Ok = types["Result"], values["Ok"]
+	case m.ID.IsStd("Json"):
+		j.Encode, j.EncodeMethod, j.Json = m.all.traits["Encode"], values["encode"], types["Json"]
+		j.JNull, j.JStr, j.JArr, j.JObj = values["JNull"], values["JStr"], values["JArr"], values["JObj"]
+		j.Optional, j.Apart = values["optional"], values["apart"]
+	case m.ID.IsStd("Json.Decode"):
+		j.Decode, j.DecoderMethod, j.DecodeString = m.all.traits["Decode"], values["decoder"], values["decodeString"]
+		j.Decoder, j.MakeDecoder, j.DecodeError = types["Decoder"], values["Decoder"], types["DecodeError"]
+		j.Part, j.OptionalPart, j.Element = values["part"], values["optionalPart"], values["element"]
+		j.Exactly, j.TagOf, j.NoneOf = values["exactly"], values["tagOf"], values["noneOf"]
+	}
 }
 
 // Prelude holds what the language itself refers to.
@@ -91,7 +130,7 @@ type Module struct {
 	ID     *symbol.Module
 	Source *modules.Module
 	// Imports are the modules it names in an import statement outside of tests,
-	// and the Prelude.
+	// and the Prelude. Card:decode counts as an import of Std:Json.Decode.
 	Imports []*Module
 
 	Types       []ast.TypeDecl
@@ -176,6 +215,7 @@ func Resolve(source *modules.Program) (*Program, error) {
 			return nil, src.Report(err)
 		}
 		m.scope = r.top
+		p.Json.add(m)
 		if src == source.Prelude {
 			r.prelude = m
 			// import Std:Prelude as P gives a name to what is built in, also where

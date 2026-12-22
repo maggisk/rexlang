@@ -82,7 +82,7 @@ func (tc *checker) checkExpr(expr ast.Expr, want expected) (core.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		return v, tc.expect(expr, want, v.Ty)
+		return v, tc.expect(expr, want, v.Type())
 
 	case ast.StringInterp:
 		tc.mentionsTrait(tc.source.Prelude.Show)

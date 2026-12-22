@@ -254,7 +254,7 @@ func (v *verifier) step(step Step) {
 	if v.Impl(impl.Trait, impl.Target) != impl {
 		v.fail(nil, "there is another one")
 	}
-	if homes := homesOf(impl); !slices.Contains(homes, v.current.ID) {
+	if homes := v.homesOf(impl); !slices.Contains(homes, v.current.ID) {
 		v.fail(nil, "it belongs to %s", homes[0])
 	}
 	v.InDerived = impl.Derived
@@ -299,13 +299,15 @@ func (v *verifier) step(step Step) {
 	}
 }
 
-// homesOf returns the modules that an impl can be in. That is the one of its type, or if somebody
-// wrote it, also the one of its trait. Tuples and functions belong to no module, so their impls are
-// always with the trait.
-func homesOf(impl *Impl) []*symbol.Module {
+// homesOf returns the modules that an impl can be in. If somebody wrote it, that is the one of its type or
+// of its trait. If not, it is the later one of the two, since it refers to both. Tuples and functions
+// belong to no module, so their impls are always with the trait.
+func (v *verifier) homesOf(impl *Impl) []*symbol.Module {
 	ofType, ofTrait := impl.Target.Type.Module, impl.Trait.Module
 	switch {
 	case ofType == nil:
+		return []*symbol.Module{ofTrait}
+	case impl.Derived && v.declared[impl.Target.Type] < v.declared[impl.Trait]:
 		return []*symbol.Module{ofTrait}
 	case impl.Derived:
 		return []*symbol.Module{ofType}

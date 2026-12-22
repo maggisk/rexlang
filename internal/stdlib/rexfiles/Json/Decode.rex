@@ -1,8 +1,8 @@
-import Std:Json (Json, JNull, JBool, JStr, JNum, JArr, JObj, parse, getField)
+import Std:Json (Json, JNull, JBool, JStr, JNum, JArr, JObj, parse, getField, stringify)
 import Std:Result (Result, Ok, Err)
 import Std:Maybe (Maybe, Just, Nothing)
 import Std:Math (round, toFloat)
-import Std:List (foldr, reverse)
+import Std:List (foldr, length, reverse)
 import Std:Map as Map
 import Std:String (join)
 
@@ -74,14 +74,17 @@ test "string decoder" =
     assert (decodeString string "42" == Err (DecodeError { path = [], message = "expected a String", value = JNum 42.0 }))
 
 
--- | Decode a JSON integer.
+-- | Decode a JSON integer. It is an error if the number has a fraction, or is beyond 9007199254740992 (2^53) or below -9007199254740992.
+-- The numbers of Json are Floats, so nobody could tell there which Int the text had.
 export
 int : Decoder Int
 int =
     Decoder \json ->
         match json
             when JNum n ->
-                if toFloat (round n) == n then
+                if n > 9007199254740992.0 || n < -9007199254740992.0 then
+                    Err (DecodeError { path = [], message = "expected an Int but got ${stringify json}, which is beyond 2^53: Json does not have every Int there", value = json })
+                else if toFloat (round n) == n then
                     Ok (round n)
                 else
                     Err (DecodeError { path = [], message = "expected an Int but got a Float", value = json })
@@ -92,6 +95,13 @@ test "int decoder" =
     assert (decodeString int "42" == Ok 42)
     assert (decodeString int "3.14" == Err (DecodeError { path = [], message = "expected an Int but got a Float", value = JNum 3.14 }))
     assert (decodeString int "\"hi\"" == Err (DecodeError { path = [], message = "expected an Int", value = JStr "hi" }))
+
+test "int decoder has a limit" =
+    import Std:Result (isErr)
+    assert (decodeString int "9007199254740992" == Ok 9007199254740992)
+    assert (decodeString int "-9007199254740992" == Ok (-9007199254740992))
+    assert (decodeString int "9007199254740994" |> isErr)
+    assert (decodeString int "-1e300" |> isErr)
 
 
 -- | Decode a JSON float.
@@ -597,6 +607,215 @@ test "succeed and fail" =
             when _ ->
                 false
     assert failErr
+
+-- # Decode
+
+
+-- | What can be read from JSON as Std:Json writes it (see Encode there). Every type has an impl, unless its values contain a function or
+-- something of the host language. Which decoder a use of `decoder` is follows from its type:
+--
+--     load : String -> Result Card DecodeError
+--     load body = decodeString decoder body
+--
+-- Card:decoder says it too, and Card:decode body is short for decodeString Card:decoder body.
+--
+-- Fields that the type does not have are ignored. One that is missing is an error, or Nothing if it is a Maybe. A constructor without
+-- arguments can be a string or an object with "$tag".
+--
+-- A derived decoder of an opaque type only works in the module of the type, because it does not check anything. That module can write
+-- an impl for others:
+--
+--     impl Decode Email where
+--         decoder = string |> andThen (\s -> if contains "@" s then succeed (Email s) else fail "expected an address")
+export trait Decode a where
+    decoder : Decoder a
+
+impl Decode Int where
+    decoder = int
+
+-- | It refuses null, which is what NaN and infinity become.
+impl Decode Float where
+    decoder = float
+
+impl Decode String where
+    decoder = string
+
+impl Decode Bool where
+    decoder = bool
+
+impl Decode () where
+    decoder = null ()
+
+impl Decode Json where
+    decoder = Decoder (\json -> Ok json)
+
+impl Decode (List a) where
+    decoder = list decoder
+
+-- | Of several pairs with the same key, the last one counts.
+impl Decode (Map.Map k v) where
+    decoder = list decoder |> map Map.fromList
+
+test "decode what is built in" =
+    assert (decodeString decoder "[1, 2]" == Ok [1, 2])
+    assert (decodeString decoder "[0.5, 2]" == Ok [0.5, 2.0])
+    assert (decodeString decoder "[\"a\"]" == Ok ["a"])
+    assert (decodeString decoder "[true, false]" == Ok [true, false])
+    assert (decodeString decoder "null" == Ok ())
+    assert (decodeString decoder "{\"x\": null}" == Ok (JObj [("x", JNull)]))
+    assert (decodeString decoder "[[2, \"b\"], [1, \"a\"], [2, \"c\"]]" == Ok (Map.fromList [(1, "a"), (2, "c")]))
+
+test "decode other types" =
+    assert (decodeString decoder "[{\"$tag\": \"Just\", \"0\": 1}, \"Nothing\"]" == Ok [Just 1, Nothing])
+    assert (decodeString decoder "[1, \"LT\"]" == Ok (1, LT))
+    assert (failsAt "[1, [{\"$tag\": \"Just\", \"0\": \"x\"}]]" == "[1].[0].0: expected an Int")
+    assert (failsAt "[1]" == "expected an Array with 2 elements, but got 1")
+    assert (failsAt "[1, [\"Some\"]]" == "[1].[0]: expected one of the constructors Nothing, Just, but got \"Some\"")
+    assert (failsAt "[1, [{\"$tag\": \"Some\"}]]" == "[1].[0]: expected one of the constructors Nothing, Just, but got \"$tag\": \"Some\"")
+    assert (failsAt "[1, [{}]]" == "[1].[0]: expected one of the constructors Nothing, Just, but got an Object without \"$tag\"")
+
+-- For the test above.
+failsAt : String -> String
+failsAt text =
+    match decodeString decoder text
+        when Err e ->
+            errorToString e
+        when Ok (n, maybes) ->
+            "${n + 0} ${maybes == [Just 1]}"
+
+
+-- # What derived decoders are made of
+--
+-- For type Card = { id : Int, due : Maybe Int } the compiler makes
+--
+--     decoder = Decoder (\json -> Ok Card |> part "id" json |> optionalPart "due" json)
+--
+-- So a decoder is made without making those of its parts, also for a type that contains itself, and few functions are active for each
+-- level of a value.
+
+
+-- | Give a function the next argument: what a field has.
+part : Decode a => String -> Json -> Result (a -> b) DecodeError -> Result b DecodeError
+part key json made =
+    match made
+        when Err e ->
+            Err e
+        when Ok make ->
+            match json
+                when JObj pairs ->
+                    match getField key pairs
+                        when Just value ->
+                            decodePart key decoder value make
+                        when Nothing ->
+                            Err (DecodeError { path = [key], message = "field '${key}' not found", value = json })
+                when _ ->
+                    Err (DecodeError { path = [], message = "expected an Object", value = json })
+
+-- | The same for a field that is a Maybe. If it is not there, or null, it is Nothing. But a value can be null itself, such as (), and
+-- then its decoder takes it.
+optionalPart : Decode a => String -> Json -> Result (Maybe a -> b) DecodeError -> Result b DecodeError
+optionalPart key json made =
+    match made
+        when Err e ->
+            Err e
+        when Ok make ->
+            match json
+                when JObj pairs ->
+                    match getField key pairs
+                        when Nothing ->
+                            Ok (make Nothing)
+                        when Just JNull ->
+                            match run decoder JNull
+                                when Ok x ->
+                                    Ok (make (Just x))
+                                when Err _ ->
+                                    Ok (make Nothing)
+                        when Just value ->
+                            decodePart key decoder value (\x -> make (Just x))
+                when _ ->
+                    Err (DecodeError { path = [], message = "expected an Object", value = json })
+
+-- | The same for an element of an array, of which exactly has checked that it is there.
+element : Decode a => Int -> Json -> Result (a -> b) DecodeError -> Result b DecodeError
+element i json made =
+    match made
+        when Err e ->
+            Err e
+        when Ok make ->
+            match json
+                when JArr items ->
+                    decodePart "[${i}]" decoder (nth i items) make
+                when _ ->
+                    Err (DecodeError { path = [], message = "expected an Array", value = json })
+
+nth : Int -> [Json] -> Json
+nth i items =
+    match items
+        when [] ->
+            JNull
+        when [h|t] ->
+            if i == 0 then
+                h
+            else
+                nth (i - 1) t
+
+decodePart : String -> Decoder a -> Json -> (a -> b) -> Result b DecodeError
+decodePart key part value make =
+    match part
+        when Decoder f ->
+            match f value
+                when Ok x ->
+                    Ok (make x)
+                when Err e ->
+                    Err ({ e | path = key :: e.path })
+
+-- | Start with the parts of a tuple, if it is an array with so many elements.
+exactly : Int -> Json -> a -> Result a DecodeError
+exactly n json make =
+    match json
+        when JArr items ->
+            let count = length items
+            in
+            if count == n then
+                Ok make
+            else
+                Err (DecodeError { path = [], message = "expected an Array with ${n} elements, but got ${count}", value = json })
+        when _ ->
+            Err (DecodeError { path = [], message = "expected an Array", value = json })
+
+-- | The name of the constructor that a value is made with, or "". One without arguments can be a string or an object, so that a type can
+-- get its first constructor with arguments, or lose the last one, and what was written before can still be read.
+tagOf : Json -> String
+tagOf json =
+    match json
+        when JStr name ->
+            name
+        when JObj pairs ->
+            match getField "$tag" pairs
+                when Just (JStr name) ->
+                    name
+                when _ ->
+                    ""
+        when _ ->
+            ""
+
+-- | The error for a value that no constructor made.
+noneOf : [String] -> Json -> Result a DecodeError
+noneOf names json =
+    let got =
+        match json
+            when JObj pairs ->
+                match getField "$tag" pairs
+                    when Just tag ->
+                        "\"$tag\": " ++ stringify tag
+                    when Nothing ->
+                        "an Object without \"$tag\""
+            when JStr _ ->
+                stringify json
+            when _ ->
+                "something else"
+    in Err (DecodeError { path = [], message = "expected one of the constructors ${join ", " names}, but got ${got}", value = json })
+
 
 test "nested object decoding with map2" =
     let

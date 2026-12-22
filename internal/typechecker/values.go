@@ -80,8 +80,8 @@ func (tc *checker) doesNothing(expr ast.Expr) bool {
 	return isBuilt(expr, func(head ast.Expr, args int) bool {
 		v, ok := head.(ast.Var)
 		if !ok {
-			method, err := tc.methodOf(head.(ast.TypeMember))
-			return err == nil && args < tc.takes(method.sym, method.scheme.Ty)
+			method, isDecode, err := tc.methodOf(head.(ast.TypeMember))
+			return err == nil && !isDecode && args < tc.takes(method.sym, method.scheme.Ty)
 		}
 		b := tc.lookup(v.Sym)
 		switch v.Sym.Kind {

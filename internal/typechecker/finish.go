@@ -3,7 +3,6 @@ package typechecker
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/core"
@@ -112,10 +111,75 @@ func (tc *checker) finishTrees(s *requirementSolver) error {
 	for i := 0; i < len(f.make); i++ { // one can need others
 		f.makeImpl(f.make[i])
 	}
+	methods := tc.methods
 	tc.signed, tc.methods, tc.loose = nil, nil, nil
 	clear(tc.general)
 	if problems := append(f.unclear, f.problems...); len(problems) > 0 {
 		return first(problems)
+	}
+	return tc.methodsEnd(methods)
+}
+
+// methodsEnd requires that no method without parameters needs itself to be worked out, as in
+//
+//	impl Decode Tree where
+//	    decoder = map2 Tree (field "name" string) (field "kids" (list decoder))
+//
+// What is in a function does not count, because it runs later, if at all. This only follows mentions of
+// such methods, and not what is in the definitions that a method mentions.
+func (tc *checker) methodsEnd(methods []checkedMethod) error {
+	needs := map[*core.Binding][]*core.Binding{}
+	var worksOut func(b *core.Binding) []*core.Binding
+	worksOut = func(b *core.Binding) []*core.Binding {
+		if found, ok := needs[b]; ok {
+			return found
+		}
+		var found []*core.Binding
+		var all func(by *core.ByImpl)
+		add := func(by *core.ByImpl, only *symbol.Symbol) {
+			for _, m := range by.Impl.Methods {
+				if m.PerUse && (only == nil || m.Sym == only) {
+					found = append(found, m)
+				}
+			}
+			for _, n := range by.Needs {
+				if by, ok := n.(*core.ByImpl); ok {
+					all(by)
+				}
+			}
+		}
+		all = func(by *core.ByImpl) { add(by, nil) }
+		core.Walk(b.Body, func(e core.Expr) bool {
+			if v, ok := e.(*core.Var); ok && v.Sym.Kind == symbol.Method && len(v.Evidence) > 0 {
+				if by, ok := v.Evidence[0].(*core.ByImpl); ok {
+					add(by, v.Sym)
+				}
+			}
+			_, later := e.(*core.Lambda)
+			return !later
+		})
+		needs[b] = found
+		return found
+	}
+	for _, m := range methods {
+		seen, queue := map[*core.Binding]bool{}, []*core.Binding{m.tree}
+		for len(queue) > 0 && m.tree.PerUse {
+			b := queue[0]
+			queue = queue[1:]
+			for _, next := range worksOut(b) {
+				if next == m.tree {
+					advice := "Use it inside of a function that runs later"
+					if m.trait.Sym == tc.source.Json.Decode {
+						advice = "For what is inside of the value, write succeed () |> andThen (\\_ -> decoder), which looks for the decoder when there is something to decode"
+					}
+					return errorAt(m.line, "in %s, '%s' takes no argument, so it is worked out where it is used, and that needs it again, so it would never end. %s", m.impl, m.method.sym.Name, advice)
+				}
+				if !seen[next] {
+					seen[next] = true
+					queue = append(queue, next)
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -253,6 +317,11 @@ func (f *finisher) evidence(trait *symbol.Symbol, ty types.Type, from asker) cor
 	if trait == symbol.Num {
 		return core.Number{Type: con.Sym}
 	}
+	if !f.inDerived {
+		if err := f.tc.closed(inst, ty, int(from.at.Place().Line)); err != nil {
+			f.problems = append(f.problems, err)
+		}
+	}
 	if inst.how != nil && !inst.made {
 		inst.made = true
 		f.make = append(f.make, inst)
@@ -305,9 +374,14 @@ func (f *finisher) whichImpl(trait *symbol.Symbol, from asker) {
 	isMethod := at.Sym.Kind == symbol.Method && at.Sym.Owner == trait
 	advice := ""
 	if isMethod && isCon(at.Types[0], symbol.Never) {
-		advice = fmt.Sprintf(". Write Type:%s%s", name, tc.exampleOfMember(at.Sym))
-		if f.asked != nil {
-			advice = fmt.Sprintf(". Say it in a signature of '%s', or write%s", f.asked.sym.Name, strings.TrimPrefix(advice, ". Write"))
+		write := fmt.Sprintf("rite Type:%s%s", name, tc.exampleOfMember(at.Sym))
+		switch {
+		case f.asked != nil:
+			advice = fmt.Sprintf(". Say it in a signature of '%s', or w%s", f.asked.sym.Name, write)
+		case trait == tc.source.Json.Decode: // what is decoded often goes to a function that has a signature
+			advice = sayItInASignature + ", or w" + write
+		default:
+			advice = ". W" + write
 		}
 	} else {
 		advice = tc.exampleOfUse(at)

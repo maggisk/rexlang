@@ -174,7 +174,20 @@ func lineOf(err error) int {
 	return 0
 }
 
-// importsOf returns the import statements of a module, or those in its tests.
+// decodeModule has the trait of Card:decoder, and the function that makes Card:decode of it.
+const decodeModule = "Std:Json.Decode"
+
+// DecodeImport returns the module that Card:decode and Card:decoder in this one need, without an import
+// statement for it. It is nil if there is none, or if this is that module itself.
+func (m *Module) DecodeImport() *Module {
+	if d := m.Imports[decodeModule]; d != m {
+		return d
+	}
+	return nil
+}
+
+// importsOf returns the import statements of a module, or those in its tests. An expression such as
+// Card:decode counts as one.
 func importsOf(decls []ast.Expr, inTests bool) []ast.Import {
 	var imports []ast.Import
 	for _, decl := range decls {
@@ -187,6 +200,16 @@ func importsOf(decls []ast.Expr, inTests bool) []ast.Import {
 			if inTests {
 				imports = append(imports, importsOf(d.Body, false)...)
 			}
+		default:
+			if inTests {
+				continue
+			}
+			ast.Walk(d, func(expr ast.Expr) bool {
+				if member, ok := expr.(ast.TypeMember); ok && member.Decodes() {
+					imports = append(imports, ast.Import{Module: decodeModule, Line: member.Line})
+				}
+				return true
+			})
 		}
 	}
 	return imports

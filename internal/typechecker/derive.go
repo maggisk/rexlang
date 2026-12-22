@@ -2,6 +2,7 @@ package typechecker
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -13,7 +14,7 @@ import (
 	"github.com/maggisk/rexlang/internal/types"
 )
 
-// This file gives every type impls of Show, Eq and Ord that nobody wrote. docs/derive-spec.md
+// This file gives every type impls of Show, Eq, Ord, Encode and Decode that nobody wrote. docs/derive-spec.md
 // says which types have which, and what they do.
 //
 // The rest of the checker treats them like those in the source. They are found by instance, and
@@ -28,11 +29,20 @@ import (
 //     something that they contain. Whether there is can depend on such a body, or on
 //     another derived impl. So it is only known at the end of the module, and has nothing to do
 //     with the order of anything.
-//  3. If evidence refers to the impl, makeImpl makes its method, and adds it to the module of
-//     the type. Evidence for what is in a value can refer to others, for which the same is done.
+//  3. If evidence refers to the impl, makeImpl makes its method, and adds it to the module that it
+//     belongs to. Evidence for what is in a value can refer to others, for which the same is done.
+//
+// The impl belongs to the module of the type or to that of the trait, whichever is checked later
+// (homeOf). For Show, Eq and Ord that is always the one of the type. Encode is in Std:Json, and
+// Std:Maybe comes before that, so Encode of a Maybe belongs to Std:Json. Everything
+// that an impl refers to is in one of the modules up to there: the types in its values are declared
+// before the type itself, and the impls for them stand with their type or with the trait.
 //
 // A type of another module can get its impl here too, if that module had no use for it. From
 // then on, the modules that are checked later use that one (program.derived).
+//
+// A derived Decode makes values without asking the module of the type, so for an opaque type only
+// that module can use it. See closed.
 //
 // Functions need care. There is no impl of Show for them that a program could use, but the derived
 // one of a type shows a function that is in a value as <function>. For that, the Prelude has one
@@ -93,10 +103,10 @@ func (tc *checker) head(key instanceKey, how *derive.Trait) *instance {
 	for i := range names {
 		names[i] = types.Letters(i)
 	}
-	inst.home = key.target.Type.Module
+	inst.home = tc.homeOf(key)
 	if info := tc.types[key.target.Type]; info != nil {
 		line, names = info.line, paramNames(info.Params)
-	} else if inst.home = tc.source.Prelude.ID; key.target.Type == symbol.Fun {
+	} else if key.target.Type == symbol.Fun {
 		names = []string{"a", "b"}
 	}
 	scheme := types.Scheme{Params: make([]*types.Param, len(names))}
@@ -108,6 +118,23 @@ func (tc *checker) head(key instanceKey, how *derive.Trait) *instance {
 	scheme.Ty = types.TCon{Sym: key.target.Type, Args: args}
 	inst.tree = &core.Impl{Trait: key.trait, Target: key.target, Scheme: scheme, Line: line, Derived: true}
 	return inst
+}
+
+// homeOf returns the module that a derived impl belongs to.
+func (p *program) homeOf(key instanceKey) *symbol.Module {
+	ofType, ofTrait := key.target.Type.Module, key.trait.Module
+	if ofType == nil { // a tuple or a function
+		return ofTrait
+	}
+	for _, m := range p.source.Modules {
+		switch m.ID {
+		case ofType:
+			return ofTrait // which is a later one, or the same
+		case ofTrait:
+			return ofType
+		}
+	}
+	return ofType
 }
 
 // shownFunction returns the impl that shows a function in a value as <function>. It is not among
@@ -149,8 +176,8 @@ func (tc *checker) shape(inst *instance) derive.Shape {
 func (tc *checker) ofValues(inst *instance, line int) []requirement {
 	var needs []requirement
 	for _, c := range tc.shape(inst).Ctors {
-		for _, arg := range c.Args {
-			needs = append(needs, requirement{trait: inst.trait.Sym, ty: arg, line: line, of: inst})
+		for i := range c.Args {
+			needs = append(needs, requirement{trait: inst.trait.Sym, ty: inst.how.Needs(c, i), line: line, of: inst})
 		}
 	}
 	return needs
@@ -162,7 +189,7 @@ func (f *finisher) makeImpl(inst *instance) {
 	tc := f.tc
 	method := inst.trait.Methods[0]
 	f.inDerived = true
-	body := inst.how.Method(tc.shape(inst), tc.source.Prelude, func(trait *symbol.Symbol, ty types.Type) core.Evidence {
+	body := inst.how.Method(tc.shape(inst), func(trait *symbol.Symbol, ty types.Type) core.Evidence {
 		return f.evidence(trait, ty, asker{}) // of a type without anything undecided
 	})
 	f.inDerived = false
@@ -234,7 +261,7 @@ func (tc *checker) findObstacle(s *requirementSolver, inst *instance) obstacle {
 						next.first = label
 					}
 				}
-				what, lacks, found := s.obstacleIn(at.inst.trait.Sym, arg, func(inst *instance) {
+				what, lacks, found := s.obstacleIn(at.inst.trait.Sym, at.inst.how.Needs(c, i), func(inst *instance) {
 					if !seen[inst] {
 						seen[inst] = true
 						next.inst = inst
@@ -349,6 +376,73 @@ func (tc *checker) cannotDerive(s *requirementSolver, inst *instance, ty types.T
 	return errorAt(line, "%s has no %s, because %s. %s", whole, trait, because, upperFirst(advice+somethingElse(inst.how)))
 }
 
+// closed reports that a use of an impl of Decode goes through the derived one of an opaque type of
+// another module. That would make values without the functions of the module, which can check something
+// first. The answer depends on who asks, so it has nothing to do with whether there is an impl.
+//
+// This follows derived impls to those that they need. One that somebody wrote is fine, whatever it
+// uses: that was looked at in the module that it is in. ty is only for the error, and what an impl needs of the
+// type arguments at a use is evidence of its own.
+func (tc *checker) closed(inst *instance, ty types.Type, line int) error {
+	if inst.trait == nil || inst.trait.Sym != tc.source.Json.Decode || inst.how == nil || tc.notClosed[inst] {
+		return nil
+	}
+	isClosed := func(inst *instance) bool {
+		info := tc.types[inst.target.Type]
+		return info != nil && info.Opaque && info.Sym.Module != tc.module.ID
+	}
+	type place struct {
+		inst *instance
+		way  []string // to it, with the names of types and fields
+	}
+	queue, seen := []place{{inst, []string{tc.print.Symbols(inst.target.Type)[0]}}}, map[*instance]bool{inst: true}
+	for len(queue) > 0 {
+		at := queue[0]
+		queue = queue[1:]
+		if isClosed(at.inst) {
+			of := at.inst.target.Type
+			name := tc.print.Symbols(of)[0]
+			advice := fmt.Sprintf("%s is opaque — its derived decoder would bypass the module's smart constructors. Define `impl Decode %s` in module %s to allow decoding.", name, of.Name, of.Module.Path)
+			if len(at.way) > 1 {
+				advice = fmt.Sprintf("%s cannot be decoded here, because it contains %s: %s. %s", tc.print.Type(ty), name, strings.Join(at.way, " -> "), advice)
+			}
+			return errorAt(line, "%s", advice)
+		}
+		for _, c := range tc.shape(at.inst).Ctors {
+			for i := range c.Args {
+				var follow func(ty types.Type)
+				follow = func(ty types.Type) {
+					con, ok := ty.(types.TCon)
+					if !ok || con.Sym == symbol.Never {
+						return
+					}
+					inner := tc.instance(at.inst.trait.Sym, con.Target())
+					if inner == nil {
+						return
+					}
+					if inner.how != nil && !seen[inner] {
+						seen[inner] = true
+						_, name := partOf(c, i) // not of a tuple, whose impl only has type parameters there
+						way := append(slices.Clip(at.way), name)
+						if isClosed(inner) {
+							way = append(way, tc.print.Symbols(con.Sym)[0])
+						}
+						queue = append(queue, place{inner, way})
+					}
+					for _, n := range inner.needs {
+						if n.trait == at.inst.trait.Sym {
+							follow(con.Args[n.argument])
+						}
+					}
+				}
+				follow(at.inst.how.Needs(c, i))
+			}
+		}
+	}
+	maps.Copy(tc.notClosed, seen)
+	return nil
+}
+
 // writeImpl returns advice to write an impl in one of some modules, or "" if none of them belongs to
 // the project.
 func (tc *checker) writeImpl(trait, of *symbol.Symbol, name string, homes ...*symbol.Module) string {
@@ -385,10 +479,7 @@ func (tc *checker) misplaced(d ast.ImplDecl, of types.TCon) error {
 	if home == nil {
 		return errorAt(0, "%s already has an impl of %s, as all built-in types do, so there cannot be another one", ty, d.TraitName)
 	}
-	verb, why, advice := "show", ":", ""
-	if how.Verb != "shown" {
-		verb = "compare"
-	}
+	verb, why, advice := how.Does, ":", ""
 	if tc.canDerive(instanceKey{d.Trait, of.Target()}, nil) {
 		why = ". The derived impl could already be in use there, and"
 	}
@@ -400,11 +491,6 @@ func (tc *checker) misplaced(d ast.ImplDecl, of types.TCon) error {
 }
 
 // somethingElse says what to do without an impl.
-func somethingElse(how *derive.Trait) string {
-	if how.Verb == "shown" {
-		return "show something else"
-	}
-	return "compare something else"
-}
+func somethingElse(how *derive.Trait) string { return how.Does + " something else" }
 
 func upperFirst(s string) string { return strings.ToUpper(s[:1]) + s[1:] }

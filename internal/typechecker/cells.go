@@ -127,9 +127,12 @@ import (
 // an impl could create a cell once it has the t, and return a function that keeps
 // it. The type does not tell, so checkImplMethod rejects such an impl.
 //
-// Derived impls (derive.go) need no attention. They do nothing before they have all arguments,
-// and then only use the same trait for what is in a value. So if they can create a cell, it is
-// through another impl, and because of that one the trait counts already.
+// Derived impls (derive.go) need no attention. They do nothing before they have all arguments. That
+// goes for decoder too, which has none: it is Decoder (\json -> ...), so evaluating it only makes a
+// function. When they run, they only use the same trait for what is in a value. So if they can create a
+// cell, it is through another impl, and because of that one the trait counts already.
+//
+// Card:decode is decodeString Card:decoder, so it counts as a mention of Decode.
 //
 // The trait's own variable is left out of this. As long as nobody has chosen it,
 // it belongs to an enclosing function, or x has a constraint on it. And it says
@@ -247,7 +250,7 @@ func (tc *checker) findCellMakers(more map[instanceKey]*instance) {
 				name(e.Sym)
 			case ast.TypeMember: // the type decides later which trait it is
 				for _, trait := range tc.traits {
-					if _, ok := trait.method(e.Member); ok {
+					if _, ok := trait.method(e.Member); ok || e.Member == "decode" && trait.Sym == tc.source.Json.Decode {
 						use(user, trait.Sym)
 					}
 				}
@@ -354,8 +357,8 @@ func (tc *checker) isValue(expr ast.Expr) bool {
 	return isBuilt(expr, func(head ast.Expr, args int) bool {
 		v, ok := head.(ast.Var)
 		if !ok {
-			method, err := tc.methodOf(head.(ast.TypeMember))
-			return err == nil && args == 0 && arity(method.scheme.Ty) > 0
+			method, isDecode, err := tc.methodOf(head.(ast.TypeMember))
+			return err == nil && !isDecode && args == 0 && arity(method.scheme.Ty) > 0
 		}
 		if v.Sym.Kind == symbol.Constructor {
 			return true

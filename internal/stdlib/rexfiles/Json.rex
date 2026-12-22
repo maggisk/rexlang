@@ -1,6 +1,8 @@
 import Std:String (endsWith, join, length, take)
 import Std:Maybe (Maybe, Just, Nothing)
 import Std:List (reverse)
+import Std:Map as Map
+import Std:Math (toFloat)
 import Std:Result (Result, Ok, Err)
 
 
@@ -198,6 +200,110 @@ test "stringify object" =
 test "escape in strings" =
     assert (stringify (JStr "say \"hi\"") == "\"say \\\"hi\\\"\"")
     assert (stringify (JStr "line1\nline2") == "\"line1\\nline2\"")
+
+
+-- # Encode
+
+
+-- | What can be written as JSON. Every type has an impl, unless its values contain a function or something of the host language, so
+-- nobody has to write one:
+--
+--     type Column = Todo | Done
+--     type Card = { id : Int, column : Column, due : Maybe Int }
+--
+--     encodeString (Card { id = 1, column = Todo, due = Nothing }) == "{\"id\": 1, \"column\": \"Todo\"}"
+--
+-- A record becomes an object, and a constructor without arguments a string if none of its type has any. Otherwise the name of the
+-- constructor is in "$tag", and the arguments are "0", "1" and so on. A tuple is an array, a Map an array of pairs, and a field that
+-- is Nothing is left out.
+--
+-- Std:Json.Decode reads all of that back. These are the only values that do not come back as they were:
+--
+--   - an Int beyond 9007199254740992 (2^53) or below -9007199254740992, because the numbers of Json are Floats
+--   - NaN and infinity, which become null. In a field that is a Maybe they come back as Nothing
+--   - a value that becomes more than 500 lists and objects inside each other: parse refuses that. A list is one level, however long it
+--     is, so [Step] is better than a type Steps = Done | Next Step Steps
+export trait Encode a where
+    encode : a -> Json
+
+-- | A value as JSON text.
+--
+--     encodeString [1, 2] == "[1, 2]"
+--     encodeString (Just "x") == "{\"$tag\": \"Just\", \"0\": \"x\"}"
+export
+encodeString : Encode a => a -> String
+encodeString x =
+    x |> encode |> stringify
+
+-- | A number of Json is a Float. That has every Int from -2^53 to 2^53, but beyond that only some, so another one is rounded here. The
+-- decoder of Int refuses numbers beyond it.
+impl Encode Int where
+    encode n =
+        JNum (toFloat n)
+
+impl Encode Float where
+    encode n =
+        JNum n
+
+impl Encode String where
+    encode s =
+        JStr s
+
+impl Encode Bool where
+    encode b =
+        JBool b
+
+impl Encode () where
+    encode _ =
+        JNull
+
+impl Encode Json where
+    encode json =
+        json
+
+impl Encode (List a) where
+    encode xs =
+        let rec each done items =
+            match items
+                when [] ->
+                    JArr (reverse done)
+                when [h|t] ->
+                    each (encode h :: done) t
+        in each [] xs
+
+impl Encode (Map.Map k v) where
+    encode m =
+        encode (Map.toList m)
+
+test "encode what is built in" =
+    assert (encode 42 == JNum 42.0)
+    assert (encodeString 0.5 == "0.5")
+    assert (encodeString "a\"b" == "\"a\\\"b\"")
+    assert (encodeString [true, false] == "[true, false]")
+    assert (encodeString () == "null")
+    assert (encodeString (JObj [("x", JNull)]) == "{\"x\": null}")
+    assert (encodeString (Map.fromList [("b", 2), ("a", 1)]) == "[[\"a\", 1], [\"b\", 2]]")
+
+test "encode other types" =
+    assert (encodeString (Just "x") == "{\"$tag\": \"Just\", \"0\": \"x\"}")
+    assert (encodeString [Nothing, Just 1] == "[{\"$tag\": \"Nothing\"}, {\"$tag\": \"Just\", \"0\": 1}]")
+    assert (encodeString (1, "x", LT) == "[1, \"x\", \"LT\"]")
+
+-- | Call a function from a place that needs little memory while it runs. Derived impls do that for types with many fields or
+-- constructors: a function in JavaScript needs stack for all its variables, also for those of branches that it does not take, and a
+-- value can have 500 levels.
+apart : (a -> b) -> a -> b
+apart f x =
+    f x
+
+-- | A field that is a Maybe in front of others: nothing at all, or the value as it is. For derived impls.
+optional : Encode a => String -> Maybe a -> [(String, Json)] -> [(String, Json)]
+optional key value rest =
+    match value
+        when Nothing ->
+            rest
+        when Just x ->
+            (key, encode x) :: rest
 
 
 -- # Encode helpers

@@ -223,6 +223,9 @@ func exportsOf(t *testing.T, source string) []export {
 			}
 			for _, m := range e.Methods {
 				value(m.Name)
+				if _, isFunction := m.Type.(ast.TyFun); !isFunction { // then nothing says which impl it is
+					exports[len(exports)-1].use = "Int:" + m.Name
+				}
 			}
 		case ast.TypeDecl:
 			if !e.Exported {

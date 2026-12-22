@@ -8,11 +8,6 @@
 #   Std:Module.name      using one export of a stdlib module
 #   path/File.rex: name  one test block of that file, compiled for the browser
 
-# Step 4: derived Encode and Decode
-
-derive/decode-what-was-encoded | both | 4 | no derived Encode and Decode
-derive/encode-plain-constructor | both | 4 | no derived Encode
-
 # Step 7: tooling
 
 commands/format-keeps-multiline-strings | native | 7 | formats the text inside the string too
