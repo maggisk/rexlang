@@ -163,6 +163,9 @@ already stores columns in SQLite and JSON.
 
 See section 5. Each gets its own short spec.
 
+- **5a. Effect lines and `<-` in `let`**: `let-spec.md`, accepted.
+- Patterns in lambdas and parameters, platform contracts, and the points below: to be discussed.
+
 ### Step 6 — Rebuild the libraries on top (M–L)
 
 1. **tea-rex:** move DOM calls to a JS companion file (supported since April but
