@@ -386,6 +386,9 @@ func (g *callGen) call(e libraryExport) (code string, err error) {
 			if c.Param == p && c.Trait == symbol.Num {
 				choices = []types.Type{types.TInt, types.TFloat}
 			}
+			if c.Param == p && c.Trait.Name == "Encode" {
+				choices = append(choices, types.TList(types.TFloat), types.TTuple([]types.Type{types.TString, types.TList(types.TTuple([]types.Type{types.TBool, types.TFloat})), types.TUnit}))
+			}
 		}
 		args[i] = choices[g.Intn(len(choices))]
 	}
@@ -484,13 +487,13 @@ func (g *callGen) decoderAndDocument(ty types.Type) (decoder, doc string) {
 	con := ty.(types.TCon)
 	switch nameOf(con.Sym) {
 	case "Int":
-		decoder, doc = "Decode.int", g.pick("5", "-12", "1e3", "0", "-0", "2.0")
+		decoder, doc = g.pick("Decode.int", "Int:decoder"), g.pick("5", "-12", "1e3", "0", "-0", "2.0", "9007199254740992", "-9007199254740994")
 	case "Float":
-		decoder, doc = "Decode.float", g.pick("5", "-1.25", "1e-7", "1E+21")
+		decoder, doc = g.pick("Decode.float", "Float:decoder"), g.pick("5", "-1.25", "1e-7", "1E+21")
 	case "Bool":
-		decoder, doc = "Decode.bool", g.pick("true", "false")
+		decoder, doc = g.pick("Decode.bool", "Bool:decoder"), g.pick("true", "false")
 	case "String":
-		decoder, doc = "Decode.string", g.pick(`""`, `"é"`, `"a\nb"`, `"\ud83d\ude00"`, `"\u0041"`, `"__proto__"`)
+		decoder, doc = g.pick("Decode.string", "String:decoder"), g.pick(`""`, `"é"`, `"a\nb"`, `"\ud83d\ude00"`, `"\u0041"`, `"__proto__"`)
 	case "List":
 		decoder, _ = g.decoderAndDocument(con.Args[0])
 		items := make([]string, g.Intn(4))

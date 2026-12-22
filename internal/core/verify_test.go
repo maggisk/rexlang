@@ -17,6 +17,7 @@ import (
 
 // everything uses every kind of node, pattern and evidence.
 const everything = `
+import Std:Json (encode)
 import Std:Maybe (Maybe, Just, Nothing)
 import Std:List (map)
 
@@ -56,6 +57,8 @@ first t =
 type Step = Step (Int -> Int)
 
 step = show (Step (\x -> x)) ++ show (1, "a")
+
+json = encode (Just 1)
 
 type Day = Monday | Tuesday Int | Wednesday Day | Thursday
 
@@ -514,6 +517,18 @@ func TestVerifyCatchesMistakes(t *testing.T) {
 			}
 			t.Error("there is no derived impl")
 		}, "it belongs to Std:Prelude"},
+		"an impl of a later trait in the module that needs it": {func(p *core.Program) {
+			for _, m := range p.Modules {
+				for i, step := range m.Steps {
+					if step.Impl != nil && step.Impl.Derived && step.Impl.Trait.Name == "Encode" && step.Impl.Target.Type.Name == "Maybe" {
+						m.Steps = slices.Delete(m.Steps, i, i+1)
+						p.Entries[0].Steps = slices.Insert(p.Entries[0].Steps, 0, step)
+						return
+					}
+				}
+			}
+			t.Error("there is no derived impl")
+		}, "it belongs to Std:Json"},
 		"an impl for functions": {func(p *core.Program) {
 			for _, m := range p.Modules {
 				for _, step := range m.Steps {
