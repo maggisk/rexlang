@@ -58,6 +58,7 @@ type finisher struct {
 	unclear, problems []error
 }
 
+// evidenceKey stands for a trait and a type, by the place where the type has its arguments.
 type evidenceKey struct {
 	trait, of *symbol.Symbol
 	args      *types.Type

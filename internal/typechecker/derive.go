@@ -401,6 +401,9 @@ func (tc *checker) closed(inst *instance, ty types.Type, line int) error {
 		way  []string // to it, with the names of types and fields
 	}
 	queue, seen := []place{{inst, []string{tc.print.Symbols(inst.target.Type)[0]}}}, map[*instance]bool{inst: true}
+	// Several impls can need the same of a type argument, and each of those too, so this would double with
+	// each level of a type
+	followed := map[evidenceKey]bool{}
 	for len(queue) > 0 {
 		at := queue[0]
 		queue = queue[1:]
@@ -434,7 +437,7 @@ func (tc *checker) closed(inst *instance, ty types.Type, line int) error {
 					if inner == nil {
 						return
 					}
-					if inner.how != nil && !seen[inner] {
+					if inner.how != nil && !seen[inner] && !tc.notClosed[inner] {
 						seen[inner] = true
 						_, name := partOf(c, i) // not of a tuple, whose impl only has type parameters there
 						way := append(slices.Clip(at.way), name)
@@ -443,6 +446,14 @@ func (tc *checker) closed(inst *instance, ty types.Type, line int) error {
 						}
 						queue = append(queue, place{inner, way})
 					}
+					if len(con.Args) == 0 {
+						return
+					}
+					key := evidenceKey{trait, con.Sym, &con.Args[0]}
+					if followed[key] {
+						return
+					}
+					followed[key] = true
 					for _, n := range inner.needs {
 						follow(n.trait, con.Args[n.argument])
 					}

@@ -62,15 +62,58 @@ func webOfImpls(n int) string {
 	return b.String()
 }
 
+// chainOfTypes returns a program of n types that each contain the one before, and
+// are encoded and decoded in that order.
+func chainOfTypes(n int) string {
+	var b strings.Builder
+	b.WriteString("import Std:Json (encodeString)\nimport Std:Json.Decode (DecodeError, decodeString, decoder)\nimport Std:Result (Result)\n\n")
+	content := "Int"
+	for i := range n {
+		fmt.Fprintf(&b, "type T%d = T%d %s\n\n", i, i, content)
+		content = fmt.Sprintf("T%d", i)
+		fmt.Fprintf(&b, "write%d : T%d -> String\nwrite%d x = encodeString x\n\n", i, i, i)
+		fmt.Fprintf(&b, "read%d : String -> Result T%d DecodeError\nread%d s = decodeString decoder s\n\n", i, i, i)
+	}
+	return b.String()
+}
+
+// deepType returns a program that shows a type of n levels, each of which needs two
+// impls of what is in it.
+func deepType(n int) string {
+	return `
+import Std:Json.Decode (decoder)
+
+type V a = V a
+
+impl Show (V a) where
+    show v =
+        match v
+            when V a ->
+                if a == a then show a else ""
+
+impl Eq (V a) where
+    eq v w =
+        match (v, w)
+            when (V a, V b) ->
+                if show a == show b then a == b else false
+
+type Deep = Deep ` + strings.Repeat("(V ", n) + "Int" + strings.Repeat(")", n) + `
+
+showDeep : Deep -> String
+showDeep x = show x
+`
+}
+
 // TestCheckingGrowsWithSize guards against copying or searching something that
 // grows with the program at every step. It compares how much is allocated for a
 // program and for one four times as large, which does not depend on the machine.
 // What the standard library takes is left out.
 func TestCheckingGrowsWithSize(t *testing.T) {
 	for name, program := range map[string]func(int) string{
-		"many functions": largeProgram,
-		"a long one":     longFunction,
-		"a web of impls": webOfImpls,
+		"many functions":                largeProgram,
+		"a long one":                    longFunction,
+		"a web of impls":                webOfImpls,
+		"types that contain each other": chainOfTypes,
 	} {
 		t.Run(name, func(t *testing.T) {
 			allocated := func(code string) float64 {
@@ -102,6 +145,20 @@ func TestLargeProgramIsFast(t *testing.T) {
 	}
 	if took := time.Since(start); took > 3*time.Second {
 		t.Errorf("checking 12,000 lines took %v", took)
+	}
+}
+
+// TestDeepTypeIsFast has a type for which the work would double with each level.
+func TestDeepTypeIsFast(t *testing.T) {
+	done := make(chan error, 1)
+	go func() { done <- typecheck(deepType(100)) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("checking a type of 100 levels does not end")
 	}
 }
 
