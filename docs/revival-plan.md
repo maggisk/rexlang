@@ -1,8 +1,8 @@
 # Rex revival plan
 
 Status, 2026-12-22: steps 0–4 (approved 2026-12-12) are **done**, in more than 250
-local commits on the `revival` branch here and 2 in tea-rex. Nothing is pushed or
-merged, so CI has not run yet. Step 5a is done too. The rest of steps 5–7
+local commits on the `revival` branch here and 2 in tea-rex. The branch was pushed on
+2026-12-22 as of the end of step 4, and CI passed. Nothing is merged. Step 5a is done too. The rest of steps 5–7
 needs more discussion and specs of its own first.
 
 Of the appendix, only `rex fmt` on a `"""` string is left (step 7, in
