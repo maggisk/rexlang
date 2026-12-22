@@ -4,7 +4,8 @@
 package formatter
 
 import (
-	"sort"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -12,7 +13,7 @@ import (
 //   - Removes trailing whitespace
 //   - Converts tabs to 4-space indentation
 //   - Normalizes blank lines (max 2 consecutive)
-//   - Sorts import blocks alphabetically
+//   - Sorts import blocks alphabetically, unless an import takes several lines
 //   - Ensures file ends with a single newline
 func Format(src string) string {
 	lines := strings.Split(src, "\n")
@@ -73,7 +74,9 @@ func sortImports(lines []string) []string {
 				block = append(block, lines[i])
 				i++
 			}
-			sort.Strings(block)
+			if !slices.ContainsFunc(block, goesOn) {
+				slices.Sort(block)
+			}
 			result = append(result, block...)
 		} else {
 			result = append(result, lines[i])
@@ -87,3 +90,9 @@ func isImportLine(line string) bool {
 	trimmed := strings.TrimSpace(line)
 	return strings.HasPrefix(trimmed, "import ")
 }
+
+// wholeImport matches an import that ends in its line.
+var wholeImport = regexp.MustCompile(`^\s*import\s+[^\s()]+\s*(\([^()-]*\)|as\s+\w+)\s*(--.*)?$`)
+
+// goesOn reports whether an import needs the line after it, so that it cannot be moved alone.
+func goesOn(line string) bool { return !wholeImport.MatchString(line) }
