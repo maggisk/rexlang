@@ -348,7 +348,7 @@ impl Describable Int where
     describe n = "the number " ++ show n
 ```
 
-Every type has impls of `Show`, `Eq` and `Ord` from the start:
+Every type has impls of `Show`, `Eq` and `Ord` from the start, and of `Encode` and `Decode` for [JSON](#json):
 
 ```
 type Column = Todo | Doing Int | Done
@@ -410,7 +410,7 @@ show (parse "12")       -- Error: cannot tell which impl of Parse 'parse' needs 
 
 Such a choice can be passed on to callers. `two s = [parse s, parse s]` has the type `Parse a => String -> [a]`, and each use of `two` decides which `parse` runs.
 
-That can also matter for a method that takes a value. `show []` is fine: whatever is in the list, there is none to show. But if a trait has both `encode : a -> String` and `decode : String -> a`, an impl for lists can need an impl for what is in them even if they are empty. So `encode []` is an error, until something says what kind of list it is.
+That can also matter for a method that takes a value. `show []` is fine: whatever is in the list, there is none to show. But if a trait has both `write : a -> String` and `read : String -> a`, an impl for lists can need an impl for what is in them even if they are empty. So `write []` is an error, until something says what kind of list it is.
 
 A definition without parameters has one value, so its uses have to agree about the type. It can still be used with every type if nothing has to be worked out for it, or if no trait is involved:
 
@@ -565,7 +565,7 @@ s = toString email                  -- OK: exported accessor
 x = Email "hack"                    -- Error: the type Email is opaque
 ```
 
-Works with both ADTs and records. For opaque records, field access (`.field`) is also blocked.
+Works with both ADTs and records. For opaque records, field access (`.field`) is also blocked. Everybody can show, compare and encode the values, but only the module itself can decode them, because a derived decoder does not know what `make` checks. With an `impl Decode Email` in the module, everybody can.
 
 ### Entry point
 
@@ -613,6 +613,51 @@ import Std:IO (readFile)
 import Std:Result (withDefault)
 
 contents = withDefault "" (readFile "data.txt")
+```
+
+### JSON
+
+Every type can be written and read as JSON, on both targets in the same way:
+
+```
+import Std:Json (encodeString)
+
+type Column = Todo | Doing | Done
+type Card = { id : Int, title : String, column : Column, due : Maybe Int }
+
+encodeString (Card 1 "Docs" Done Nothing)
+-- {"id": 1, "title": "Docs", "column": "Done"}
+
+Card:decode "{\"id\": 1, \"title\": \"Docs\", \"column\": \"Done\"}"
+-- Ok (Card 1 "Docs" Done Nothing)
+
+Card:decode "{\"id\": 1, \"title\": \"Docs\", \"column\": \"Gone\"}"
+-- an Err, for which errorToString says
+-- column: expected one of the constructors Todo, Doing, Done, but got "Gone"
+```
+
+A record is an object, and a list or tuple an array. A type in which no constructor has arguments is a string, any other an object with the constructor in `$tag`: `{"$tag": "Rgb", "0": 1, "1": 2, "2": 3}`. A field that is a `Maybe` is left out for `Nothing`, and can be missing or `null` when it is read. Fields that a type does not have are ignored. [The spec](docs/derive-spec.md#5-wire-format) has all of it.
+
+What was written comes back the same, except for an `Int` beyond 2^53, a `Float` that is NaN or infinite, and values that are more than 500 levels deep. A list is one level, however long it is.
+
+`encode` and `decoder` are methods of the traits `Encode` and `Decode`. An impl of your own, in the module of the type, takes the place of the derived one:
+
+```
+import Std:Json (Encode, JStr)
+import Std:Json.Decode (Decode, map, string)
+
+impl Encode Color where
+    encode color = JStr (colorToString color)
+
+impl Decode Color where
+    decoder = map colorFromString string
+```
+
+Which `decoder` you get follows from the type, so it also works in a function for any type, and together with decoders that you write:
+
+```
+load : Decode a => String -> Result [a] DecodeError
+load text = decodeString (field "items" decoder) text
 ```
 
 ### Actors
@@ -727,8 +772,8 @@ A function gives the same in a native program and in a browser, but for what com
 | `Std:Maybe` | `Maybe`, `Just`, `Nothing`, `isNothing`, `isSome`, `fromMaybe`, `map`, `andThen`, `withDefault`, `filter`, `orElse` |
 | `Std:Result` | `Ok`/`Err`, `map`, `mapErr`, `andThen`, `withDefault`, `isOk`, `isErr`, `try` (catch div/mod by zero), `RuntimeError` ADT |
 | `Std:Convert` | `toResult` (Maybe→Result), `toMaybe` (Result→Maybe), `fromMaybe` (Maybe→Result) |
-| `Std:Json` | `parse` (String → Result Json String, where the error says line and column, and objects keep their order), `stringify` (Json → String), `encodeNull`, `encodeBool`, `encodeNum`, `encodeStr`, `encodeArr`, `encodeObj`, `getField`; `type Json = JNull \| JBool Bool \| JStr String \| JNum Float \| JArr [Json] \| JObj [(String, Json)]` |
-| `Std:Json.Decode` | Elm-style decoder combinators: `decodeString`, `field`, `at`, `index`, `string`, `int`, `float`, `bool`, `null`, `list`, `dict`, `map`, `map2`, `decode`, `with`, `andThen`, `oneOf`, `maybe`, `succeed`, `fail`; structured `DecodeError` record with path tracking; `errorToString` |
+| `Std:Json` | `parse` (String → Result Json String, where the error says line and column, and objects keep their order), `stringify` (Json → String), `encodeNull`, `encodeBool`, `encodeNum`, `encodeStr`, `encodeArr`, `encodeObj`, `getField`; the trait `Encode`, which every type has, and `encodeString`; `type Json = JNull \| JBool Bool \| JStr String \| JNum Float \| JArr [Json] \| JObj [(String, Json)]` |
+| `Std:Json.Decode` | Elm-style decoder combinators: `decodeString`, `field`, `at`, `index`, `string`, `int`, `float`, `bool`, `null`, `list`, `dict`, `map`, `map2`, `decode`, `with`, `andThen`, `oneOf`, `maybe`, `succeed`, `fail`; structured `DecodeError` record with path tracking; `errorToString`; the trait `Decode` with `decoder`, which every type has |
 | `Std:String` | `length`, `toUpper`, `toLower`, `trim`, `split`, `join`, `toString`, `contains`, `startsWith`, `endsWith`, `isEmpty`, `charAt`, `substring`, `indexOf`, `replace`, `take`, `drop`, `repeat`, `padLeft`, `padRight`, `words`, `lines`, `charCode`, `fromCharCode`, `parseInt`, `parseFloat`, `dedent` |
 | `Std:Math` | `fromInt`, `toFloat`, `abs`, `min`, `max`, `pow`, `sqrt`, trig, `log`, `exp`, `pi`, `e`, `clamp`, `degrees`, `radians`, `logBase` |
 | `Std:IO` | `print`, `println`; only native: `readLine`, `fileExists`, and `readFile`, `writeFile`, `appendFile`, `listDir` (return `Result`) |
@@ -756,7 +801,7 @@ A function gives the same in a native program and in a browser, but for what com
 | `examples/list.rex` | List stdlib |
 | `examples/tuple.rex` | Tuples and destructuring |
 | `examples/mutual_recursion.rex` | Mutual recursion (auto-detected) |
-| `examples/derive.rex` | Showing, comparing and ordering types without writing impls |
+| `examples/derive.rex` | Showing, comparing and ordering types, and their JSON, without writing impls |
 | `examples/traits.rex` | Traits, parameterized instances, and compile-time constraint tracking |
 | `examples/map.rex` | `Std:Map` sorted map |
 | `examples/interpolation.rex` | String interpolation with `${expr}` |
@@ -819,6 +864,7 @@ make test                                        # everything; needs Node.js
 ### Stdlib
 
 - [x] JSON — `Std:Json` with ADT, `parse`/`stringify`, encode/decode helpers
+- [x] JSON of every type without code — `encodeString`, `Card:decode`, `decoder`
 - [x] JSON decoder combinators — `Std:Json.Decode` with Elm-style `field`, `map2`, `oneOf`, `andThen`, `list`, `dict`, `maybe`
 - [x] TCP networking — `Std:Net` with `tcpListen`, `tcpAccept`, `tcpConnect`, `tcpRead`, `tcpWrite`, `tcpClose`, `tcpCloseListener`
 - [x] Random numbers — `Std:Random` with pure seed-based API and actor facade; `randomInt`, `randomFloat`, `randomBool`, `shuffle`
