@@ -219,6 +219,9 @@ func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*bind
 			tc.locals[d.sym] = local{binding: &binding{scheme: types.Scheme{Ty: tys[i]}, mentions: &mentions[i]}}
 		}
 	}
+	if tc.level == 1 {
+		tc.group, tc.groupTypes = defs, tys
+	}
 	trees := make([]*core.Binding, len(defs))
 	for i, d := range defs {
 		why := because{kind: becauseRecursive, name: d.label()}
@@ -244,6 +247,9 @@ func (tc *checker) inferDefinitions(defs []*definition, recursive bool) ([]*bind
 	}
 	for i, d := range defs {
 		tc.keepOneType(d, tys[i])
+	}
+	if err := tc.decideLines(tc.level); err != nil {
+		return nil, nil, err
 	}
 	bindings := tc.generalize(tys)
 	if tc.level == 0 {
@@ -338,6 +344,9 @@ func (tc *checker) generalize(tys []types.Type) []*binding {
 func (tc *checker) finishFrame() error {
 	tc.level = 0
 	if err := tc.finishBody(); err != nil {
+		return err
+	}
+	if err := tc.decideLines(tc.level); err != nil {
 		return err
 	}
 	return tc.finishNumbers()
@@ -449,11 +458,11 @@ func (tc *checker) checkTest(test *resolve.Test) (core.Expr, error) {
 	tc.startFrame()
 	tc.level = 1
 	var steps []testStep
-	for _, expr := range test.Body {
+	for i, expr := range test.Body {
 		if _, ok := expr.(ast.Import); ok {
 			continue // the names are resolved
 		}
-		step, err := tc.checkTestStep(expr)
+		step, err := tc.checkTestStep(expr, test.Lines[i])
 		if err != nil {
 			return nil, diag.AtLine(err, ast.LineOf(expr))
 		}
@@ -493,7 +502,7 @@ type testStep struct {
 	value  core.Expr
 }
 
-func (tc *checker) checkTestStep(expr ast.Expr) (step testStep, err error) {
+func (tc *checker) checkTestStep(expr ast.Expr, line int) (step testStep, err error) {
 	switch e := expr.(type) {
 	case ast.Let:
 		if step.at = e.At; e.InExpr == nil {
@@ -511,7 +520,7 @@ func (tc *checker) checkTestStep(expr ast.Expr) (step testStep, err error) {
 			return step, err
 		}
 	}
-	if step.value, err = tc.checkEffect(expr, 0, true); err == nil {
+	if step.value, err = tc.checkEffect(expr, line, true); err == nil {
 		step.at = step.value.Place()
 	}
 	return step, err
@@ -545,6 +554,9 @@ func unknowns(ty types.Type) []*types.Var {
 // decided by finishTrees, because it can still turn out that it has to be a number.
 func (tc *checker) finishTypes() error {
 	tc.startFrame()
+	if err := tc.decideLines(-1); err != nil {
+		return err
+	}
 	for _, u := range tc.unfinished {
 		tc.line = u.def.line
 		for _, v := range unknowns(u.binding.scheme.Ty) {

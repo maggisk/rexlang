@@ -14,6 +14,33 @@ import (
 
 // This file checks x <- e in a let. See docs/let-spec.md.
 
+// ending is one of the two types that <- is for: the constructor with the value, and the one that ends
+// the let.
+type ending struct {
+	sym       *symbol.Symbol // the type
+	good, bad *symbol.Symbol
+	hasError  bool // bad has an argument, which is the second one of the type
+}
+
+func (tc *checker) endings() [2]ending {
+	e := tc.source.Endings
+	return [2]ending{{e.Result, e.Ok, e.Err, true}, {e.Maybe, e.Just, e.Nothing, false}}
+}
+
+// endingOf says which of them a type is, or returns nil.
+func (tc *checker) endingOf(ty types.Type) *ending {
+	con, ok := tc.prune(ty).(types.TCon)
+	if !ok {
+		return nil
+	}
+	for _, end := range tc.endings() {
+		if end.sym != nil && end.sym == con.Sym {
+			return &end
+		}
+	}
+	return nil
+}
+
 // of returns the type with a value, and with the error of another one of the same type.
 func (e *ending) of(value types.Type, like types.Type) types.TCon {
 	args := []types.Type{value}
@@ -42,14 +69,7 @@ func (tc *checker) checkBind(e ast.Bind, want expected) (core.Expr, error) {
 	if e.InExpr == nil {
 		return nil, errorAt(0, noIn)
 	}
-	this := &arrow{text: "'" + strings.Join(ast.PatternNames(e.Pat), ", ") + " <- ...'"}
-	switch pat := e.Pat.(type) {
-	case ast.PVar:
-	case ast.PWild:
-		this.text = "'_ <- ...'"
-	default:
-		this.text = fmt.Sprintf("'(%s) <- ...'", strings.Join(ast.PatternNames(pat), ", "))
-	}
+	this := &arrow{text: "'" + patternText(e.Pat) + " <- ...'"}
 	value, ty, err := tc.infer(e.Body)
 	if err != nil {
 		return nil, err
@@ -106,6 +126,37 @@ func (tc *checker) checkBind(e ast.Bind, want expected) (core.Expr, error) {
 	return &core.Match{Node: node(result, e.At), Scrutinee: value, Arms: []core.Arm{good, bad}}, nil
 }
 
+// patternText returns what to call the left side of a line. A pattern is only written out if it is short.
+func patternText(pat ast.Pattern) string {
+	switch p := pat.(type) {
+	case ast.PVar:
+		return p.Name
+	case ast.PWild:
+		return "_"
+	case ast.PUnit:
+		return "()"
+	case ast.PTuple:
+		parts := make([]string, len(p.Pats))
+		for i, part := range p.Pats {
+			if parts[i] = patternText(part); parts[i][0] == '(' {
+				return "(...)"
+			}
+		}
+		return "(" + strings.Join(parts, ", ") + ")"
+	}
+	return "(...)"
+}
+
+// settled returns a type, after working out what can be known about it by now.
+func (tc *checker) settled(ty types.Type) (types.Type, error) {
+	if _, unknown := tc.prune(ty).(*types.Var); unknown && len(tc.fields) > 0 {
+		if err := tc.settleFields(false); err != nil {
+			return nil, err
+		}
+	}
+	return tc.prune(ty), nil
+}
+
 // expectedEnding decides whether something is a Result or a Maybe that does not say so itself. Then the type
 // that the let must have does, because that is the same one.
 func (tc *checker) expectedEnding(this *arrow, ty types.Type, want expected, line int) (*ending, error) {
@@ -127,13 +178,17 @@ func (tc *checker) expectedEnding(this *arrow, ty types.Type, want expected, lin
 		}
 		return end, nil
 	}
-	if o, unknown := outer.(*types.Var); !unknown || o.Rigid != "" {
+	o, unknown := outer.(*types.Var)
+	if !unknown || o.Rigid != "" {
 		return nil, errorAt(line, "%s passes an Err or a Nothing on, so this let has to give a Result or a Maybe, but here it must be %s. Use 'match' instead", this.text, tc.print.Type(outer))
 	}
 	advice := "Move the line into a definition of its own that has a signature"
-	if tc.current < len(tc.definitions) {
-		if d := tc.definitions[tc.current]; d.sig == nil {
+	for i, d := range tc.group {
+		// A signature only says something about what is in the type of the definition, and not about the
+		// parameters of a function inside
+		if in := unknowns(tc.groupTypes[i]); slices.Contains(in, v) || slices.Contains(in, o) {
 			advice = fmt.Sprintf("Say it in a signature for '%s'", d.label())
+			break
 		}
 	}
 	return nil, errorAt(line, "nothing says here whether the right side of %s is a Result or a Maybe. %s, or use 'match' instead", this.text, advice)

@@ -159,6 +159,7 @@ type checker struct {
 	loose        []looseTree                    // what is in no definition
 	cellTraits   map[*symbol.Symbol]*cellSource // traits of which an impl can create cells, see cells.go
 	warnings     []*diag.Diagnostic
+	lines        []effectLine // those of which the type is not known yet, see decideLines
 
 	// The types that have a name here, and the records among them by field name.
 	// See recordsWith
@@ -192,7 +193,10 @@ type frame struct {
 	fields  []*fieldUse  // fields of records of a type that is not known yet
 	numbers []*types.Var // what has to be a number
 	asked   []asked      // what operators and strings need, see ask
-	cells   *cellSource  // a name was mentioned that can create cells, see cells.go
+	// The definitions at top level that are being inferred, and their types
+	group      []*definition
+	groupTypes []types.Type
+	cells      *cellSource // a name was mentioned that can create cells, see cells.go
 }
 
 // startFrame starts with a new group, method or test.

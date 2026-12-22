@@ -52,6 +52,40 @@ func TestErrorsOfLines(t *testing.T) {
 		{"no argument in a test", "test \"t\" =\n    println", 2,
 			"this line does nothing, because it only gives a function: a -> (). Is an argument missing? If not, ignore it with let _ = ..."},
 
+		{"a let in a test", "test \"t\" =\n    assert true\n    let\n        x = 1\n        y = 2\n    in x == y", 3,
+			"this line gives a Bool, and nothing looks at it. Write 'assert' before it to check that it is true, or ignore it with let _ = ..."},
+		{"an if in a test", "test \"t\" =\n    assert true\n    if true then\n        1 == 2\n    else\n        false", 3,
+			"this line gives a Bool, and nothing looks at it. Write 'assert' before it to check that it is true, or ignore it with let _ = ..."},
+		{"a match in a test", "test \"t\" =\n    assert true\n    match 1\n        when 1 ->\n            readFile \"a\"\n        when _ ->\n            Err \"\"", 3,
+			"this line gives Result String String, and nothing looks at it. Handle the Err with 'match', or ignore it with let _ = ..."},
+		{"parentheses around a let in a test", "test \"t\" =\n    (\n        let\n            x = 1\n        in x == 2)", 2,
+			"this line gives a Bool, and nothing looks at it. Write 'assert' before it to check that it is true, or ignore it with let _ = ..."},
+
+		// --- Lines with a type that something else decides, before or after them ---
+		{"recursion, before the base case", "go xs =\n    match xs\n        when [x|rest] ->\n            let\n                println x\n                go rest\n            in Ok 1\n        when [] ->\n            Err \"empty\"", 6, ignored("Result Int String", "Err")},
+		{"recursion, after the base case", "go xs =\n    match xs\n        when [] ->\n            Err \"empty\"\n        when [x|rest] ->\n            let\n                println x\n                go rest\n            in Ok 1", 8, ignored("Result a String", "Err")},
+		{"recursion in an if", "serve n =\n    if n > 0 then\n        let serve (n - 1)\n        in Ok n\n    else\n        Err \"\"", 3, ignored("Result Int String", "Err")},
+		{"nothing but recursion", "loop n =\n    let loop (n - 1)\n    in Ok n", 2, ignored("Result Int a", "Err")},
+		{"two functions", "save n =\n    if n > 9 then\n        Err \"full\"\n    else\n        Err (flush n)\n\nflush n =\n    let save n\n    in \"\"", 8, ignored("Result a String", "Err")},
+		{"two functions, the other way round", "flush n =\n    let save n\n    in \"\"\n\nsave n =\n    if n > 9 then\n        Err (flush n)\n    else\n        Err \"full\"", 2, ignored("Result a String", "Err")},
+		{"two local functions", "f x =\n    let rec\n        flush n =\n            let save n\n            in \"\"\n        and save n = if n > 9 then Err (flush n) else Err \"full\"\n    in flush x", 4, ignored("Result a String", "Err")},
+		{"a local function decided by the outer one", "f g =\n    let\n        h x =\n            let g x\n            in x\n        _ = h 1\n    in readFile (g 2)", 4, unused("String")},
+		{"a lambda, by its argument", "import Std:List (map)\n\nf =\n    map (\\x -> let x in 1) [1.5]", 4, unused("Float")},
+		{"a lambda, by the next argument", "both f x = f x\n\nf =\n    both (\\x -> let x in 1) \"a\"", 4, unused("String")},
+		{"a general local function does not wait for its uses", "f =\n    let\n        g = \\x -> let x in x\n    in g 1 + 1.5", 4, "argument 1 of 'g' must be (), but this is Int"},
+		{"an actor, by its message", "import Std:Process (spawn, receive)\n\ncell = spawn \\me ->\n    let receive me\n    in ()\n\nmain _ =\n    let send cell 1\n    in 0", 4, unused("Int")},
+		{"a general function in a test", "test \"t\" =\n    let f = \\g -> let g 1 in g 2\n    assert (f (\\n -> n == 1))", 3, "the function that is argument 1 of 'f' must return (), but this is Bool"},
+		{"a number, afterwards", "f g =\n    let\n        g 1\n        x = g 2 + 1\n    in 0", 3, unused("Int")},
+		{"a number, before", "f g =\n    let\n        x = g 2 + 1\n        g 1\n    in 0", 4, unused("Int")},
+		{"a number, by a Float", "f g =\n    let\n        g 1\n        x = g 2 + 1.5\n    in 0", 3, unused("Float")},
+		{"any number", "f x =\n    let x + x\n    in 0", 2, unused("Int")},
+		{"a trait, afterwards", "trait Loud a where\n    shout : a -> String\n\nf g =\n    let g 1\n    in shout (g 2)", 5, unused("something with Loud, which () does not have")},
+		{"a trait, before", "trait Loud a where\n    shout : a -> String\n\nf g =\n    let\n        x = shout (g 2)\n        g 1\n    in x", 7, unused("something with Loud, which () does not have")},
+		{"a field, afterwards", "type A = { run : Int }\n\ntype B = { run : String, more : Int }\n\nf r =\n    let\n        r.run\n        x = r.more\n    in 0", 7, unused("String")},
+		{"a line before an arrow", "f : (Int -> a) -> Result Int String\nf g = Ok 1\n\nh g =\n    let\n        g 1\n        x <- g 2\n    in readFile x", 7,
+			"nothing says here whether the right side of 'x <- ...' is a Result or a Maybe. Say it in a signature for 'h', or use 'match' instead"},
+		{"a line before an arrow that is known", "h g =\n    let\n        g 1\n        _ <- readFile \"a\"\n        x <- g 2\n    in readFile x", 3, ignored("Result String String", "Err")},
+
 		// --- What comes after <- ---
 		{"no Result", "f p =\n    let x <- readFile p\n    in x", 3,
 			"'x <- ...' passes an Err on, so what comes after it has to give a Result too, but this is String. Should it be Ok ...?"},
@@ -101,11 +135,25 @@ func TestErrorsOfLines(t *testing.T) {
 			"nothing says here whether the right side of 'x <- ...' is a Result or a Maybe. Say it in a signature for 'f', or use 'match' instead"},
 		{"nobody knows, in a local function", "f : Int -> Result Int Int\nf n =\n    let\n        g h =\n            let x <- h n\n            in Ok x\n    in g (\\x -> Ok x)", 5,
 			"nothing says here whether the right side of 'x <- ...' is a Result or a Maybe. Move the line into a definition of its own that has a signature, or use 'match' instead"},
+		{"nobody knows, in a local function without a signature around it", "f n =\n    let\n        g h =\n            let x <- h n\n            in Ok x\n    in g (\\x -> Ok x)", 4,
+			"nothing says here whether the right side of 'x <- ...' is a Result or a Maybe. Move the line into a definition of its own that has a signature, or use 'match' instead"},
+		{"nobody knows, in a lambda", "import Std:List (foldl)\n\nmain _ =\n    let r = foldl (\\acc x -> let a <- acc in Ok (a + x)) (Ok 0) [1]\n    in 0", 4,
+			"nothing says here whether the right side of 'a <- ...' is a Result or a Maybe. Move the line into a definition of its own that has a signature, or use 'match' instead"},
+		{"nobody knows, in a lambda, but the parameter is from outside", "import Std:List (map)\n\nf g = map (\\n -> let a <- g n in Ok a) [1]", 3,
+			"nothing says here whether the right side of 'a <- ...' is a Result or a Maybe. Say it in a signature for 'f', or use 'match' instead"},
+		{"nobody knows, and another definition decides", "f n =\n    let text = show (let x <- g n in Ok (x + 1))\n    in text\n\ng n = if f n == \"\" then Ok 1 else Err 2", 2,
+			"nothing says here whether the right side of 'x <- ...' is a Result or a Maybe. Say it in a signature for 'g', or use 'match' instead"},
 		{"nobody knows, but no Result fits", "f : Int -> Int\nf n =\n    let x <- error \"no\"\n    in 2", 3,
 			"'x <- ...' passes an Err or a Nothing on, so this let has to give a Result or a Maybe, but here it must be Int. Use 'match' instead"},
 		{"the name of the line itself", "f p =\n    let x <- readFile x\n    in Ok x", 2, "unbound variable: x"},
 		{"a pattern that does not match all", "f p =\n    let (Just x) <- Ok (Just p)\n    in Ok x", 2,
 			"the pattern before '<-' does not match every value, for example not Nothing. Use 'match' to say what happens then"},
+		{"a pattern in a pattern", "f p =\n    let (_, (b, _)) <- p\n    in 1", 2,
+			"nothing says here whether the right side of '(...) <- ...' is a Result or a Maybe. Say it in a signature for 'f', or use 'match' instead"},
+		{"a tuple", "f p =\n    let (_, b) <- Ok (p, 1)\n    in b", 3,
+			"'(_, b) <- ...' passes an Err on, so what comes after it has to give a Result too, but this is Int. Should it be Ok ...?"},
+		{"no in", "f x = (let println x)", 1, "this let has no 'in': write 'in', and then what the let gives"},
+		{"no in after an arrow", "f x =\n    let\n        let y <- x\n        println 1\n    in 1", 3, "this let has no 'in': write 'in', and then what the let gives"},
 		{"a pattern of another type", "f p =\n    let (x, y) <- Ok \"a\"\n    in Ok x", 2, "pattern type mismatch: the value is String, but the pattern matches (a, b)"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -113,6 +161,15 @@ func TestErrorsOfLines(t *testing.T) {
 			checkError(t, err, strings.Count(letImports, "\n")+tt.line, tt.want)
 		})
 	}
+}
+
+// ignored is the error for a line that gives a Result or a Maybe, and unused that for another type.
+func ignored(ty, bad string) string {
+	return "this line gives " + ty + ", and nothing looks at it. Handle the " + bad + " with 'match', pass the " + bad + " on with _ <- ..., or ignore it with _ = ..."
+}
+
+func unused(ty string) string {
+	return "this line gives " + ty + ", and nothing looks at it. A line without a name has to give (). Give it a name with x = ..., or ignore it with _ = ..."
 }
 
 func checkError(t *testing.T, err error, line int, want string) {
@@ -183,6 +240,52 @@ func TestTypesOfLines(t *testing.T) {
 				t.Errorf("got %s, want %s", got, tt.want)
 			}
 		})
+	}
+}
+
+// The advice about <- on something unknown works.
+func TestSignaturesForArrows(t *testing.T) {
+	for _, code := range []string{
+		"f : (Int -> Maybe a) -> Maybe a\nf g =\n    let x <- g 1\n    in Just x",
+		"f n =\n    let text = show (let x <- g n in Ok (x + 1))\n    in text\n\ng : Int -> Result Int Int\ng n = if f n == \"\" then Ok 1 else Err 2",
+		"import Std:List (map)\n\nf : (Int -> Maybe Int) -> [Maybe Int]\nf g = map (\\n -> let a <- g n in Just a) [1]",
+		"import Std:List (foldl)\n\nf _ = foldl add (Ok 0) [1]\n\nadd : Result Int String -> Int -> Result Int String\nadd acc x = let a <- acc in Ok (a + x)",
+	} {
+		if _, err := checkWith(nil, letImports+code+"\n"); err != nil {
+			t.Errorf("%v\nin\n%s", err, code)
+		}
+	}
+}
+
+// Which arm, branch or function comes first makes no difference for a line of which the type is known later.
+func TestOrderOfUndecidedLines(t *testing.T) {
+	for _, tt := range []struct {
+		parts []string
+		join  string
+		start string
+		end   string
+	}{
+		{[]string{"\n        when 0 ->\n            Err \"no\"", "\n        when 1 ->\n            let f 0 {here}\n            in Ok 1", "\n        when _ ->\n            f (n - 1)"}, "", "f n =\n    match n", ""},
+		{[]string{"a n = if n == 0 then Err (b n) else Err \"\"", "b n = let a n {here}\n      in \"\"", "c n = if n == 0 then b n else c (n - 1)"}, "\n\n", "", ""},
+		{[]string{"        g 1 {here}\n", "        x = g 2 + 1\n", "        println (g 3)\n"}, "", "f g =\n    let\n", "    in 0"},
+	} {
+		for _, order := range [][]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
+			code := letImports + tt.start
+			for i, j := range order {
+				if i > 0 {
+					code += tt.join
+				}
+				code += tt.parts[j]
+			}
+			code += tt.end + "\n"
+			line := strings.Count(code[:strings.Index(code, "{here}")], "\n") + 1
+			_, err := checkWith(nil, strings.Replace(code, "{here}", "", 1))
+			if err == nil {
+				t.Errorf("no error in\n%s", code)
+			} else if d := diag.Of(err); d.Line != line || !strings.HasPrefix(d.Msg, "this line gives ") {
+				t.Errorf("line %d: %s\nin\n%s", d.Line, d.Msg, code)
+			}
+		}
 	}
 }
 

@@ -12,63 +12,101 @@ import (
 
 // This file checks lines that only do something, in a let and in a test. See docs/let-spec.md.
 
-const noIn = "this let has no 'in': write 'in' and what to do with the definition"
+const noIn = "this let has no 'in': write 'in', and then what the let gives"
 
-// checkEffect checks a line of a let or of a test that only does something. Its value is lost, so it
-// has to be (). ofTest says that the line is not in a let. A line of zero means the one that it starts in.
+// effectLine is a line of a let or of a test that only does something. Its value is lost, so it has to
+// be ().
+type effectLine struct {
+	ty      types.Type
+	line    int
+	ofTest  bool // it is not in a let
+	current int  // see checker.current
+}
+
+// checkEffect checks such a line. If nothing before it says what it gives, something after it can, such as
+// another arm of a function that uses itself. Then the line waits for that, see decideLines.
 func (tc *checker) checkEffect(e ast.Expr, line int, ofTest bool) (core.Expr, error) {
 	tree, ty, err := tc.infer(e)
 	if err != nil {
 		return nil, err
 	}
-	if line == 0 {
-		line = int(tree.Place().Line)
-	}
-	if ty, err = tc.settled(ty); err != nil {
-		return nil, err
-	}
-	if v, ok := ty.(*types.Var); ok && v.Rigid == "" && !slices.Contains(v.Traits, symbol.Num) {
-		if c := tc.unify(v, types.TUnit); c != nil {
-			return nil, tc.explain(c, expected{ty: types.TUnit}, types.TUnit, e)
-		}
+	l := effectLine{ty, line, ofTest, tc.current}
+	if v, ok := tc.prune(ty).(*types.Var); ok && v.Rigid == "" {
+		tc.lines = append(tc.lines, l)
 		return tree, nil
+	}
+	return tree, tc.decideLine(l)
+}
+
+// decideLines checks the lines that have waited. What is still not known, and belongs to a deeper level than
+// this one, becomes (). That has to come before generalize. The others wait for a definition further out, or for the
+// end of the module if they have to do with a constant that has one type.
+func (tc *checker) decideLines(level int32) error {
+	waiting := tc.lines
+	tc.lines = nil
+	for _, l := range waiting {
+		if v, ok := tc.prune(l.ty).(*types.Var); ok && v.Rigid == "" && v.Level <= level {
+			tc.lines = append(tc.lines, l)
+		} else if err := tc.decideLine(l); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// decideLine checks that a line gives (), and makes it so if nothing says what it gives.
+func (tc *checker) decideLine(l effectLine) error {
+	ty := tc.prune(l.ty)
+	if v, ok := ty.(*types.Var); ok && v.Rigid == "" && !slices.Contains(v.Traits, symbol.Num) {
+		line, current := tc.line, tc.current
+		tc.line, tc.current = l.line, l.current
+		c := tc.unify(v, types.TUnit)
+		tc.line, tc.current = line, current
+		if c == nil {
+			return nil
+		}
+		return tc.unusedValue(l, "something with "+tc.print.Symbols(c.trait)[0]+", which () does not have")
 	}
 	if isCon(ty, symbol.Unit) {
-		return tree, nil
+		return nil
 	}
-	return nil, tc.notUnit(ty, line, ofTest)
+	return tc.notUnit(ty, l)
 }
 
-// settled returns a type, after working out what can be known about it by now.
-func (tc *checker) settled(ty types.Type) (types.Type, error) {
-	if _, unknown := tc.prune(ty).(*types.Var); unknown && len(tc.fields) > 0 {
-		if err := tc.settleFields(false); err != nil {
-			return nil, err
-		}
-	}
-	return tc.prune(ty), nil
-}
-
-// notUnit is the error for a line that gives something and does nothing with it.
-func (tc *checker) notUnit(ty types.Type, line int, ofTest bool) error {
+// notUnit is the error for a line that gives something of another type.
+func (tc *checker) notUnit(ty types.Type, l effectLine) error {
 	if v, ok := ty.(*types.Var); ok && v.Rigid == "" { // some number
 		ty = types.TInt
 	}
 	shown := tc.print.Type(ty)
-	name, ignore, pass := "x = ...", "_ = ...", ", pass the %s on with _ <- ...,"
-	if ofTest {
-		name, ignore, pass = "let x = ...", "let _ = ...", "%.0s,"
-	}
-	if end := tc.endingOf(ty); end != nil {
-		return errorAt(line, "this line gives %s, and nothing looks at it. Handle the %s with 'match'"+pass+" or ignore it with %s", shown, end.bad.Name, end.bad.Name, ignore)
+	if end := tc.endingOf(ty); end != nil && l.ofTest {
+		return errorAt(l.line, "this line gives %s, and nothing looks at it. Handle the %s with 'match', or ignore it with %s", shown, end.bad.Name, l.ignored())
+	} else if end != nil {
+		return errorAt(l.line, "this line gives %s, and nothing looks at it. Handle the %s with 'match', pass the %s on with _ <- ..., or ignore it with %s", shown, end.bad.Name, end.bad.Name, l.ignored())
 	}
 	if _, _, ok := types.SplitFun(ty); ok {
-		return errorAt(line, "this line does nothing, because it only gives a function: %s. Is an argument missing? If not, ignore it with %s", shown, ignore)
+		return errorAt(l.line, "this line does nothing, because it only gives a function: %s. Is an argument missing? If not, ignore it with %s", shown, l.ignored())
 	}
 	if isCon(ty, symbol.Bool) && tc.test() != nil {
-		return errorAt(line, "this line gives a %s, and nothing looks at it. Write 'assert' before it to check that it is true, or ignore it with %s", shown, ignore)
+		return errorAt(l.line, "this line gives a %s, and nothing looks at it. Write 'assert' before it to check that it is true, or ignore it with %s", shown, l.ignored())
 	}
-	return errorAt(line, "this line gives %s, and nothing looks at it. A line without a name has to give (). Give it a name with %s, or ignore it with %s", shown, name, ignore)
+	return tc.unusedValue(l, shown)
+}
+
+func (tc *checker) unusedValue(l effectLine, what string) error {
+	name := "x = ..."
+	if l.ofTest {
+		name = "let x = ..."
+	}
+	return errorAt(l.line, "this line gives %s, and nothing looks at it. A line without a name has to give (). Give it a name with %s, or ignore it with %s", what, name, l.ignored())
+}
+
+// ignored is how to write the line if its value is not needed.
+func (l effectLine) ignored() string {
+	if l.ofTest {
+		return "let _ = ..."
+	}
+	return "_ = ..."
 }
 
 // effect returns a line that only does something, followed by the rest.
@@ -90,31 +128,4 @@ func (tc *checker) checkDo(e ast.Do, want expected) (core.Expr, error) {
 		return nil, err
 	}
 	return effect(line, rest, e.At), nil
-}
-
-// ending is one of the two types that <- is for: the constructor with the value, and the one that ends
-// the let.
-type ending struct {
-	sym       *symbol.Symbol // the type
-	good, bad *symbol.Symbol
-	hasError  bool // bad has an argument, which is the second one of the type
-}
-
-func (tc *checker) endings() [2]ending {
-	e := tc.source.Endings
-	return [2]ending{{e.Result, e.Ok, e.Err, true}, {e.Maybe, e.Just, e.Nothing, false}}
-}
-
-// endingOf says which of them a type is, or returns nil.
-func (tc *checker) endingOf(ty types.Type) *ending {
-	con, ok := tc.prune(ty).(types.TCon)
-	if !ok {
-		return nil
-	}
-	for _, end := range tc.endings() {
-		if end.sym != nil && end.sym == con.Sym {
-			return &end
-		}
-	}
-	return nil
 }
