@@ -1,7 +1,13 @@
 # Rex revival plan
 
-Status: steps 0–4 **approved** 2026-12-12 and in progress on the `revival`
-branch. Steps 5–7 need more discussion and their own specs first.
+Status, 2026-12-22: steps 0–4 (approved 2026-12-12) are **done**, in more than 250
+local commits on the `revival` branch here and 2 in tea-rex. Nothing is pushed or
+merged, so CI has not run yet. Steps 5–7 need more discussion and their own specs
+first.
+
+Of the appendix, only `rex fmt` on a `"""` string is left (step 7, in
+`conformance/known_failures.txt`). Large integers in JS lose precision on purpose, which
+the README says. Sections 1 and 2 and the appendix describe the state before step 0.
 
 Based on reading the compiler, stdlib, tea-rex, rex-website, rex-db and
 diamond-viewer, and on about 90 small probe programs run through both the Go
@@ -279,6 +285,40 @@ higher-kinded types, macros, reviving WasmGC.
   equal values together. It is also why `List.unique` asks for `Eq` only and compares each element with all others (O(n²)): a
   version with `Ord` would silently keep elements that `==` calls equal. If such a type had no `Ord` until somebody writes one,
   `unique` could ask for it and take time with n log n.
+- **Should `DateTime.parse` reject dates that do not exist?** Today 2023-02-29 becomes March 1, month 13 becomes January of the
+  next year, and numbers can have a sign. The proposal is an error for all of these. It changes what the library accepts.
+
+For the talk about step 5, points of the language that came up (what to write today is in the README, "Where the grammar needs help"):
+
+- `\u` escapes in strings, and literals such as `1e21`. Neither exists.
+- Signatures for local definitions.
+- `(f x).field`.
+- `h :: t` and negative numbers in patterns.
+- Record patterns directly after a constructor: `when Just Task { done = true } ->`.
+- `let R { x = p } = r` without parentheses.
+
+For step 6:
+
+- If a response has two `Set-Cookie` headers, `Std:Http.Server` sends only the last one.
+
+For step 7:
+
+- `rex fmt` changes the text inside `"""` strings.
+- The language server's answer to `shutdown` has neither `result` nor `error`, which the protocol asks for.
+
+Deferred, because nothing goes wrong in ordinary programs:
+
+- Compile time: types that double with each `let` (24 of them take 2.7 s), and 2,000 `else if` in a row (0.5 s).
+- Size of the generated JavaScript: nested local functions, and `compare` for records with hundreds of fields.
+- Speed: some loops box a value in each turn in Go.
+- Two kinds of programs that are rejected, with an error that explains it: a constant that lists itself, as in a registry, and a
+  `show` that calls itself after `readLine`.
+- `rex check` accepts a Go companion that returns `(value, error)`; one that uses `Rex_Result_Ok` was never tried to the end.
+- `rex check --target=browser` can misread rare ways to export something from JavaScript.
+- A killed `rex install` can leave a folder `.installing-*`, which nothing reads.
+- Windows: not tested. Old builds are probably never removed there.
+- Tests that are missing or weak: the type parameters of an impl in `core.Specialize`, the order of external constants, and `indexOf`,
+  where the random test finds a mistake with few seeds only.
 
 ## Appendix: reproduced defects
 
