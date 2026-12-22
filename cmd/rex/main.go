@@ -261,19 +261,54 @@ func (o options) build(path, out string) {
 		out = strings.ToLower(strings.TrimSuffix(filepath.Base(path), ".rex"))
 	}
 	r := o.mustCheck(path, compile.Program)
+	if real, err := filepath.EvalSymlinks(out); err == nil && !isProgram(real) {
+		failUsage("%s is a file, but no program, so this does not replace it. Give the program another name. Write: rex build --out=%[1]s-program %s", out, path)
+	}
 	var program []byte
 	err := r.UseNative(func(binary string) (err error) {
 		program, err = os.ReadFile(binary)
 		return err
 	})
 	if err == nil {
-		err = os.WriteFile(out, program, 0755)
+		err = writeProgram(out, program)
 	}
 	if err != nil {
 		fail(err)
 	}
 	compileTiming.print()
 	fmt.Printf("Built %s\n", out)
+}
+
+// writeProgram makes a file that can be started, whatever was there before.
+func writeProgram(path string, program []byte) error {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	// A new file has the right mode, and it can replace a program that is running
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(path, program, 0755)
+}
+
+// isProgram reports whether a file can be started, or could be if its mode said so. Anything that is no
+// ordinary file, such as /dev/null, counts too, because nothing gets lost there.
+func isProgram(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&0111 != 0 || info.Size() == 0 {
+		return true
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	start := make([]byte, 4)
+	io.ReadFull(f, start)
+	// Linux, macOS (also for two processors at once) and Windows
+	return slices.Contains([]string{"\x7fELF", "\xcf\xfa\xed\xfe", "\xca\xfe\xba\xbe"}, string(start)) || string(start[:2]) == "MZ"
 }
 
 // compileGo keeps the generated Go code in <name>_go/.

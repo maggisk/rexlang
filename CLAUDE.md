@@ -366,7 +366,7 @@ Key design decisions:
 
 The tree-walking interpreter has been removed. Go compilation is the only execution path:
 - `rex file.rex` — compiles to Go, builds, and runs
-- `rex build file.rex` — produces a standalone binary
+- `rex build file.rex` — produces a standalone binary. It replaces an older program, but no other file
 - `rex --test file.rex` — compiles with test runner, builds, and runs
 - `internal/eval/` deleted entirely
 - Stdlib companion `.go` files use generated Rex types directly (`Rex_Request`, `RexList`, etc.)

@@ -1,6 +1,10 @@
 package main
 
 import (
+	"cmp"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -160,4 +164,63 @@ func TestByteOrderMark(t *testing.T) {
 	if r := rex(t, dir, "fmt", "--check", "src/Main.rex"); r.exit != 0 {
 		t.Errorf("%+v", r)
 	}
+}
+
+// Building makes a program that can be started, and replaces only programs.
+func TestBuildReplacesOnlyPrograms(t *testing.T) {
+	dir := writeFiles(t, map[string]string{"src/Notes.rex": "main _ = 7\n"})
+	program := filepath.Join(dir, "notes")
+	build := func(args ...string) cliResult { return rex(t, dir, append([]string{"build"}, args...)...) }
+	runs := func(what, path string) {
+		t.Helper()
+		if err := exec.Command(path).Run(); err == nil || err.Error() != "exit status 7" {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	for _, before := range []struct {
+		what string
+		file func() error
+	}{
+		{"nothing there", func() error { return nil }},
+		{"the same program", func() error { return nil }},
+		{"it cannot be started", func() error { return os.Chmod(program, 0644) }},
+		{"a script", func() error {
+			return cmp.Or(os.WriteFile(program, []byte("#!/bin/sh\n"), 0644), os.Chmod(program, 0755))
+		}},
+	} {
+		if err := before.file(); err != nil {
+			t.Fatal(err)
+		}
+		if r := build("src/Notes.rex"); r.exit != 0 || r.stdout != "Built notes\n" {
+			t.Errorf("%s: %+v", before.what, r)
+		}
+		runs(before.what, program)
+	}
+	// A link stays one
+	if err := os.Symlink("notes", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if r := build("--out=link", "src/Notes.rex"); r.exit != 0 {
+		t.Errorf("a link: %+v", r)
+	}
+	if to, err := os.Readlink(filepath.Join(dir, "link")); to != "notes" || err != nil {
+		t.Errorf("the link is gone: %s, %v", to, err)
+	}
+	runs("a link", filepath.Join(dir, "link"))
+	if r := build("--out="+os.DevNull, "src/Notes.rex"); r.exit != 0 {
+		t.Errorf("no file: %+v", r)
+	}
+
+	if err := cmp.Or(os.Remove(program), os.WriteFile(program, []byte("my notes"), 0644)); err != nil {
+		t.Fatal(err)
+	}
+	r := build("src/Notes.rex")
+	text, _ := os.ReadFile(program)
+	if r.exit != 1 || string(text) != "my notes" || !strings.Contains(r.stderr, "Write: rex build --out=notes-program src/Notes.rex") {
+		t.Errorf("%.20q: %+v", text, r)
+	}
+	if r := build("--out=notes-program", "src/Notes.rex"); r.exit != 0 {
+		t.Errorf("%+v", r)
+	}
+	runs("another name", program+"-program")
 }
