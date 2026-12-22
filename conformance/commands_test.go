@@ -253,7 +253,7 @@ test "recursive function" =
     let rec down n = if n == 0 then 0 else down (n - 1)
 
 test "expression" =
-    (1, 2)
+    let _ = (1, 2)
 `}
 
 	for _, target := range targets {
@@ -714,9 +714,9 @@ main _ =
 	}
 }
 
-// TestBlocksThatEndInAValue has tests whose last step is no assertion. In JavaScript,
+// TestBlocksThatIgnoreAValue has tests whose last step is no assertion. In JavaScript,
 // some of these values would mean something else as a statement.
-func TestBlocksThatEndInAValue(t *testing.T) {
+func TestBlocksThatIgnoreAValue(t *testing.T) {
 	code := "import Std:Maybe (Just, Nothing)\n\ntype State = Loading | Done Int\n\ntype User = { name : String, age : Int }\n\nann = User { name = \"Ann\", age = 1 }\n"
 	values := []string{
 		"[1, 2]", "[]", "User { name = \"Ann\", age = 1 }", "{ ann | age = 2 }", "ann", "ann.age",
@@ -725,7 +725,7 @@ func TestBlocksThatEndInAValue(t *testing.T) {
 		"match 1\n        when 1 ->\n            [1]\n        when _ ->\n            []",
 	}
 	for i, v := range values {
-		code += fmt.Sprintf("\ntest \"%d\" =\n    %s\n", i, v)
+		code += fmt.Sprintf("\ntest \"%d\" =\n    let _ = %s\n", i, v)
 	}
 	for _, target := range targets {
 		t.Run(target, func(t *testing.T) {
@@ -734,7 +734,7 @@ func TestBlocksThatEndInAValue(t *testing.T) {
 			if _, r := command(t, map[string]string{"a.rex": code}, "--test", "--target="+target, "a.rex"); r.exit != 0 || r.stdout != fmt.Sprintf("%d passed, 0 failed\n", len(values)) {
 				problem = r.String()
 			}
-			check(t, "commands/tests-that-end-in-a-value", target, problem)
+			check(t, "commands/tests-that-ignore-a-value", target, problem)
 		})
 	}
 }

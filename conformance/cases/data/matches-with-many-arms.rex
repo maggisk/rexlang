@@ -180,7 +180,7 @@ effects n =
             when 3 ->
                 println "never 3"
             when _ ->
-                ""
+                ()
     in n
 
 export

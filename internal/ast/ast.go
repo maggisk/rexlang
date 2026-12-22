@@ -337,6 +337,28 @@ type LetRecBinding struct {
 	Line     int
 }
 
+// Do is a line of a let that only does something: let println x in rest. The type of Body has
+// to be (). In a test, such a line is just an expression in TestDecl.Body.
+type Do struct {
+	Body   Expr
+	InExpr Expr // nil if there is no 'in', which is an error
+	Line   int  // where Body starts
+	Col    int
+	At     diag.Span
+}
+
+// Bind is a line x <- e of a let. If e is an Ok or a Just, x is the value in it. If not, the let
+// ends there and gives that Err or Nothing.
+type Bind struct {
+	Pat     Pattern
+	ArrowAt diag.Span // the <-
+	Body    Expr
+	InExpr  Expr // nil if there is no 'in', which is an error
+	Line    int
+	Col     int
+	At      diag.Span
+}
+
 type Import struct {
 	Module string   // e.g. "std:List"
 	Names  []string // selective import names (empty when alias form)
@@ -457,6 +479,8 @@ func (ListLit) exprNode()        {}
 func (TupleLit) exprNode()       {}
 func (LetPat) exprNode()         {}
 func (LetRec) exprNode()         {}
+func (Do) exprNode()             {}
+func (Bind) exprNode()           {}
 func (Import) exprNode()         {}
 func (DotAccess) exprNode()      {}
 func (TypeMember) exprNode()     {}

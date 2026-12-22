@@ -301,7 +301,7 @@ test "t" =
     import Boxes (Box)
     let f x = show (Box x)
     let (a, b) = (twice 1, twice 1.5)
-    f a
+    let _ = f a
     let g x = x
     assert f [b] == ""
     let _ = worker

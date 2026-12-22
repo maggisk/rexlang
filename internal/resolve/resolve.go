@@ -49,6 +49,25 @@ type Program struct {
 	// impls are made of.
 	Prelude Prelude
 	Json    Json
+	Endings Endings
+}
+
+// Endings holds what x <- e in a let is made of. A type and its constructors are nil in a program without
+// their module. Then nothing has that type.
+type Endings struct {
+	Result, Ok, Err      *symbol.Symbol
+	Maybe, Just, Nothing *symbol.Symbol
+}
+
+// add notes what a module of the standard library has of that.
+func (e *Endings) add(m *Module) {
+	values, types := m.all.values, m.all.types
+	switch {
+	case m.ID.IsStd("Maybe"):
+		e.Maybe, e.Just, e.Nothing = types["Maybe"], values["Just"], values["Nothing"]
+	case m.ID.IsStd("Result"):
+		e.Result, e.Ok, e.Err = types["Result"], values["Ok"], values["Err"]
+	}
 }
 
 // Json holds what derived impls of Encode and Decode are made of. In a program without Std:Json all
@@ -216,6 +235,7 @@ func Resolve(source *modules.Program) (*Program, error) {
 		}
 		m.scope = r.top
 		p.Json.add(m)
+		p.Endings.add(m)
 		if src == source.Prelude {
 			r.prelude = m
 			// import Std:Prelude as P gives a name to what is built in, also where

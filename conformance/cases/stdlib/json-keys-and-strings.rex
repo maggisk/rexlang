@@ -34,9 +34,9 @@ main _ =
         _ =
             match parse "\"\\ud83d\\ude00\\ud83d\\udabcA\\udc00😀\""
                 when Ok (JStr s) ->
-                    s |> toList |> map (\c -> withDefault 0 (charCode c)) |> println |> map (\_ -> ())
+                    s |> toList |> map (\c -> withDefault 0 (charCode c)) |> println
                 when _ ->
-                    []
+                    ()
         zero = 0.0
         numbers = encodeArr (map encodeNum [zero / zero, 1.0 / zero, -1.0 / zero, -zero, 1000000000000000000000.0, 0.0000001, 0.1])
         _ = println (stringify numbers)

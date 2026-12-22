@@ -264,11 +264,11 @@ func TestSuggestionsWork(t *testing.T) {
 		{"two modules with one last name", "import Deep.A (Deep)\nimport A (Click)\n\ntype T = Deeper | Other\n\nf x =\n    match x\n        when (Deep, Click _) ->\n            1\n", ""},
 		{"the same name from two modules", "import Both (Model)\nimport B as B\n\nf : Model -> B.Model -> Int\nf a b =\n    match (a, b)\n        when (_, B.Model _) ->\n            1\n        when (Model _, _) ->\n            2\n", ""},
 		{"records, lists and literals", "import Std:Maybe (Maybe, Just)\n\ntype R = { a : Maybe Int, b : [String] }\n\nf r =\n    match r\n        when R { a = Just 1, b = [\"x\"] } ->\n            1\n", "R { a = Just 2 }"},
-		{"a constructor in a test", "test \"t\" =\n    import A (msg, Click)\n    match msg\n        when Click _ ->\n            1\n", ""},
+		{"a constructor in a test", "test \"t\" =\n    import A (msg, Click)\n    match msg\n        when Click _ ->\n            ()\n", ""},
 		{"a constructor that cannot be imported", "import Part (Part, One)\n\nf p =\n    match p\n        when One ->\n            1\n", ""},
 		{"one that can and one that cannot be imported", "import Part (Part, One, Three)\nimport A (Click)\n\nf p =\n    match p\n        when (One, Click _) ->\n            1\n", ""},
 		{"two new names for modules, and one is taken", "import A (Click)\nimport Deep.A (Deep)\nimport Tr as A2\n\ntype T = Deeper | Other\n\nf x =\n    match x\n        when (Deep, Click _) ->\n            1\n", ""},
-		{"three of them in a test", "import Tr as A\nimport Tr as A3\n\ntype T = Deeper | Other\n\ntest \"t\" =\n    import A (Click, msg)\n    import Deep.A (Deep, deep)\n    match (deep, msg)\n        when (Deep, Click _) ->\n            1\n", ""},
+		{"three of them in a test", "import Tr as A\nimport Tr as A3\n\ntype T = Deeper | Other\n\ntest \"t\" =\n    import A (Click, msg)\n    import Deep.A (Deep, deep)\n    match (deep, msg)\n        when (Deep, Click _) ->\n            ()\n", ""},
 		// Impls
 		{"an impl for certain arguments", "import A as A\n\ntrait Size a where\n    size : a -> Int\n\nimpl Size (A.P Int) where\n    size _ = 1\n", ""},
 		{"an impl for lists of something", "trait Size a where\n    size : a -> Int\n\nimpl Size [Int] where\n    size _ = 1\n", ""},

@@ -20,6 +20,7 @@
 //	typesyntax.go  from the syntax of a type to the type
 //	define.go      definitions: inferring, generalizing and checking signatures
 //	expr.go        expressions
+//	effects.go     lines that only do something
 //	operators.go   operators
 //	records.go     field access and update
 //	patterns.go    patterns

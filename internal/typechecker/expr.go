@@ -136,6 +136,10 @@ func (tc *checker) checkExpr(expr ast.Expr, want expected) (core.Expr, error) {
 		return tc.checkLet(e.At, e.InExpr, want, func() (inside, error) { return tc.defineLetRec(e) })
 	case ast.LetPat:
 		return tc.checkLet(e.At, e.InExpr, want, func() (inside, error) { return tc.definePattern(e) })
+	case ast.Do:
+		return tc.checkDo(e, want)
+	case ast.Bind:
+		return nil, errorAt(e.Line, "'<-' does not work yet")
 
 	case ast.ListLit:
 		elem, mismatch := tc.elementOf(want)
@@ -237,7 +241,7 @@ type inside func(body core.Expr, at diag.Span) core.Expr
 
 func (tc *checker) checkLet(at diag.Span, in ast.Expr, want expected, define func() (inside, error)) (core.Expr, error) {
 	if in == nil {
-		return nil, errorAt(0, "this let has no 'in': write 'in' and what to do with the definition")
+		return nil, errorAt(0, noIn)
 	}
 	definition, err := define()
 	if err != nil {

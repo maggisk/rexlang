@@ -27,6 +27,10 @@ func LineOf(expr Expr) int {
 		return e.Line
 	case LetRec:
 		return e.Line
+	case Do:
+		return e.Line
+	case Bind:
+		return e.Line
 	case Match:
 		return e.Line
 	case App:

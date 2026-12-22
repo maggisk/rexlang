@@ -304,7 +304,7 @@ func (r *resolver) exprInside(expr ast.Expr) (ast.Expr, error) {
 		e.Arms = arms
 		return e, nil
 
-	case ast.Let, ast.LetRec, ast.LetPat:
+	case ast.Let, ast.LetRec, ast.LetPat, ast.Do, ast.Bind:
 		return r.localDefinition(e)
 
 	case ast.RecordCreate:
@@ -374,6 +374,29 @@ func (r *resolver) localDefinition(expr ast.Expr) (ast.Expr, error) {
 		}
 		e, err := r.letPat(e)
 		if err != nil {
+			return nil, err
+		}
+		e.InExpr, err = r.expr(e.InExpr)
+		return e, err
+	case ast.Do:
+		if e.InExpr == nil {
+			return nil, noIn
+		}
+		var err error
+		if e.Body, err = r.expr(e.Body); err != nil {
+			return nil, err
+		}
+		e.InExpr, err = r.expr(e.InExpr)
+		return e, err
+	case ast.Bind:
+		if e.InExpr == nil {
+			return nil, noIn
+		}
+		var err error
+		if e.Body, err = r.expr(e.Body); err != nil {
+			return nil, err
+		}
+		if e.Pat, err = r.pattern(e.Pat, e.Line); err != nil {
 			return nil, err
 		}
 		e.InExpr, err = r.expr(e.InExpr)

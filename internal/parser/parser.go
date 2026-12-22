@@ -612,241 +612,6 @@ func (p *parser) parsePipe() (ast.Expr, error) {
 }
 
 // ---------------------------------------------------------------------------
-// Let
-// ---------------------------------------------------------------------------
-
-func (p *parser) parseLet() (ast.Expr, error) {
-	letTok := p.peek()
-	p.advance() // consume 'let'
-
-	// Let-block: let followed by indented bindings on the next line(s), then 'in'.
-	//   let
-	//       a = 1
-	//       b = a + 2
-	//   in a + b
-	// Detected when the next token is on a different line and indented past 'let'.
-	if p.peek().Line > letTok.Line && p.peek().Col > letTok.Col &&
-		(p.peek().Kind == lexer.TokLParen ||
-			(p.peek().Kind == lexer.TokIdent && !isUppercase(p.peek().Value.(string)))) {
-		return p.parseLetBlock()
-	}
-
-	if p.peek().Kind == lexer.TokLParen {
-		pat, err := p.parseAtomPattern()
-		if err != nil {
-			return nil, err
-		}
-		if err := p.expect(lexer.TokEq); err != nil {
-			return nil, err
-		}
-		body, err := p.parseLetBody(letTok.Col)
-		if err != nil {
-			return nil, err
-		}
-		inExpr, err := p.parseLetContinuation(letTok.Col)
-		if err != nil {
-			return nil, err
-		}
-		return ast.LetPat{Pat: pat, Body: body, InExpr: inExpr, Line: letTok.Line, Col: letTok.Col, At: p.since(letTok)}, nil
-	}
-
-	recursive := p.peek().Kind == lexer.TokRec
-	if recursive {
-		p.advance()
-	}
-	nameAt := p.peek().At
-	name, err := p.expectIdent()
-	if err != nil {
-		return nil, err
-	}
-	params := p.parseParams()
-	if err := p.expect(lexer.TokEq); err != nil {
-		return nil, err
-	}
-
-	body, err := p.parseLetBody(letTok.Col)
-	if err != nil {
-		return nil, err
-	}
-	body = p.function(params, body, letTok.Line)
-
-	// Mutual recursion: let rec f = ... and g = ...
-	if recursive && p.peek().Kind == lexer.TokAnd {
-		bindings := []ast.LetRecBinding{{Name: name, NameAt: nameAt, Body: body, Line: letTok.Line}}
-		for p.peek().Kind == lexer.TokAnd {
-			p.advance()
-			nameTok := p.peek()
-			name2, err := p.expectIdent()
-			if err != nil {
-				return nil, err
-			}
-			params2 := p.parseParams()
-			if err := p.expect(lexer.TokEq); err != nil {
-				return nil, err
-			}
-			body2, err := p.parseLetBody(letTok.Col)
-			if err != nil {
-				return nil, err
-			}
-			body2 = p.function(params2, body2, nameTok.Line)
-			bindings = append(bindings, ast.LetRecBinding{Name: name2, NameAt: nameTok.At, Body: body2, Line: nameTok.Line})
-		}
-		inExpr, err := p.parseLetContinuation(letTok.Col)
-		if err != nil {
-			return nil, err
-		}
-		return ast.LetRec{Bindings: bindings, InExpr: inExpr, Line: letTok.Line, Col: letTok.Col, At: p.since(letTok)}, nil
-	}
-
-	inExpr, err := p.parseLetContinuation(letTok.Col)
-	if err != nil {
-		return nil, err
-	}
-
-	return ast.Let{Name: name, NameAt: nameAt, Body: body, InExpr: inExpr, Recursive: recursive, Line: letTok.Line, Col: letTok.Col, At: p.since(letTok)}, nil
-}
-
-// parseParams parses the parameters of a definition, if it has any.
-func (p *parser) parseParams() []lexer.Token {
-	var params []lexer.Token
-	for p.peek().Kind == lexer.TokIdent {
-		params = append(params, p.peek())
-		p.advance()
-	}
-	return params
-}
-
-// parseLetBody parses the RHS of a let binding, bounded so it cannot extend
-// to tokens at letCol or before (tokens must be indented past the 'let').
-func (p *parser) parseLetBody(letCol int) (ast.Expr, error) {
-	savedCAC := p.caseArmCol
-	// Tighten the column bound: body tokens must be past letCol.
-	if p.caseArmCol < 0 || letCol > p.caseArmCol {
-		p.caseArmCol = letCol
-	}
-	body, err := p.parseExpr()
-	p.caseArmCol = savedCAC
-	return body, err
-}
-
-// parseLetContinuation parses the continuation after a let body.
-// Explicit 'in' is required — no implicit continuation.
-// Returns nil when no 'in' is found (top-level / test body).
-func (p *parser) parseLetContinuation(_ int) (ast.Expr, error) {
-	if p.peek().Kind == lexer.TokIn {
-		p.advance()
-		return p.parseExpr()
-	}
-	return nil, nil
-}
-
-// ---------------------------------------------------------------------------
-// Let-block: let\n    a = 1\n    b = 2\nin expr
-// ---------------------------------------------------------------------------
-
-func (p *parser) parseLetBlock() (ast.Expr, error) {
-	// A let-block binding is either:
-	//   name [params] = body       → Let (or nested Fun for params)
-	//   (pat) = body               → LetPat
-	type letBinding struct {
-		name  string      // non-empty for named bindings
-		pat   ast.Pattern // non-nil for pattern bindings
-		body  ast.Expr
-		start lexer.Token
-	}
-	bindingCol := p.peek().Col
-	var bindings []letBinding
-
-	isBindingStart := func() bool {
-		tok := p.peek()
-		if tok.Col != bindingCol {
-			return false
-		}
-		if tok.Kind == lexer.TokLParen {
-			return true
-		}
-		if tok.Kind == lexer.TokIdent && !isUppercase(tok.Value.(string)) {
-			return true
-		}
-		return false
-	}
-
-	// Use caseArmCol to bound each binding body so it doesn't consume the next binding.
-	savedCAC := p.caseArmCol
-	p.caseArmCol = bindingCol
-	for isBindingStart() {
-		start := p.peek()
-		if start.Kind == lexer.TokLParen {
-			// Pattern binding: (a, b) = expr
-			pat, err := p.parseAtomPattern()
-			if err != nil {
-				p.caseArmCol = savedCAC
-				return nil, err
-			}
-			if err := p.expect(lexer.TokEq); err != nil {
-				p.caseArmCol = savedCAC
-				return nil, err
-			}
-			body, err := p.parseExpr()
-			if err != nil {
-				p.caseArmCol = savedCAC
-				return nil, err
-			}
-			bindings = append(bindings, letBinding{pat: pat, body: body, start: start})
-		} else {
-			// Named binding: name [params] = body
-			name, err := p.expectIdent()
-			if err != nil {
-				p.caseArmCol = savedCAC
-				return nil, err
-			}
-			params := p.parseParams()
-			if err := p.expect(lexer.TokEq); err != nil {
-				p.caseArmCol = savedCAC
-				return nil, err
-			}
-			body, err := p.parseExpr()
-			if err != nil {
-				p.caseArmCol = savedCAC
-				return nil, err
-			}
-			body = p.function(params, body, start.Line)
-			bindings = append(bindings, letBinding{name: name, body: body, start: start})
-		}
-	}
-	p.caseArmCol = savedCAC
-
-	if len(bindings) == 0 {
-		return nil, &ParseError{
-			Msg:  "expected bindings in let block",
-			Line: p.peek().Line,
-			Col:  p.peek().Col,
-		}
-	}
-
-	if err := p.expect(lexer.TokIn); err != nil {
-		return nil, err
-	}
-	inExpr, err := p.parseExpr()
-	if err != nil {
-		return nil, err
-	}
-
-	// Desugar: [a=1, (x,y)=pair, c=3] + inExpr
-	//   → Let{a,1, LetPat{(x,y),pair, Let{c,3, inExpr}}}
-	var result ast.Expr = inExpr
-	for i := len(bindings) - 1; i >= 0; i-- {
-		b := bindings[i]
-		if b.pat != nil {
-			result = ast.LetPat{Pat: b.pat, Body: b.body, InExpr: result, Line: b.start.Line, At: p.since(b.start)}
-		} else {
-			result = ast.Let{Name: b.name, NameAt: b.start.At, Body: b.body, InExpr: result, Line: b.start.Line, At: p.since(b.start)}
-		}
-	}
-	return result, nil
-}
-
-// ---------------------------------------------------------------------------
 // If
 // ---------------------------------------------------------------------------
 
@@ -1855,7 +1620,7 @@ func (p *parser) parseTest() (ast.Expr, error) {
 	p.caseArmCol = bodyCol
 	var body []ast.Expr
 	for p.peek().Kind != lexer.TokEOF && p.peek().Col >= bodyCol {
-		e, err := p.parseExpr()
+		e, err := p.parseTestLine(bodyCol)
 		if err != nil {
 			return nil, err
 		}
@@ -1866,6 +1631,33 @@ func (p *parser) parseTest() (ast.Expr, error) {
 		return nil, &ParseError{Msg: fmt.Sprintf("test '%s' has empty body", name), Line: testLine}
 	}
 	return ast.TestDecl{Name: name, Line: testLine, Body: body}, nil
+}
+
+// parseTestLine parses a line of a test: a definition, or something to do. Lines start at
+// bodyCol.
+func (p *parser) parseTestLine(bodyCol int) (ast.Expr, error) {
+	start := p.peek()
+	switch p.lineKind(bodyCol) {
+	case arrowLine:
+		return nil, p.arrowWithoutLet("in a test")
+	case definitionLine:
+		return nil, errorAtToken(start, "a definition in a test starts with 'let', such as: let x = ...")
+	}
+	e, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	switch let := e.(type) {
+	case ast.Bind:
+		if let.InExpr == nil {
+			return nil, arrowEndsNothing(let, "in a test")
+		}
+	case ast.Do:
+		if let.InExpr == nil {
+			return nil, errorAtToken(start, "this let defines nothing. A line of a test that only does something stands there without 'let'")
+		}
+	}
+	return e, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -2002,6 +1794,9 @@ func parseTokens(tokens []lexer.Token, patternPrefix string) ([]ast.Expr, error)
 			exprs = append(exprs, ann)
 			continue
 		}
+		if p.lineKind(0) == arrowLine {
+			return nil, p.arrowWithoutLet("at the top level")
+		}
 		// Check for bare top-level binding: name [params] =
 		if p.isToplevelBinding() {
 			e, err := p.parseToplevelBinding()
@@ -2021,6 +1816,9 @@ func parseTokens(tokens []lexer.Token, patternPrefix string) ([]ast.Expr, error)
 		e, err := p.parseExpr()
 		if err != nil {
 			return nil, err
+		}
+		if b, ok := e.(ast.Bind); ok && b.InExpr == nil {
+			return nil, arrowEndsNothing(b, "at the top level")
 		}
 		// Auto-set Recursive for top-level let (no in-expr) so self-recursion works
 		if l, ok := e.(ast.Let); ok && l.InExpr == nil && !l.Recursive {

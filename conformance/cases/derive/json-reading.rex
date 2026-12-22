@@ -84,7 +84,7 @@ main _ =
                 when Ok m ->
                     println "Ok ${Map.toList m}"
                 when Err e ->
-                    errorToString e
+                    println (errorToString e)
         _ = why (Card:decode "[")
         _ = why (Card:decode "[]")
         _ = why (Card:decode "{}")

@@ -59,7 +59,7 @@ main _ =
                 when Ok (JArr items) ->
                     println "${2 * List.length items} ${List.length long}"
                 when _ ->
-                    "no list"
+                    println "no list"
         deep = nest 100000 JNull |> stringify
         _ = println "${length deep} ${length (stringify (nest 499 JNull)) > 0}"
     in 0

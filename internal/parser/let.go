@@ -1,0 +1,401 @@
+package parser
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/diag"
+	"github.com/maggisk/rexlang/internal/lexer"
+)
+
+// A let has one line next to it, or several below it:
+//
+//	let x = 1 in x + 1
+//
+//	let
+//	    println "Reading..."
+//	    text <- readFile path
+//	    size = length text
+//	in Ok size
+//
+// Each line is a node of its own, with everything after it inside. docs/let-spec.md says what the lines
+// mean.
+
+// lineKind is what a line of a let is.
+type lineKind int
+
+const (
+	effectLine     lineKind = iota // e
+	definitionLine                 // name params = e, (pattern) = e
+	arrowLine                      // name <- e, (pattern) <- e
+)
+
+// lineKind looks at the line that starts here, without parsing it. Names, literals and brackets can start all
+// three kinds, and what comes after those decides. Lines start at col, so there the next one does.
+//
+// The lexer knows nothing about <-, because x<-1 is a comparison everywhere else.
+func (p *parser) lineKind(col int) lineKind {
+	kind, _ := p.leftSide(col)
+	return kind
+}
+
+// leftSide does that. inner is the token that starts the last line of what is on the left side of = or <-,
+// if that has several, apart from those in brackets. Otherwise it is the first token.
+func (p *parser) leftSide(col int) (kind lineKind, inner lexer.Token) {
+	first := p.peek()
+	inner = first
+	depth := 0
+	for i := p.pos; i < len(p.tokens); i++ {
+		tok := p.tokens[i]
+		if depth == 0 && i > p.pos && tok.Line > first.Line && tok.Col <= col {
+			return effectLine, first
+		}
+		start := inner
+		if depth == 0 && i > p.pos && tok.Line > p.tokens[i-1].Line {
+			start = tok
+		}
+		switch tok.Kind {
+		case lexer.TokLParen, lexer.TokLBrack, lexer.TokLBrace:
+			if depth == 0 {
+				inner = start
+			}
+			depth++
+			continue
+		case lexer.TokRParen, lexer.TokRBrack, lexer.TokRBrace:
+			if depth--; depth < 0 {
+				return effectLine, first
+			}
+			continue
+		case lexer.TokIdent, lexer.TokInt, lexer.TokFloat, lexer.TokString, lexer.TokBool, lexer.TokDot:
+			inner = start
+			continue
+		case lexer.TokEOF:
+			return effectLine, first
+		}
+		if depth > 0 {
+			continue
+		}
+		switch {
+		case i == p.pos:
+			return effectLine, first
+		case tok.Kind == lexer.TokEq:
+			return definitionLine, inner
+		case p.isArrow(i):
+			return arrowLine, inner
+		}
+		return effectLine, first
+	}
+	return effectLine, first
+}
+
+// isArrow reports whether a token and the next one are <-, without a space.
+func (p *parser) isArrow(i int) bool {
+	if i+1 >= len(p.tokens) || p.tokens[i].Kind != lexer.TokLt || p.tokens[i+1].Kind != lexer.TokMinus {
+		return false
+	}
+	less, minus := p.tokens[i], p.tokens[i+1]
+	return less.Line == minus.Line && less.Col+1 == minus.Col
+}
+
+func errorAtToken(tok lexer.Token, format string, args ...any) error {
+	return &ParseError{Msg: fmt.Sprintf(format, args...), Line: tok.Line, Col: tok.Col}
+}
+
+// arrowWithoutLet is the error for a line x <- e outside of a let, which starts here.
+func (p *parser) arrowWithoutLet(where string) error {
+	return errorAtToken(p.peek(), "%s", noArrow(where))
+}
+
+// arrowEndsNothing is the error for let x <- e without 'in'.
+func arrowEndsNothing(b ast.Bind, where string) error {
+	return &ParseError{Msg: noArrow(where), Line: b.Line, Col: b.Col}
+}
+
+func noArrow(where string) string {
+	return fmt.Sprintf("'<-' cannot be used %s without a let that has an 'in': there is nothing that an Err or Nothing could end. "+
+		"Use 'match' to say what happens then. (To compare with a negative number, write x < -1)", where)
+}
+
+// ---------------------------------------------------------------------------
+// Lines
+// ---------------------------------------------------------------------------
+
+// letLine is one line of a let.
+type letLine struct {
+	start lexer.Token
+	kind  lineKind
+	name  string      // of a definition
+	pat   ast.Pattern // of a definition without a name, or before <-
+	arrow diag.Span
+	body  ast.Expr
+}
+
+// around returns the let with this line and what comes after it. start is where it begins.
+func (l letLine) around(rest ast.Expr, start lexer.Token, col int, at diag.Span) ast.Expr {
+	switch {
+	case l.kind == effectLine:
+		return ast.Do{Body: l.body, InExpr: rest, Line: l.start.Line, Col: col, At: at}
+	case l.kind == arrowLine:
+		return ast.Bind{Pat: l.pat, ArrowAt: l.arrow, Body: l.body, InExpr: rest, Line: l.start.Line, Col: col, At: at}
+	case l.pat != nil:
+		return ast.LetPat{Pat: l.pat, Body: l.body, InExpr: rest, Line: start.Line, Col: col, At: at}
+	}
+	return ast.Let{Name: l.name, NameAt: l.start.At, Body: l.body, InExpr: rest, Line: start.Line, Col: col, At: at}
+}
+
+// parseLetLine parses a line of a let. What belongs to it is right of col, where lines start.
+func (p *parser) parseLetLine(col int, block bool) (letLine, error) {
+	kind, inner := p.leftSide(col)
+	line := letLine{start: p.peek(), kind: kind}
+	if line.kind == effectLine {
+		var err error
+		line.body, err = p.parseExpr()
+		return line, err
+	}
+	if inner.Line > line.start.Line { // doThis, and x = 1 in the next line, further to the right
+		if block {
+			return line, errorAtToken(inner, tooFarRight)
+		}
+		return line, errorAtToken(inner, linesNextToLet)
+	}
+	var params []lexer.Token
+	var err error
+	what := "this pattern"
+	switch {
+	case line.start.Kind == lexer.TokLParen:
+		if line.pat, err = p.parseAtomPattern(); err != nil {
+			return line, err
+		}
+	case line.start.Kind == lexer.TokIdent && !isUppercase(line.start.Value.(string)):
+		line.name = line.start.Value.(string)
+		what = "'" + line.name + "'"
+		p.advance()
+		params = p.parseParams()
+		if tok := p.peek(); len(params) > 0 && line.kind == arrowLine && p.isArrow(p.pos) {
+			return line, errorAtToken(line.start, "'%s <- ...' takes the value out of a Result or a Maybe, so it has no parameters. "+
+				"For a function, write '=' in place of '<-'", line.name)
+		} else if p.isPatternStart(tok) {
+			return line, errorAtToken(tok, "the parameters of '%s' can only be names. Take a value apart in the body, such as: let (a, b) = pair in ...", line.name)
+		}
+	case p.isPatternStart(line.start):
+		return line, errorAtToken(line.start, "a pattern in a let has to be in parentheses: (...) %s ...", map[bool]string{true: "<-", false: "="}[line.kind == arrowLine])
+	}
+	sign := p.peek()
+	if line.kind == arrowLine && p.isArrow(p.pos) {
+		p.advance()
+		line.arrow = sign.At.To(p.peek().At)
+		p.advance()
+		if line.pat == nil {
+			line.pat = ast.PVar{Name: line.name, At: line.start.At}
+			if line.name == "_" {
+				line.pat = ast.PWild{At: line.start.At}
+			}
+		}
+	} else if sign.Kind == lexer.TokEq {
+		p.advance()
+	} else {
+		return line, errorAtToken(line.start, "only a name, a name with parameters or a pattern in parentheses can stand on the left side here")
+	}
+
+	next := p.peek()
+	nextLine := next.Line > line.start.Line && next.Col <= col && (block || p.lineKind(col) != effectLine)
+	if nextLine || next.Kind == lexer.TokIn || next.Kind == lexer.TokEOF {
+		after := "="
+		if line.kind == arrowLine {
+			after = "<-"
+		}
+		return line, errorAtToken(line.start, "%s has no value here: write it after '%s', on the same line or further to the right than the start of this one", what, after)
+	}
+	body, err := p.parseExpr()
+	if err != nil {
+		return line, err
+	}
+	line.body = p.function(params, body, line.start.Line)
+	return line, nil
+}
+
+// isPatternStart reports whether a token can start a pattern that is more than a lower-case name.
+func (p *parser) isPatternStart(tok lexer.Token) bool {
+	return isPatternAtomStart(tok.Kind) && (tok.Kind != lexer.TokIdent || isUppercase(tok.Value.(string)))
+}
+
+// ---------------------------------------------------------------------------
+// Let
+// ---------------------------------------------------------------------------
+
+func (p *parser) parseLet() (ast.Expr, error) {
+	letTok := p.peek()
+	p.advance() // consume 'let'
+	next := p.peek()
+	switch {
+	case next.Kind == lexer.TokRec:
+		return p.parseLetRec(letTok)
+	case next.Line > letTok.Line && next.Col > letTok.Col && startsLine(next.Kind):
+		return p.parseLetBlock(letTok)
+	case !startsLine(next.Kind):
+		return nil, errorAtToken(letTok, "this let is empty: write a definition after it, or something to do")
+	}
+
+	// What belongs to the line has to be further right than the 'let'
+	saved := p.caseArmCol
+	p.caseArmCol = max(saved, letTok.Col)
+	line, err := p.parseLetLine(letTok.Col, false)
+	p.caseArmCol = saved
+	if err != nil {
+		return nil, err
+	}
+	rest, err := p.parseLetContinuation()
+	if err != nil {
+		return nil, err
+	}
+	if rest == nil {
+		if err := p.afterOneLine(letTok, line); err != nil {
+			return nil, err
+		}
+	}
+	return line.around(rest, letTok, letTok.Col, p.since(letTok)), nil
+}
+
+// afterOneLine finds mistakes after a let with one line and without an 'in'.
+func (p *parser) afterOneLine(letTok lexer.Token, line letLine) error {
+	next := p.peek()
+	if next.Kind == lexer.TokEq {
+		if p.startOfLine().Line > line.start.Line {
+			return errorAtToken(p.startOfLine(), linesNextToLet)
+		}
+		return errorAtToken(next, strayEquals)
+	}
+	if line.start.Line > letTok.Line && next.Line > line.start.Line && next.Col == line.start.Col && startsLine(next.Kind) {
+		return errorAtToken(line.start, "the lines of a let have to be further to the right than the 'let'")
+	}
+	return nil
+}
+
+const (
+	strayEquals    = "'=' cannot stand here. On its left side in a let, there can be a name, a name with parameters or a pattern in parentheses"
+	tooFarRight    = "this line is further to the right than the start of the line above it, so it belongs to that one. All lines of a let start in the same column"
+	linesNextToLet = "only one line can stand next to a let. If there are more, all of them go below the 'let', further to the right than it"
+)
+
+// startOfLine returns the first token in the line of the next one.
+func (p *parser) startOfLine() lexer.Token {
+	i := min(p.pos, len(p.tokens)-1)
+	for i > 0 && p.tokens[i-1].Line == p.tokens[i].Line {
+		i--
+	}
+	return p.tokens[i]
+}
+
+// parseLetRec parses let rec f = ... and g = ...
+func (p *parser) parseLetRec(letTok lexer.Token) (ast.Expr, error) {
+	var bindings []ast.LetRecBinding
+	for first := true; first || p.peek().Kind == lexer.TokAnd; first = false {
+		p.advance() // consume 'rec' or 'and'
+		nameTok := p.peek()
+		name, err := p.expectIdent()
+		if err != nil {
+			return nil, err
+		}
+		params := p.parseParams()
+		if err := p.expect(lexer.TokEq); err != nil {
+			return nil, err
+		}
+		saved := p.caseArmCol
+		p.caseArmCol = max(saved, letTok.Col)
+		body, err := p.parseExpr()
+		p.caseArmCol = saved
+		if err != nil {
+			return nil, err
+		}
+		line := nameTok.Line
+		if first {
+			line = letTok.Line
+		}
+		bindings = append(bindings, ast.LetRecBinding{Name: name, NameAt: nameTok.At, Body: p.function(params, body, line), Line: line})
+	}
+	rest, err := p.parseLetContinuation()
+	if err != nil {
+		return nil, err
+	}
+	if len(bindings) == 1 {
+		b := bindings[0]
+		return ast.Let{Name: b.Name, NameAt: b.NameAt, Body: b.Body, InExpr: rest, Recursive: true, Line: letTok.Line, Col: letTok.Col, At: p.since(letTok)}, nil
+	}
+	return ast.LetRec{Bindings: bindings, InExpr: rest, Line: letTok.Line, Col: letTok.Col, At: p.since(letTok)}, nil
+}
+
+// parseParams parses the parameters of a definition, if it has any.
+func (p *parser) parseParams() []lexer.Token {
+	var params []lexer.Token
+	for p.peek().Kind == lexer.TokIdent {
+		params = append(params, p.peek())
+		p.advance()
+	}
+	return params
+}
+
+// parseLetContinuation parses 'in' and what comes after it. It returns nil if there is no 'in', as at the top
+// level and in a test.
+func (p *parser) parseLetContinuation() (ast.Expr, error) {
+	if p.peek().Kind == lexer.TokIn {
+		p.advance()
+		return p.parseExpr()
+	}
+	return nil, nil
+}
+
+// startsLine reports whether a token can start a line of a let.
+func startsLine(kind string) bool {
+	switch kind {
+	case lexer.TokIn, lexer.TokEOF, lexer.TokThen, lexer.TokElse, lexer.TokWhen, lexer.TokAnd,
+		lexer.TokRParen, lexer.TokRBrack, lexer.TokRBrace, lexer.TokComma:
+		return false
+	}
+	return true
+}
+
+// parseLetBlock parses the lines below a let, which all start in one column, and what comes after 'in'.
+func (p *parser) parseLetBlock(letTok lexer.Token) (ast.Expr, error) {
+	col := p.peek().Col
+	var lines []letLine
+	saved := p.caseArmCol
+	p.caseArmCol = col // the next line does not belong to this one
+	for p.peek().Col == col && startsLine(p.peek().Kind) {
+		line, err := p.parseLetLine(col, true)
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, line)
+	}
+	p.caseArmCol = saved
+	if p.peek().Kind != lexer.TokIn {
+		return nil, p.noIn(letTok, col)
+	}
+	p.advance()
+	rest, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	for _, line := range slices.Backward(lines) {
+		rest = line.around(rest, line.start, 0, p.since(line.start))
+	}
+	return rest, nil
+}
+
+// noIn says what is wrong if something else comes after the lines of a let than 'in'. The lines start at col.
+func (p *parser) noIn(letTok lexer.Token, col int) error {
+	next, start := p.peek(), p.startOfLine()
+	begins := next.Kind == lexer.TokEOF || next.At == start.At // a line
+	switch {
+	case next.Kind != lexer.TokEOF && start.Col > col && (begins && startsLine(next.Kind) || next.Kind == lexer.TokEq):
+		return errorAtToken(start, tooFarRight)
+	case next.Kind == lexer.TokEq:
+		return errorAtToken(next, strayEquals)
+	case begins && startsLine(next.Kind) && next.Col >= letTok.Col:
+		return errorAtToken(next, "there should be an 'in' before this, or it is a line of the let above and has to start in the same column as the others")
+	case begins:
+		return errorAtToken(letTok, "this let has no 'in': write 'in' below its lines, and then what the let gives")
+	}
+	return p.expect(lexer.TokIn)
+}

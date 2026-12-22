@@ -1,4 +1,4 @@
--- println writes what show gives, and returns what it got. It calls show once.
+-- println writes what show gives. It calls show once.
 -- expect:
 --   a
 --   1
@@ -11,7 +11,7 @@
 --   <function>
 --   1
 --   2
---   [1, 2]
+--   [(), ()]
 --   start
 --   start
 --   Card { id = 1 } a

@@ -33,6 +33,12 @@ func Walk(expr Expr, visit func(Expr) bool) {
 	case LetPat:
 		Walk(e.Body, visit)
 		Walk(e.InExpr, visit)
+	case Do:
+		Walk(e.Body, visit)
+		Walk(e.InExpr, visit)
+	case Bind:
+		Walk(e.Body, visit)
+		Walk(e.InExpr, visit)
 	case Fun:
 		Walk(e.Body, visit)
 	case App:

@@ -3,7 +3,7 @@
 -- rejects:
 --   argument 1 of 'greet' must be Int, but this is String
 --   'greet' has one type for all uses, because the type needs Show
---       greet : Show a => a -> String
+--       greet : Show a => a -> ()
 -- shows:
 --   greet "two"
 

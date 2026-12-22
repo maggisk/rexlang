@@ -83,6 +83,18 @@ func validateExpr(e ast.Expr) error {
 		}
 		return validateExpr(x.InExpr)
 
+	case ast.Do:
+		if err := validateExpr(x.Body); err != nil {
+			return err
+		}
+		return validateExpr(x.InExpr)
+
+	case ast.Bind:
+		if err := validateExpr(x.Body); err != nil {
+			return err
+		}
+		return validateExpr(x.InExpr)
+
 	case ast.Fun:
 		return validateExpr(x.Body)
 

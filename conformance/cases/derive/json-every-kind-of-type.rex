@@ -62,7 +62,7 @@ type Even = Zero | Even Odd
 type Odd = Odd Even
 type Tag a = Tag Int
 
-check : (Encode a, Decode a, Eq a) => a -> String
+check : (Encode a, Decode a, Eq a) => a -> ()
 check x =
     let text = encodeString x
     in println "${text} ${decodeString decoder text == Ok x}"

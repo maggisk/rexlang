@@ -1,16 +1,15 @@
 import Std:Result (Result)
 
--- | Write a value as text, without ending the line. The text is that of show, and the result
--- is the value. The console of a browser only shows whole lines. There the text waits until its line ends, or until the
+-- | Write a value as text, without ending the line. The text is that of show. The console of a
+-- browser only shows whole lines. There the text waits until its line ends, or until the
 -- program has nothing to do.
 --
 --     print 1    -- writes 1
 --
 export
-print : Show a => a -> a
+print : Show a => a -> ()
 print x =
-    let _ = write (show x)
-    in x
+    write (show x)
 
 
 -- | The same, and end the line.
@@ -18,10 +17,9 @@ print x =
 --     println [1, 2]    -- writes [1, 2] and a line break
 --
 export
-println : Show a => a -> a
+println : Show a => a -> ()
 println x =
-    let _ = writeLine (show x)
-    in x
+    writeLine (show x)
 
 
 external write : String -> ()

@@ -1,4 +1,4 @@
--- print does not end the line. Like println, it calls show once, and returns what it got.
+-- print does not end the line. Like println, it calls show once.
 -- expect:
 --   abc
 --   show is called
@@ -21,6 +21,6 @@ main _ =
         _ = println "c"
         _ = print Loud
         _ = print ", "
-        one = print 1
-        _ = println " ${one + 1}"
+        _ = print 1
+        _ = println " 2"
     in 0

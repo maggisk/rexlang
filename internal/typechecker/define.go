@@ -476,8 +476,7 @@ func (tc *checker) checkTest(test *resolve.Test) (core.Expr, error) {
 			tree = step.define(tree, at)
 			continue
 		}
-		ignored := &core.Binding{Sym: symbol.NewLocal("_", diag.Span{}), Body: step.value}
-		tree = &core.Let{Node: node(tree.Type(), at), Group: &core.Group{Bindings: []*core.Binding{ignored}}, Body: tree}
+		tree = effect(step.value, tree, at)
 	}
 	if tree == nil { // only imports
 		at := diag.Span{Line: int32(test.Line), Col: 1, EndLine: int32(test.Line), EndCol: 2}
@@ -487,7 +486,7 @@ func (tc *checker) checkTest(test *resolve.Test) (core.Expr, error) {
 	return tree, nil
 }
 
-// testStep is a step of a test: a definition for those that follow, or a value.
+// testStep is a step of a test: a definition for those that follow, or something to do.
 type testStep struct {
 	at     diag.Span
 	define inside
@@ -512,7 +511,7 @@ func (tc *checker) checkTestStep(expr ast.Expr) (step testStep, err error) {
 			return step, err
 		}
 	}
-	if step.value, _, err = tc.infer(expr); err == nil {
+	if step.value, err = tc.checkEffect(expr, 0, true); err == nil {
 		step.at = step.value.Place()
 	}
 	return step, err
