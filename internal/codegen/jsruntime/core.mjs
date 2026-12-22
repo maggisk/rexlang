@@ -65,7 +65,7 @@ const $hasPage = typeof document !== "undefined" || typeof process === "undefine
 function $exit(code) {
   if ($hasPage) return;
   $ended = true;
-  process.stdout.write("", () => process.stderr.write("", () => process.exit(code)));
+  process.stdout.write("", () => process.stderr.write("", () => process.exit(code & 255))); // Node.js refuses a large number
 }
 
 // ---- print and println. A console has only lines, so there the start of one waits for its end. If the program has nothing to do

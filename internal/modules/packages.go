@@ -72,7 +72,8 @@ func (l *loader) read(path, name string) (*File, error) {
 		}
 		text = string(data)
 	}
-	return &File{Name: name, Path: path, Text: text}, nil
+	// Some editors start a file with a byte order mark, which is no part of the text
+	return &File{Name: name, Path: path, Text: strings.TrimPrefix(text, "\ufeff")}, nil
 }
 
 func cannotRead(name string, err error) error {

@@ -128,3 +128,36 @@ func TestHelp(t *testing.T) {
 		t.Errorf("without arguments: %+v", r)
 	}
 }
+
+// Some editors write a byte order mark at the start of a file. It is no part of the text.
+func TestByteOrderMark(t *testing.T) {
+	const mark, code = "\ufeff", "import Std:IO (println)\nimport Lib (f)\n\nmain _ =\n    let _ = println \"${f 1}\"\n    in 0\n"
+	files := map[string]string{
+		"rex.toml":      "[package]\nname = \"app\"\n",
+		"src/Main.rex":  mark + code,
+		"src/Lib.rex":   mark + "export external f : Int -> Int\n",
+		"src/Lib.go":    mark + "//go:build ignore\n\npackage app\n\nfunc app_Lib_f(n int64) int64 { return n + 1 }\n",
+		"src/Lib.mjs":   mark + "export function f(n) { return n + 1; }\n",
+		"src/Wrong.rex": mark + "f x = )\n",
+		"src/Type.rex":  mark + "f = 1 + \"\"\n",
+	}
+	dir := writeFiles(t, files)
+	if r := rex(t, dir, "src/Main.rex"); r.stdout != "2\n" || r.exit != 0 {
+		t.Errorf("%+v", r)
+	}
+	if r := rex(t, dir, "--compile-go", "src/Main.rex"); r.exit != 0 {
+		t.Errorf("%+v", r)
+	}
+	if r := rex(t, dir, "--compile", "--target=browser", "src/Main.rex"); r.exit != 0 {
+		t.Errorf("%+v", r)
+	}
+	if r := rex(t, dir, "--types", "src/Wrong.rex"); !strings.Contains(r.stderr, "line 1, col 7") || !strings.Contains(r.stderr, "1| f x = )\n") {
+		t.Errorf("%+v", r)
+	}
+	if r := rex(t, dir, "--types", "src/Type.rex"); !strings.Contains(r.stderr, "1| f = 1 + \"\"\n") {
+		t.Errorf("%+v", r)
+	}
+	if r := rex(t, dir, "fmt", "--check", "src/Main.rex"); r.exit != 0 {
+		t.Errorf("%+v", r)
+	}
+}
