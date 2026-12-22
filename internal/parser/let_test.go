@@ -51,6 +51,7 @@ func TestLinesOfLet(t *testing.T) {
 		{"f = let _ <- g y in x", "[] <- g y; in x"},
 		{"f = let (a, b) <- g y in x", "[a b] <- g y; in x"},
 		{"f = let (Task { name = n }) <- g y in x", "[n] <- g y; in x"},
+		{"f =\n    let\n        a = 1\n        -2 |> g\n        b = a\n            -1\n        c = a\n        - 1\n    in b", "a = 1; do -2 |> g; b = a -1; c = a - 1; in b"},
 		{"f = let x<-1 in x", "[x] <- 1; in x"},
 		{"f = let\n    g x\nin 1", "do g x; in 1"},
 		{`
@@ -98,7 +99,7 @@ f y =
     in
     f 1
 `, "do g y; do IO.run 1; a = 1; do \"text\" |> g; [b] <- h 1 2; [c d] = b; do h y; do (g x) y; do [1, 2] |> map g |> h; " +
-			"do if y<-1 then g 1 else g 2; do match y when 1 -> g 1 when _ -> g 2; do match y when _ -> g 2 -1; do \\x -> x; _ = 1; [] <- 2; " +
+			"do if y<-1 then g 1 else g 2; do match y when 1 -> g 1 when _ -> g 2; do match y when _ -> g 2; do -1; do \\x -> x; _ = 1; [] <- 2; " +
 			"do x < -1; do g 1 in g 2; do let z = 1 in g z; do g \\x -> x; last = a b = a; in f 1"},
 	} {
 		if got := strings.Join(linesOf(t, tt.code), "; "); got != tt.want {

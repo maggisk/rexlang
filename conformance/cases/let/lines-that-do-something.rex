@@ -16,6 +16,7 @@
 --   in parentheses
 --   -2 is less than -1
 --   -2 is less than -1
+--   -7
 --   undecided
 --   only lines
 --   nothing else
@@ -86,6 +87,7 @@ main _ =
         (println "in parentheses")
         if x<-1 then println "wrong" else println "-2 is less than -1"
         if (x - 3)<-1 then println "-2 is less than -1" else println "wrong"
+        -7 |> println
         run (\_ -> error "never runs" |> (\y -> y)) |> (\_ -> println "undecided")
         n = onlyLines ()
     in

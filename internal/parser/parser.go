@@ -464,6 +464,13 @@ func (p *parser) parseMult() (ast.Expr, error) {
 // Additive
 // ---------------------------------------------------------------------------
 
+// negativeAtStartOfLine reports whether the next token is the minus of a number such as -1 that begins a line
+// of a let or a test. It takes nothing away from the line above.
+func (p *parser) negativeAtStartOfLine() bool {
+	minus, before, after := p.peek(), p.tokens[p.pos-1], p.tokens[p.pos+1]
+	return p.caseArmCol >= 0 && minus.Col <= p.caseArmCol && before.Line < minus.Line && after.Line == minus.Line && after.Col == minus.Col+1
+}
+
 func (p *parser) parseAdd() (ast.Expr, error) {
 	start := p.peek()
 	lhs, err := p.parseMult()
@@ -473,7 +480,7 @@ func (p *parser) parseAdd() (ast.Expr, error) {
 	for {
 		opTok := p.peek()
 		k := opTok.Kind
-		if k == lexer.TokPlusPlus || k == lexer.TokPlus || k == lexer.TokMinus {
+		if k == lexer.TokPlusPlus || k == lexer.TokPlus || k == lexer.TokMinus && !p.negativeAtStartOfLine() {
 			p.advance()
 			rhs, err := p.parseMult()
 			if err != nil {
