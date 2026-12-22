@@ -29,7 +29,7 @@ func testRandomDerivedImpls(t *testing.T, first, programs int64) {
 	var want []string
 	compared := 0
 	for seed := first; seed < first+programs; seed++ {
-		g := newDeriveGen(seed)
+		g := newDeriveGen(seed, false)
 		code.WriteString(g.declarations())
 		for i := range 4 {
 			ty := g.concrete(2)
@@ -228,18 +228,23 @@ var deriveMaybe = &deriveDecl{name: "Maybe", params: []string{"a"}, builtIn: tru
 	ctors: []*deriveCtor{{name: "Nothing"}, {name: "Just", args: []deriveType{{name: "a"}}}}}
 var deriveResult = &deriveDecl{name: "Result", params: []string{"a", "b"}, builtIn: true, rank: 1, comparable: true,
 	ctors: []*deriveCtor{{name: "Ok", args: []deriveType{{name: "a"}}}, {name: "Err", args: []deriveType{{name: "b"}}}}}
+
+// deriveNoted is a type with an impl that somebody wrote. The fields are those of its JSON.
+var deriveNoted = &deriveDecl{name: "Noted", params: []string{"a"}, record: true, builtIn: true, rank: 1, comparable: true,
+	ctors: []*deriveCtor{{name: "Noted", args: []deriveType{{name: "Int"}, {name: "a"}}, fields: []string{"n", "x"}}}}
 var deriveOrdering = &deriveDecl{name: "Ordering", builtIn: true, comparable: true, ctors: []*deriveCtor{{name: "LT"}, {name: "EQ"}, {name: "GT"}}}
 
 type deriveGen struct {
 	*rand.Rand
+	json   bool // also Map and Noted, for which there are written impls of Encode and Decode
 	prefix string
 	decls  []*deriveDecl
 }
 
 const noRank = 1000
 
-func newDeriveGen(seed int64) *deriveGen {
-	g := &deriveGen{Rand: rand.New(rand.NewSource(seed)), prefix: fmt.Sprintf("P%dT", seed)}
+func newDeriveGen(seed int64, json bool) *deriveGen {
+	g := &deriveGen{json: json, Rand: rand.New(rand.NewSource(seed)), prefix: fmt.Sprintf("P%dT", seed)}
 	for i := range 1 + g.Intn(5) {
 		g.decls = append(g.decls, &deriveDecl{name: fmt.Sprintf("%s%d", g.prefix, i), params: []string{"a", "b"}[:g.Intn(3)], record: g.Intn(3) == 0,
 			ownShow: g.Intn(6) == 0, ownOrder: g.Intn(6) == 0, comparable: true, rank: noRank})
@@ -300,7 +305,7 @@ func newDeriveGen(seed int64) *deriveGen {
 // comparable reports whether values of a type can be compared. Sometimes they can be although it
 // says no.
 func (g *deriveGen) comparable(ty deriveType) bool {
-	return ty.name != "->" && (ty.decl == nil || ty.decl.comparable) && !slices.ContainsFunc(ty.args, func(arg deriveType) bool { return !g.comparable(arg) })
+	return ty.name != "->" && ty.name != "Map.Map" && (ty.decl == nil || ty.decl.comparable) && !slices.ContainsFunc(ty.args, func(arg deriveType) bool { return !g.comparable(arg) })
 }
 
 // rankOf returns the rank of a type. A type argument counts as if it was in every value.
@@ -341,6 +346,13 @@ func (g *deriveGen) findRanks() {
 // randomType returns a type that can have some type parameters in it.
 func (g *deriveGen) randomType(params []string, depth int) deriveType {
 	inside := func() deriveType { return g.randomType(params, depth-1) }
+	if g.json && depth > 0 && g.Intn(6) == 0 {
+		if g.Intn(2) == 0 {
+			return deriveType{"Noted", []deriveType{inside()}, deriveNoted}
+		}
+		key := deriveType{name: []string{"Int", "String"}[g.Intn(2)]}
+		return deriveType{"Map.Map", []deriveType{key, inside()}, nil}
+	}
 	n := g.Intn(20)
 	if depth <= 0 {
 		n = g.Intn(9)
@@ -443,7 +455,7 @@ func (g *deriveGen) declarations() string {
 type deriveValue struct {
 	ty     deriveType
 	ctor   int
-	args   []*deriveValue // also the elements of a list or tuple
+	args   []*deriveValue // also the elements of a list or tuple, and the pairs of a Map in their order
 	number float64
 	str    string
 }
@@ -474,6 +486,13 @@ func (g *deriveGen) value(ty deriveType, depth int) *deriveValue {
 	case "(,)":
 		for _, arg := range ty.args {
 			v.args = append(v.args, g.value(arg, depth-1))
+		}
+	case "Map.Map":
+		if depth > 0 {
+			for range g.Intn(4) {
+				v.args = append(v.args, g.value(deriveType{name: "(,)", args: ty.args}, depth-1))
+			}
+			v.sortKeys()
 		}
 	}
 	if ty.decl == nil {
@@ -537,7 +556,17 @@ func (g *deriveGen) nearly(v *deriveValue, chance float64) *deriveValue {
 	copied.args = slices.Clone(v.args)
 	i := g.Intn(len(v.args))
 	copied.args[i] = g.nearly(v.args[i], 1)
+	if v.ty.name == "Map.Map" {
+		copied.sortKeys()
+	}
 	return &copied
+}
+
+// sortKeys puts the pairs of a Map in order, with one for each key.
+func (v *deriveValue) sortKeys() {
+	key := func(x, y *deriveValue) int { return x.args[0].compared(y.args[0]) }
+	slices.SortStableFunc(v.args, key)
+	v.args = slices.CompactFunc(v.args, func(x, y *deriveValue) bool { return key(x, y) == 0 })
 }
 
 // code returns the value as an argument in Rex.
@@ -564,9 +593,12 @@ func (v *deriveValue) code() string {
 		return "[" + strings.Join(parts, ", ") + "]"
 	case "(,)":
 		return "(" + strings.Join(parts, ", ") + ")"
+	case "Map.Map":
+		slices.Reverse(parts)
+		return "(Map.fromList [" + strings.Join(parts, ", ") + "])"
 	}
 	c := v.ty.decl.ctors[v.ctor]
-	if v.ty.decl.record && len(parts)%2 == 0 { // and otherwise by position
+	if v.ty.decl.record && !v.ty.decl.builtIn && len(parts)%2 == 0 { // and otherwise by position
 		for i := range parts {
 			parts[i] = c.fields[i] + " = " + parts[i]
 		}
@@ -600,7 +632,7 @@ func (v *deriveValue) text() string {
 		return "()"
 	case "->":
 		return "<function>"
-	case "[]":
+	case "[]", "Map.Map":
 		return "[" + strings.Join(parts, ", ") + "]"
 	case "(,)":
 		return "(" + strings.Join(parts, ", ") + ")"

@@ -29,7 +29,7 @@ func testRandomDerivedJSON(t *testing.T, first, programs int64) {
 	var want []string
 	types, paths := 0, map[string]bool{}
 	for seed := first; seed < first+programs; seed++ {
-		g := newDeriveGen(seed)
+		g := newDeriveGen(seed, true)
 		code.WriteString(g.declarations())
 		for i := range 4 {
 			ty := g.concrete(2)
@@ -79,11 +79,23 @@ func testRandomDerivedJSON(t *testing.T, first, programs int64) {
 }
 
 const deriveJSONPrelude = `import Std:IO (println)
-import Std:Json (Encode, encodeString)
-import Std:Json.Decode (Decode, DecodeError, decodeString, decoder)
+import Std:Json (Encode, JObj, encode, encodeString)
+import Std:Json.Decode (Decode, DecodeError, decodeString, decoder, field, map2)
+import Std:Map as Map
 import Std:Maybe (Maybe, Just, Nothing)
 import Std:Result (Result, Ok, Err)
 import Std:String (join)
+
+type Noted a = Noted Int a
+
+impl Encode (Noted a) where
+    encode noted =
+        match noted
+            when Noted n x ->
+                JObj [("n", encode n), ("x", encode x)]
+
+impl Decode (Noted a) where
+    decoder = map2 Noted (field "n" decoder) (field "x" decoder)
 
 results : Encode a => (String -> Result a DecodeError) -> [a] -> [String] -> ()
 results read values docs =
@@ -150,7 +162,7 @@ func (v *deriveValue) json() *jsonDoc {
 		return &jsonDoc{atom: strconv.Quote(v.str)}
 	case "()":
 		return &jsonDoc{atom: "null"}
-	case "[]", "(,)":
+	case "[]", "(,)", "Map.Map":
 		doc := &jsonDoc{isArray: true}
 		for _, arg := range v.args {
 			doc.parts = append(doc.parts, arg.json())
@@ -316,7 +328,7 @@ func (v *deriveValue) spoiled(g *rand.Rand) (doc *jsonDoc, path string) {
 				return w == "true"
 			case "()":
 				return w == "null"
-			case "[]": // of which the elements would be read
+			case "[]", "Map.Map": // of which the elements would be read
 				return w[0] == '['
 			}
 			// An object can lack only Maybe fields, and null can be the same as no field
