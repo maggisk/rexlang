@@ -55,7 +55,49 @@ func (r *resolver) hint(kind symbol.Kind, name string) string {
 			return fmt.Sprintf(". %s each have one. Import the one you mean%s, as in: %s", joinAnd(modules), where, how)
 		}
 	}
-	return didYouMean(name, r.visible(kind))
+	similar := didYouMean(name, r.visible(kind))
+	if kind == symbol.Value {
+		return similar + r.inLibrary(name, similar != "")
+	}
+	return similar
+}
+
+// usual has the modules of the standard library that most programs use. They come first where several have
+// something.
+var usual = []string{"List", "String", "Maybe", "Result", "Map", "Math", "IO"}
+
+// inLibrary says how to import a function that modules of the standard library have. also is for one that
+// comes after another hint.
+func (r *resolver) inLibrary(name string, also bool) string {
+	var modules, imports []string
+	for _, module := range append(slices.Clone(usual), stdlib.Modules()...) {
+		full := symbol.StdPackage + ":" + module
+		if slices.Contains(modules, full) || !exportsName(r.library(module), symbol.Value, name) {
+			continue
+		}
+		modules = append(modules, full)
+		imports = append(imports, fmt.Sprintf("import %s (%s)", full, name))
+	}
+	there, where := ". There is", ""
+	if also {
+		there = " There is also"
+	}
+	if r.top.inTest {
+		where = " at the start of the test"
+	}
+	const most = 3
+	switch {
+	case len(modules) == 0:
+		return ""
+	case len(modules) == 1:
+		return fmt.Sprintf("%s one in %s. To use it, write%s: %s", there, modules[0], where, imports[0])
+	case len(modules) <= most:
+		there += " one in " + joinAnd(modules)
+	default:
+		there += fmt.Sprintf(" one in %d modules of the standard library, such as these", len(modules))
+		imports = imports[:most]
+	}
+	return fmt.Sprintf("%s. Import the one you mean%s:\n\n    %s", there, where, strings.Join(imports, "\n    "))
 }
 
 // asModule says how to use something of a module if its name means something else
@@ -104,27 +146,36 @@ func (r *resolver) elsewhere(kind symbol.Kind, name string) []source {
 		return found
 	}
 	for _, module := range stdlib.Modules() {
-		for _, target := range []string{"", "." + r.program.Source.Target} {
-			text, ok := stdlib.ReadFile(strings.ReplaceAll(module, ".", "/") + target + ".rex")
-			if !ok || module == symbol.PreludePath {
-				continue
-			}
-			decls, err := parser.Parse(text)
-			if err != nil || !exportsName(decls, kind, name) {
-				continue
-			}
-			free := true
-			for _, k := range []symbol.Kind{symbol.Type, symbol.Trait, symbol.Constructor} {
-				free = free && (r.top.Meaning(k, name) == nil || !exportsName(decls, k, name))
-			}
-			found = append(found, source{symbol.StdPackage + ":" + module, free})
+		decls := r.library(module)
+		if !exportsName(decls, kind, name) {
+			continue
 		}
+		free := true
+		for _, k := range []symbol.Kind{symbol.Type, symbol.Trait, symbol.Constructor} {
+			free = free && (r.top.Meaning(k, name) == nil || !exportsName(decls, k, name))
+		}
+		found = append(found, source{symbol.StdPackage + ":" + module, free})
 	}
 	return found
 }
 
-// exportsName reports whether a module that is not part of the program exports a
-// type, trait or constructor.
+// library returns the declarations of a module of the standard library, for the target of the program. The
+// module does not have to be a part of that.
+func (r *resolver) library(module string) []ast.Expr {
+	if module == symbol.PreludePath {
+		return nil
+	}
+	var decls []ast.Expr
+	for _, target := range []string{"", "." + r.program.Source.Target} {
+		if text, ok := stdlib.ReadFile(strings.ReplaceAll(module, ".", "/") + target + ".rex"); ok {
+			more, _ := parser.Parse(text)
+			decls = append(decls, more...)
+		}
+	}
+	return decls
+}
+
+// exportsName reports whether a module that is not part of the program exports something of a kind.
 func exportsName(decls []ast.Expr, kind symbol.Kind, name string) bool {
 	for _, decl := range decls {
 		switch d := decl.(type) {
@@ -142,6 +193,25 @@ func exportsName(decls []ast.Expr, kind symbol.Kind, name string) bool {
 			}
 		case ast.TraitDecl:
 			if d.Exported && kind == symbol.Trait && d.Name == name {
+				return true
+			}
+			if d.Exported && kind == symbol.Value && slices.ContainsFunc(d.Methods, func(m ast.TraitMethod) bool { return m.Name == name }) {
+				return true
+			}
+		case ast.Let:
+			if d.Exported && kind == symbol.Value && d.Name == name {
+				return true
+			}
+		case ast.LetRec:
+			if kind == symbol.Value && slices.ContainsFunc(d.Bindings, func(b ast.LetRecBinding) bool { return b.Exported && b.Name == name }) {
+				return true
+			}
+		case ast.ExternalDecl:
+			if d.Exported && kind == symbol.Value && d.Name == name {
+				return true
+			}
+		case ast.Export:
+			if kind == symbol.Value && slices.Contains(d.Names, name) {
 				return true
 			}
 		}

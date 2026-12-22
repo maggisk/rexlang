@@ -453,7 +453,7 @@ H.sumDoubles [1, 2, 3]    -- 12
 
 User modules use absolute paths from a `src/` directory in the project root. Dots map to directories: `import Lib.Helpers` resolves to `src/Lib/Helpers.rex`. The entry file must be inside `src/` for user module imports to work. Modules cannot import each other: the error shows the circle.
 
-Types and traits are imported by name, like everything else. The constructors of a type have names of their own, so list those that you use. A record type and its constructor share one name. If you leave out an import, the error shows the line to write.
+Types and traits are imported by name, like everything else. The constructors of a type have names of their own, so list those that you use. A record type and its constructor share one name. If you leave out an import of something that the standard library has, the error shows the line to write.
 
 ```
 import Std:Maybe (Maybe, Just, Nothing)
