@@ -104,6 +104,16 @@ showDeep x = show x
 `
 }
 
+// chainOfConstants returns a program of n constants that each use the one before.
+func chainOfConstants(n int) string {
+	var b strings.Builder
+	b.WriteString("c0 = 1\n")
+	for i := range n {
+		fmt.Fprintf(&b, "c%d = c%d + 1\n", i+1, i)
+	}
+	return b.String()
+}
+
 // TestCheckingGrowsWithSize guards against copying or searching something that
 // grows with the program at every step. It compares how much is allocated for a
 // program and for one four times as large, which does not depend on the machine.
@@ -114,6 +124,7 @@ func TestCheckingGrowsWithSize(t *testing.T) {
 		"a long one":                    longFunction,
 		"a web of impls":                webOfImpls,
 		"types that contain each other": chainOfTypes,
+		"constants that use each other": chainOfConstants,
 	} {
 		t.Run(name, func(t *testing.T) {
 			allocated := func(code string) float64 {

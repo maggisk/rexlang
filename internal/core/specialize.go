@@ -160,11 +160,10 @@ func (s *specializer) solve() {
 				}
 			}
 		}
-		// If none differs, then nothing mentions the ones that still have no type. Before that, they can
-		// depend on one that differs
+		// No mention says what one without a type is: what depends on one that differs has got a type from it
 		for _, l := range s.locals {
 			for _, p := range l.scheme.Params {
-				if !s.stays[p] && (differs[p] || len(differs) == 0 && s.types[p] == nil) {
+				if !s.stays[p] && (differs[p] || s.types[p] == nil) {
 					s.stays[p], again = true, true
 				}
 			}

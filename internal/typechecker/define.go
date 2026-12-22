@@ -97,6 +97,9 @@ func (tc *checker) groupDefinitions() ([][]*definition, error) {
 // uses. See also order.go.
 func checkCycles(defs []*definition, uses [][]int) error {
 	for _, component := range resolve.Components(resolve.InOrder(len(defs)), uses) {
+		if first := component[0]; len(component) == 1 && !slices.Contains(uses[first], first) {
+			continue // no cycle, and looking for one would go through everything that it uses
+		}
 		for _, start := range component {
 			if _, isFunction := defs[start].body.(ast.Fun); isFunction {
 				continue

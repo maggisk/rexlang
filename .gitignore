@@ -1,9 +1,11 @@
-_build/
-.cache/
-guide.elm-lang.org/
-*.pyc
 /rex
 .DS_Store
 
-*.wasm
-*.wat
+# What rex makes: builds, --compile, --compile-go and rex install
+.cache/
+dist/
+*_go/
+rex_modules/
+
+# A copy of the Elm guide, to read
+guide.elm-lang.org/

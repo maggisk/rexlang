@@ -206,13 +206,6 @@ func withoutNever(ty types.Type, by func() types.Type) types.Type {
 	return types.TCon{Sym: con.Sym, Args: args}
 }
 
-// mentionsNever reports whether something in a type was not decided.
-func mentionsNever(ty types.Type) bool {
-	found := false
-	withoutNever(types.Resolve(ty), func() types.Type { found = true; return types.TNever })
-	return found
-}
-
 // intAsFloat says how to get a Float where there is an Int.
 func intAsFloat(e ast.Expr) string {
 	minus := ""

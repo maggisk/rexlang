@@ -369,7 +369,7 @@ func (r *Result) explain(err error, files Files, dir string, more int) error {
 		}
 		what, name := said(lines, i), r.companions[lines[i].file].Name
 		if m := missingModule.FindStringSubmatch(lines[i].text); m != nil {
-			what = fmt.Sprintf("\n\n    %s\n\nSay in the rex.toml of its package which Go module has it, and the version:\n\n    [go.requires]\n    %q = \"v1.2.3\"", m[1], m[2])
+			what = fmt.Sprintf("\n\n    %s\n\nSay in the rex.toml of its package which Go module has it, and the version:\n\n    [go.requires]\n    %q = \"v1.2.3\"\n\nThat is right if %[2]s is a module itself. If it is only a package in one, write the path of the module, which is shorter.", m[1], m[2])
 		}
 		return errorf("%s does not compile. This is what Go says about line %d:%s%s", name, lines[i].line-more, what, where)
 	}
