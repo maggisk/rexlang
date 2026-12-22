@@ -262,7 +262,7 @@ func (o options) build(path, out string) {
 	}
 	r := o.mustCheck(path, compile.Program)
 	if real, err := filepath.EvalSymlinks(out); err == nil && !isProgram(real) {
-		failUsage("%s is a file, but no program, so this does not replace it. Give the program another name. Write: rex build --out=%[1]s-program %s", out, path)
+		failUsage("%s is a file, but no compiled program, so this does not replace it. Give the program another name. Write: rex build --out=%[1]s-program %s", out, path)
 	}
 	var program []byte
 	err := r.UseNative(func(binary string) (err error) {
@@ -293,11 +293,11 @@ func writeProgram(path string, program []byte) error {
 	return os.WriteFile(path, program, 0755)
 }
 
-// isProgram reports whether a file can be started, or could be if its mode said so. Anything that is no
-// ordinary file, such as /dev/null, counts too, because nothing gets lost there.
+// isProgram reports whether a file is a compiled program, by its first bytes. A script is none: somebody wrote
+// it. Anything that is no ordinary file, such as /dev/null, counts too, because nothing gets lost there.
 func isProgram(path string) bool {
 	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&0111 != 0 || info.Size() == 0 {
+	if err != nil || !info.Mode().IsRegular() {
 		return true
 	}
 	f, err := os.Open(path)

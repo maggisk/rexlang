@@ -309,6 +309,7 @@ For step 7:
 Deferred, because nothing goes wrong in ordinary programs:
 
 - Compile time: types that double with each `let` (24 of them take 2.7 s), and 2,000 `else if` in a row (0.5 s).
+- Compile time for JavaScript: `looper.joined` is cubic, which could only show with hundreds of functions in one `let rec`. Not measured.
 - Size of the generated JavaScript: nested local functions, and `compare` for records with hundreds of fields.
 - Speed: some loops box a value in each turn in Go.
 - Two kinds of programs that are rejected, with an error that explains it: a constant that lists itself, as in a registry, and a

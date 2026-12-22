@@ -184,9 +184,6 @@ func TestBuildReplacesOnlyPrograms(t *testing.T) {
 		{"nothing there", func() error { return nil }},
 		{"the same program", func() error { return nil }},
 		{"it cannot be started", func() error { return os.Chmod(program, 0644) }},
-		{"a script", func() error {
-			return cmp.Or(os.WriteFile(program, []byte("#!/bin/sh\n"), 0644), os.Chmod(program, 0755))
-		}},
 	} {
 		if err := before.file(); err != nil {
 			t.Fatal(err)
@@ -211,13 +208,18 @@ func TestBuildReplacesOnlyPrograms(t *testing.T) {
 		t.Errorf("no file: %+v", r)
 	}
 
-	if err := cmp.Or(os.Remove(program), os.WriteFile(program, []byte("my notes"), 0644)); err != nil {
-		t.Fatal(err)
-	}
-	r := build("src/Notes.rex")
-	text, _ := os.ReadFile(program)
-	if r.exit != 1 || string(text) != "my notes" || !strings.Contains(r.stderr, "Write: rex build --out=notes-program src/Notes.rex") {
-		t.Errorf("%.20q: %+v", text, r)
+	for _, before := range []struct {
+		text string
+		mode os.FileMode
+	}{{"my notes", 0644}, {"#!/bin/sh\necho hi\n", 0755}, {"", 0644}} {
+		if err := cmp.Or(os.Remove(program), os.WriteFile(program, []byte(before.text), before.mode)); err != nil {
+			t.Fatal(err)
+		}
+		r := build("src/Notes.rex")
+		text, _ := os.ReadFile(program)
+		if r.exit != 1 || string(text) != before.text || !strings.Contains(r.stderr, "Write: rex build --out=notes-program src/Notes.rex") {
+			t.Errorf("%q: %.20q: %+v", before.text, text, r)
+		}
 	}
 	if r := build("--out=notes-program", "src/Notes.rex"); r.exit != 0 {
 		t.Errorf("%+v", r)
