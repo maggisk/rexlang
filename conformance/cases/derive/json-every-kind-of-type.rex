@@ -1,7 +1,7 @@
 -- The JSON of docs/derive-spec.md, section 5, for every kind of type. All of it is read again as what it was.
 -- expect:
 --   -7 true
---   9007199254740992 true
+--   9007199254740991 true
 --   2 true
 --   0.1 true
 --   1e+21 true
@@ -71,7 +71,7 @@ export
 main _ =
     let
         _ = check (-7)
-        _ = check 9007199254740992
+        _ = check 9007199254740991
         _ = check 2.0
         _ = check 0.1
         _ = check 1000000000000000000000.0

@@ -487,7 +487,7 @@ func (g *callGen) decoderAndDocument(ty types.Type) (decoder, doc string) {
 	con := ty.(types.TCon)
 	switch nameOf(con.Sym) {
 	case "Int":
-		decoder, doc = g.pick("Decode.int", "Int:decoder"), g.pick("5", "-12", "1e3", "0", "-0", "2.0", "9007199254740992", "-9007199254740994")
+		decoder, doc = g.pick("Decode.int", "Int:decoder"), g.pick("5", "-12", "1e3", "0", "-0", "2.0", "9007199254740991", "9007199254740992", "9007199254740993", "-9007199254740991", "-9007199254740992")
 	case "Float":
 		decoder, doc = g.pick("Decode.float", "Float:decoder"), g.pick("5", "-1.25", "1e-7", "1E+21")
 	case "Bool":

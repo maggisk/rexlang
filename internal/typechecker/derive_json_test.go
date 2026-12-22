@@ -242,3 +242,25 @@ func TestMethodsThatNeedThemselves(t *testing.T) {
 		})
 	}
 }
+
+// TestAdviceForConstantsWithDecoders follows the advice for a constant that needs itself through a decoder.
+func TestAdviceForConstantsWithDecoders(t *testing.T) {
+	const parameter = ". Give it a parameter: helper _ = ..., and write helper () where you use it"
+	const later = ". That alone would never end. For what is inside of the value, write succeed () |> andThen (\\_ -> decoder), which looks for the decoder when there is something to decode"
+	program := func(ty, name, part, use string) string {
+		return "import Std:Json.Decode (Decode, andThen, decoder, field, list, map, succeed)\nimport Std:Maybe (Maybe)\n\ntype F = F (" + ty + ")\n\n" +
+			name + " = map F (field \"x\" (" + part + "))\n\nimpl Decode F where\n    decoder = " + use + "\n"
+	}
+	for _, tt := range []struct{ ty, part, advice, follow string }{
+		{"List F", "list decoder", parameter + later, "list (succeed () |> andThen (\\_ -> decoder))"},
+		{"Maybe F", "decoder", parameter, "decoder"}, // a derived one looks for it later
+	} {
+		_, err := checkWith(nil, program(tt.ty, "helper", tt.part, "helper"))
+		if err == nil || !strings.HasSuffix(diag.Of(err).Msg, "not even inside a function or an impl"+tt.advice) {
+			t.Errorf("%s: %v", tt.ty, err)
+		}
+		if _, err := checkWith(nil, program(tt.ty, "helper _", tt.follow, "helper ()")); err != nil {
+			t.Errorf("%s, with the advice: %v", tt.ty, err)
+		}
+	}
+}

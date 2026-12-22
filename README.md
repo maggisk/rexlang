@@ -638,7 +638,7 @@ Card:decode "{\"id\": 1, \"title\": \"Docs\", \"column\": \"Gone\"}"
 
 A record is an object, and a list or tuple an array. A type in which no constructor has arguments is a string, any other an object with the constructor in `$tag`: `{"$tag": "Rgb", "0": 1, "1": 2, "2": 3}`. A field that is a `Maybe` is left out for `Nothing`, and can be missing or `null` when it is read. Fields that a type does not have are ignored. [The spec](docs/derive-spec.md#5-wire-format) has all of it.
 
-What was written comes back the same, except for an `Int` beyond 2^53, a `Float` that is NaN or infinite, and values that are more than 500 levels deep. A list is one level, however long it is.
+What was written comes back the same, except for an `Int` beyond ±(2^53 - 1), a `Float` that is NaN or infinite, a `Json` object with a key twice, and values that are more than 500 levels deep. A list is one level, however long it is.
 
 `encode` and `decoder` are methods of the traits `Encode` and `Decode`. An impl of your own, in the module of the type, takes the place of the derived one:
 

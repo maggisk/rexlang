@@ -1,8 +1,8 @@
--- The values that do not come back from JSON as they were: Ints beyond 2^53, NaN and infinity, and what is deeper than 500 levels. A list is one
+-- The values that do not come back from JSON as they were: Ints beyond 2^53 - 1, NaN and infinity, and what is deeper than 500 levels. A list is one
 -- level, however long it is. A derived decoder takes all 500 levels on both targets, also where each has many fields or constructors.
 -- expect:
 --   9007199254740992
---   expected an Int but got 9007199254740996, which is beyond 2^53: Json does not have every Int there
+--   expected an Int but got 9007199254740996: Json has an Int exactly only from -(2^53 - 1) to 2^53 - 1
 --   {"f": null} F { f = Nothing }
 --   {"f": null} F { f = Nothing }
 --   [null, null, 1.5]

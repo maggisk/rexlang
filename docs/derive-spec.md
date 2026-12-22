@@ -350,17 +350,25 @@ byte for byte.
 
 `T:decode (encodeString x)` is `Ok x`, but for this:
 
-- An `Int` beyond ±2^53 (9,007,199,254,740,992) is rounded when it is written, because the numbers
-  of `Json` are Floats. The decoder of `Int` refuses numbers beyond that, and those with a fraction.
+- An `Int` beyond ±(2^53 - 1) (9,007,199,254,740,991) can be rounded when it is written, because the
+  numbers of `Json` are Floats. The decoder of `Int` refuses numbers beyond that, and those with a
+  fraction. It refuses 2^53 itself too, because the text 9007199254740993 becomes the same Float.
 - A `Float` that is NaN or infinite is written as `null`. The decoder of `Float` refuses that, and in
   a Maybe field it comes back as `Nothing`.
 - A value that becomes more than 500 lists and objects inside each other is written, but
   `parse` refuses it with an `Err`. That protects every decoder from documents that somebody else
   wrote. The way out is a list, which is one level however long it is: `[Step]` in place of
   `type Steps = Done | Next Step Steps`.
+- A `Json` value with an object that has a key twice. It is written with both, and `parse` keeps
+  the last value at the place of the first.
 
 `encode` of a recursive value uses stack for each level, like `show` and `==`. 500 levels are no
-problem on either target, and neither are they for a derived decoder.
+problem on either target, and neither are they for a derived decoder. The exception is JavaScript
+with a recursive type that has very many fields, more than about 600: there each level takes so much
+stack that fewer than 500 fit, and going beyond them ends the program with an error.
+
+The order in which a derived `encode` calls the `encode` of the fields is not promised. It only
+shows if one that somebody wrote does something else too, such as asking an actor.
 
 ## 6. In the compiler
 

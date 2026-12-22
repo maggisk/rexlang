@@ -284,14 +284,22 @@ func (tc *checker) needsItself(constant *core.Binding, n needed) error {
 		return tc.print.Symbols(b.Sym)[0]
 	}
 	path := []string{name(constant)}
+	var trait *symbol.Symbol // of a method on the way
 	for b := n.from[constant]; b != constant; b = n.from[b] {
 		path = append(path, name(b))
+		if impl := implOf[b]; impl != nil {
+			trait = impl.Trait
+		}
 	}
 	path = append(path, name(constant))
 	slices.Reverse(path)
 	d := tc.definitionOf[constant.Sym]
+	advice := parameterInstead(d)
+	if advice != "" && trait != nil && tc.needsItselfFirst(constant) { // a function would call itself without end
+		advice += ". That alone would never end. " + tc.laterInstead(trait)
+	}
 	return errorAt(d.line, "the constant %s is defined through itself: %s. A constant cannot mention itself, not even inside a function or an impl%s",
-		path[0], strings.Join(path, " -> "), parameterInstead(d))
+		path[0], strings.Join(path, " -> "), advice)
 }
 
 // parameterInstead tells how to make a function of a constant.

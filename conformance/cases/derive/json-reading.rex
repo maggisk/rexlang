@@ -13,8 +13,8 @@
 --   id: field 'id' not found
 --   id: expected an Int
 --   id: expected an Int but got a Float
---   id: expected an Int but got 9007199254740994, which is beyond 2^53: Json does not have every Int there
---   id: expected an Int but got -1e+300, which is beyond 2^53: Json does not have every Int there
+--   id: expected an Int but got 9007199254740992: Json has an Int exactly only from -(2^53 - 1) to 2^53 - 1
+--   id: expected an Int but got -1e+300: Json has an Int exactly only from -(2^53 - 1) to 2^53 - 1
 --   due: expected an Int
 --   column: expected one of the constructors Todo, Done, but got "todo"
 --   column: expected one of the constructors Todo, Done, but got "$tag": "Doing"
@@ -90,7 +90,7 @@ main _ =
         _ = why (Card:decode "{}")
         _ = why (Card:decode "{\"id\": \"1\"}")
         _ = why (Card:decode "{\"id\": 1.5}")
-        _ = why (Card:decode "{\"id\": 9007199254740994}")
+        _ = why (Card:decode "{\"id\": 9007199254740993}")
         _ = why (Card:decode "{\"id\": -1e300}")
         _ = why (Card:decode (card ", \"due\": \"soon\""))
         _ = why (Card:decode "{\"id\": 1, \"column\": \"todo\"}")

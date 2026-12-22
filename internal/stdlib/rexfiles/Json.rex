@@ -219,10 +219,11 @@ test "escape in strings" =
 --
 -- Std:Json.Decode reads all of that back. These are the only values that do not come back as they were:
 --
---   - an Int beyond 9007199254740992 (2^53) or below -9007199254740992, because the numbers of Json are Floats
+--   - an Int that is not between -9007199254740991 and 9007199254740991 (2^53 - 1), because the numbers of Json are Floats
 --   - NaN and infinity, which become null. In a field that is a Maybe they come back as Nothing
 --   - a value that becomes more than 500 lists and objects inside each other: parse refuses that. A list is one level, however long it
 --     is, so [Step] is better than a type Steps = Done | Next Step Steps
+--   - a Json object with a key twice, such as JObj [("a", JNull), ("a", JNum 1.0)]: parse keeps only the last value of a key
 export trait Encode a where
     encode : a -> Json
 
@@ -235,8 +236,8 @@ encodeString : Encode a => a -> String
 encodeString x =
     x |> encode |> stringify
 
--- | A number of Json is a Float. That has every Int from -2^53 to 2^53, but beyond that only some, so another one is rounded here. The
--- decoder of Int refuses numbers beyond it.
+-- | A number of Json is a Float. From -(2^53 - 1) to 2^53 - 1 each Int has a Float of its own. Beyond that it can be rounded here to that
+-- of another one, so the decoder of Int refuses all of those.
 impl Encode Int where
     encode n =
         JNum (toFloat n)

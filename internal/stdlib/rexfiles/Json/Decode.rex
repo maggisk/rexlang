@@ -74,16 +74,16 @@ test "string decoder" =
     assert (decodeString string "42" == Err (DecodeError { path = [], message = "expected a String", value = JNum 42.0 }))
 
 
--- | Decode a JSON integer. It is an error if the number has a fraction, or is beyond 9007199254740992 (2^53) or below -9007199254740992.
--- The numbers of Json are Floats, so nobody could tell there which Int the text had.
+-- | Decode a JSON integer. It is an error if the number has a fraction, or is not between -9007199254740991 and 9007199254740991 (2^53 - 1).
+-- The numbers of Json are Floats. Already 9007199254740992 can come from another Int in the text: 9007199254740993 is the same Float.
 export
 int : Decoder Int
 int =
     Decoder \json ->
         match json
             when JNum n ->
-                if n > 9007199254740992.0 || n < -9007199254740992.0 then
-                    Err (DecodeError { path = [], message = "expected an Int but got ${stringify json}, which is beyond 2^53: Json does not have every Int there", value = json })
+                if n > 9007199254740991.0 || n < -9007199254740991.0 then
+                    Err (DecodeError { path = [], message = "expected an Int but got ${stringify json}: Json has an Int exactly only from -(2^53 - 1) to 2^53 - 1", value = json })
                 else if toFloat (round n) == n then
                     Ok (round n)
                 else
@@ -98,9 +98,11 @@ test "int decoder" =
 
 test "int decoder has a limit" =
     import Std:Result (isErr)
-    assert (decodeString int "9007199254740992" == Ok 9007199254740992)
-    assert (decodeString int "-9007199254740992" == Ok (-9007199254740992))
-    assert (decodeString int "9007199254740994" |> isErr)
+    assert (decodeString int "9007199254740991" == Ok 9007199254740991)
+    assert (decodeString int "-9007199254740991" == Ok (-9007199254740991))
+    assert (decodeString int "9007199254740992" |> isErr)
+    assert (decodeString int "-9007199254740992" |> isErr)
+    assert (decodeString int "9007199254740993" |> isErr)
     assert (decodeString int "-1e300" |> isErr)
 
 
