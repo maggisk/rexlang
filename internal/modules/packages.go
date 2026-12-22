@@ -284,6 +284,14 @@ func (l *loader) dependency(from *Package, name string) (*Package, error) {
 				p.asker(), p.Name, p.source, from.asking(), dep.Source())
 		}
 	}
+	if dep.Path == "" {
+		// Somebody can have changed rex.toml since, also by changing to another branch
+		if source := manifest.InstalledSource(dir); source != "" && source != dep.Source() {
+			path := filepath.Join(from.Dir, "rex.toml")
+			l.warnings = append(l.warnings, &diag.Diagnostic{Severity: diag.Warning, Path: path, File: l.display(path),
+				Msg: fmt.Sprintf("rex_modules has the package %s from %s, but %s needs it from %s. Run: rex install", name, source, from.asking(), dep.Source())})
+		}
+	}
 	m, err := manifest.Read(dir)
 	if err != nil && l.hasManifest(dir) {
 		return nil, err

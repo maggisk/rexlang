@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -88,7 +90,7 @@ func addPathDep(projectRoot, path string) error {
 	if err != nil {
 		relPath = absPath
 	}
-	if err := addDep(projectRoot, key, manifest.Dependency{Path: relPath}); err != nil {
+	if err := addDep(projectRoot, key, manifest.Dependency{Path: relPath}, absPath); err != nil {
 		return err
 	}
 	fmt.Printf("Added %s = { path = \"%s\" }\n", key, relPath)
@@ -112,7 +114,7 @@ func addGitDep(projectRoot, url, ref string) error {
 	if err != nil {
 		return err
 	}
-	if err := addDep(projectRoot, key, manifest.Dependency{Git: url, Ref: ref}); err != nil {
+	if err := addDep(projectRoot, key, manifest.Dependency{Git: url, Ref: ref}, dir); err != nil {
 		return err
 	}
 	fmt.Printf("Added %s = { git = \"%s\", ref = \"%s\" }\n", key, url, ref)
@@ -138,8 +140,9 @@ func keyFor(dir, place string) (string, error) {
 	return manifest.Key(name), nil
 }
 
-// addDep writes a dependency to the rex.toml of the project.
-func addDep(projectRoot, key string, dep manifest.Dependency) error {
+// addDep writes a dependency to the rex.toml of the project, unless the project would then need two versions of
+// a package. dir has a copy of the new one.
+func addDep(projectRoot, key string, dep manifest.Dependency, dir string) error {
 	path := filepath.Join(projectRoot, "rex.toml")
 	m := &manifest.Manifest{}
 	if _, err := os.Stat(path); err == nil {
@@ -154,6 +157,9 @@ func addDep(projectRoot, key string, dep manifest.Dependency) error {
 		m.Deps = map[string]manifest.Dependency{}
 	}
 	m.Deps[key] = dep
+	if err := checkVersions(projectRoot, m, key, dir); err != nil {
+		return err
+	}
 	var text bytes.Buffer
 	if err := toml.NewEncoder(&text).Encode(m); err != nil {
 		return fmt.Errorf("cannot write %s: %w", path, err)
@@ -161,56 +167,124 @@ func addDep(projectRoot, key string, dep manifest.Dependency) error {
 	return os.WriteFile(path, text.Bytes(), 0644)
 }
 
-// installAllDeps installs the dependencies of the project, and those of its
-// dependencies. All of them end up in rex_modules of the project.
-func installAllDeps(projectRoot string) error {
-	_, deps, err := manifest.Load(projectRoot)
+// checkVersions reports if a project would need two versions of a package. It changes nothing in the
+// project. Packages from Git that are not installed yet, other than the new one that is in dir, are only
+// downloaded if the new one is from Git too: adding a directory works without a network.
+func checkVersions(projectRoot string, m *manifest.Manifest, added, dir string) error {
+	tmp, err := os.MkdirTemp("", "rex-install-*")
 	if err != nil {
 		return err
 	}
-	if len(deps) == 0 {
-		fmt.Println("No dependencies to install.")
-		return nil
+	defer os.RemoveAll(tmp)
+	copies := 0
+	return eachDep(projectRoot, m, func(dep manifest.ResolvedDep) (string, error) {
+		installed := dep.Dir(projectRoot)
+		switch {
+		case dep.Path != "":
+			return installed, nil
+		case dep.Name == added && dep.Git == m.Deps[added].Git && dep.Ref == m.Deps[added].Ref:
+			return dir, nil
+		case hasVersion(installed, dep.Git, dep.Ref):
+			return installed, nil
+		case m.Deps[added].Git == "":
+			return "", nil
+		}
+		copies++
+		copied := filepath.Join(tmp, strconv.Itoa(copies))
+		if err := clone(dep.Git, dep.Ref, copied); err != nil {
+			return "", fmt.Errorf("cannot install %s: %w", dep.Name, err)
+		}
+		return copied, nil
+	})
+}
+
+// installAllDeps installs the dependencies of the project, and those of its
+// dependencies. All of them end up in rex_modules of the project.
+func installAllDeps(projectRoot string) error {
+	m, err := manifest.Read(projectRoot)
+	if err != nil {
+		return err
 	}
+	if len(m.Deps) == 0 {
+		_, err := manifest.Overrides(projectRoot)
+		if err == nil {
+			fmt.Println("No dependencies to install.")
+		}
+		return err
+	}
+	return eachDep(projectRoot, m, func(dep manifest.ResolvedDep) (string, error) {
+		dir := dep.Dir(projectRoot)
+		if dep.Path != "" {
+			fmt.Printf("  %s → %s (local)\n", dep.Name, dep.Path)
+			return dir, nil
+		}
+		return dir, installGitDep(projectRoot, dep.Name, dep.Git, dep.Ref)
+	})
+}
+
+// eachDep calls get for the dependencies of a project, which has the manifest m, and for those of its
+// dependencies. get returns the directory that a package is in, or "" if there is none yet. If two packages
+// need different versions of one, that is an error.
+func eachDep(projectRoot string, m *manifest.Manifest, get func(manifest.ResolvedDep) (dir string, err error)) error {
 	overrides, err := manifest.Overrides(projectRoot)
 	if err != nil {
 		return err
 	}
-	// Some file systems take Text and text for one directory
-	installed := map[string]manifest.ResolvedDep{}
-	seen := map[string]bool{}
-	for len(deps) > 0 {
-		dep := deps[0]
-		deps = deps[1:]
-		dir := dep.Dir(projectRoot)
-		if dep.Path == "" {
-			other, ok := installed[strings.ToLower(dep.Name)]
-			if ok && (other.Name != dep.Name || other.Source() != dep.Source()) {
-				return fmt.Errorf("%s is needed from %s, and %s from %s. Both belong in %s, so the rex.toml files have to agree", other.Name, other.Source(), dep.Name, dep.Source(), dir)
-			}
-			installed[strings.ToLower(dep.Name)] = dep
+	type need struct {
+		manifest.ResolvedDep
+		by string // the package that needs it
+	}
+	needs := func(name, dir string, m *manifest.Manifest, boundary string) ([]need, error) {
+		deps, err := m.Resolve(dir, overrides, boundary)
+		all := make([]need, len(deps))
+		for i, dep := range deps {
+			all[i] = need{dep, cmp.Or(m.Package.Name, name)}
 		}
-		if seen[dir] {
+		return all, err
+	}
+	todo, err := needs("the project", projectRoot, m, "")
+	if err != nil {
+		return err
+	}
+	// Some file systems take Text and text for one directory
+	fromGit := map[string]need{}
+	seen := map[string]bool{}
+	for len(todo) > 0 {
+		dep := todo[0]
+		todo = todo[1:]
+		if dep.Path == "" {
+			key := strings.ToLower(dep.Name)
+			if other, ok := fromGit[key]; ok && (other.Name != dep.Name || other.Source() != dep.Source()) {
+				return fmt.Errorf("%s needs %s from %s, and %s needs %s from %s. Both belong in %s, so the rex.toml files have to agree. A rex.local.toml in the project can decide for all of them",
+					other.by, other.Name, other.Source(), dep.by, dep.Name, dep.Source(), dep.Dir(projectRoot))
+			}
+			fromGit[key] = dep
+		}
+		place := dep.Dir(projectRoot)
+		if seen[place] {
 			continue
 		}
-		seen[dir] = true
-		if dep.Path != "" {
-			fmt.Printf("  %s → %s (local)\n", dep.Name, dep.Path)
-		} else if err := installGitDep(projectRoot, dep.Name, dep.Git, dep.Ref); err != nil {
+		seen[place] = true
+		dir, err := get(dep.ResolvedDep)
+		if err != nil {
 			return err
 		}
-		if _, err := os.Stat(filepath.Join(dir, "rex.toml")); err != nil {
+		if _, err := os.Stat(filepath.Join(dir, "rex.toml")); dir == "" || err != nil {
 			continue
 		}
 		m, err := manifest.Read(dir)
 		if err != nil {
 			return err
 		}
-		more, err := m.Resolve(dir, overrides, dep.Boundary(projectRoot))
+		boundary := dir
+		if dep.Path != "" {
+			boundary = dep.Boundary(projectRoot)
+		}
+		more, err := needs(dep.Name, dir, m, boundary)
 		if err != nil {
 			return err
 		}
-		deps = append(deps, more...)
+		todo = append(todo, more...)
 	}
 	return nil
 }
@@ -231,9 +305,10 @@ func installGitDep(projectRoot, name, url, ref string) error {
 	if err := checkModulesDir(modules); err != nil {
 		return err
 	}
+	source := manifest.ResolvedDep{Git: url, Ref: ref}.Source()
 	if hasVersion(dest, url, ref) {
 		fmt.Printf("  %s@%s (up to date)\n", name, ref)
-		return nil
+		return manifest.NoteSource(dest, source)
 	}
 	fmt.Printf("  %s@%s ... ", name, ref)
 	if err := replaceWithClone(modules, dest, url, ref); err != nil {
@@ -310,6 +385,9 @@ func replaceWithClone(modules, dest, url, ref string) error {
 	}
 	fresh, old := filepath.Join(tmp, "new"), filepath.Join(tmp, "old")
 	err = clone(url, ref, fresh)
+	if err == nil {
+		err = manifest.NoteSource(fresh, manifest.ResolvedDep{Git: url, Ref: ref}.Source())
+	}
 	if err == nil {
 		// Getting it can take a while, so look again
 		err = checkModulesDir(modules)

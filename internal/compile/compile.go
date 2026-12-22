@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
@@ -97,6 +98,7 @@ func (r *Result) load(entries ...string) error {
 	done := r.phase("Parse")
 	var err error
 	r.Source, err = modules.Load(modules.Config{Target: r.Target, Entries: entries, Contents: r.Contents})
+	r.Warnings = r.Source.Warnings
 	done()
 	if err != nil {
 		return err
@@ -130,7 +132,7 @@ func (r *Result) check() error {
 	}
 	var err error
 	r.Types, err = typechecker.Check(r.Program, starts)
-	r.Warnings = r.Types.Warnings
+	r.Warnings = slices.Concat(r.Source.Warnings, r.Types.Warnings)
 	if err == nil && verifies() {
 		if problem := core.Verify(r.Types.Program); problem != nil {
 			return internalError(problem)

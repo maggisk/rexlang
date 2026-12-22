@@ -42,6 +42,7 @@ type loader struct {
 	loading  []*Module // from the entry to the module that is being loaded
 	order    []*Module
 	forTests bool
+	warnings []*diag.Diagnostic
 }
 
 type moduleKey struct {
@@ -70,7 +71,7 @@ func Load(config Config) (*Program, error) {
 		modules:  map[moduleKey]*Module{},
 	}
 	incomplete := func() *Program {
-		return &Program{Target: config.Target, Modules: slices.Collect(maps.Values(l.modules))}
+		return &Program{Target: config.Target, Modules: slices.Collect(maps.Values(l.modules)), Warnings: l.warnings}
 	}
 	var entries []*Module
 	for _, name := range config.Entries {
@@ -88,7 +89,7 @@ func Load(config Config) (*Program, error) {
 			return incomplete(), err
 		}
 	}
-	p := &Program{Target: config.Target, Modules: l.order, Entries: entries}
+	p := &Program{Target: config.Target, Modules: l.order, Entries: entries, Warnings: l.warnings}
 	p.Prelude = l.modules[moduleKey{std, symbol.PreludePath}]
 	for _, m := range l.order {
 		if pkg := m.Package; !pkg.isStd() && !slices.Contains(p.Packages, pkg) {

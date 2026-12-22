@@ -549,3 +549,145 @@ func TestProblemsInManifests(t *testing.T) {
 		}
 	}
 }
+
+// A section or key that rex does not know would do nothing, and then a program runs with something
+// else than its author thinks.
+func TestUnknownSections(t *testing.T) {
+	const app = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nauthor = \"me\"\n\n"
+	for _, tt := range []struct{ name, file, text, want string }{
+		{"known ones", "rex.toml", app + "[dependencies]\nlib = { path = \"../lib\" }\n\n[go.requires]\n\"example.com/x\" = \"v1.0.0\"\n", ""},
+		{"known one", "rex.local.toml", "[overrides]\nlib = { path = \"../lib\" }\n", ""},
+		{"empty", "rex.local.toml", "", ""},
+		{"dependencies in the other file", "rex.local.toml", "[dependencies]\nlib = { path = \"../lib\" }\n",
+			"there is no section [dependencies] in a rex.local.toml. It is called [overrides]:\n\n    [overrides]\n    lib = { path = \"../lib\" }"},
+		{"typo", "rex.local.toml", "[override]\nlib = { path = \"../lib\" }\n", "no section [override] in a rex.local.toml. It is called [overrides]:"},
+		{"a section for one dependency", "rex.local.toml", "[dependencies.lib]\npath = \"../lib\"\n", "no section [dependencies] in a rex.local.toml. It is called [overrides]:"},
+		{"a section for one override", "rex.local.toml", "[overrides.lib]\npath = \"../lib\"\nwhy = \"I work on it\"\n", ""},
+		{"a section for one dependency", "rex.toml", app + "[dependencies.lib]\npath = \"../lib\"\nwhy = \"I need it\"\n", ""},
+		{"overrides in the other file", "rex.toml", app + "[overrides]\nlib = { path = \"../lib\" }\n", "[overrides] belongs in rex.local.toml"},
+		{"typo", "rex.toml", app + "[dependencys]\nlib = { path = \"../lib\" }\n",
+			"there is no section [dependencys] in a rex.toml. Did you mean 'dependencies'? The sections are [package], [dependencies] and [go.requires]"},
+		{"part of a section", "rex.toml", app + "[go.require]\n\"example.com/x\" = \"v1.0.0\"\n", "no section [go.require] in a rex.toml. Did you mean 'go.requires'?"},
+		{"outside of a section", "rex.toml", "name = \"app\"\n", "'name' is outside of the sections"},
+		{"not only a path", "rex.local.toml", "[overrides]\nlib = { git = \"../lib\", ref = \"v1\" }\n", "the override of 'lib' needs a path"},
+		{"line break in a version", "rex.toml", app + "[go.requires]\n\"example.com/x\" = \"v1.0.0\\nreplace a => b\"\n", "[go.requires] has \"v1.0.0\\nreplace a => b\""},
+		{"blank in a path", "rex.toml", app + "[go.requires]\n\"example.com/x v1.0.0\" = \"v1.0.0\"\n", "[go.requires] has \"example.com/x v1.0.0\""},
+		{"no version", "rex.toml", app + "[go.requires]\n\"example.com/x\" = \"\"\n", "[go.requires] has \"\""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFolders(t, map[string]string{"app/rex.toml": app, "app/src/Main.rex": "main _ = 0\n", "lib/src/L.rex": "x = 1\n"})
+			f.write("app/"+tt.file, tt.text)
+			for _, args := range [][]string{{"--types", "src/Main.rex"}, {"install"}} {
+				r := rex(t, f.path("app"), args...)
+				if tt.want == "" && r.exit != 0 || tt.want != "" && (r.exit != 1 || !strings.Contains(r.stderr, tt.want) || !strings.Contains(r.stderr, tt.file)) {
+					t.Errorf("rex %v: want %q: %+v", args, tt.want, r)
+				}
+			}
+		})
+	}
+	// One that cannot be read is not the same as none
+	f := newFolders(t, map[string]string{"app/rex.toml": app, "app/src/Main.rex": "main _ = 0\n", "app/rex.local.toml/": ""})
+	if r := rex(t, f.path("app"), "--types", "src/Main.rex"); r.exit != 1 || !strings.Contains(r.stderr, "rex.local.toml") {
+		t.Errorf("unreadable: %+v", r)
+	}
+}
+
+// Installing finds two versions of a package before it changes rex.toml, and says who needs which.
+func TestInstallTwoVersions(t *testing.T) {
+	newApp := func(t *testing.T) folders {
+		f := newFolders(t, map[string]string{
+			"text/rex.toml":    rexToml("text"),
+			"text/src/T.rex":   "export\ntext = \"one\"\n",
+			"lib/rex.toml":     rexToml("lib", gitDep("text", "text", "v1")),
+			"lib/src/Page.rex": "import text:T (text)\n\nexport\npage = text\n",
+			"app/rex.toml":     rexToml("app"),
+			"app/src/Main.rex": mainPrintingPage,
+		})
+		f.commit("text", "v1")
+		f.write("text/src/T.rex", "export\ntext = \"two\"\n")
+		f.commit("text", "v2")
+		f.commit("lib", "v1")
+		return f
+	}
+	// says requires that a command fails with the names and versions, and leaves rex.toml alone
+	says := func(t *testing.T, f folders, args ...string) {
+		t.Helper()
+		before, modules := f.read("app/rex.toml"), f.modules()
+		r := rex(t, f.path("app"), args...)
+		text := f.path("text")
+		one, two := "lib needs text from "+text+" at v1", "app needs text from "+text+" at v2"
+		if r.exit != 1 || !strings.Contains(r.stderr, one) || !strings.Contains(r.stderr, two) || !strings.Contains(r.stderr, "the rex.toml files have to agree") {
+			t.Errorf("rex %v: %+v", args, r)
+		}
+		if got := f.read("app/rex.toml"); got != before || f.modules() != modules {
+			t.Errorf("rex %v changed rex.toml, or rex_modules from %s to %s:\n%s", args, modules, f.modules(), got)
+		}
+	}
+	runs := func(t *testing.T, f folders, args ...string) {
+		t.Helper()
+		if r := rex(t, f.path("app"), args...); r.exit != 0 {
+			t.Fatalf("rex %v: %+v", args, r)
+		}
+	}
+	t.Run("the package last", func(t *testing.T) {
+		f := newApp(t)
+		runs(t, f, "install", f.path("lib"), "v1")
+		says(t, f, "install", f.path("text"), "v2")
+		if r := rex(t, f.path("app"), "src/Main.rex"); r.stdout != "one\n" {
+			t.Errorf("rex_modules changed: %+v", r)
+		}
+	})
+	t.Run("the one that needs it last", func(t *testing.T) {
+		f := newApp(t)
+		runs(t, f, "install", f.path("text"), "v2")
+		says(t, f, "install", f.path("lib"), "v1")
+	})
+	t.Run("the one that needs it by its path", func(t *testing.T) {
+		f := newApp(t)
+		runs(t, f, "install", f.path("text"), "v2")
+		says(t, f, "install", "../lib")
+	})
+	t.Run("a package of the project with another version", func(t *testing.T) {
+		f := newApp(t)
+		runs(t, f, "install", f.path("text"), "v1")
+		runs(t, f, "install", f.path("lib"), "v1")
+		runs(t, f, "src/Main.rex")
+		// By hand. Then what is in rex_modules is not what rex.toml asks for
+		f.write("app/rex.toml", rexToml("app", gitDep("text", "text", "v2"), gitDep("lib", "lib", "v1")))
+		f.write("app/src/Text.rex", "import text:T (text)\n\nmain _ = 0\n")
+		r := rex(t, f.path("app"), "src/Text.rex")
+		if want := "Warning: rex.toml: rex_modules has the package text from " + f.path("text") + " at v1, but app needs it from " + f.path("text") + " at v2. Run: rex install\n"; r.exit != 0 || !strings.Contains(r.stderr, want) {
+			t.Errorf("want %s: %+v", want, r)
+		}
+		if r := rex(t, f.path("app"), "install"); r.exit != 1 || !strings.Contains(r.stderr, "the rex.toml files have to agree") {
+			t.Errorf("%+v", r)
+		}
+	})
+	t.Run("another version by hand", func(t *testing.T) {
+		f := newApp(t)
+		runs(t, f, "install", f.path("text"), "v1")
+		f.write("app/src/Text.rex", "import Std:IO (println)\nimport text:T (text)\n\nmain _ =\n    let _ = println text\n    in 0\n")
+		f.write("app/rex.toml", strings.Replace(f.read("app/rex.toml"), "\"v1\"", "\"v2\"", 1))
+		if r := rex(t, f.path("app"), "src/Text.rex"); r.stdout != "one\n" || strings.Count(r.stderr, "Run: rex install") != 1 {
+			t.Errorf("%+v", r)
+		}
+		// Also if the other version is the reason for an error
+		f.write("app/src/More.rex", "import text:T (text, more)\n\nmain _ = 0\n")
+		if r := rex(t, f.path("app"), "src/More.rex"); r.exit != 1 || strings.Count(r.stderr, "Run: rex install") != 1 || !strings.Contains(r.stderr, "'more'") {
+			t.Errorf("%+v", r)
+		}
+		runs(t, f, "install")
+		if r := rex(t, f.path("app"), "src/Text.rex"); r.stdout != "two\n" || r.stderr != "" {
+			t.Errorf("%+v", r)
+		}
+	})
+	t.Run("rex.local.toml decides", func(t *testing.T) {
+		f := newApp(t)
+		runs(t, f, "install", f.path("lib"), "v1")
+		f.write("app/rex.local.toml", "[overrides]\ntext = { path = \"../text\" }\n")
+		runs(t, f, "install", f.path("text"), "v2")
+		if r := rex(t, f.path("app"), "src/Main.rex"); r.stdout != "two\n" {
+			t.Errorf("%+v", r)
+		}
+	})
+}

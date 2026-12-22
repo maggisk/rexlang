@@ -33,6 +33,7 @@ type Program struct {
 	// Packages holds the packages that the modules are from, without the
 	// standard library.
 	Packages []*Package
+	Warnings []*diag.Diagnostic
 }
 
 // Module is one module with its source.

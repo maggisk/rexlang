@@ -298,24 +298,6 @@ func absolute(dir, path string) (string, error) {
 	return filepath.Abs(path)
 }
 
-// Load reads rex.toml from the given directory, applies rex.local.toml
-// overrides if present, and returns the resolved dependencies.
-func Load(dir string) (*Manifest, []ResolvedDep, error) {
-	m, err := Read(dir)
-	if err != nil {
-		return nil, nil, err
-	}
-	overrides, err := Overrides(dir)
-	if err != nil {
-		return nil, nil, err
-	}
-	deps, err := m.Resolve(dir, overrides, "")
-	if err != nil {
-		return nil, nil, err
-	}
-	return m, deps, nil
-}
-
 // Dir returns where the package of a dependency is. The packages of Git
 // dependencies are in rex_modules of the project that is being compiled.
 func (d ResolvedDep) Dir(projectRoot string) string {
@@ -342,6 +324,25 @@ func (d ResolvedDep) Source() string {
 		return d.Path
 	}
 	return d.Git + " at " + d.Ref
+}
+
+// noteOfSource is the file in which rex install notes what it has put into a directory of rex_modules. It
+// is where git status does not see it.
+const noteOfSource = ".git/rex-source"
+
+// NoteSource notes which Source the copy of a repository in a directory has.
+func NoteSource(dir, source string) error {
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() || InstalledSource(dir) == source {
+		return err // a link leads to a repository of somebody else
+	}
+	return os.WriteFile(filepath.Join(dir, noteOfSource), []byte(source+"\n"), 0644)
+}
+
+// InstalledSource returns which Source the copy of a repository in a directory has, or "" if nobody noted
+// it.
+func InstalledSource(dir string) string {
+	text, _ := os.ReadFile(filepath.Join(dir, noteOfSource))
+	return strings.TrimSpace(string(text))
 }
 
 // FindProjectRoot walks up from dir looking for a rex.toml file.

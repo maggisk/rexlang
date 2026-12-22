@@ -66,6 +66,9 @@ func printWarning(d *diag.Diagnostic) {
 func (o options) check(path string, purpose compile.Purpose) (*compile.Result, bool) {
 	r, err := compile.Check(compile.Options{Path: path, Target: o.target, For: purpose, Phase: compileTiming.phase})
 	if err != nil {
+		for _, w := range r.Source.Warnings { // they can be the reason
+			printWarning(w)
+		}
 		printError(err)
 		return nil, false
 	}

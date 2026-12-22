@@ -512,9 +512,18 @@ import utils:Helpers as H
 
 The name of a package has letters (a-z), digits, `-` and `_`, and starts with a letter. Since `-` is a minus in a program, the others write `_` for it: the package `lib-a` is `lib_a` in their `[dependencies]` and in `import lib_a:Text`.
 
-Git dependencies are cloned to `rex_modules/`. If that fails, the version you had stays. Path dependencies resolve directly. Use `rex.local.toml` (gitignored) to override git deps with local paths during development.
+Git dependencies are cloned to `rex_modules/`. If that fails, the version you had stays. Path dependencies resolve directly.
 
-A package can have dependencies of its own. `rex install` fetches those too. A program can contain only one version of a package, so if two packages ask for different ones, that is an error. An override in your `rex.local.toml` counts for all of them. A package from Git can only have path dependencies inside its own repository.
+To work on a package and your project at the same time, use your own copy of it. That goes into a `rex.local.toml` next to `rex.toml`, which is only for you, so keep it out of Git:
+
+```toml
+[overrides]
+mylib = { path = "../mylib" }
+```
+
+Every package that needs `mylib` gets this one then, whatever its `rex.toml` says.
+
+A package can have dependencies of its own. `rex install` fetches those too. A program can contain only one version of a package. If two packages ask for different ones, `rex install` is an error that says which, and adds nothing to `rex.toml`. An override can decide for both. If `rex_modules` does not have what `rex.toml` asks for, because somebody changed the file since, every command that compiles gives a warning, until you run `rex install`. A package from Git can only have path dependencies inside its own repository.
 
 Inside a package, `import Html` is always its own module, also if your project has one of that name.
 
