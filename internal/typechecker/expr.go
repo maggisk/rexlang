@@ -139,7 +139,7 @@ func (tc *checker) checkExpr(expr ast.Expr, want expected) (core.Expr, error) {
 	case ast.Do:
 		return tc.checkDo(e, want)
 	case ast.Bind:
-		return nil, errorAt(e.Line, "'<-' does not work yet")
+		return tc.checkBind(e, want)
 
 	case ast.ListLit:
 		elem, mismatch := tc.elementOf(want)
@@ -222,6 +222,11 @@ func (tc *checker) use(s *symbol.Symbol, at diag.Span) *core.Var {
 func (tc *checker) sharedBy(want expected, kind becauseKind) expected {
 	if _, unknown := tc.prune(want.ty).(*types.Var); unknown {
 		want.why = because{kind: kind}
+	} else if a := want.why.arrow; a != nil && a.outer.kind == becauseNothing {
+		// x <- e only says a part of the type
+		inside := *a
+		inside.outer = because{kind: kind}
+		want.why.arrow = &inside
 	}
 	return want
 }

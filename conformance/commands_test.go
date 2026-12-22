@@ -714,6 +714,63 @@ main _ =
 	}
 }
 
+// TestLinesOfTests runs tests with lines that only do something, and a let that can end with an Err.
+func TestLinesOfTests(t *testing.T) {
+	files := map[string]string{"a.rex": `import Std:IO (println)
+import Std:Maybe (Just, Nothing)
+import Std:Result (Ok, Err)
+
+positive x = assert (x > 0)
+
+test "lines" =
+    println "first"
+    [1, 2]
+        |> println
+    let x = -5
+    assert x<-1
+    assert (x)<-1
+    if x<-1 then
+        positive 1
+    else
+        println "never"
+    match x
+        when 1 ->
+            println "never"
+        when _ ->
+            println "last"
+
+test "a line that fails" =
+    positive 1
+    positive 0
+    println "never"
+
+test "arrow" =
+    let r =
+            let
+                a <- Ok 1
+                println "a is ${a}"
+                b <- Err "no b"
+                println "never"
+            in Ok (a + b)
+    assert r == Err "no b"
+    let
+        println "a let in a test"
+        m = let x <- Nothing in Just (x + 1)
+    in assert m == Nothing
+`}
+	for _, target := range targets {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			problem := ""
+			_, r := command(t, files, "--test", "--target="+target, "a.rex")
+			if r.exit != 1 || r.stdout != "first\n[1, 2]\nlast\na is 1\na let in a test\n2 passed, 1 failed\n" || !strings.Contains(r.stderr, "FAIL: a line that fails") {
+				problem = r.String()
+			}
+			check(t, "commands/lines-of-tests", target, problem)
+		})
+	}
+}
+
 // TestBlocksThatIgnoreAValue has tests whose last step is no assertion. In JavaScript,
 // some of these values would mean something else as a statement.
 func TestBlocksThatIgnoreAValue(t *testing.T) {

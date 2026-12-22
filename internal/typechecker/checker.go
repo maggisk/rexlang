@@ -21,6 +21,7 @@
 //	define.go      definitions: inferring, generalizing and checking signatures
 //	expr.go        expressions
 //	effects.go     lines that only do something
+//	arrows.go      x <- e in a let
 //	operators.go   operators
 //	records.go     field access and update
 //	patterns.go    patterns

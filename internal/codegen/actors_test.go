@@ -381,6 +381,9 @@ firstSource other sources =
 
 repeat f n x = if n <= 0 then x else repeat f (n - 1) (f x)
 
+ignore : Int -> ()
+ignore _ = ()
+
 sum xs = foldl (\a b -> (a + b) % 1009) 0 xs
 
 `
@@ -468,7 +471,7 @@ func (g *actorGen) body(indent int, s actorScope) string {
 	if s.depth <= 0 {
 		return pad + g.int(s)
 	}
-	switch g.Intn(6) {
+	switch g.Intn(8) {
 	case 0:
 		return fmt.Sprintf("%sif %s then\n%s\n%selse\n%s", pad, g.bool(s.deeper()), g.body(indent+4, s.deeper()), pad, g.body(indent+4, s.deeper()))
 	case 1:
@@ -487,6 +490,16 @@ func (g *actorGen) body(indent int, s actorScope) string {
 		inside := s.deeper()
 		inside.funs = append(slices.Clone(inside.funs), f)
 		return fmt.Sprintf("%slet %s %s = %s\n%sin\n%s", pad, f, x, g.int(s.deeper().with(x)), pad, g.body(indent, inside))
+	case 5: // lines that only do something
+		a := g.name("a")
+		return fmt.Sprintf("%slet\n%s    ignore (%s)\n%s    %s = %s\n%s    if %s then ignore (%s) else ()\n%sin\n%s", pad, pad, g.int(s.deeper()),
+			pad, a, g.int(s.deeper()), pad, g.bool(s.deeper().with(a)), g.int(s.deeper().with(a)), pad, g.body(indent, s.deeper().with(a)))
+	case 6: // a let that can end at each line
+		x, y, z := g.name("x"), g.name("y"), g.name("z")
+		both := s.deeper().with(x).with(y)
+		return fmt.Sprintf("%slet %s =\n%s        let\n%s            %s <- %s\n%s            ignore (%s)\n%s            %s <- %s\n%s        in Just (%s)\n%sin\n%smatch %s\n%s    when Just %s ->\n%s\n%s    when Nothing ->\n%s",
+			pad, z, pad, pad, x, g.maybe(s.deeper()), pad, g.int(s.deeper().with(x)), pad, y, g.maybe(s.deeper().with(x)), pad, g.int(both), pad,
+			pad, z, pad, x, g.body(indent+8, s.deeper().with(x)), pad, g.body(indent+8, s.deeper()))
 	}
 	return pad + g.int(s)
 }
@@ -510,7 +523,7 @@ func (g *actorGen) int(s actorScope) string {
 	fun := func() string { return "(" + g.fun(in) + ")" }
 	// What another actor runs cannot use what belongs to this one
 	others := actorScope{ints: s.ints, canFail: s.canFail, depth: s.depth - 1, inRunner: s.inRunner}
-	switch g.Intn(24) {
+	switch g.Intn(26) {
 	case 0, 1:
 		return fmt.Sprintf("(%s + %s * 3) %% 1009", arg(), arg())
 	case 2:
@@ -583,6 +596,12 @@ func (g *actorGen) int(s actorScope) string {
 			return fmt.Sprintf("%s / (%s %% 5)", arg(), arg())
 		}
 		return fmt.Sprintf("repeat %s (%s %% 4) %s", fun(), arg(), arg())
+	case 24:
+		x := g.name("x")
+		return fmt.Sprintf("justOr %s (let %s <- %s in Just (%s))", arg(), x, g.maybe(in), g.int(in.with(x)))
+	case 25:
+		x, r := g.name("x"), g.name("r")
+		return fmt.Sprintf("okOr %s (let %s <- tryCall (fragile ()) (\\%s -> (%s, %s)) in Ok (%s))", arg(), x, r, r, g.int(in), g.int(in.with(x)))
 	}
 	return g.atom(s)
 }

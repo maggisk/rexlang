@@ -20,6 +20,7 @@ const everything = `
 import Std:Json (encode)
 import Std:Maybe (Maybe, Just, Nothing)
 import Std:List (map)
+import Std:Result (Ok, Err)
 
 type User = { name : String, age : Int, home : Place }
 
@@ -120,6 +121,31 @@ blocks x =
         describe = [least, []] |> ping 1
     in (describe x, describe 1, [1] :: empty, [""] :: empty)
 
+lines x =
+    let
+        show x |> ignored
+        n <- first_ [x]
+        let
+            ignored n
+            (a, _) = (n, 1)
+        in ignored a
+        (m, _) <- Just (n, x)
+        _ <- first_ [m]
+    in Just "${m}"
+
+ignored x = let _ = x in ()
+
+first_ xs =
+    match xs
+        when [x|_] ->
+            Just x
+        when [] ->
+            Nothing
+
+checked x =
+    let y <- if x == 0 then Err "zero" else Ok x
+    in Ok [y]
+
 local x =
     let
         twice f y = f (f y)
@@ -134,6 +160,7 @@ main args = if show args == "" then 0 else 1
 
 test "t" =
     let n = double 2
+    ignored n
     assert n == 4
     assert (double 1.5 > 2.0)
 

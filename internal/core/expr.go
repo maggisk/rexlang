@@ -24,7 +24,7 @@ type Expr interface {
 //   - f x y is the Lambda from x to the end and in it the Lambda from y to the end. The
 //     name of a definition is at Binding.Sym.At, that of a parameter at Param.At.
 //   - A let goes from the word let to the end of what comes after in. In a let-block it
-//     starts at what is bound instead. A step of a test is a let from there to the end of
+//     starts at its line instead. A step of a test is a let from there to the end of
 //     the test.
 //   - The texts between ${...} have the place of the whole string, since escapes make
 //     them differ from the source. What is in ${...} has its own place. In a tagged
@@ -32,6 +32,7 @@ type Expr interface {
 //   - What the source does not have is where it comes from: the ifs of a && b are at
 //     a && b, the match of let (a, b) = e in x is that let, and the first application of
 //     f x y is f x. x |> f is an App at all of it, with Pipe, and there Func comes after Arg.
+//   - x <- e in y is a Match at that let. What passes the Err on is at the <-.
 //   - A test with only imports has a () at the start of its line.
 //   - Everything in a derived impl (Impl.Derived) is at the start of the line of its type.
 //     Who looks for what is at a place in the source has to leave those out.

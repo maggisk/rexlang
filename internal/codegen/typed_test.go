@@ -252,6 +252,9 @@ swap pair =
 choose : Bool -> a -> a -> a
 choose b x y = if b then x else y
 
+ignore : a -> ()
+ignore _ = ()
+
 orElse : a -> Maybe a -> a
 orElse other x =
     match x
@@ -1343,7 +1346,20 @@ func (g *programGen) block(t *rty, sc rscope, depth, indent int) string {
 	let := func(binding string, rest rscope) string {
 		return fmt.Sprintf("%slet\n%s%sin\n%s", pad, binding, pad, g.block(t, rest, depth-1, indent))
 	}
-	switch g.Intn(14) {
+	if (t.of == "Maybe" || t.of == "Result") && g.Intn(3) == 0 { // a let that can end here
+		of := *t
+		of.args = slices.Clone(t.args)
+		of.args[0] = g.someType(sc.params, 2)
+		pat, vars := "_", []rvar(nil)
+		if g.Intn(4) > 0 {
+			v := rvar{name: g.name("v"), ty: of.args[0]}
+			pat, vars = v.name, []rvar{v}
+		}
+		return let(fmt.Sprintf("%s    %s <- %s\n", pad, pat, g.expr(&of, sc, 2)), sc.with(vars...))
+	}
+	switch g.Intn(15) {
+	case 14: // a line that only does something
+		return let(fmt.Sprintf("%s    ignore (%s)\n", pad, g.expr(g.someType(sc.params, 2), sc, 2)), sc)
 	case 11, 12: // a second name
 		if binding, f := g.secondName(sc); binding != "" {
 			rest := sc

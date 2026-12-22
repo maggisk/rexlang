@@ -30,6 +30,10 @@ func TestPlaces(t *testing.T) {
 				return
 			}
 			names++
+			// What passes an Err or Nothing on is at the arrow of x <- e
+			if text := textAt(at); text == "<-" && (s.Name == "problem" || s.Name == "Err" || s.Name == "Nothing") {
+				return
+			}
 			// A.name, Type:name, or a template that starts with its tag
 			if text := textAt(at); text != s.Name && !strings.HasSuffix(text, "."+s.Name) && !strings.HasSuffix(text, ":"+s.Name) && !strings.HasPrefix(text, s.Name+"`") {
 				t.Errorf("%s: %s is at %q, %v", m.ID, s.Name, text, at)
@@ -110,16 +114,19 @@ func TestPlacesOfParts(t *testing.T) {
 		"f x = let (a, _) = x in a": "Lambda x = let (a, _) = x in a, Match let (a, _) = x in a, Var x, Var a",
 		"f x =\n    let\n        a = x\n        _ = 1\n    in a": "Lambda x =/    let/        a = x/        _ = 1/    in a, " +
 			"Let a = x/        _ = 1/    in a, Var x, Let _ = 1/    in a, Int 1, Var a",
-		"f x = \"a ${x}\"": "Lambda x = \"a ${x}\", Interp \"a ${x}\", String \"a ${x}\", Var x",
-		"f x = g`a ${x}`":  "Lambda x = g`a ${x}`, App g`a ${x}`, App g`a ${x}`, Var g`a ${x}`, List g`a ${x}`, String g`a ${x}`, String g`a ${x}`, List g`a ${x}`, Var x",
-		"f x = x && true":  "Lambda x = x && true, If x && true, Var x, Bool true, Bool x && true",
-		"f x = g x x":      "Lambda x = g x x, App g x x, App g x, Var g, Var x, Var x",
-		"f x = x |> g 1":   "Lambda x = x |> g 1, App x |> g 1, Var x, App g 1, Var g, Int 1",
+		"f x =\n    let\n        h x\n        a <- Just x\n    in Just a": "Lambda x =/    let/        h x/        a <- Just x/    in Just a, " +
+			"Let h x/        a <- Just x/    in Just a, App h x, Var h, Var x, Match a <- Just x/    in Just a, App Just x, Var Just, Var x, App Just a, Var Just, Var a, Var <-",
+		"f x = \"a ${x}\"":   "Lambda x = \"a ${x}\", Interp \"a ${x}\", String \"a ${x}\", Var x",
+		"f x = g`a ${x}`":    "Lambda x = g`a ${x}`, App g`a ${x}`, App g`a ${x}`, Var g`a ${x}`, List g`a ${x}`, String g`a ${x}`, String g`a ${x}`, List g`a ${x}`, Var x",
+		"f x = x && true":    "Lambda x = x && true, If x && true, Var x, Bool true, Bool x && true",
+		"f x = g x x":        "Lambda x = g x x, App g x x, App g x, Var g, Var x, Var x",
+		"f x = x |> g 1":     "Lambda x = x |> g 1, App x |> g 1, Var x, App g 1, Var g, Int 1",
+		"f x = let h x in x": "Lambda x = let h x in x, Let let h x in x, App h x, Var h, Var x, Var x",
 		"test \"t\" =\n    let a = 1\n    assert (a == 1)": "Let let a = 1/    assert (a == 1), Int 1, Assert assert (a == 1), Binary a == 1, Var a, Int 1",
 		"test \"t\" =\n    import Std:List (map)":          "Unit t",
 	} {
-		p := treeOf(t, code+"\n\ng a b = a\n\nmain _ = 0\n")
-		lines := strings.Split(code, "\n")
+		p := treeOf(t, "import Std:Maybe (Just)\n"+code+"\n\ng a b = a\n\nh a = ()\n\nmain _ = 0\n")
+		lines := strings.Split("\n"+code, "\n") // after the import
 		var got []string
 		look := func(body core.Expr) {
 			core.Walk(body, func(e core.Expr) bool {

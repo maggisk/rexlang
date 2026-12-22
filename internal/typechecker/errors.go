@@ -23,6 +23,7 @@ type because struct {
 	index int        // which argument, from 1
 	whole types.Type // what a signature says in full
 	left  ast.Expr   // the other side of an operator
+	arrow *arrow     // the line before it
 }
 
 type becauseKind int
@@ -46,6 +47,7 @@ const (
 	becauseCompared   // the left side of the comparison name
 	becausePattern
 	becauseTemplate
+	becauseArrow // a line x <- e before it. For what that does not say, it has the reason in it
 )
 
 // inside is the reason for the type of a part, such as an element of a list.
@@ -84,6 +86,13 @@ func (tc *checker) explain(c *clash, want expected, found types.Type, e ast.Expr
 	case infinite:
 		s := tc.print.Types(c.a, c.b)
 		return errorAt(ast.LineOf(e), "infinite type: this code needs a type %s that is the same as %s, which contains it", s[0], s[1])
+	}
+	if a := want.why.arrow; a != nil {
+		err := tc.explainAfter(c, a, want, found, ast.LineOf(e), func(a, b string) string { return tc.hint(c, want, found, e, a, b) })
+		if err != nil {
+			return err
+		}
+		want.why = a.outer
 	}
 	whole := want.why.whole
 	if whole == nil {
