@@ -8,6 +8,9 @@ func TestSortImports(t *testing.T) {
 			"import Std:String (toUpper)\nimport Std:List as L\nimport A (b, C) -- (for C\n",
 			"import A (b, C) -- (for C\nimport Std:List as L\nimport Std:String (toUpper)\n",
 		},
+		"after a byte order mark": {
+			"\ufeffimport Std:List as L\nimport A (b)\n", "\ufeffimport A (b)\nimport Std:List as L\n",
+		},
 		"the last one goes on": {
 			"import Std:String (toUpper)\nimport Std:List (map,\n    filter)\n", "",
 		},

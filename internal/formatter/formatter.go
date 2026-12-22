@@ -15,7 +15,12 @@ import (
 //   - Normalizes blank lines (max 2 consecutive)
 //   - Sorts import blocks alphabetically, unless an import takes several lines
 //   - Ensures file ends with a single newline
+//
+// A byte order mark at the start stays there.
 func Format(src string) string {
+	if text, marked := strings.CutPrefix(src, "\ufeff"); marked {
+		return "\ufeff" + Format(text)
+	}
 	lines := strings.Split(src, "\n")
 
 	// Pass 1: clean individual lines
