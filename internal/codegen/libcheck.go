@@ -232,7 +232,7 @@ func GenerateJSTypes(moduleName string, types []ir.DType) string {
 	return b.String()
 }
 
-// jsReserved holds the words that cannot be the name of a parameter.
+// jsReserved holds the words that cannot be the name of a parameter or variable.
 var jsReserved = map[string]bool{
 	"arguments": true, "await": true, "break": true, "case": true, "catch": true, "class": true, "const": true,
 	"continue": true, "debugger": true, "default": true, "delete": true, "do": true, "else": true, "enum": true,

@@ -6,6 +6,7 @@ package codegen
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -265,6 +266,25 @@ func (g *jsGen) wrapModule(body, start string) (string, error) {
 			name, companions, body, start), err
 	}
 }
+
+// CheckModule reports what is wrong with a kind of module, which is what somebody wrote after --module=.
+func CheckModule(kind string) error {
+	name, named := strings.CutPrefix(kind, "global:")
+	switch {
+	case kind == "esm" || kind == "cjs" || kind == "global":
+		return nil
+	case !named:
+		return fmt.Errorf("unknown kind of module '%s'. Use --module=esm (the default), --module=cjs, --module=global or --module=global:Name", kind)
+	case !jsVariable.MatchString(name) || jsReserved[name] || slices.Contains(jsFixed, name):
+		return fmt.Errorf("'%s' cannot be the name of a variable in JavaScript, and --module=global:Name makes one. Use a name with letters and digits, such as --module=global:App", name)
+	}
+	return nil
+}
+
+var jsVariable = regexp.MustCompile(`^[\p{L}_$][\p{L}\p{Nd}_$]*$`)
+
+// jsFixed has the names that a script cannot declare, because every page has them for good.
+var jsFixed = []string{"Infinity", "NaN", "undefined"}
 
 // list returns what is between the braces of an import.
 func (imp companionImport) list(as string) string {

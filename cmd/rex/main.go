@@ -9,11 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/maggisk/rexlang/internal/callgraph"
+	"github.com/maggisk/rexlang/internal/codegen"
 	"github.com/maggisk/rexlang/internal/compile"
 	"github.com/maggisk/rexlang/internal/lsp"
 	"github.com/maggisk/rexlang/internal/modules"
@@ -27,27 +29,50 @@ var version = "dev"
 // compileTiming tracks per-phase timing when --time is active.
 var compileTiming = &timing{}
 
-const usage = `Usage: rex <file.rex> [args...]
-       rex --test [--target=browser] <file.rex> [file.rex ...]
-       rex --types <file.rex>
-       rex --graph <file.rex>
-       rex build [--out=<path>] <file.rex>
-       rex --compile-go <file.rex>
+const usage = `Usage: rex <file.rex> [args...]           run a program. All that comes after the file belongs to it
+       rex build <file.rex>               make a program that runs without rex. --out=<path> says where
+       rex --test <file.rex>...           run tests. --only=<text> takes those with a name that contains it,
+                                          and --target=browser runs them as JavaScript
        rex --compile --target=browser <file.rex>
-       rex init | install`
+                                          compile to JavaScript. --out=<dir> says where, instead of dist, and
+                                          --module=esm, cjs, global or global:<name> what kind of module
+       rex --compile-go <file.rex>        compile to Go, and keep the code in <name>_go
+       rex --types <file.rex>             show the types of all definitions
+       rex --graph <file.rex>             show what calls what, for Graphviz
+       rex check                          check the package in this directory and its companion files.
+                                          --target=browser is for those in JavaScript
+       rex fmt <file.rex>...              format files. --check and --diff only say what would change
+       rex lsp                            start the language server, for editors
+       rex init                           create a rex.toml
+       rex install                        fetch the dependencies in rex.toml
+       rex install <path>                 add a package in another directory
+       rex install <git-url> <ref>        add a package from Git
+       rex --version                      show the version
+       rex --help                         show this
 
-// options holds the flags that can stand anywhere on the command line.
+Options for every command that compiles. To run a program, they come before the file:
+       --safe                             a todo that is left is an error
+       --time                             show how long each step takes`
+
+// commands has the words that are no file to run.
+var commands = []string{
+	"build", "check", "fmt", "init", "install", "lsp", "help", "--help", "-h", "--version", "-v",
+	"--test", "--compile", "--compile-go", "--types", "--graph",
+}
+
+// options holds the flags that can stand anywhere on the command line, except after a program that is run.
 type options struct {
 	target   string // native or browser
-	module   string // the kind of JavaScript module, or "" for the usual one
+	module   string // the kind of JavaScript module: esm, cjs, global or global:Name
 	safe     bool   // a todo that is left is an error
 	finished bool   // the command makes something to keep, so the same holds
 }
 
-func main() {
-	var opts options
-	var args []string
-	for _, a := range os.Args[1:] {
+// readArgs takes the options of rex out of the command line. The rest starts with the command, or with the file
+// of a program. What follows such a file is for the program, whatever it looks like.
+func readArgs(all []string) (opts options, args []string) {
+	opts.module = "esm"
+	for i, a := range all {
 		switch {
 		case a == "--safe":
 			opts.safe = true
@@ -58,10 +83,19 @@ func main() {
 		case a == "--time":
 			compileTiming.enabled = true
 			compileTiming.start = time.Now()
+		case a == "--help" || a == "-h": // also after a command
+			return opts, []string{a}
+		case len(args) == 0 && !slices.Contains(commands, a):
+			return opts, all[i:]
 		default:
 			args = append(args, a)
 		}
 	}
+	return opts, args
+}
+
+func main() {
+	opts, args := readArgs(os.Args[1:])
 	if len(args) == 0 {
 		exitUsage(usage)
 	}
@@ -69,8 +103,14 @@ func main() {
 		failUsage("unknown target '%s'. Use --target=native or --target=browser.", opts.target)
 	}
 
+	if err := codegen.CheckModule(opts.module); err != nil {
+		failUsage("%v", err)
+	}
+
 	command, args := args[0], args[1:]
 	switch command {
+	case "help", "--help", "-h":
+		fmt.Println(usage)
 	case "--version", "-v":
 		fmt.Printf("rex %s\n", version)
 	case "init":
@@ -120,6 +160,9 @@ func main() {
 			os.Exit(1)
 		}
 	default:
+		if strings.HasPrefix(command, "-") {
+			failUsage("there is no option %s. rex --help lists all of them", command)
+		}
 		opts.run(command, args)
 	}
 }
@@ -255,11 +298,7 @@ func (o options) compileJavaScript(path, dir string) {
 	if dir == "" {
 		dir = "dist"
 	}
-	mode := o.module
-	if mode == "" {
-		mode = "esm"
-	}
-	if err := r.BuildJavaScript(dir, mode); err != nil {
+	if err := r.BuildJavaScript(dir, o.module); err != nil {
 		fail(err)
 	}
 	fmt.Printf("Compiled %s → %s/\n", path, dir)

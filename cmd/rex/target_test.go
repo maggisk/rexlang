@@ -16,6 +16,7 @@ func TestCommandsAndTargets(t *testing.T) {
 		"src/Web.browser.rex":  main,
 	}
 	const compile, build = "Write: rex --compile --target=browser ", "Write: rex build "
+	const kinds = "Use --module=esm (the default), --module=cjs, --module=global or --module=global:Name"
 	tests := []struct {
 		args, want string // want is part of the error, or "" if it works
 	}{
@@ -43,6 +44,19 @@ func TestCommandsAndTargets(t *testing.T) {
 		{"--test --target=native src/Main.native.rex", ""},
 		{"--test --target=browser src/Main.native.rex", "Leave out --target=browser"},
 		{"--target=wasm src/Main.rex", "unknown target 'wasm'"},
+		{"--compile --target=browser --module=esm src/Web.browser.rex", ""},
+		{"--compile --target=browser --module=cjs src/Web.browser.rex", ""},
+		{"--compile --target=browser --module=global src/Web.browser.rex", ""},
+		{"--compile --target=browser --module=global:$my_App2 src/Web.browser.rex", ""},
+		{"--compile --target=browser --module=global:Þór src/Web.browser.rex", ""},
+		{"--compile --target=browser --module=weird src/Web.browser.rex", kinds},
+		{"--compile --target=browser --module= src/Web.browser.rex", kinds},
+		{"--compile --target=browser --module=Global:X src/Web.browser.rex", kinds},
+		{"--compile --target=browser --module=global: src/Web.browser.rex", "'' cannot be the name of a variable in JavaScript"},
+		{"--compile --target=browser --module=global:a;b src/Web.browser.rex", "'a;b' cannot be the name of a variable in JavaScript"},
+		{"--compile --target=browser --module=global:My.App src/Web.browser.rex", "'My.App' cannot be the name of a variable in JavaScript"},
+		{"--compile --target=browser --module=global:2x src/Web.browser.rex", "'2x' cannot be the name of a variable in JavaScript"},
+		{"--compile --target=browser --module=global:class src/Web.browser.rex", "'class' cannot be the name of a variable in JavaScript"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.args, func(t *testing.T) {
@@ -58,5 +72,59 @@ func TestCommandsAndTargets(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// What comes after the file of a program that is run is for the program. For other commands,
+// options can be anywhere.
+func TestOptionsAndArguments(t *testing.T) {
+	const main = "import Std:IO (println)\n\nexport\nmain args =\n    let _ = println \"${args}\"\n    in 0\n"
+	files := map[string]string{
+		"src/Main.rex": main,
+		"src/Todo.rex": "export\nmain _ = todo\n",
+		"src/Test.rex": "test \"one\" =\n    assert true\n\ntest \"two\" =\n    assert true\n",
+	}
+	for _, tt := range []struct {
+		args   string
+		exit   int
+		output string // of both kinds
+	}{
+		{"src/Main.rex a --safe b --module=x c --target=prod --time --help -v", 0, "[a, --safe, b, --module=x, c, --target=prod, --time, --help, -v]\n"},
+		{"src/Main.rex a -- b", 0, "[a, --, b]\n"},
+		{"src/Main.rex -- --safe", 0, "[--, --safe]\n"},
+		{"src/Main.rex build", 0, "[build]\n"},
+		{"--safe --target=native src/Main.rex --safe", 0, "[--safe]\n"},
+		{"--safe src/Todo.rex", 1, "todo"},
+		{"--saef src/Main.rex", 1, "there is no option --saef. rex --help lists all of them"},
+		{"--test src/Test.rex --only=one --target=browser", 0, "1 passed"},
+		{"--compile src/Main.rex --out=out --target=browser", 0, "→ out/"},
+		{"build src/Main.rex --out=program --target=native", 0, "Built program"},
+		{"--types src/Main.rex --time", 0, "main : "},
+	} {
+		t.Run(tt.args, func(t *testing.T) {
+			t.Parallel()
+			r := rex(t, writeFiles(t, files), strings.Fields(tt.args)...)
+			if r.exit != tt.exit || !strings.Contains(r.stdout+r.stderr, tt.output) {
+				t.Errorf("want %q: %+v", tt.output, r)
+			}
+		})
+	}
+}
+
+// The usage has every command, and it is no error to ask for it.
+func TestHelp(t *testing.T) {
+	for _, args := range []string{"--help", "-h", "help", "build --help", "--test -h"} {
+		r := rex(t, t.TempDir(), strings.Fields(args)...)
+		if r.exit != 0 || r.stdout != usage+"\n" || r.stderr != "" {
+			t.Errorf("rex %s: %+v", args, r)
+		}
+	}
+	for _, command := range commands {
+		if command != "help" && len(command) > 2 && !strings.Contains(usage, " "+command+" ") {
+			t.Errorf("the usage lacks %s", command)
+		}
+	}
+	if r := rex(t, t.TempDir()); r.exit != 1 || r.stderr != usage+"\n" {
+		t.Errorf("without arguments: %+v", r)
 	}
 }

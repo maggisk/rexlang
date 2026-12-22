@@ -53,6 +53,7 @@ rex --compile --target=browser src/Main.rex   # compile to JS for browser, in di
 rex --types src/Main.rex                      # show inferred types
 rex fmt src/Main.rex                          # auto-format
 rex lsp                                       # start language server
+rex --help                                    # all commands and options
 ```
 
 ## Go interop
@@ -580,6 +581,8 @@ main args =
 ```
 
 `main` must have type `List String -> Int`. It gets the command-line arguments: `./rex file.rex a b` prints `Hello, [a, b]!`. In a browser the list is empty. Write `main _ = 0` if you do not need them.
+
+All that comes after the file belongs to the program, also what looks like an option. Those of rex come before it: `./rex --safe file.rex --verbose`.
 
 Only declarations are allowed at the top level — bare expressions like `1 + 2` are rejected.
 

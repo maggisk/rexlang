@@ -485,6 +485,17 @@ function where it is defined.
 `rex check --target=browser` accepts all of them, because it checks for `--module=esm`. So a library that should work with
 every `--module` uses only those in the first row.
 
+The file is called `Main.mjs` with every `--module`, and its content differs:
+
+| | Content | How it is used |
+|---|---|---|
+| `esm` | an ES module, which also exports `main` | as it is: `<script type="module" src="Main.mjs">`, or `import` |
+| `cjs` | CommonJS: `module.exports = { main }` | Rename it to `Main.cjs`, then `require("./Main.cjs").main()`. Node.js takes every `.mjs` for an ES module. As `Main.js` it works in a folder with a `package.json` that says `"type": "commonjs"` |
+| `global` | a script that makes one global variable, `Rex` | In a plain `<script>`, where other scripts can call `Rex.main()` to run it again |
+| `global:Name` | the same with a name of your own | `Name` can be any name for a variable in JavaScript, so it has no dots. Do not take one that a page already has, such as `Map` |
+
+With `cjs` and `global`, nothing uses the copies of the companions, and `index.html` does not work for `cjs`.
+
 A program starts by itself when it is loaded, except with `--module=cjs`. There its `main()` starts it, and returns the exit
 code, or `undefined` if `main` still waits for an actor. In Node.js the process ends when `main` of Rex returns, with that exit
 code, unless somebody else has called it (`cjs`) or there is a `document`, as in a test with a fake page.
