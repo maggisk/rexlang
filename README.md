@@ -26,7 +26,7 @@ handle req =
 export main _ =
     match serve 3000 handle
         when Ok _ -> 0
-        when Err e -> let _ = println e in 1
+        when Err e -> let println e in 1
 ```
 
 ## Install
@@ -175,6 +175,20 @@ in square a + square b
 -- let rec for local recursion
 let rec loop n = if n == 0 then 0 else loop (n - 1) in loop 10
 ```
+
+A line can also only do something. Then its type has to be `()`, so that no result gets lost unseen. `_ = e` ignores one on purpose:
+
+```
+let
+    println "saving"
+    send logger "saved"
+    _ = writeFile "last.txt" name     -- an error does not matter here
+in 0
+```
+
+`name <- e` takes the value out of an `Ok` or a `Just`. See [Error handling](#error-handling).
+
+All lines start in the same column. What is indented further belongs to the line above. If there is only one, it can stand next to `let`.
 
 ### Pattern matching
 
@@ -587,7 +601,7 @@ Programs run with `./rex file.rex` need a `main` function that returns an exit c
 import Std:IO (println)
 
 main args =
-    let _ = println "Hello, ${args}!"
+    let println "Hello, ${args}!"
     in 0
 ```
 
@@ -606,6 +620,8 @@ test "double works" =
     assert (double 5 == 10)
     assert (double 0 == 0)
 ```
+
+A test has the same kinds of lines as a `let`: `let name = e` for a definition, and others only do something, such as `assert` or `println`. A comparison without `assert` is an error, because nothing would check it.
 
 Run with `--test` (no `main` required):
 
@@ -628,6 +644,26 @@ import Std:Result (withDefault)
 
 contents = withDefault "" (readFile "data.txt")
 ```
+
+In a `let`, `<-` takes the value out of an `Ok`. On an `Err` the `let` ends there and gives that `Err`, so nothing after it runs:
+
+```
+import Std:IO (println, readFile, writeFile)
+import Std:Result (Result, Ok)
+import Std:String (length)
+
+copy : String -> String -> Result Int String
+copy from to =
+    let
+        text <- readFile from
+        _ <- writeFile to text
+        println "copied ${from}"
+    in Ok (length text)
+```
+
+This is a `match` with an arm `when Err e -> Err e`, written shorter. So what comes after such a line has to be a `Result` too, with the same type of error (`mapErr` from `Std:Result` converts one). Only the `let` ends, and not the function around it. The same works for `Maybe`, where `Nothing` ends the `let`.
+
+A result that is neither used nor passed on is an error. Write `_ = e` to ignore it.
 
 ### JSON
 
@@ -690,15 +726,15 @@ counter = spawn \me ->
             when Inc ->
                 loop (n + 1)
             when Get reply ->
-                let _ = send reply n
+                let send reply n
                 in loop n
     in loop 0
 
 export
 main _ =
     let
-        _ = send counter Inc
-        _ = println "${call counter Get}"       -- 1
+        send counter Inc
+        println "${call counter Get}"       -- 1
     in 0
 ```
 
@@ -734,6 +770,7 @@ Some things that one would expect to work are syntax errors, and the message doe
 | `when first :: rest ->` | `when [first \| rest] ->` |
 | `when -1 ->` | `when n -> if n == -1 then ... else ...` |
 | `let Task { name = n } = task` | `let (Task { name = n }) = task` |
+| `x<-1` at the start of a line of a `let` or a test | `x < -1`. There, `<-` takes a value out of a `Result`. Everywhere else, `x<-1` compares |
 | `(owner task).name` | `let o = owner task in o.name` |
 | a signature for a local definition, such as `y : Int` in a `let` | none there. A definition at the top level can have one |
 | `import Std:List` | `import Std:List (map)` or `import Std:List as List` |
@@ -808,7 +845,7 @@ A function gives the same in a native program and in a browser, but for what com
 | `Std:Json.Decode` | Elm-style decoder combinators: `decodeString`, `field`, `at`, `index`, `string`, `int`, `float`, `bool`, `null`, `list`, `dict`, `map`, `map2`, `decode`, `with`, `andThen`, `oneOf`, `maybe`, `succeed`, `fail`; structured `DecodeError` record with path tracking; `errorToString`; the trait `Decode` with `decoder`, which every type has |
 | `Std:String` | `length`, `toUpper`, `toLower`, `trim`, `split`, `join`, `toString`, `contains`, `startsWith`, `endsWith`, `isEmpty`, `charAt`, `substring`, `indexOf`, `replace`, `take`, `drop`, `repeat`, `padLeft`, `padRight`, `words`, `lines`, `charCode`, `fromCharCode`, `parseInt`, `parseFloat`, `dedent` |
 | `Std:Math` | `fromInt`, `toFloat`, `abs`, `min`, `max`, `pow`, `sqrt`, trig, `log`, `exp`, `pi`, `e`, `clamp`, `degrees`, `radians`, `logBase` |
-| `Std:IO` | `print`, `println`; only native: `readLine`, `fileExists`, and `readFile`, `writeFile`, `appendFile`, `listDir` (return `Result`) |
+| `Std:IO` | `print`, `println` (both give `()`); only native: `readLine`, `fileExists`, and `readFile`, `writeFile`, `appendFile`, `listDir` (return `Result`) |
 | `Std:Env` | `getEnv` (returns `Maybe`), `getEnvOr` — only native |
 | `Std:Process` | `spawn`, `send`, `receive`, `receiveTimeout`, `call`, `tryCall`, `monitor` — actor-model concurrency with typed messages ([rules](docs/actors-spec.md)) |
 | `Std:Parallel` | `pmap`, `pmapN`, `numCPU` — parallel map over lists using actors; bounded parallelism via chunking |
@@ -856,6 +893,7 @@ A function gives the same in a native program and in a browser, but for what com
 | `examples/tagged_template_html.rex` | A tagged template that escapes HTML |
 | `examples/number_literals.rex` | Hex, octal, binary literals and underscore separators |
 | `examples/let_block.rex` | Let-blocks with multiple bindings |
+| `examples/let_lines.rex` | Lines of a `let` that only do something, and `<-` for `Result` and `Maybe` |
 | `examples/forward_ref.rex` | Forward references between top-level bindings |
 | `examples/testing.rex` | Built-in test framework |
 | `examples/json_decode.rex` | JSON decoder combinators with `Std:Json.Decode` |
@@ -891,6 +929,7 @@ make test                                        # everything; needs Node.js
 - [x] `--types` flag — show inferred types for all bindings in a file (`./rex --types src/Main.rex`)
 - [x] Type annotations — optional `add : Int -> Int -> Int` before binding
 - [x] Let-blocks — `let` with indented bindings terminated by `in`
+- [x] Lines that only do something, and `<-` for `Result` and `Maybe`, in `let`
 - [x] Bare top-level bindings — `name params = body` (no `let` needed); implicit self and mutual recursion
 - [x] `todo` builtin — development placeholder; allowed in `rex file.rex`, rejected by `build`/`test`/`compile`
 - [x] User modules — import your own `.rex` files from `src/` directory

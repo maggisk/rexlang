@@ -2,8 +2,8 @@
 
 Status, 2026-12-22: steps 0–4 (approved 2026-12-12) are **done**, in more than 250
 local commits on the `revival` branch here and 2 in tea-rex. Nothing is pushed or
-merged, so CI has not run yet. Steps 5–7 need more discussion and their own specs
-first.
+merged, so CI has not run yet. Step 5a is done too. The rest of steps 5–7
+needs more discussion and specs of its own first.
 
 Of the appendix, only `rex fmt` on a `"""` string is left (step 7, in
 `conformance/known_failures.txt`). Large integers in JS lose precision on purpose, which
@@ -163,7 +163,7 @@ already stores columns in SQLite and JSON.
 
 See section 5. Each gets its own short spec.
 
-- **5a. Effect lines and `<-` in `let`**: `let-spec.md`, accepted.
+- **5a. Effect lines and `<-` in `let`**: `let-spec.md`. Done.
 - Patterns in lambdas and parameters, platform contracts, and the points below: to be discussed.
 
 ### Step 6 — Rebuild the libraries on top (M–L)

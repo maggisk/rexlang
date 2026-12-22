@@ -50,7 +50,8 @@ test "spawn and call" =
     in assert (result == 42)
 
 test "send and receive" =
-    let pid = spawn \me ->
+    let
+        pid = spawn \me ->
             let rec loop total =
                     let (replyPid, n) = receive me
                     in if n == 0 then
@@ -58,22 +59,22 @@ test "send and receive" =
                     else
                         loop (total + n)
             in loop 0
-    in let _ = send pid (spawn (\_ -> ()), 10)
-    in let _ = send pid (spawn (\_ -> ()), 20)
-    in let result = call pid (\replyPid -> (replyPid, 0))
+        send pid (spawn (\_ -> ()), 10)
+        send pid (spawn (\_ -> ()), 20)
+        result = call pid (\replyPid -> (replyPid, 0))
     in assert (result == 30)
 
 test "tryCall" =
     let pid = spawn \me -> send (receive me) 1
     in
-    let _ = assert (tryCall pid (\reply -> reply) == Ok 1)
+    let assert (tryCall pid (\reply -> reply) == Ok 1)
     in assert (tryCall pid (\reply -> reply) == Err ActorDied)
 
 test "monitor" =
     let watcher = spawn \me ->
             let
                 worker = spawn \_ -> ()
-                _ = monitor me worker Nothing
+                monitor me worker Nothing
                 first = receive me
                 second = receive me
             in

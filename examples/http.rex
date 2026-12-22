@@ -25,7 +25,7 @@ export
 main _ =
     match serve 3000 handle
         when Err e ->
-            let _ = println ("Error: " ++ e)
+            let println ("Error: " ++ e)
             in 1
         when Ok _ ->
             0

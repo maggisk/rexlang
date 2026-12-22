@@ -141,17 +141,17 @@ rngActor = spawn \me ->
             when ReqInt lo hi replyPid ->
                 let
                     (n, rng2) = rngInt lo hi rng
-                    _ = send replyPid n
+                    send replyPid n
                 in loop rng2
             when ReqFloat replyPid ->
                 let
                     (f, rng2) = rngFloat rng
-                    _ = send replyPid f
+                    send replyPid f
                 in loop rng2
             when ReqBool replyPid ->
                 let
                     (bval, rng2) = rngBool rng
-                    _ = send replyPid bval
+                    send replyPid bval
                 in loop rng2
     in loop (rngFromSystem ())
 

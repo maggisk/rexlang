@@ -887,7 +887,7 @@ sortWith : (a -> a -> Ordering) -> [a] -> [a]
 sortWith order lst =
     let
         items = cellsOf lst
-        _ = sortPart order items (cellsOf lst) 0 (length lst)
+        sortPart order items (cellsOf lst) 0 (length lst)
     in listOf items
 
 test "sortWith" =
@@ -936,12 +936,12 @@ sortPart order items space first end =
     else
         let
             half = (first + end) / 2
-            _ = sortPart order items space first half
-            _ = sortPart order items space half end
+            sortPart order items space first half
+            sortPart order items space half end
         in
         match order (get items half) (get items (half - 1))
             when LT ->
-                let _ = copy items space first half
+                let copy items space first half
                 in mergeFrom order items space first first half half end
             when _ ->
                 () -- all of the second half belongs after the first one
@@ -954,7 +954,7 @@ insertFrom order items first end at =
     else
         let
             item = get items at
-            _ = insert items (order item) item first at
+            insert items (order item) item first at
         in insertFrom order items first end (at + 1)
 
 insert : Cells -> (a -> Ordering) -> a -> Int -> Int -> ()
@@ -966,7 +966,7 @@ insert items compareItem item first at =
         in
         match compareItem before
             when LT ->
-                let _ = set items at before
+                let set items at before
                 in insert items compareItem item first (at - 1)
             when _ ->
                 set items at item
@@ -976,7 +976,7 @@ copy from to at end =
     if at >= end then
         ()
     else
-        let _ = set to at (get from at)
+        let set to at (get from at)
         in copy from to (at + 1) end
 
 -- | Merge what is in space from left to leftEnd with the items from right to end. They go to the items from at on.
@@ -1000,10 +1000,10 @@ mergeBefore order items space at left leftEnd right end item compareItem =
         in
         match compareItem before
             when LT ->
-                let _ = set items at item
+                let set items at item
                 in mergeFrom order items space (at + 1) left leftEnd (right + 1) end
             when _ ->
-                let _ = set items at before
+                let set items at before
                 in mergeBefore order items space (at + 1) (left + 1) leftEnd right end item compareItem
 
 copyRest : Cells -> Cells -> Int -> Int -> Int -> ()
@@ -1011,5 +1011,5 @@ copyRest items space at left leftEnd =
     if left >= leftEnd then
         ()
     else
-        let _ = set items at (get space left)
+        let set items at (get space left)
         in copyRest items space (at + 1) (left + 1) leftEnd

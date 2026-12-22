@@ -95,12 +95,12 @@ test "sql parameterized query" =
     let q = sql`SELECT * FROM users WHERE name = ${SStr "Alice"} AND age > ${SInt 18}`
     in
     let
-        _ = assert q.query == "SELECT * FROM users WHERE name = $1 AND age > $2"
+        assert q.query == "SELECT * FROM users WHERE name = $1 AND age > $2"
     in assert q.params == [SStr "Alice", SInt 18]
 
 test "sql query with no params" =
     let q = sql`SELECT count(*) FROM users`
     in
     let
-        _ = assert q.query == "SELECT count(*) FROM users"
+        assert q.query == "SELECT count(*) FROM users"
     in assert q.params == []

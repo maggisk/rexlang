@@ -19,7 +19,7 @@ counter =
                 when Inc ->
                     loop (n + 1)
                 when Get replyTo ->
-                    let _ = send replyTo n
+                    let send replyTo n
                     in loop n
                 when Stop ->
                     ()
@@ -33,7 +33,7 @@ n = call counter Get
 _ = send counter Stop
 
 main _ =
-    let _ = n |> toString |> println
+    let n |> toString |> println
     in 0
 
 
@@ -44,7 +44,7 @@ divider _ =
         let rec loop _ =
             let
                 (replyTo, n) = receive me
-                _ = send replyTo (100 / n)
+                send replyTo (100 / n)
             in loop ()
         in
         loop ()

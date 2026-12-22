@@ -14,15 +14,16 @@ roomActor me =
                 when Post text ->
                     loop (text :: messages)
                 when GetHistory replyPid ->
-                    let _ = send replyPid (reverse messages)
+                    let send replyPid (reverse messages)
                     in loop messages
     in loop []
 
 test "chat room collects messages" =
-    let room = spawn roomActor
-    in let _ = send room (Post "hello")
-    in let _ = send room (Post "world")
-    in let history = call room (\rp -> GetHistory rp)
+    let
+        room = spawn roomActor
+        send room (Post "hello")
+        send room (Post "world")
+        history = call room (\rp -> GetHistory rp)
     in assert (history == ["hello", "world"])
 
 test "empty room has no history" =

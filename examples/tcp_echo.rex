@@ -34,11 +34,11 @@ acceptLoop ln =
 export main _ =
     match tcpListen 9000
         when Err e ->
-            let _ = println "Failed to listen: ${e}"
+            let println "Failed to listen: ${e}"
             in 1
         when Ok (ln, port) ->
             let
-                _ = println "Listening on port ${toString port}"
-                _ = acceptLoop ln
+                println "Listening on port ${toString port}"
+                acceptLoop ln
                 _ = tcpCloseListener ln
             in 0
