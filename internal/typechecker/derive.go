@@ -376,18 +376,23 @@ func (tc *checker) cannotDerive(s *requirementSolver, inst *instance, ty types.T
 	return errorAt(line, "%s has no %s, because %s. %s", whole, trait, because, upperFirst(advice+somethingElse(inst.how)))
 }
 
-// closed reports that a use of an impl of Decode goes through the derived one of an opaque type of
+// closed reports that a use of a derived impl goes through that of Decode for an opaque type of
 // another module. That would make values without the functions of the module, which can check something
 // first. The answer depends on who asks, so it has nothing to do with whether there is an impl.
 //
-// This follows derived impls to those that they need. One that somebody wrote is fine, whatever it
-// uses: that was looked at in the module that it is in. ty is only for the error, and what an impl needs of the
-// type arguments at a use is evidence of its own.
+// This follows derived impls to those that they need, of any trait: an impl of Show that somebody wrote
+// can need Decode of its type argument, and then showing a type that contains it needs that too. What a written impl
+// uses in its methods is fine: that was looked at in the module that it is in. ty is only for the error, and
+// what an impl needs of the type arguments at a use is evidence of its own.
 func (tc *checker) closed(inst *instance, ty types.Type, line int) error {
-	if inst.trait == nil || inst.trait.Sym != tc.source.Json.Decode || inst.how == nil || tc.notClosed[inst] {
+	decode := tc.source.Json.Decode
+	if decode == nil || inst.how == nil || tc.notClosed[inst] {
 		return nil
 	}
 	isClosed := func(inst *instance) bool {
+		if inst.how == nil || inst.trait.Sym != decode {
+			return false
+		}
 		info := tc.types[inst.target.Type]
 		return info != nil && info.Opaque && info.Sym.Module != tc.module.ID
 	}
@@ -409,19 +414,23 @@ func (tc *checker) closed(inst *instance, ty types.Type, line int) error {
 				advice += fmt.Sprintf("%s has no impl of Decode for it, so decode something else", of.Module)
 			}
 			if len(at.way) > 1 {
-				advice = fmt.Sprintf("%s cannot be decoded here, because it contains %s: %s. %s", tc.print.Type(ty), name, strings.Join(at.way, " -> "), advice)
+				why := "it contains " + name
+				if inst.trait.Sym != decode {
+					why = "that takes the decoder of " + name
+				}
+				advice = fmt.Sprintf("%s cannot be %s here, because %s: %s. %s", tc.print.Type(ty), inst.how.Done, why, strings.Join(at.way, " -> "), advice)
 			}
 			return errorAt(line, "%s", advice)
 		}
 		for _, c := range tc.shape(at.inst).Ctors {
 			for i := range c.Args {
-				var follow func(ty types.Type)
-				follow = func(ty types.Type) {
+				var follow func(trait *symbol.Symbol, ty types.Type)
+				follow = func(trait *symbol.Symbol, ty types.Type) {
 					con, ok := ty.(types.TCon)
 					if !ok || con.Sym == symbol.Never {
 						return
 					}
-					inner := tc.instance(at.inst.trait.Sym, con.Target())
+					inner := tc.instance(trait, con.Target())
 					if inner == nil {
 						return
 					}
@@ -435,12 +444,10 @@ func (tc *checker) closed(inst *instance, ty types.Type, line int) error {
 						queue = append(queue, place{inner, way})
 					}
 					for _, n := range inner.needs {
-						if n.trait == at.inst.trait.Sym {
-							follow(con.Args[n.argument])
-						}
+						follow(n.trait, con.Args[n.argument])
 					}
 				}
-				follow(at.inst.how.Needs(c, i))
+				follow(at.inst.trait.Sym, at.inst.how.Needs(c, i))
 			}
 		}
 	}

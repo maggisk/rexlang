@@ -147,7 +147,7 @@ type checker struct {
 	unfinished   []unfinishedType               // see finishTypes
 	needs        map[instanceKey][]need         // what impls need, if the module was checked before, see requirements.go
 	heads        map[instanceKey]*instance      // derived impls of which this is not known, see derive.go
-	notClosed    map[*instance]bool             // derived impls of Decode that this module can use, see closed
+	notClosed    map[*instance]bool             // derived impls that this module can use, see closed
 	derivedHere  []*instance                    // derived impls that belong to this module
 	held         []heldBack                     // see keepOneType
 	endless      []endless                      // see usesItself

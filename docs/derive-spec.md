@@ -218,6 +218,10 @@ For `export opaque type T = ...`:
 
   If the module belongs to another package, the advice is to decode something else.
 
+  The same goes for a derived impl of any trait that gets there through impls that somebody
+  wrote: if `impl Show (Parsed a)` needs `Decode a`, then a type with a `Parsed Email` in it
+  cannot be shown either.
+
   A hand-written `impl Decode T` in the defining module propagates to
   importers like any impl (the author opted in and can validate inside the
   decoder).

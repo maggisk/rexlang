@@ -64,13 +64,72 @@ func TestHomeOfDerivedImpls(t *testing.T) {
 // whatever way it takes to other modules.
 func TestDecodingOpaqueTypes(t *testing.T) {
 	const why = "Email is opaque — its derived decoder would bypass the module's smart constructors. Define `impl Decode Email` in module Email to allow decoding."
-	const load = "import Std:Json.Decode (Decode, DecodeError, Decoder, decodeString, decoder, field, list, map)\nimport Std:Result (Result, isOk)\nimport Std:Map as Map\nimport Std:Maybe (Maybe)\nimport Std:Random (Rng)\nimport Email (Email, Name, Person, Marked, Own)\nimport Load (load, loadAll, Codec)\n\n"
+	const load = "import Std:Json.Decode (Decode, DecodeError, Decoder, decodeString, decoder, field, list, map)\nimport Std:Result (Result, isOk)\nimport Std:Map as Map\nimport Std:Maybe (Maybe)\nimport Std:Random (Rng)\nimport Email (Email, Name, Person, Marked, Own)\nimport Load (load, loadAll, Codec)\nimport Std:Json (encode)\nimport Wrap (Box, Loaded, Twice, Seen, Shown)\n\n"
 	library := map[string]string{
 		"Email": "import Std:Json.Decode (Decode, decoder, list, string, map)\nimport Std:Result (isOk)\n\nexport opaque type Email = Email String\n\nexport opaque type Name = Name String\n\nimpl Decode Name where\n    decoder = map Name string\n\n" +
 			"export type Person = { name : Name, email : Email }\n\nexport type Marked a = Marked Int\n\nexport type Own = { mails : [Email] }\n\nimpl Decode Own where\n    decoder = map Own (list decoder)\n\n" +
 			"export\nworks = isOk (Person:decode \"\")\n",
+		"Wrap": `import Std:Json (Encode, JNull, encode)
+import Std:Json.Decode (Decode, Decoder, decoder, list, map, run, succeed)
+import Std:Result (isOk)
+
+export trait Load a where
+    fetch : Decoder a
+
+export trait Load2 a where
+    fetch2 : Decoder a
+
+export type Box a = Box a
+
+impl Load (Box a) where
+    fetch = map Box decoder
+
+impl Load2 (List a) where
+    fetch2 = list fetch
+
+export type Loaded a = Loaded a
+
+impl Decode (Loaded a) where
+    decoder = map Loaded fetch
+
+export type Twice a = Twice a
+
+impl Decode (Twice a) where
+    decoder = map Twice fetch2
+
+export type Seen a = Seen a
+
+works : Decode a => Seen a -> Bool
+works seen = isOk (run (map (\x -> [x, seen]) (map Seen decoder)) JNull)
+
+impl Show (Seen a) where
+    show s = "${works s}"
+
+impl Eq (Seen a) where
+    eq a b = works a
+
+impl Ord (Seen a) where
+    compare a b = if works a then EQ else LT
+
+impl Encode (Seen a) where
+    encode s = encode (works s)
+
+export type Shown a = Shown [a]
+
+text : Show a => Shown a -> String
+text shown =
+    match shown
+        when Shown all ->
+            show all
+
+impl Decode (Shown a) where
+    decoder = map (\s -> if text s == "" then s else s) (succeed (Shown []))
+`,
 		"Load": "import Std:Json.Decode (Decode, DecodeError, Decoder, decodeString, decoder)\nimport Std:Result (Result)\n\nexport type Codec a = { read : Decoder a }\n\n" +
 			"export\nload s = decodeString decoder s\n\nexport\nloadAll : Decode a => String -> Result [a] DecodeError\nloadAll s = load s\n",
+	}
+	other := func(done, way string) string {
+		return "Q cannot be " + done + " here, because that takes the decoder of Email: " + way + ". " + why
 	}
 	inside := func(ty, way string) string {
 		return ty + " cannot be decoded here, because it contains Email: " + way + ". " + why
@@ -90,7 +149,19 @@ func TestDecodingOpaqueTypes(t *testing.T) {
 		{"passed on", "x : String -> Result Email DecodeError\nx s = load s", why},
 		{"passed on to a function with a signature", "x : String -> Result [Email] DecodeError\nx s = loadAll s", why},
 		{"in an impl", "type T = T Email\n\nimpl Decode T where\n    decoder = field \"x\" (map T decoder)\n\nx = T:decoder", why},
-		{"as a type argument that the values have", "type Box a = Box a\n\nx : Decoder (Box Email)\nx = decoder", why},
+		{"as a type argument that the values have", "type Crate a = Crate a\n\nx : Decoder (Crate Email)\nx = decoder", why},
+
+		// Q is derived, and a written impl in it needs the decoder of what it is for
+		{"through another trait", "type Q = { mail : Loaded (Box Email) }\n\nx = Q:decoder", inside("Q", "Q -> mail -> Email")},
+		{"through another trait, at a use", "x : Decoder (Loaded (Box Email))\nx = decoder", why},
+		{"through two other traits", "type Q = { mail : Twice [Box Email] }\n\nx = Q:decoder", inside("Q", "Q -> mail -> Email")},
+		{"through a derived impl of another trait", "type R = { mail : Seen Email }\n\ntype Q = { text : Shown R }\n\nx = Q:decoder", inside("Q", "Q -> text -> mail -> Email")},
+		{"to a type that contains it", "type Q = { all : Loaded (Box Person) }\n\nx = Q:decoder", inside("Q", "Q -> all -> email -> Email")},
+		{"by showing", "type Q = Q (Seen Email)\n\nx q = show (Q q)", other("shown", "Q -> Q -> Email")},
+		{"by showing, in a list", "type Q = Q (Seen Email)\n\nx q = \"${[Q q]}\"", other("shown", "Q -> Q -> Email")},
+		{"by comparing", "type Q = Q (Seen Email)\n\nx q = Q q == Q q", other("compared", "Q -> Q -> Email")},
+		{"by sorting", "type Q = Q (Seen Email)\n\nx q = Q q < Q q", other("compared", "Q -> Q -> Email")},
+		{"by encoding", "type R = R (Seen Email)\n\ntype Q = { r : Maybe R }\n\nx q = encode (Q { r = q })", other("encoded", "Q -> r -> R -> Email")},
 
 		{"of the standard library", "x = Rng:decode", "Rng is opaque — its derived decoder would bypass the module's smart constructors. Std:Random has no impl of Decode for it, so decode something else"},
 
@@ -99,6 +170,9 @@ func TestDecodingOpaqueTypes(t *testing.T) {
 		{"a type with an impl that contains it", "x = Own:decode \"\"", ""},
 		{"and one that contains that", "type T = { a : Own, b : [Name] }\n\nx = T:decode \"\"", ""},
 		{"a type argument that no value has", "x : Decoder (Marked Email)\nx = decoder", ""},
+		{"another trait that needs no decoder", "type Q = { mail : Shown (Shown Email) }\n\nx = Q:decoder", ""},
+		{"a written impl that asks for it itself", "x : Decoder (Loaded (Box Name))\nx = decoder", ""},
+		{"other traits of what contains it", "type T = T Email [Person] (Loaded (Box Email))\n\nx a b c = (show (T a b c), T a b c == T a b c)", ""},
 		{"encoding", "type T = T Email\n\nx = T:encode", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
