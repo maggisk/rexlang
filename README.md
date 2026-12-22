@@ -523,7 +523,7 @@ mylib = { path = "../mylib" }
 
 Every package that needs `mylib` gets this one then, whatever its `rex.toml` says.
 
-A package can have dependencies of its own. `rex install` fetches those too. A program can contain only one version of a package. If two packages ask for different ones, `rex install` is an error that says which, and adds nothing to `rex.toml`. An override can decide for both. If `rex_modules` does not have what `rex.toml` asks for, because somebody changed the file since, every command that compiles gives a warning, until you run `rex install`. A package from Git can only have path dependencies inside its own repository.
+A package can have dependencies of its own. `rex install` fetches those too. A program can contain only one version of a package. If two packages ask for different ones, or one asks for a version from Git and the other for a directory, `rex install` is an error that says which, and adds nothing to `rex.toml`. An override can decide for both. If `rex_modules` does not have what `rex.toml` asks for, because somebody changed the file since, every command that compiles gives a warning, until you run `rex install`. A package from Git can only have path dependencies inside its own repository.
 
 Inside a package, `import Html` is always its own module, also if your project has one of that name.
 

@@ -62,28 +62,35 @@ type ResolvedDep struct {
 	boundary string // see Boundary
 }
 
-// Read reads the rex.toml in a directory. It can be from somebody else, so what
-// it says is checked here, before anything uses it.
+// Read reads the rex.toml of the project in a directory.
 func Read(dir string) (*Manifest, error) {
+	m, unknown, err := ReadPackage(dir)
+	if err == nil && unknown != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "rex.toml"), unknown)
+	}
+	return m, err
+}
+
+// ReadPackage reads the rex.toml of a package that the project depends on. That can be from somebody else, so
+// what it says is checked here, before anything uses it. unknown is about a section that no rex.toml has. The
+// user cannot repair that file, so it is only worth a warning.
+func ReadPackage(dir string) (m *Manifest, unknown, err error) {
 	path := filepath.Join(dir, "rex.toml")
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return nil, fmt.Errorf("no rex.toml found in %s", dir)
+		return nil, nil, fmt.Errorf("no rex.toml found in %s", dir)
 	} else if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var m Manifest
-	meta, err := toml.Decode(string(data), &m)
+	m = &Manifest{}
+	meta, err := toml.Decode(string(data), m)
+	if err == nil {
+		err = m.check()
+	}
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if err := checkSections(meta, "package", "dependencies"); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if err := m.check(); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	return &m, nil
+	return m, checkSections(meta, "package", "dependencies"), nil
 }
 
 func (m *Manifest) check() error {
@@ -123,11 +130,15 @@ func checkSections(meta toml.MetaData, known ...string) error {
 		if len(key) > 1 && slices.Contains(known, first) {
 			continue
 		}
-		isSection := len(key) > 1 || meta.Type(key...) == "Hash"
-		if first != "go" { // [dependencies.lib]
+		kind := meta.Type(key...)
+		isSection := kind == "Hash" || kind == "ArrayHash" // [bin] or [[bin]]
+		if first != "go" {                                 // [dependencies.lib]
+			isSection = isSection || len(key) > 1
 			key = key[:1]
 		}
 		switch section := key.String(); {
+		case !isSection && len(key) > 1:
+			return fmt.Errorf("[go] has no '%s'. There is only the section [go.requires]", key[1:])
 		case !isSection:
 			return fmt.Errorf("'%s' is outside of the sections. Write it below the name of one, such as [%s]", section, known[0])
 		case isLocal:

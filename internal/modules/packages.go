@@ -293,9 +293,13 @@ func (l *loader) dependency(from *Package, name string) (*Package, error) {
 				Msg: fmt.Sprintf("rex_modules has the package %s from %s, but %s needs it from %s. Run: rex install", name, source, from.asking(), dep.Source())})
 		}
 	}
-	m, err := manifest.Read(dir)
+	m, unknown, err := manifest.ReadPackage(dir)
 	if err != nil && l.hasManifest(dir) {
 		return nil, err
+	}
+	if unknown != nil {
+		path := filepath.Join(dir, "rex.toml")
+		l.warnings = append(l.warnings, &diag.Diagnostic{Severity: diag.Warning, Path: path, File: l.display(path), Msg: unknown.Error()})
 	}
 	p := &Package{Name: name, source: dep.Source(), askedBy: from.asking()}
 	if m != nil && m.Package.Name != "" {

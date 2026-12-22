@@ -568,6 +568,8 @@ func TestUnknownSections(t *testing.T) {
 		{"typo", "rex.toml", app + "[dependencys]\nlib = { path = \"../lib\" }\n",
 			"there is no section [dependencys] in a rex.toml. Did you mean 'dependencies'? The sections are [package], [dependencies] and [go.requires]"},
 		{"part of a section", "rex.toml", app + "[go.require]\n\"example.com/x\" = \"v1.0.0\"\n", "no section [go.require] in a rex.toml. Did you mean 'go.requires'?"},
+		{"a list of sections", "rex.toml", app + "[[bin]]\nname = \"x\"\n", "there is no section [bin] in a rex.toml. The sections are"},
+		{"a key of go", "rex.toml", app + "[go]\nversion = \"1.24\"\n", "[go] has no 'version'. There is only the section [go.requires]"},
 		{"outside of a section", "rex.toml", "name = \"app\"\n", "'name' is outside of the sections"},
 		{"not only a path", "rex.local.toml", "[overrides]\nlib = { git = \"../lib\", ref = \"v1\" }\n", "the override of 'lib' needs a path"},
 		{"line break in a version", "rex.toml", app + "[go.requires]\n\"example.com/x\" = \"v1.0.0\\nreplace a => b\"\n", "[go.requires] has \"v1.0.0\\nreplace a => b\""},
@@ -585,6 +587,28 @@ func TestUnknownSections(t *testing.T) {
 			}
 		})
 	}
+	// Nobody can repair the file of somebody else, so there it is a warning, once
+	t.Run("in a dependency", func(t *testing.T) {
+		f := newFolders(t, map[string]string{
+			"text/rex.toml":    rexToml("text") + "\n[scripts]\ntest = \"make\"\n",
+			"text/src/T.rex":   "export\ntext = \"one\"\n",
+			"lib/rex.toml":     rexToml("lib", "text = { path = \"../text\" }"),
+			"lib/src/Page.rex": "import text:T (text)\n\nexport\npage = text\n",
+			"app/rex.toml":     rexToml("app"),
+			"app/src/Main.rex": mainPrintingPage,
+		})
+		const want = "there is no section [scripts] in a rex.toml. The sections are [package], [dependencies] and [go.requires]\n"
+		f.commit("text", "v1")
+		for _, args := range [][]string{{"install", f.path("text"), "v1"}, {"install", "../text"}, {"install", "../lib"}, {"install"}, {"src/Main.rex"}, {"check"}} {
+			r := rex(t, f.path("app"), args...)
+			if r.exit != 0 || strings.Count(r.stderr, want) != 1 || !strings.Contains(r.stderr, "Warning: ") || !strings.Contains(r.stderr, "rex.toml: ") {
+				t.Errorf("rex %v: %+v", args, r)
+			}
+		}
+		if r := rex(t, f.path("text"), "check"); r.exit != 1 || !strings.Contains(r.stderr, want) {
+			t.Errorf("its own project: %+v", r)
+		}
+	})
 	// One that cannot be read is not the same as none
 	f := newFolders(t, map[string]string{"app/rex.toml": app, "app/src/Main.rex": "main _ = 0\n", "app/rex.local.toml/": ""})
 	if r := rex(t, f.path("app"), "--types", "src/Main.rex"); r.exit != 1 || !strings.Contains(r.stderr, "rex.local.toml") {
@@ -680,6 +704,41 @@ func TestInstallTwoVersions(t *testing.T) {
 		if r := rex(t, f.path("app"), "src/Text.rex"); r.stdout != "two\n" || r.stderr != "" {
 			t.Errorf("%+v", r)
 		}
+	})
+	t.Run("by its path and from Git", func(t *testing.T) {
+		// refuses requires that a command names both places, and leaves rex.toml alone
+		refuses := func(f folders, args ...string) {
+			t.Helper()
+			before := f.read("app/rex.toml")
+			r := rex(t, f.path("app"), args...)
+			for _, want := range []string{"lib needs text from " + f.path("text") + " at v1", "app needs text from ", "/text, and lib", "the rex.toml files have to agree"} {
+				if r.exit != 1 || !strings.Contains(r.stderr, want) {
+					t.Errorf("rex %v: want %q: %+v", args, want, r)
+				}
+			}
+			if got := f.read("app/rex.toml"); got != before {
+				t.Errorf("rex %v: rex.toml changed:\n%s", args, got)
+			}
+		}
+		f := newApp(t)
+		runs(t, f, "install", "../lib")
+		refuses(f, "install", "../text")
+		runs(t, f, "install")
+		refuses(f, "install", "../text")
+
+		f = newApp(t)
+		runs(t, f, "install", "../text")
+		refuses(f, "install", "../lib")
+		refuses(f, "install", f.path("lib"), "v1")
+		f.write("app/rex.local.toml", "[overrides]\ntext = { path = \"../text\" }\n")
+		runs(t, f, "install", f.path("lib"), "v1")
+
+		// lib has another name for it. That can only be seen once it is there
+		f = newApp(t)
+		f.write("lib/rex.toml", rexToml("lib", gitDep("words", "text", "v1")))
+		runs(t, f, "install", "../text")
+		runs(t, f, "install", "../lib")
+		refuses(f, "install")
 	})
 	t.Run("rex.local.toml decides", func(t *testing.T) {
 		f := newApp(t)

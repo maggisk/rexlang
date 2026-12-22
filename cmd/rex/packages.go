@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/manifest"
 )
 
@@ -125,7 +126,7 @@ func addGitDep(projectRoot, url, ref string) error {
 // what its rex.toml says, or else something like the name of the place it is from.
 func keyFor(dir, place string) (string, error) {
 	if _, err := os.Stat(filepath.Join(dir, "rex.toml")); err == nil {
-		m, err := manifest.Read(dir)
+		m, _, err := manifest.ReadPackage(dir) // eachDep warns
 		if err != nil {
 			return "", err
 		}
@@ -224,7 +225,7 @@ func installAllDeps(projectRoot string) error {
 
 // eachDep calls get for the dependencies of a project, which has the manifest m, and for those of its
 // dependencies. get returns the directory that a package is in, or "" if there is none yet. If two packages
-// need different versions of one, that is an error.
+// need different versions of one, or one of them has it from Git and the other in a directory, that is an error.
 func eachDep(projectRoot string, m *manifest.Manifest, get func(manifest.ResolvedDep) (dir string, err error)) error {
 	overrides, err := manifest.Overrides(projectRoot)
 	if err != nil {
@@ -249,6 +250,7 @@ func eachDep(projectRoot string, m *manifest.Manifest, get func(manifest.Resolve
 	// Some file systems take Text and text for one directory
 	fromGit := map[string]need{}
 	seen := map[string]bool{}
+	called := map[string]need{} // by what they call themselves
 	for len(todo) > 0 {
 		dep := todo[0]
 		todo = todo[1:]
@@ -269,13 +271,23 @@ func eachDep(projectRoot string, m *manifest.Manifest, get func(manifest.Resolve
 		if err != nil {
 			return err
 		}
-		if _, err := os.Stat(filepath.Join(dir, "rex.toml")); dir == "" || err != nil {
-			continue
+		m := &manifest.Manifest{}
+		if _, err := os.Stat(filepath.Join(dir, "rex.toml")); dir != "" && err == nil {
+			var unknown error
+			if m, unknown, err = manifest.ReadPackage(dir); err != nil {
+				return err
+			}
+			if unknown != nil {
+				printWarning(&diag.Diagnostic{Severity: diag.Warning, File: filepath.Join(place, "rex.toml"), Msg: unknown.Error()})
+			}
 		}
-		m, err := manifest.Read(dir)
-		if err != nil {
-			return err
+		// The loader has the same rule. A package that is not there yet is probably called what the others call it
+		name := manifest.Key(cmp.Or(m.Package.Name, dep.Name))
+		if other, ok := called[name]; ok && !sameDir(other.Dir(projectRoot), place) {
+			return fmt.Errorf("%s needs %s from %s, and %s needs %[2]s from %[5]s. A program can only have one of them, so the rex.toml files have to agree. A rex.local.toml in the project can decide for all of them",
+				other.by, name, other.Source(), dep.by, dep.Source())
 		}
+		called[name] = dep
 		boundary := dir
 		if dep.Path != "" {
 			boundary = dep.Boundary(projectRoot)
