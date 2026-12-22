@@ -1,21 +1,8 @@
 # JS FFI: Companion Files for the Browser Target
 
-## Problem
-
-Rex compiles to JavaScript for the browser (`--compile --target=browser`), but
-there's no way for user code or library authors to provide JavaScript
-implementations for `external` declarations. Today:
-
-- **Stdlib builtins** (String, Math, etc.) are hardcoded in
-  `internal/codegen/javascript.go` — each one is hand-written inline JS.
-- **Std:Js** uses `error "browser-only builtin"` stubs — the codegen intercepts
-  calls by name and emits inline JS. Not extensible by users.
-- **Per-function `.js` files** exist as a mechanism (`loadCompanionJS` in
-  `resolve.go`) but are unused — no stdlib or user code ships `.js` companions.
-
-The Go FFI solves this well: companion `.go` files sit alongside `.rex` files,
-the compiler discovers them by convention, and `rex check` validates they
-compile. We need the JS equivalent.
+An `external` declares a function that the host language has. For the browser target, the function is in a companion
+file next to the module, `Foo.mjs` for `Foo.rex`, as `Foo.go` is for the native target. The compiler finds it by its name, and
+`rex check --target=browser` checks that it exports what the module declares. The standard library works the same way.
 
 ## Goals
 
@@ -35,10 +22,10 @@ compile. We need the JS equivalent.
 
 ## Output model
 
-### ESM-only — no IIFE
+### A folder of ES modules
 
-The current `--target=browser` emits a single IIFE-wrapped `.js` file. This
-changes to an **output directory** of ES modules:
+`--compile --target=browser` writes an **output directory** of ES modules. That is the default, `--module=esm`. The other
+kinds put everything into one file: see [Output emission](#output-emission).
 
 ```bash
 rex --compile --target=browser src/Main.rex              # default: ./dist/
@@ -87,16 +74,12 @@ npx esbuild dist/Main.mjs --bundle --outfile=public/app.js
 User brings their own bundler. Tree-shaking, minification, npm dependency
 resolution all handled by the bundler.
 
-### Why drop IIFE
+### Why ES modules are the default
 
-The IIFE mode created a dual-mode problem: companion files needed to work
-both as standalone scripts (IIFE inlining) and as ES modules (ESM imports).
-This required fragile import stripping and special handling.
-
-ESM-only eliminates this complexity. The cost — a directory instead of a single
-file — is minimal. `<script type="module">` is supported in all modern browsers.
-For users who need a single file (legacy browsers, embedding), a bundler
-produces one.
+Companions are ES modules, so a browser and a bundler can load them as they are, with everything that they import.
+In one file (`--module=cjs` and `--module=global`) the compiler has to put them into the program itself, so they can use only some
+forms of `export` and `import`. `<script type="module">` works in all modern browsers, and a bundler makes one file of the
+folder where that is needed.
 
 ---
 
@@ -110,15 +93,14 @@ Companion `.mjs` files live alongside `.rex` files, **one per module**:
 # Stdlib (embedded in binary)
 internal/stdlib/rexfiles/
   String.rex          # external length, toUpper, split, ...
-  String.go           # Go companion (existing)
-  String.mjs          # JS companion (new)
+  string.go           # Go companion (in the standard library: lowercase)
+  String.mjs          # JS companion
   Math.rex
-  Math.go
+  math.go
   Math.mjs
   Http/
     Server.rex
-    http.server.go    # Go companion (existing convention: lowercase dotted)
-    Server.mjs        # JS companion: same name as .rex file
+  http.server.go      # Go companion of Std:Http.Server: lowercase, with dots. A browser has no server
 
 # User library
 tea-rex/src/
@@ -145,12 +127,12 @@ Companions are **standard ES modules** with named exports matching the
 `external` declarations in the corresponding `.rex` file:
 
 ```javascript
-// String.mjs — JS companion for Std:String
+// Text.mjs — JS companion for Text.rex
 
 import { arrayToList, listToArray } from "./rex_prelude.mjs";
 
 export function length(s) {
-    return s.length;
+    return [...s].length; // code points, as everywhere in Rex
 }
 
 export function toUpper(s) {
@@ -167,7 +149,7 @@ export function join(sep, lst) {
 ```
 
 **Named exports** — the compiler imports specific names (`import { length }
-from "./String.mjs"`). Default exports are not used. JavaScript has several ways to write
+from "./Text.mjs"`). Default exports are not used. JavaScript has several ways to write
 one, and not all of them work with every `--module`: see [Output emission](#output-emission).
 
 **Parameter order** matches the Rex type signature. If
@@ -181,9 +163,9 @@ call, and where the function is a value, the codegen wraps it in arrow functions
 
 ```javascript
 // Generated in Main.mjs
-import { split as Std$String$split } from "./String.mjs";
-Std$String$split(",", line)                        // split "," line
-Std$List$map((a0) => Std$String$split(",", a0), x) // map (split ",") x
+import { split as Text$split } from "./Text.mjs";
+Text$split(",", line)                        // split "," line
+Std$List$map((a0) => Text$split(",", a0), x) // map (split ",") x
 ```
 
 **Helper functions** in the companion that aren't `external` are private.
@@ -453,7 +435,7 @@ same way — the companion is `Js.mjs`.
 If no companion exists, behavior depends on the builtin:
 
 1. **Codegen-handled builtins** (Std:Js, actor runtime, core runtime): no
-   companion needed, codegen emits inline JS as today.
+   companion needed, codegen emits the JavaScript itself.
 2. **Stdlib builtins with companions**: companion provides the implementation.
 3. **Unresolved externals**: a compile error if the program can reach one, see
    [Error messages](#error-messages). Importing the module is fine. A test that can reach one is
@@ -461,7 +443,7 @@ If no companion exists, behavior depends on the builtin:
 
 ### Output emission
 
-1. Compile all Rex code into `Main.mjs` (all modules inlined, as today).
+1. Compile all Rex code into `Main.mjs` (all modules inlined).
 2. For each module of which the program uses externals from a companion:
    - Copy the companion `.mjs` to the output directory. If two modules have
      companions of the same name, as `Foo.Util` and `Bar.Util` do, the second one
@@ -502,25 +484,17 @@ code, unless somebody else has called it (`cjs`) or there is a `document`, as in
 
 ---
 
-## Stdlib migration
+## What the codegen has itself
 
-### Currently hardcoded builtins
-
-The JS codegen currently inlines ~40 stdlib builtins as hand-written JS in
-`emitRuntimeHelpers()` and `emitApp()`. These move to companion `.mjs` files:
-
-| Module | Current | After |
-|--------|---------|-------|
-| `Std:String` | Hardcoded in codegen | `String.mjs` companion |
-| `Std:Math` | Hardcoded in codegen | `Math.mjs` companion |
-| `Std:IO` | Hardcoded (print only) | Stays there. A browser has no files and no `readLine` |
-| `Std:Json` | Hardcoded in codegen | `Json.mjs` companion |
-
-### What stays in codegen
+Most externals of the standard library are in companions: `String.mjs`, `Math.mjs`, `Json.mjs` and others in
+`internal/stdlib/rexfiles/`. These are not:
 
 **Std:Js** — the JS FFI primitives emit fundamentally different JS patterns
 (property access, method calls, constructor invocation). These are codegen
 transforms, not function calls.
+
+**`print` and `println`** — they are part of the runtime. A browser has no files and no `readLine`, so the rest of
+`Std:IO` is not available there.
 
 **Actor runtime** — the functions of `Std:Process` work together with the code that the compiler
 makes of what may wait for a message (see "Async without async/await"). `try` of `Std:Result` is there too, because
@@ -530,23 +504,13 @@ its argument may wait.
 functions, not external builtins. None of them compares or shows values of any type: that
 is done by the impls of `Eq`, `Ord` and `Show`, which externals do not get.
 
-### Migration path
-
-1. Implement companion loading and ESM output.
-2. Move stdlib builtins to `.mjs` companions one module at a time.
-3. Remove hardcoded builtin emission from codegen.
-
-Each phase is independently shippable. Phase 1 unblocks user/library FFI.
-
 ---
 
 ## Validation: `rex check --target=browser`
 
-Extend `rex check` to validate JS companions:
-
 ```bash
-rex check                   # validate Go companions (existing)
-rex check --target=browser  # validate JS companions (new)
+rex check                   # checks the Go companions
+rex check --target=browser  # checks the JS companions
 ```
 
 ### What it does
@@ -699,12 +663,12 @@ SKIP: draws a picture — Canvas.draw is not available on the browser target
 
 ```rex
 -- Canvas.rex
-import Std:Result (Ok, Err)
+import Std:Result (Result)
 import Std:Js (JsRef)
 
-external getContext2d : JsRef -> Result JsRef String
-external fillRect : Int -> Int -> Int -> Int -> JsRef -> ()
-external setFillStyle : String -> JsRef -> ()
+export external getContext2d : JsRef -> Result JsRef String
+export external fillRect : Int -> Int -> Int -> Int -> JsRef -> ()
+export external setFillStyle : String -> JsRef -> ()
 ```
 
 ```javascript
@@ -736,10 +700,10 @@ export function setFillStyle(color, ctx) {
 
 ```rex
 -- Http.rex
-import Std:Result (Ok, Err)
+import Std:Result (Result)
 import Std:Process (Pid)
 
-external httpFetch : String -> Pid (Result String String) -> ()
+export external httpFetch : String -> Pid (Result String String) -> ()
 ```
 
 ```javascript
@@ -760,6 +724,7 @@ Rex usage:
 import Http (httpFetch)
 import Std:Process (spawn, receive, send)
 
+export
 fetchFor url appPid =
     spawn \me ->
         let
@@ -772,7 +737,7 @@ fetchFor url appPid =
 
 ```rex
 -- Markdown.rex
-external render : String -> String
+export external render : String -> String
 ```
 
 ```javascript
@@ -791,7 +756,9 @@ Requires a bundler or import map to resolve `"markdown-it"`.
 
 ```rex
 -- Html.rex (in tea-rex)
-external mountApp : String -> (JsRef -> ()) -> ()
+import Std:Js (JsRef)
+
+export external mountApp : String -> (JsRef -> ()) -> ()
 ```
 
 ```javascript
@@ -827,8 +794,8 @@ function vdomToNode(vdom) {
 
 ## Decisions
 
-- **ESM-only output.** Drop IIFE. Browsers support `<script type="module">`
-  natively. Eliminates dual-mode complexity. Bundler optional for prod.
+- **ES modules by default.** Browsers support `<script type="module">`
+  natively. Bundler optional for prod. `--module=cjs` and `--module=global` are for where one file is needed.
 
 - **Output is a directory.** `--out` flag specifies location (default `./dist/`).
   Contains `Main.mjs`, companions, prelude, and `index.html`.
@@ -836,8 +803,7 @@ function vdomToNode(vdom) {
 - **Companions use `export`.** Standard ES modules. Testable with Node.js.
   Importable by other JS code. Resolvable by any bundler.
 
-- **One `.mjs` per module** (not per function). Mirrors Go FFI. Replaces the
-  current unused per-function `.js` mechanism.
+- **One `.mjs` per module** (not per function). Mirrors Go FFI.
 
 - **No auto-conversion.** Companions receive and return Rex's JS runtime
   representations directly. `rex_prelude.mjs` and `*.types.mjs` provide
@@ -869,20 +835,16 @@ function vdomToNode(vdom) {
 
 ## Open questions
 
-1. **Stdlib companion embedding.** Stdlib `.go` companions are embedded via
-   `//go:embed` in `internal/stdlib/embed.go`. Stdlib `.mjs` companions need
-   the same treatment. The embed directives need to include `*.mjs` files.
-
-2. **Pre-bundled companions.** Should we support a `Canvas.bundled.mjs`
+1. **Pre-bundled companions.** Should we support a `Canvas.bundled.mjs`
    convention where the user pre-bundles their companion (resolving npm
    imports)? The compiler would prefer the bundled version. This lets users
    with npm deps avoid a full project bundler setup.
 
-3. **Validation depth.** Go FFI runs `go build`. JS has no equivalent static
-   check. Is verifying that export names exist sufficient, or should we run
+2. **Validation depth.** Go FFI runs `go build`. JS has no equivalent static
+   check. `rex check` reads the exports of a companion. Is that sufficient, or should we run
    a JS parser for deeper validation?
 
-4. **Tree-shaking companions.** If only one function from a companion is used,
+3. **Tree-shaking companions.** If only one function from a companion is used,
    the entire file is still copied to the output. JS bundlers handle dead code
    elimination well, but in unbundled dev mode there's no tree-shaking.
    Acceptable?

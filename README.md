@@ -158,7 +158,7 @@ isEven n = if n == 0 then true else isOdd (n - 1)
 isOdd n = if n == 0 then false else isEven (n - 1)
 ```
 
-`let (low, high) = (1, 10)` takes a tuple or record apart, at the top level too.
+`let (low, high) = (1, 10)` takes a tuple apart, at the top level too. A record needs parentheses: `let (Person { name = n }) = alice`.
 
 Otherwise no `let` is needed at the top level — just `name params = body`. Self-recursion and mutual recursion are handled automatically. Definition order doesn't matter. Only functions can use each other in a circle; a constant that needs itself, as in `x = x + 1`, is an error.
 
@@ -720,6 +720,24 @@ The compiler warns whenever `todo` appears, also in a module or package that the
 -- single line comment
 ```
 
+### Where the grammar needs help
+
+Some things that one would expect to work are syntax errors, and the message does not always say why. This is what to write:
+
+| Not | But |
+|---|---|
+| `Just { task \| done = true }` | `Just ({ task \| done = true })`. After a function, as in `f { task \| done = true }`, it works without |
+| `when Just Task { done = true } ->` | `when Just (Task { done = true }) ->`. In an expression, `Just Task { ... }` works |
+| `when [Just n \| rest] ->`, `when [Task { done = true } \| rest] ->` | `when [(Just n) \| rest] ->`, `when [(Task { done = true }) \| rest] ->` |
+| `when first :: rest ->` | `when [first \| rest] ->` |
+| `when -1 ->` | `when n -> if n == -1 then ... else ...` |
+| `let Task { name = n } = task` | `let (Task { name = n }) = task` |
+| `(owner task).name` | `let o = owner task in o.name` |
+| a signature for a local definition, such as `y : Int` in a `let` | none there. A definition at the top level can have one |
+| `import Std:List` | `import Std:List (map)` or `import Std:List as List` |
+| `1.0e3` | `1000.0` |
+| `type Shape = Dot \| Box { width : Int }` | a type of its own for the record: `type Size = { width : Int }` and `type Shape = Dot \| Box Size` |
+
 ## Style
 
 Branch bodies always go on the next indented line — never on the same line as `->`, `then`, or `else`. Inspired by Elm.
@@ -824,18 +842,22 @@ A function gives the same in a native program and in a browser, but for what com
 | `examples/math.rex` | Math stdlib |
 | `examples/floats.rex` | Float arithmetic |
 | `examples/modulo.rex` | Modulo operator |
+| `examples/short_circuit.rex` | `&&` and `\|\|` only evaluate their right side when it matters |
 | `examples/annotations.rex` | Optional type annotations |
 | `examples/type_alias.rex` | Type aliases: simple, parametric, function types |
 | `examples/records.rex` | Records: creation, access, update, nested dot-paths |
 | `examples/actors.rex` | Actor-model concurrency with `Std:Process`: a counter, and an actor that fails |
+| `examples/chat_actors.rex` | A chat room with actors |
 | `examples/parallel.rex` | Parallel map with `Std:Parallel` |
 | `examples/stream.rex` | Lazy streams with `Std:Stream` |
 | `examples/multiline.rex` | Multi-line strings with `"""` |
+| `examples/tagged_template_html.rex` | A tagged template that escapes HTML |
 | `examples/number_literals.rex` | Hex, octal, binary literals and underscore separators |
 | `examples/let_block.rex` | Let-blocks with multiple bindings |
 | `examples/forward_ref.rex` | Forward references between top-level bindings |
 | `examples/testing.rex` | Built-in test framework |
 | `examples/json_decode.rex` | JSON decoder combinators with `Std:Json.Decode` |
+| `examples/json_api.rex` | Typed records from JSON strings |
 | `examples/http.rex` | HTTP server with `Std:Http.Server` |
 | `examples/tcp_echo.rex` | TCP echo server with `Std:Net` and `Std:Process` |
 | `examples/user_modules/` | User module imports with `src/` directory |
@@ -887,7 +909,7 @@ make test                                        # everything; needs Node.js
 ### Tooling
 
 - [x] `--types` — type query for files
-- [ ] Installable `rex` CLI (`go install`)
+- [x] Installable `rex` CLI (`go install`)
 - [x] Better error messages — type errors now include source line numbers
 - [x] Package system — `rex.toml` with git and path dependencies, also of packages; `rex init`, `rex install`
 

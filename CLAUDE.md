@@ -336,8 +336,8 @@ export opaque type Rng = | Rng Int
 
 ### Error experience
 
-- [x] Type error line numbers — `TypeError` carries `Line`; AST nodes (`App`, `Binop`, `Fun`, `ListLit`, `TupleLit`, `RecordCreate`, `FieldAccess`, `RecordUpdate`, `StringInterp`, `UnaryMinus`) now track source line; `infer()` defer-wraps errors with line info from expression context
-- Better error messages — span info, column info, source snippets (follow-up)
+- [x] Type error line numbers — AST nodes carry their line, and the type checker makes its errors with `errorAt(line, ...)`. The driver adds the file and the source line (`internal/diag`)
+- Better error messages — columns in type errors (follow-up)
 - Stack traces on runtime errors (maybe)
 
 ### Compilation (Go backend)
@@ -408,7 +408,7 @@ Html (VDOM types, elements, attributes, events, renderToString, diffing/patching
 
 ### Before going public
 
-- `go install` support for the `rex` CLI
+- Try `go install github.com/maggisk/rexlang/cmd/rex@latest` once the code is published. `go install ./cmd/rex` works
 - Polish README (installation instructions, more examples)
 
 ## Key decisions already made
