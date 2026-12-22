@@ -402,7 +402,12 @@ func (tc *checker) closed(inst *instance, ty types.Type, line int) error {
 		if isClosed(at.inst) {
 			of := at.inst.target.Type
 			name := tc.print.Symbols(of)[0]
-			advice := fmt.Sprintf("%s is opaque — its derived decoder would bypass the module's smart constructors. Define `impl Decode %s` in module %s to allow decoding.", name, of.Name, of.Module.Path)
+			advice := fmt.Sprintf("%s is opaque — its derived decoder would bypass the module's smart constructors. ", name)
+			if of.Module.Own {
+				advice += fmt.Sprintf("Define `impl Decode %s` in module %s to allow decoding.", of.Name, of.Module)
+			} else {
+				advice += fmt.Sprintf("%s has no impl of Decode for it, so decode something else", of.Module)
+			}
 			if len(at.way) > 1 {
 				advice = fmt.Sprintf("%s cannot be decoded here, because it contains %s: %s. %s", tc.print.Type(ty), name, strings.Join(at.way, " -> "), advice)
 			}

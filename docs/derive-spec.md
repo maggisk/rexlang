@@ -216,6 +216,8 @@ For `export opaque type T = ...`:
   constructors. Define `impl Decode Email` in module Email to allow decoding.
   ```
 
+  If the module belongs to another package, the advice is to decode something else.
+
   A hand-written `impl Decode T` in the defining module propagates to
   importers like any impl (the author opted in and can validate inside the
   decoder).

@@ -64,7 +64,7 @@ func TestHomeOfDerivedImpls(t *testing.T) {
 // whatever way it takes to other modules.
 func TestDecodingOpaqueTypes(t *testing.T) {
 	const why = "Email is opaque — its derived decoder would bypass the module's smart constructors. Define `impl Decode Email` in module Email to allow decoding."
-	const load = "import Std:Json.Decode (Decode, DecodeError, Decoder, decodeString, decoder, field, list, map)\nimport Std:Result (Result, isOk)\nimport Std:Map as Map\nimport Std:Maybe (Maybe)\nimport Email (Email, Name, Person, Marked, Own)\nimport Load (load, loadAll, Codec)\n\n"
+	const load = "import Std:Json.Decode (Decode, DecodeError, Decoder, decodeString, decoder, field, list, map)\nimport Std:Result (Result, isOk)\nimport Std:Map as Map\nimport Std:Maybe (Maybe)\nimport Std:Random (Rng)\nimport Email (Email, Name, Person, Marked, Own)\nimport Load (load, loadAll, Codec)\n\n"
 	library := map[string]string{
 		"Email": "import Std:Json.Decode (Decode, decoder, list, string, map)\nimport Std:Result (isOk)\n\nexport opaque type Email = Email String\n\nexport opaque type Name = Name String\n\nimpl Decode Name where\n    decoder = map Name string\n\n" +
 			"export type Person = { name : Name, email : Email }\n\nexport type Marked a = Marked Int\n\nexport type Own = { mails : [Email] }\n\nimpl Decode Own where\n    decoder = map Own (list decoder)\n\n" +
@@ -91,6 +91,8 @@ func TestDecodingOpaqueTypes(t *testing.T) {
 		{"passed on to a function with a signature", "x : String -> Result [Email] DecodeError\nx s = loadAll s", why},
 		{"in an impl", "type T = T Email\n\nimpl Decode T where\n    decoder = field \"x\" (map T decoder)\n\nx = T:decoder", why},
 		{"as a type argument that the values have", "type Box a = Box a\n\nx : Decoder (Box Email)\nx = decoder", why},
+
+		{"of the standard library", "x = Rng:decode", "Rng is opaque — its derived decoder would bypass the module's smart constructors. Std:Random has no impl of Decode for it, so decode something else"},
 
 		{"for every type", "x : Decode a => String -> Result a DecodeError\nx s = load s", ""},
 		{"one with an impl", "x = Name:decode \"\"", ""},
