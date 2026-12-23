@@ -165,7 +165,8 @@ See section 5. Each gets its own short spec.
 
 - **5a. Effect lines and `<-` in `let`**: `let-spec.md`. Done.
 - **5b. Patterns as parameters**: `param-patterns-spec.md`. Done.
-- Platform contracts, and the points below: to be discussed.
+- **5c. Platform declarations**: `platform-spec.md`, accepted.
+- The points below: to be discussed.
 
 ### Step 6 — Rebuild the libraries on top (M–L)
 
