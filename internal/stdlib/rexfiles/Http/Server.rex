@@ -46,8 +46,7 @@ ok body =
     Response { status = 200, headers = [("Content-Type", "text/plain")], body = body }
 
 test "ok response" =
-    let r = ok "hello"
-    in assert (r.status == 200)
+    assert ((ok "hello").status == 200)
 
 
 export
@@ -56,8 +55,7 @@ html code body =
     Response { status = code, headers = [("Content-Type", "text/html; charset=utf-8")], body = body }
 
 test "html response" =
-    let r = html 200 "<h1>hi</h1>"
-    in assert (r.status == 200)
+    assert ((html 200 "<h1>hi</h1>").status == 200)
 
 
 export
@@ -66,8 +64,7 @@ json code body =
     Response { status = code, headers = [("Content-Type", "application/json")], body = body }
 
 test "json response" =
-    let r = json 201 "{}"
-    in assert (r.status == 201)
+    assert ((json 201 "{}").status == 201)
 
 
 export
@@ -76,8 +73,7 @@ text code body =
     Response { status = code, headers = [("Content-Type", "text/plain")], body = body }
 
 test "text response" =
-    let r = text 404 "not found"
-    in assert (r.status == 404)
+    assert ((text 404 "not found").status == 404)
 
 
 export
@@ -86,8 +82,7 @@ redirect code url =
     Response { status = code, headers = [("Location", url)], body = "" }
 
 test "redirect" =
-    let r = redirect 302 "/login"
-    in assert (r.status == 302)
+    assert ((redirect 302 "/login").status == 302)
 
 
 export
@@ -98,8 +93,7 @@ withHeader name value resp =
             { resp | headers = (name, value) :: hs }
 
 test "withHeader" =
-    let r = ok "hello" |> withHeader "X-Custom" "value"
-    in assert (r.status == 200)
+    assert ((ok "hello" |> withHeader "X-Custom" "value").status == 200)
 
 
 -- # Request helpers
