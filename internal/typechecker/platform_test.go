@@ -91,7 +91,7 @@ func TestPlatformDefinitionThatDoesNotFit(t *testing.T) {
 
 		{"a constraint in a let that the declaration does not have", "f : a -> String", "\nf x =\n    let\n        g : Show a => a -> String\n        g y = show y\n    in g x", 4,
 			"the signature asks for Show a, but a is the same type as in the declaration (line 1 of Main.rex) of 'f', which does not say so. Change the declaration to:\n\n    platform f : Show a => a -> String"},
-		{"a signature in a let", "f : a -> Int", "f _ =\n    let\n        g : b -> b\n        g _ = 1\n    in g 1", 4, "The signature lets b be any type, but the code only works if it is Int"},
+		{"a signature in a let", "f : a -> Int", "f _ =\n    let\n        g : b -> b\n        g _ = 1\n    in g 1", 4, "The signature of 'g' lets b be any type, but the code only works if it is Int"},
 		{"after a signature in a let", "f : a -> a", "f _ =\n    let\n        g : b -> b\n        g y = y\n    in g 1", 5, "The declaration lets a be any type, but the code only works if it is Int"},
 
 		{"nonsense in the declaration", "f : Show b => a -> Int", "f _ = 1", -1, "the signature asks for Show b, but there is no b"},

@@ -173,16 +173,16 @@ func (tc *checker) hint(c *clash, want expected, found types.Type, e ast.Expr, a
 	if isCon(c.a, symbol.Never) || isCon(c.b, symbol.Never) {
 		return ".\nNothing in the module says what _ is, and a module does not depend on its tests. Say it in a signature"
 	}
-	says := "The signature"
-	if tc.onlyDeclared {
-		says = "The declaration"
-	}
 	switch c.kind {
 	case tooGeneral:
-		if want.why.kind == becauseArgument && slices.Contains(tc.shares, shared{c.a.(*types.Var), want.why.name}) {
-			return fmt.Sprintf(".\nThe signature of '%s' has the type variable %s of a signature around it, so it means the same type there. With another name, it stands for any type", want.why.name, a)
+		if advice := tc.sharesWith(want.why, c.a, a); advice != "" {
+			return advice
 		}
+		says := tc.whoLets(c.a)
 		if v, ok := c.b.(*types.Var); ok && v.Rigid != "" {
+			if says != tc.whoLets(v) {
+				return fmt.Sprintf(".\nThe signatures let %s and %s be different types, but the code only works if they are the same type", min(a, b), max(a, b))
+			}
 			return fmt.Sprintf(".\n%s lets %s and %s be different types, but the code only works if they are the same type", says, min(a, b), max(a, b))
 		}
 		what := "any type"
@@ -191,7 +191,10 @@ func (tc *checker) hint(c *clash, want expected, found types.Type, e ast.Expr, a
 		}
 		return fmt.Sprintf(".\n%s lets %s be %s, but the code only works if it is %s", says, a, what, b)
 	case outlives:
-		return fmt.Sprintf(".\n%s lets %s be any type, but this is also used elsewhere with one particular type", says, b)
+		if advice := tc.sharesWith(want.why, c.b, b); advice != "" {
+			return advice
+		}
+		return fmt.Sprintf(".\n%s lets %s be any type, but this is also used elsewhere with one particular type", tc.whoLets(c.b), b)
 	}
 	if isCon(want.ty, symbol.Float) && isCon(found, symbol.Int) {
 		if want.why.kind == becausePattern {
@@ -208,6 +211,42 @@ func (tc *checker) hint(c *clash, want expected, found types.Type, e ast.Expr, a
 		}
 	}
 	return ""
+}
+
+// sharesWith returns the advice for an argument of a local function if its signature shares a type variable with one
+// around it, or "". The variable is called name in the message.
+func (tc *checker) sharesWith(why because, v types.Type, name string) string {
+	if why.kind != becauseArgument || !slices.Contains(tc.shares, shared{v.(*types.Var), why.name}) {
+		return ""
+	}
+	return fmt.Sprintf(".\nThe signature of '%s' has the type variable %s of a signature around it, so it means the same type there. With another name, it stands for any type", why.name, name)
+}
+
+// whoLets returns what says that a type variable can be any type: the signature here, by name if there are others
+// around it.
+func (tc *checker) whoLets(v types.Type) string {
+	var of *definition
+	several := false
+	for _, around := range tc.around {
+		if around.of != tc.around[0].of {
+			several = true
+		}
+		if around.is == v {
+			of = around.of
+			several = several || slices.ContainsFunc(tc.shares, func(s shared) bool { return s.is == v })
+		}
+	}
+	says, declared := "The signature", tc.onlyDeclared
+	if of != nil {
+		declared = of.sig.onlyDeclared
+	}
+	if declared {
+		says = "The declaration"
+	}
+	if of == nil || !several {
+		return says
+	}
+	return fmt.Sprintf("%s of '%s'", says, of.label())
 }
 
 // withoutNever replaces what nothing decides in a finished type.
