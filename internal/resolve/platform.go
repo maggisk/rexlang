@@ -2,7 +2,6 @@ package resolve
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
@@ -174,62 +173,114 @@ func (r *resolver) platformTypes(d *declarations) error {
 		if p.Type, err = r.typ(p.Type, p.Line); err != nil {
 			return err
 		}
-		if err := r.sameOnBoth(p.Type, p.Line, nil); err != nil {
-			return err
+		if there := r.fromOneFile(r.Module, p.Type, map[nameIn]bool{}); there != nil {
+			return errorAt(p.Line, "%s", r.notOnBoth(there, p.Line))
 		}
 	}
 	return nil
 }
 
-// sameOnBoth looks for something in a type that only the file for one target knows. An alias is what it stands
-// for. through has the aliases that lead to this type.
-func (r *resolver) sameOnBoth(syntax ast.TySyntax, line int, through []string) error {
-	var err error
-	check := func(name string, s *symbol.Symbol) {
-		if err != nil || s == nil || slices.Contains(through, name) {
-			return
-		}
-		at, imported := r.broughtBy(name, s)
-		if _, only := r.fileOf(at); at != 0 && only != "" {
-			where := r.Source.LineFrom(line, at)
-			how := "Define it"
-			if imported != nil {
-				how = "Import it"
-			}
-			how += " in " + r.nextFile("")
-			if imported != nil {
-				how += ": " + r.importLike(*imported, name)
-			}
-			const both = "but what is declared with 'platform' has the same type on both targets"
-			if len(through) > 0 {
-				err = errorAt(line, "the type '%s' stands for something with '%s', which is from %s, %s. %s", through[0], name, where, both, how)
-			} else {
-				err = errorAt(line, "the %s '%s' is from %s, %s. %s", kindName(s.Kind), name, where, both, how)
-			}
-			return
-		}
-		for _, t := range r.Types {
-			if t.Sym == s && t.AliasType != nil {
-				err = r.sameOnBoth(t.AliasType, line, append(slices.Clone(through), name))
-			}
-		}
-	}
-	ast.WalkType(syntax, check)
-	return err
+// onlyThere is a type or trait that a file for one target defines or imports.
+type onlyThere struct {
+	name    string // as it is written in the type
+	through string // the alias that the declaration mentions, if it stands for a type with this one
+	kind    symbol.Kind
+	// Where that file is, what it calls the type, and the import if it does not define it
+	module   *Module
+	line     int
+	alias    string
+	imported *ast.Import
 }
 
-// broughtBy returns the line that gives the module a name for a type or trait, and the import if it is one. The
+// notOnBoth says why a declaration cannot have a type.
+func (r *resolver) notOnBoth(there *onlyThere, line int) string {
+	what := fmt.Sprintf("the %s '%s' is", kindName(there.kind), there.name)
+	if there.through != "" {
+		what = fmt.Sprintf("the type '%s' stands for something with '%s', which is", there.through, there.name)
+	}
+	file, n := there.module.Source.Locate(there.line)
+	where := fmt.Sprintf("line %d of %s", n, file.Name)
+	base, _ := modules.SplitTarget(file.Name)
+	how := "Define it in " + base
+	switch {
+	case there.module.Source.Package != r.Source.Package: // the user cannot change that one
+		how = fmt.Sprintf("Use a type here that both have, such as an 'external type' in %s", r.nextFile(""))
+	case there.imported != nil:
+		how = fmt.Sprintf("Import it in %s: %s", base, importLike(*there.imported, there.alias))
+	}
+	return fmt.Sprintf("%s from %s, but what is declared with 'platform' has the same type on both targets. %s", what, where, how)
+}
+
+// nameIn is a name in a module.
+type nameIn struct {
+	module *Module
+	name   string
+}
+
+// fromOneFile looks for something in a type of a module that is from a file for one target, of this module or another
+// one. An alias is what it stands for. seen has the names that it has looked at.
+func (r *resolver) fromOneFile(m *Module, syntax ast.TySyntax, seen map[nameIn]bool) *onlyThere {
+	var found *onlyThere
+	ast.WalkType(syntax, func(name string, s *symbol.Symbol) {
+		if found != nil || s == nil || seen[nameIn{m, name}] {
+			return
+		}
+		seen[nameIn{m, name}] = true
+		if found = r.follow(m, name, s); found != nil {
+			found.name = name
+			return
+		}
+		for _, definer := range r.program.Modules {
+			if definer.ID != s.Module {
+				continue
+			}
+			for _, t := range definer.Types {
+				if t.Sym == s && t.AliasType != nil {
+					if found = r.fromOneFile(definer, t.AliasType, seen); found != nil {
+						found.through = name
+					}
+				}
+			}
+		}
+	})
+	return found
+}
+
+// follow goes from a name of a type or trait in a module to its definition. That can lead through other modules. It
+// returns the file for one target that is the last one on this way, or nil.
+func (r *resolver) follow(m *Module, name string, s *symbol.Symbol) *onlyThere {
+	line, imported := r.broughtBy(m, name, s)
+	if line == 0 {
+		return nil
+	}
+	if imported != nil {
+		if there := r.follow(r.modules[m.Source.Imports[imported.Module]], s.Name, s); there != nil {
+			return there
+		}
+	}
+	file, _ := m.Source.Locate(line)
+	if _, only := modules.SplitTarget(file.Name); only == "" {
+		return nil
+	}
+	return &onlyThere{kind: s.Kind, module: m, line: line, alias: name, imported: imported}
+}
+
+// broughtBy returns the line that gives a module a name for a type or trait, and the import if it is one. The
 // line is 0 for what exists everywhere.
-func (r *resolver) broughtBy(name string, s *symbol.Symbol) (line int, imported *ast.Import) {
+func (r *resolver) broughtBy(m *Module, name string, s *symbol.Symbol) (line int, imported *ast.Import) {
+	scope := m.scope
+	if m == r.Module {
+		scope = r.top // it is not finished yet
+	}
 	alias, _, isQualified := strings.Cut(name, ".")
 	if !isQualified {
-		from, ok := r.top.origins[s]
+		from, ok := scope.origins[s]
 		if !ok || from.from == nil {
 			return from.line, nil
 		}
 		line = from.line
 	}
-	for _, decl := range r.Source.Decls {
+	for _, decl := range m.Source.Decls {
 		if imp, ok := decl.(ast.Import); ok && (isQualified && imp.Alias == alias || !isQualified && imp.Line == line) {
 			return imp.Line, &imp // the file for both targets comes first
 		}
@@ -238,7 +289,7 @@ func (r *resolver) broughtBy(name string, s *symbol.Symbol) (line int, imported 
 }
 
 // importLike returns an import statement that brings in one name of another one.
-func (r *resolver) importLike(imp ast.Import, name string) string {
+func importLike(imp ast.Import, name string) string {
 	if imp.Alias != "" {
 		return fmt.Sprintf("import %s as %s", imp.Module, imp.Alias)
 	}

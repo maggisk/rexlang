@@ -89,6 +89,27 @@ func TestPlatformDeclarations(t *testing.T) {
 		{"a type of the Prelude that the other file hides", map[string]string{"Http": "platform fetch : Ordering -> Int\n", "Http.native": "type Ordering = Up\nfetch _ = 1\n"}, "Http.rex:1", "the type 'Ordering' is from line 1 of Http.native.rex"},
 		{"another name for a type of the other file", map[string]string{"Http": "type alias Outer = Maybe2 Inner\ntype Maybe2 a = No | Yes a\ntype alias Inner = [Node]\nplatform fetch : Outer -> Int\n", "Http.native": "type Node = Node\nfetch _ = 1\n"}, "Http.rex:4",
 			"the type 'Outer' stands for something with 'Node', which is from line 1 of Http.native.rex"},
+		{"a type from a file for one target of another module", map[string]string{"P": "p = 1\n", "P.native": "\nexport type alias Handle = Int\n", "Http": "import P (Handle)\nplatform fetch : String -> Handle\n"}, "Http.rex:2",
+			"the type 'Handle' is from line 2 of P.native.rex, but what is declared with 'platform' has the same type on both targets. Define it in P.rex"},
+		{"a type from a module without a file for both targets", map[string]string{"P.native": "export type Handle = Handle Int\n", "Http": "import P (Handle)\nplatform fetch : String -> [Handle]\n"}, "Http.rex:2",
+			"the type 'Handle' is from line 1 of P.native.rex, but what is declared with 'platform' has the same type on both targets. Define it in P.rex"},
+		{"a host type of another module", map[string]string{"P.native": "export external type Handle\n", "Http": "import P (Handle)\nplatform fetch : String -> Handle\n"}, "Http.rex:2", "the type 'Handle' is from line 1 of P.native.rex"},
+		{"a trait of another module", map[string]string{"P.native": "export trait Open a where\n    open : a -> Int\n", "Http": "import P (Open)\nplatform fetch : Open a => a -> Int\n"}, "Http.rex:2", "the trait 'Open' is from line 1 of P.native.rex"},
+		{"a qualified type of another module", map[string]string{"P.native": "export type Handle = Handle Int\n", "Http": "import P as Q\nplatform fetch : String -> Q.Handle\n"}, "Http.rex:2", "the type 'Q.Handle' is from line 1 of P.native.rex"},
+		{"another name for a type of another module", map[string]string{"P.native": "export type Handle = Handle Int\n", "Http": "import P as Q\ntype alias V = [Q.Handle]\nplatform fetch : String -> V\n"}, "Http.rex:3",
+			"the type 'V' stands for something with 'Q.Handle', which is from line 1 of P.native.rex, but what is declared with 'platform' has the same type on both targets. Define it in P.rex"},
+		{"another name for it in the module itself", map[string]string{"P": "export type alias V = Handle\n", "P.native": "type Handle = Handle Int\n", "Http": "import P (V)\nplatform fetch : String -> V\n"}, "Http.rex:2",
+			"the type 'V' stands for something with 'Handle', which is from line 1 of P.native.rex"},
+		{"another name for it in a module in between", map[string]string{"P.native": "export type Handle = Handle Int\n", "Q": "import P (Handle)\nexport type alias V = Handle\n", "Http": "import Q (V)\nplatform fetch : String -> V\n"}, "Http.rex:2",
+			"the type 'V' stands for something with 'Handle', which is from line 1 of P.native.rex"},
+		{"the same name in a module in between", map[string]string{"P.native": "export type Handle = Handle Int\n", "Q": "import P (Handle)\nexport Handle\n", "Http": "import Q (Handle)\nplatform fetch : String -> Handle\n"}, "Http.rex:2",
+			"the type 'Handle' is from line 1 of P.native.rex"},
+		{"a module in between that gets it only for one target", map[string]string{"Q": "export Box\n", "Q.native": "import Lib (Box)\n", "Http": "import Q (Box)\nplatform fetch : String -> Box\n"}, "Http.rex:2",
+			"the type 'Box' is from line 1 of Q.native.rex, but what is declared with 'platform' has the same type on both targets. Import it in Q.rex: import Lib (Box)"},
+		{"an alias in between of what a file for one target imports", map[string]string{"Q": "export type alias V = L.Box\n", "Q.native": "import Lib as L\n", "Http": "import Q as Q\nplatform fetch : String -> Q.V\n"}, "Http.rex:2",
+			"the type 'Q.V' stands for something with 'L.Box', which is from line 1 of Q.native.rex, but what is declared with 'platform' has the same type on both targets. Import it in Q.rex: import Lib as L"},
+		{"a type of the common file of a module with others", map[string]string{"P": "export type Handle = Handle Inner\nexport type alias V = [Handle]\n", "P.native": "type Inner = Inner\nexport type Other = Other\n", "Q": "import P (Handle)\nexport Handle\n",
+			"Http": "import P (V)\nimport P as P\nimport Q (Handle)\nplatform fetch : V -> P.Handle -> Handle\n", "Http.native": "fetch _ _ = todo \"\"\n"}, "", ""},
 		{"a type that does not exist", map[string]string{"Http": "platform fetch : Nodes -> Int\n"}, "Http.rex:1", "unknown type 'Nodes'"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -109,6 +130,24 @@ func TestPlatformDeclarations(t *testing.T) {
 			if got := strings.ReplaceAll(d.Msg, "src/", ""); !strings.Contains(got, tt.want) {
 				t.Errorf("got\n%s\n\nwant\n%s", got, tt.want)
 			}
+		})
+	}
+}
+
+// A type that only one target has cannot be imported in the file for both.
+func TestPlatformTypeOfOneTarget(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"by name":       {"Http": "platform fetch : String -> JsRef\n", "Http.browser": "import Std:Js (JsRef)\nfetch _ = todo \"\"\n"},
+		"with a module": {"Http": "platform fetch : String -> J.JsRef\n", "Http.browser": "import Std:Js as J\nfetch _ = todo \"\"\n"},
+		"in Foo.rex":    {"Http": "import Std:Js (JsRef)\nplatform fetch : String -> JsRef\n", "Http.browser": "fetch _ = todo \"\"\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := resolve.Resolve(programtest.Load(t, "browser", httpModule(files)))
+			const want = "but what is declared with 'platform' has the same type on both targets. Use a type here that both have, such as an 'external type' in "
+			if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "JsRef' is from line ") || strings.Contains(err.Error(), "import") {
+				t.Errorf("got %v", err)
+			}
+			t.Log(err)
 		})
 	}
 }
