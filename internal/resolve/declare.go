@@ -100,7 +100,9 @@ func appendNew(list []*Module, m *Module) []*Module {
 func (r *resolver) importModule(imp ast.Import, bind func(s *symbol.Symbol, name string, line int) error) *Module {
 	m := r.modules[r.Source.Imports[imp.Module]]
 	r.top.imports = append(r.top.imports, importedNames{module: imp.Module, of: m, names: imp.Names, alias: imp.Alias})
+	r.mentionModule(imp.ModuleAt, m)
 	if imp.Alias != "" {
+		r.mentionModule(imp.AliasAt, m)
 		if other := r.top.aliases[imp.Alias]; other != nil && other != m {
 			r.report(errorAt(imp.Line, "two modules are imported as %s: %s and %s", imp.Alias, other.ID, m.ID), imp.Line, imp.AliasAt)
 		}
@@ -113,6 +115,9 @@ func (r *resolver) importModule(imp ast.Import, bind func(s *symbol.Symbol, name
 		symbols := m.exports.named(name)
 		if len(symbols) == 0 {
 			r.report(r.notExported(m, symbol.Value, name, line), line, at)
+		}
+		if len(symbols) > 0 {
+			r.mention(at, symbols[0])
 		}
 		for _, s := range symbols {
 			if err := bind(s, name, line); err != nil {

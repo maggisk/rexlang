@@ -61,7 +61,10 @@ type Result struct {
 	Program *core.Program
 
 	bindings map[*symbol.Symbol]*binding
-	checks   int // how often a module was checked, for tests
+	types    map[*symbol.Symbol]*TypeInfo
+	locals   map[*symbol.Symbol]local // those of entry modules
+	fields   []fieldNamed             // the same
+	checks   int                      // how often a module was checked, for tests
 }
 
 // Check checks the types of a program. If one of the entry modules is going to
@@ -81,8 +84,16 @@ func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, erro
 		derived:  map[instanceKey]*instance{},
 		modules:  map[*symbol.Module]*core.Module{},
 	}
-	result := &Result{Program: prog.tree, bindings: prog.bindings}
+	result := &Result{Program: prog.tree, bindings: prog.bindings, types: prog.types, locals: map[*symbol.Symbol]local{}}
 	defer func() { result.checks = prog.checks }()
+	keep := func(tc *checker) {
+		if tc.module.Source.Entry {
+			tc.keepLocals()
+			maps.Copy(result.locals, tc.kept)
+			result.fields = append(result.fields, tc.fieldsNamed...)
+			tc.kept, tc.fieldsNamed = nil, nil
+		}
+	}
 	warn := func(tc *checker) {
 		slices.SortStableFunc(tc.warnings, func(a, b *diag.Diagnostic) int { return a.Line - b.Line })
 		for _, w := range tc.warnings {
@@ -113,6 +124,7 @@ func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, erro
 		}
 		startsHere := starts != nil && m.Source.Entry && starts(m)
 		tc, err := prog.check(m, startsHere, nil)
+		keep(tc)
 		if err == nil && m.Source.Entry {
 			entries = append(entries, tc)
 			continue
@@ -131,6 +143,7 @@ func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, erro
 			continue
 		}
 		err := tc.checkTests()
+		keep(tc)
 		warn(tc)
 		if err != nil {
 			report(tc, starts != nil && starts(tc.module))
@@ -201,6 +214,9 @@ type checker struct {
 	failures  []failure    // the errors
 	skipped   map[int]bool // definitions and impls that use one with an error, by number, so nobody knows whether they have one too
 
+	kept        map[*symbol.Symbol]local // the local names of an entry module, see editor.go
+	fieldsNamed []fieldNamed
+
 	usedMain   bool // main counts as something that can start a program, see checkMain
 	ignoreMain bool // it must not
 
@@ -258,6 +274,7 @@ func (tc *checker) problems() error {
 
 // startFrame starts with a new group, method or test.
 func (tc *checker) startFrame() {
+	tc.keepLocals()
 	clear(tc.locals)
 	tc.frame = frame{locals: tc.locals}
 }

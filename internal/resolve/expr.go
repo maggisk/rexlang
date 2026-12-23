@@ -65,7 +65,11 @@ func (r *resolver) bodies() {
 	r.Impls = impls
 	for _, d := range r.Definitions {
 		r.noted = nil
+		if d.Sym.Name != "_" && d.Pattern == "" {
+			r.mention(d.Sym.At, d.Sym)
+		}
 		if d.Signature != nil {
+			r.mention(d.Signature.NameAt, d.Sym)
 			d.Signature.Type = r.typ(d.Signature.Type)
 		}
 		d.Body = r.expr(d.Body)
@@ -77,10 +81,12 @@ func (r *resolver) impl(impl ast.ImplDecl) ast.ImplDecl {
 	if impl.Trait, err = r.typeOrTrait(symbol.Trait, impl.TraitName, impl.Line); err != nil {
 		r.report(err, impl.Line, impl.TraitAt)
 	}
+	r.mention(impl.TraitAt, impl.Trait)
 	impl.TargetType = r.typ(impl.TargetType)
 	methods := make([]ast.ImplMethod, len(impl.Methods))
 	for i, m := range impl.Methods {
 		m.Sym = r.methods[impl.Trait][m.Name]
+		r.mention(m.NameAt, m.Sym)
 		m.Body = r.expr(m.Body)
 		methods[i] = m
 	}
@@ -207,11 +213,13 @@ func (r *resolver) expr(expr ast.Expr) ast.Expr {
 	case ast.Var:
 		e.Sym, err = r.value(e.Name, e.Line)
 		report(err)
+		r.mention(e.At, e.Sym)
 		return e
 	case ast.DotAccess:
 		name := e.ModuleName + "." + e.FieldName
 		s, err := r.value(name, e.Line)
 		report(err)
+		r.mention(e.At, s)
 		return ast.Var{Name: name, Line: e.Line, Sym: s, At: e.At}
 	case ast.TypeMember:
 		if e.Sym, err = r.typeOrTrait(symbol.Type, e.TypeName, e.Line); err != nil {
@@ -220,6 +228,7 @@ func (r *resolver) expr(expr ast.Expr) ast.Expr {
 			report(d)
 			return e
 		}
+		r.mention(startOf(e.At, e.TypeName), e.Sym)
 		if m := r.modules[r.Source.DecodeImport()]; m != nil && e.Decodes() {
 			if r.testing != nil {
 				r.testing.Imports = appendNew(r.testing.Imports, m)
@@ -235,6 +244,7 @@ func (r *resolver) expr(expr ast.Expr) ast.Expr {
 	case ast.TaggedTemplate:
 		e.Sym, err = r.value(e.Tag, e.Line)
 		report(err)
+		r.mention(startOf(e.At, e.Tag), e.Sym)
 		e.Values = r.exprs(e.Values)
 		return e
 
@@ -297,6 +307,7 @@ func (r *resolver) expr(expr ast.Expr) ast.Expr {
 	case ast.RecordCreate:
 		e.Sym, err = r.constructor(e.TypeName, e.Line, unknownRecord)
 		report(err)
+		r.mention(startOf(e.At, e.TypeName), e.Sym)
 		fields := make([]ast.RecordFieldExpr, len(e.Fields))
 		for i, f := range e.Fields {
 			fields[i] = ast.RecordFieldExpr{Name: f.Name, Value: r.expr(f.Value), At: f.At}
@@ -327,6 +338,9 @@ func (r *resolver) expr(expr ast.Expr) ast.Expr {
 func (r *resolver) bind(name string, at diag.Span) *symbol.Symbol {
 	s := symbol.NewLocal(name, at)
 	r.locals.bind(name, s)
+	if name != "_" {
+		r.mention(at, s)
+	}
 	return s
 }
 
@@ -384,6 +398,9 @@ func (r *resolver) let(e ast.Let) ast.Let {
 	if !e.Recursive {
 		e.Sym = r.bind(e.Name, e.NameAt)
 	}
+	if e.Signature != nil {
+		r.mention(e.Signature.NameAt, e.Sym)
+	}
 	return e
 }
 
@@ -409,6 +426,9 @@ func (r *resolver) letRec(e ast.LetRec) ast.LetRec {
 		bindings[i] = b
 	}
 	for i, b := range bindings {
+		if b.Signature != nil {
+			r.mention(b.Signature.NameAt, b.Sym)
+		}
 		bindings[i].Signature = r.signature(b.Signature)
 		bindings[i].Body = r.expr(b.Body)
 	}
@@ -445,6 +465,7 @@ func (r *resolver) pattern(pat ast.Pattern, line int) ast.Pattern {
 		if err != nil {
 			r.report(err, line, at)
 		}
+		r.mention(startOf(at, name), s)
 		return s
 	}
 	resolve = func(pat ast.Pattern) ast.Pattern {
@@ -511,12 +532,14 @@ func (r *resolver) typ(syntax ast.TySyntax) ast.TySyntax {
 		if err != nil {
 			r.report(err, int(at.Line), at)
 		}
+		r.mention(startOf(at, name), s)
 		return s
 	}
 	switch t := syntax.(type) {
 	case ast.TyName:
 		if s := lowercaseTypes[t.Name]; s != nil {
 			t.Sym = s
+			r.mention(t.At, s)
 		} else if !isTypeVariable(t.Name) {
 			t.Sym = find(symbol.Type, t.Name, t.At)
 		}

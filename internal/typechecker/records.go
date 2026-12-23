@@ -238,6 +238,7 @@ func (tc *checker) inferFieldAccess(e ast.FieldAccess) (*core.Access, error) {
 		return nil, err
 	}
 	use := &fieldUse{record: record, path: []core.PathPart{{Field: e.Field}}, with: []string{e.Field}, ty: tc.fresh(), line: e.Line, at: e.At}
+	tc.noteField(lastOf(e.At, e.Field), record, e.Field)
 	return &core.Access{Node: node(use.ty, e.At), Record: tree, Field: e.Field}, tc.useField(use)
 }
 
@@ -264,6 +265,7 @@ func (tc *checker) checkRecordUpdate(expr ast.Expr, want expected) (core.Expr, e
 			path[j].Field = name
 		}
 		use := &fieldUse{record: record, path: path, with: with, ty: tc.fresh(), line: int(upd.At.Line), at: upd.At}
+		tc.notePath(upd.At, record, upd.Path)
 		if err := tc.useField(use); err != nil {
 			return nil, err
 		}
@@ -319,6 +321,7 @@ func (tc *checker) checkRecordCreate(expr ast.Expr, want expected) (core.Expr, e
 	mismatch := tc.attempt(want.ty, ty)
 	fields := make([]core.Field, len(e.Fields))
 	for i, f := range e.Fields {
+		tc.noteField(f.At, ty, f.Name)
 		index, _ := info.field(f.Name)
 		why := because{kind: becauseField, name: f.Name, of: e.TypeName}
 		value, err := tc.check(f.Value, expected{info.fieldType(index, args), why})

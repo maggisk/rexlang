@@ -166,3 +166,17 @@ func TestSignaturesInALet(t *testing.T) {
 	s.expect("the definition is not written yet", s.send("didChange", "src/Main.rex", start+"        g : a -> a\n    in x\n"), "src/Main.rex: 4 ...")
 	s.expect("another type", s.send("didChange", "src/Main.rex", start+"        g : a -> a\n        g y = 1\n    in g x\n"), "src/Main.rex: 5 ...")
 }
+
+// The editor marks what is wrong, counted in UTF-16, and every mistake.
+func TestRangesOfErrors(t *testing.T) {
+	const text = "x = \"🎈é\" ++ 1\n\ny = not 2\n"
+	s := newSession(t, map[string]string{"src/Main.rex": text})
+	path := filepath.Join(s.dir, "src/Main.rex")
+	var got []string
+	for _, d := range check(s.uri("src/Main.rex"), map[string]string{path: text}).diagnostics {
+		got = append(got, fmt.Sprintf("%d:%d-%d", d.Range.Start.Line, d.Range.Start.Character, d.Range.End.Character))
+	}
+	if want := "[0:13-14 2:8-9]"; fmt.Sprint(got) != want {
+		t.Errorf("got %v, want %s", got, want)
+	}
+}

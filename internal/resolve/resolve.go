@@ -61,14 +61,32 @@ type Endings struct {
 	Maybe, Just, Nothing *symbol.Symbol
 }
 
+// needed looks for what the compiler itself uses of a module of the standard library. Something can be missing there while
+// somebody changes that module.
+type needed struct {
+	all     table
+	missing []string
+}
+
+func (n *needed) find(kind symbol.Kind, name string) *symbol.Symbol {
+	s := n.all.of(kind)[name]
+	if s == nil {
+		n.missing = append(n.missing, name)
+	}
+	return s
+}
+
+func (n *needed) value(name string) *symbol.Symbol { return n.find(symbol.Value, name) }
+func (n *needed) ty(name string) *symbol.Symbol    { return n.find(symbol.Type, name) }
+func (n *needed) trait(name string) *symbol.Symbol { return n.find(symbol.Trait, name) }
+
 // add notes what a module of the standard library has of that.
-func (e *Endings) add(m *Module) {
-	values, types := m.all.values, m.all.types
+func (e *Endings) add(id *symbol.Module, n *needed) {
 	switch {
-	case m.ID.IsStd("Maybe"):
-		e.Maybe, e.Just, e.Nothing = types["Maybe"], values["Just"], values["Nothing"]
-	case m.ID.IsStd("Result"):
-		e.Result, e.Ok, e.Err = types["Result"], values["Ok"], values["Err"]
+	case id.IsStd("Maybe"):
+		e.Maybe, e.Just, e.Nothing = n.ty("Maybe"), n.value("Just"), n.value("Nothing")
+	case id.IsStd("Result"):
+		e.Result, e.Ok, e.Err = n.ty("Result"), n.value("Ok"), n.value("Err")
 	}
 }
 
@@ -91,22 +109,21 @@ type Json struct {
 }
 
 // add notes what a module of the standard library has of that.
-func (j *Json) add(m *Module) {
-	values, types := m.all.values, m.all.types
+func (j *Json) add(id *symbol.Module, n *needed) {
 	switch {
-	case m.ID.IsStd("Maybe"):
-		j.Maybe = types["Maybe"]
-	case m.ID.IsStd("Result"):
-		j.Result, j.Ok = types["Result"], values["Ok"]
-	case m.ID.IsStd("Json"):
-		j.Encode, j.EncodeMethod, j.Json = m.all.traits["Encode"], values["encode"], types["Json"]
-		j.JNull, j.JStr, j.JArr, j.JObj = values["JNull"], values["JStr"], values["JArr"], values["JObj"]
-		j.Optional, j.Apart = values["optional"], values["apart"]
-	case m.ID.IsStd("Json.Decode"):
-		j.Decode, j.DecoderMethod, j.DecodeString = m.all.traits["Decode"], values["decoder"], values["decodeString"]
-		j.Decoder, j.MakeDecoder, j.DecodeError = types["Decoder"], values["Decoder"], types["DecodeError"]
-		j.Part, j.OptionalPart, j.Element = values["part"], values["optionalPart"], values["element"]
-		j.Exactly, j.TagOf, j.NoneOf = values["exactly"], values["tagOf"], values["noneOf"]
+	case id.IsStd("Maybe"):
+		j.Maybe = n.ty("Maybe")
+	case id.IsStd("Result"):
+		j.Result, j.Ok = n.ty("Result"), n.value("Ok")
+	case id.IsStd("Json"):
+		j.Encode, j.EncodeMethod, j.Json = n.trait("Encode"), n.value("encode"), n.ty("Json")
+		j.JNull, j.JStr, j.JArr, j.JObj = n.value("JNull"), n.value("JStr"), n.value("JArr"), n.value("JObj")
+		j.Optional, j.Apart = n.value("optional"), n.value("apart")
+	case id.IsStd("Json.Decode"):
+		j.Decode, j.DecoderMethod, j.DecodeString = n.trait("Decode"), n.value("decoder"), n.value("decodeString")
+		j.Decoder, j.MakeDecoder, j.DecodeError = n.ty("Decoder"), n.value("Decoder"), n.ty("DecodeError")
+		j.Part, j.OptionalPart, j.Element = n.value("part"), n.value("optionalPart"), n.value("element")
+		j.Exactly, j.TagOf, j.NoneOf = n.value("exactly"), n.value("tagOf"), n.value("noneOf")
 	}
 }
 
@@ -135,14 +152,13 @@ func (p Prelude) MethodOf(trait *symbol.Symbol) *symbol.Symbol {
 }
 
 // prelude finds these in the Prelude.
-func prelude(m *Module) Prelude {
-	values := m.all.values
+func prelude(id *symbol.Module, n *needed) Prelude {
 	return Prelude{
-		ID: m.ID,
-		Eq: m.all.traits["Eq"], Ord: m.all.traits["Ord"], Show: m.all.traits["Show"],
-		EqMethod: values["eq"], Compare: values["compare"], ShowMethod: values["show"],
-		LT: values["LT"], EQ: values["EQ"], GT: values["GT"],
-		JoinReversed: values["joinReversed"],
+		ID: id,
+		Eq: n.trait("Eq"), Ord: n.trait("Ord"), Show: n.trait("Show"),
+		EqMethod: n.value("eq"), Compare: n.value("compare"), ShowMethod: n.value("show"),
+		LT: n.value("LT"), EQ: n.value("EQ"), GT: n.value("GT"),
+		JoinReversed: n.value("joinReversed"),
 	}
 }
 
@@ -159,7 +175,8 @@ type Module struct {
 	Externals   []ast.ExternalDecl
 	Impls       []ast.ImplDecl
 	Definitions []*Definition
-	Tests       []*Test // only of an entry module
+	Tests       []*Test   // only of an entry module
+	Mentions    []Mention // only of an entry module, see mentions.go
 	// Platforms has the declarations of definitions and externals that a file for one target has to have
 	Platforms map[*symbol.Symbol]*ast.PlatformDecl
 
@@ -255,8 +272,9 @@ func Resolve(source *modules.Program) (*Program, error) {
 			continue
 		}
 		m.scope = r.top
-		p.Json.add(m)
-		p.Endings.add(m)
+		n := &needed{all: m.all}
+		p.Json.add(m.ID, n)
+		p.Endings.add(m.ID, n)
 		if src == source.Prelude {
 			r.prelude = m
 			// import Std:Prelude as P gives a name to what is built in, also where
@@ -264,7 +282,15 @@ func Resolve(source *modules.Program) (*Program, error) {
 			for _, kind := range []symbol.Kind{symbol.Type, symbol.Trait, symbol.Value} {
 				maps.Copy(m.exports.of(kind), builtins.of(kind))
 			}
-			p.Prelude = prelude(m)
+			p.Prelude = prelude(m.ID, n)
+		}
+		if len(n.missing) > 0 {
+			err := errorAt(1, "the compiler uses '%s' of this module, so it has to be defined", n.missing[0])
+			errs = append(errs, src.ReportAll(err)...)
+			broken[src] = true
+			if src == source.Prelude {
+				break
+			}
 		}
 	}
 	// What only tests import comes after the module itself
@@ -280,10 +306,7 @@ func Resolve(source *modules.Program) (*Program, error) {
 			errs = append(errs, src.ReportAll(r.problems())...)
 		}
 	}
-	if len(errs) > 0 {
-		return nil, diag.Together(errs)
-	}
-	return p, nil
+	return p, diag.Together(errs)
 }
 
 // module resolves everything in a module but its tests.

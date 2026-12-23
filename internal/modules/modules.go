@@ -84,6 +84,16 @@ func (m *Module) Locate(line int) (*File, int) {
 	return m.Files[0], line
 }
 
+// LineOf returns the line of the module for a line of one of its files. It is the opposite of Locate.
+func (m *Module) LineOf(path string, line int) int {
+	for i, f := range m.Files {
+		if f.Path == path && i > 0 {
+			return line + f.first - 1
+		}
+	}
+	return line
+}
+
 // ReportAll returns the errors that an error in this module consists of, each with its file and source line, in the
 // order of the source.
 func (m *Module) ReportAll(err error) []*diag.Diagnostic {

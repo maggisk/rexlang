@@ -18,6 +18,18 @@ func ReadFile(path string) (string, bool) {
 	return string(data), err == nil
 }
 
+// Files returns the paths of all files of the standard library, such as Http/Server.rex and Json.mjs.
+func Files() []string {
+	var paths []string
+	fs.WalkDir(stdlibFS, "rexfiles", func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			paths = append(paths, strings.TrimPrefix(path, "rexfiles/"))
+		}
+		return nil
+	})
+	return paths
+}
+
 // Modules returns the modules of the standard library, such as Http.Server.
 func Modules() []string {
 	var names []string

@@ -117,6 +117,7 @@ func (tc *checker) patternInside(pat ast.Pattern, ty types.Type) (core.Pattern, 
 			if slices.ContainsFunc(p.Fields[:i], func(other ast.PRecordField) bool { return other.Name == f.Name }) {
 				return nil, shape{}, diag.At(errorAt(0, "the pattern has the field '%s' twice", f.Name), int(f.At.Line), f.At)
 			}
+			tc.noteField(f.At, info.applied(args), f.Name)
 			tree.Fields[i].Name = f.Name
 			if tree.Fields[i].Pat, s.args[index], err = tc.pattern(f.Pat, info.fieldType(index, args)); err != nil {
 				return nil, shape{}, err

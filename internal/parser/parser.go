@@ -1060,7 +1060,7 @@ func (p *parser) parseTypeDecl() (ast.Expr, error) {
 			if err != nil {
 				return nil, err
 			}
-			fields = append(fields, ast.RecordFieldDef{Name: fname, Type: ftype})
+			fields = append(fields, ast.RecordFieldDef{Name: fname, Type: ftype, At: nameTok.At})
 			if p.peek().Kind == lexer.TokComma {
 				p.advance()
 			}
@@ -1710,7 +1710,7 @@ func (p *parser) parseImpl() (ast.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		methods = append(methods, ast.ImplMethod{Name: mname, Body: p.function(params, body, mLine), Line: mLine})
+		methods = append(methods, ast.ImplMethod{Name: mname, NameAt: nameTok.At, Body: p.function(params, body, mLine), Line: mLine})
 	}
 	p.caseArmCol = saved
 	return ast.ImplDecl{TraitName: traitName, TraitAt: traitAt, TargetType: targetType, Methods: methods, Line: line}, nil
@@ -1862,7 +1862,7 @@ func (p *parser) parseExpr() (ast.Expr, error) {
 
 // parseTypeAnnotation parses "name : TypeSig" at the top level.
 func (p *parser) parseTypeAnnotation() (ast.Expr, error) {
-	line := p.peek().Line
+	nameTok := p.peek()
 	name, err := p.expectIdent()
 	if err != nil {
 		return nil, err
@@ -1874,7 +1874,7 @@ func (p *parser) parseTypeAnnotation() (ast.Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ast.TypeAnnotation{Name: name, Type: ty, Line: line}, nil
+	return ast.TypeAnnotation{Name: name, NameAt: nameTok.At, Type: ty, Line: nameTok.Line}, nil
 }
 
 // isToplevelBinding reports whether a definition such as f x (a, b) = e starts here. Its parameters start in

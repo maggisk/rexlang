@@ -257,6 +257,7 @@ type TypeDecl struct {
 type RecordFieldDef struct {
 	Name string
 	Type TySyntax
+	At   diag.Span // of the name
 }
 
 type RecordCreate struct {
@@ -440,10 +441,11 @@ type ImplDecl struct {
 }
 
 type ImplMethod struct {
-	Name string
-	Sym  *symbol.Symbol // the method of the trait, or nil if it has none of that name
-	Body Expr
-	Line int
+	Name   string
+	Sym    *symbol.Symbol // the method of the trait, or nil if it has none of that name
+	Body   Expr
+	Line   int
+	NameAt diag.Span
 }
 
 // Test declarations
@@ -464,9 +466,10 @@ type Assert struct {
 // Type annotations (optional, for documentation / checking)
 
 type TypeAnnotation struct {
-	Name string
-	Type TySyntax
-	Line int
+	Name   string
+	NameAt diag.Span
+	Type   TySyntax
+	Line   int
 }
 
 // External declarations — functions implemented in a host language (Go, JS).

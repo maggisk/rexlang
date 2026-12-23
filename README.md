@@ -67,6 +67,34 @@ unbound variable: lookup. There is one in Std:Map. To use it, write: import Std:
       |        ^^^^^^
 ```
 
+## Editors
+
+`rex lsp` is a language server. It shows mistakes while you write, types and doc comments under the cursor, an outline of the file and other places with the same name. It goes to definitions, also in packages and the standard library, completes names, exports of a module (`List.`) and fields of a record (`model.`), and formats.
+
+Neovim 0.11 or later, in `init.lua`:
+
+```lua
+vim.filetype.add({ extension = { rex = "rex" } })
+vim.lsp.config("rex", { cmd = { "rex", "lsp" }, filetypes = { "rex" }, root_markers = { "rex.toml" } })
+vim.lsp.enable("rex")
+```
+
+Helix, in `languages.toml`:
+
+```toml
+[language-server.rex]
+command = "rex"
+args = ["lsp"]
+
+[[language]]
+name = "rex"
+scope = "source.rex"
+file-types = ["rex"]
+roots = ["rex.toml"]
+comment-token = "--"
+language-servers = ["rex"]
+```
+
 ## Go interop
 
 Rex compiles to Go, and values have real Go types. This is what Go functions for a Rex module get and return:
@@ -1033,7 +1061,8 @@ make test                                        # everything; needs Node.js
 
 - [x] `--types` — type query for files
 - [x] Installable `rex` CLI (`go install`)
-- [x] Better error messages — type errors now include source line numbers
+- [x] Error messages with the exact place, and all independent mistakes in one run
+- [x] Language server — errors, types, definitions, outline, completion, formatting
 - [x] Package system — `rex.toml` with git and path dependencies, also of packages; `rex init`, `rex install`
 
 ### Compilation
