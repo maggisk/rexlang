@@ -471,7 +471,11 @@ func (g *actorGen) body(indent int, s actorScope) string {
 	if s.depth <= 0 {
 		return pad + g.int(s)
 	}
-	switch g.Intn(8) {
+	switch g.Intn(9) {
+	case 7: // a local loop with a pair, and with () as a parameter
+		loop, i, acc := g.name("loop"), g.name("i"), g.name("acc")
+		return fmt.Sprintf("%slet rec %s (%s, %s) () =\n%s    if %s <= 0 then\n%s        %s\n%s    else\n%s        %s (%s - 1, %s) ()\n%sin\n%s%s (%d, %s) ()", pad, loop, i, acc,
+			pad, i, pad, acc, pad, pad, loop, i, g.int(s.deeper().with(i).with(acc)), pad, pad, loop, g.Intn(4), g.atom(s.deeper()))
 	case 0:
 		return fmt.Sprintf("%sif %s then\n%s\n%selse\n%s", pad, g.bool(s.deeper()), g.body(indent+4, s.deeper()), pad, g.body(indent+4, s.deeper()))
 	case 1:
@@ -675,6 +679,9 @@ func (g *actorGen) fun(s actorScope) string {
 		}
 	}
 	x := g.name("x")
+	if y := g.name("y"); g.Intn(4) == 0 { // one that takes a pair apart
+		return fmt.Sprintf("\\%s -> (\\(%s, _) -> %s) (%s, 1)", x, y, g.int(in.with(x).with(y)), g.int(in.with(x)))
+	}
 	return fmt.Sprintf("\\%s -> %s", x, g.int(in.with(x)))
 }
 

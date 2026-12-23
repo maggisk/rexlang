@@ -255,6 +255,13 @@ choose b x y = if b then x else y
 ignore : a -> ()
 ignore _ = ()
 
+-- these say what the right side of a <- is
+aMaybe : Maybe a -> Maybe a
+aMaybe x = x
+
+aResult : Result a b -> Result a b
+aResult x = x
+
 orElse : a -> Maybe a -> a
 orElse other x =
     match x
@@ -759,9 +766,9 @@ func (g *programGen) loopBodies(group []rfunc, sc rscope, around []rfunc, indent
 		n := g.name("n")
 		inside, head := sc, f.name+" "+n
 		for _, ty := range f.params[1:] {
-			v := rvar{name: g.name("v"), ty: ty}
-			inside = inside.with(v)
-			head += " " + v.name
+			param, vars := g.param(ty, 2)
+			inside = inside.with(vars...)
+			head += " " + param
 		}
 		if i > 0 && and != "" {
 			head = and + head
@@ -818,9 +825,9 @@ func (g *programGen) body(f *rfunc, sc rscope, depth, indent int, repeats bool) 
 	head := f.name
 	var again []string
 	for _, ty := range f.params {
-		v := rvar{name: g.name("v"), ty: ty}
-		inside = inside.with(v)
-		head += " " + v.name
+		param, vars := g.param(ty, 2)
+		inside = inside.with(vars...)
+		head += " " + param
 	}
 	code := ""
 	if repeats {
@@ -1219,8 +1226,46 @@ func (g *programGen) functionValue(t *rty, sc rscope, depth int) string {
 			return f
 		}
 	}
-	v := rvar{name: g.name("v"), ty: t.args[0]}
-	return fmt.Sprintf("\\%s -> %s", v.name, g.expr(t.args[1], sc.with(v), depth-1))
+	param, vars := g.param(t.args[0], 2)
+	return fmt.Sprintf("\\%s -> %s", param, g.expr(t.args[1], sc.with(vars...), depth-1))
+}
+
+// param returns a parameter for values of a type, and its variables. If it is a pattern, that matches every value.
+func (g *programGen) param(t *rty, depth int) (string, []rvar) {
+	var parts []*rty
+	switch {
+	case t.of == "()" && g.Intn(2) == 0:
+		return "()", nil
+	case t.of == "Tuple":
+		parts = t.args
+	case t.decl != nil && len(t.decl.ctors) == 1:
+		parts = t.inside(t.decl.ctors[0])
+	}
+	if len(parts) == 0 || depth <= 0 || g.Intn(2) == 0 {
+		v := rvar{name: g.name("v"), ty: t}
+		return v.name, []rvar{v}
+	}
+	texts := make([]string, len(parts))
+	var vars []rvar
+	for i, part := range parts {
+		var more []rvar
+		texts[i], more = g.param(part, depth-1)
+		if g.Intn(6) == 0 && !part.isParam() {
+			texts[i], more = "_", nil
+		}
+		vars = append(vars, more...)
+	}
+	switch {
+	case t.of == "Tuple":
+		return "(" + strings.Join(texts, ", ") + ")", vars
+	case t.decl.record:
+		for i, field := range t.decl.ctors[0].fields {
+			texts[i] = field + " = " + texts[i]
+		}
+		g.Shuffle(len(texts), func(i, j int) { texts[i], texts[j] = texts[j], texts[i] })
+		return "(" + t.decl.ctors[0].name + " { " + strings.Join(texts, ", ") + " })", vars
+	}
+	return "(" + t.decl.ctors[0].name + " " + strings.Join(texts, " ") + ")", vars
 }
 
 // lacking returns a known function with only so many arguments that a certain function type is left.
@@ -1355,7 +1400,11 @@ func (g *programGen) block(t *rty, sc rscope, depth, indent int) string {
 			v := rvar{name: g.name("v"), ty: of.args[0]}
 			pat, vars = v.name, []rvar{v}
 		}
-		return let(fmt.Sprintf("%s    %s <- %s\n", pad, pat, g.expr(&of, sc, 2)), sc.with(vars...))
+		value := g.expr(&of, sc, 2)
+		if start, _, _ := strings.Cut(value, " "); !slices.Contains([]string{"Just", "Nothing", "Ok", "Err"}, start) {
+			value = "a" + of.of + " (" + value + ")" // it may come from a parameter without a type
+		}
+		return let(fmt.Sprintf("%s    %s <- %s\n", pad, pat, value), sc.with(vars...))
 	}
 	switch g.Intn(15) {
 	case 14: // a line that only does something
