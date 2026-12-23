@@ -233,25 +233,19 @@ run n f =
 	}
 	b.WriteString("    in 0\n")
 
-	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "main.rex"), b.String())
 	if keep := os.Getenv("REX_KEEP"); keep != "" {
 		writeFile(t, filepath.Join(keep, file), b.String())
 	}
-	var outputs, errors [2][]string
-	for i, target := range targets {
-		compiled, program := compile(t, dir, target, "main.rex")
-		if compiled.exit != 0 {
-			t.Fatal(compiled)
-		}
-		r := run(t, dir, time.Minute, "env", append([]string{"TZ=America/New_York"}, program...)...)
-		if r.exit != 0 || r.timedOut {
-			t.Fatalf("%s: %s", target, r)
-		}
-		outputs[i] = strings.Split(r.stdout, "@@")[1:]
-		errors[i] = strings.Split(r.stderr, "\n")
-		if len(outputs[i]) != len(calls) {
-			t.Fatalf("%s: %d results for %d calls", target, len(outputs[i]), len(calls))
+	outputs, errors := runCalls(t, b.String(), len(calls))
+	// Other tests run at the same time, so a call can also be slow because the computer is busy
+	for try := 0; try < 3 && anySlow(outputs); try++ {
+		again, _ := runCalls(t, b.String(), len(calls))
+		for i := range outputs {
+			for k, output := range again[i] {
+				if tooSlow.MatchString(outputs[i][k]) {
+					outputs[i][k] = output
+				}
+			}
 		}
 	}
 	wrong := map[string]int{}
@@ -259,6 +253,10 @@ run n f =
 		a, b := outputs[0][i], outputs[1][i]
 		if byHand[c.of.String()] != nil && strings.HasSuffix(a, "\nfalse\n") {
 			t.Errorf("%s is false", c.code)
+		}
+		if tooSlow.MatchString(a) || tooSlow.MatchString(b) {
+			t.Errorf("%s is too slow, also when it was measured again\nnative:  %q\nbrowser: %q", c.code, a, b)
+			continue
 		}
 		if a == b || isIn(nearly, c.of) && sameNumbers(a, b, false) || isIn(ofAngles, c.of) && ofSameAngle(a, b) || isIn(nearest, c.of) && sameNumbers(a, b, true) || isBeyond(c.of, a, b) {
 			continue
@@ -275,6 +273,36 @@ run n f =
 		_, results[i], _ = strings.Cut(output, "\n") // without the number of the call
 	}
 	return results
+}
+
+// runCalls runs a program that makes some calls on both targets. It returns what each call printed, and the lines of all errors.
+func runCalls(t *testing.T, program string, calls int) (outputs, errors [2][]string) {
+	t.Helper()
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "main.rex"), program)
+	for i, target := range targets {
+		compiled, command := compile(t, dir, target, "main.rex")
+		if compiled.exit != 0 {
+			t.Fatal(compiled)
+		}
+		r := run(t, dir, time.Minute, "env", append([]string{"TZ=America/New_York"}, command...)...)
+		if r.exit != 0 || r.timedOut {
+			t.Fatalf("%s: %s", target, r)
+		}
+		outputs[i] = strings.Split(r.stdout, "@@")[1:]
+		errors[i] = strings.Split(r.stderr, "\n")
+		if len(outputs[i]) != calls {
+			t.Fatalf("%s: %d results for %d calls", target, len(outputs[i]), calls)
+		}
+	}
+	return outputs, errors
+}
+
+// tooSlow matches the output of a call that took too long. TestLongInputs prints that.
+var tooSlow = regexp.MustCompile(` after \d+ ms\n$`)
+
+func anySlow(outputs [2][]string) bool {
+	return slices.ContainsFunc(append(slices.Clip(outputs[0]), outputs[1]...), tooSlow.MatchString)
 }
 
 // isBeyond reports whether parseInt has found an Int that JavaScript does not have.
