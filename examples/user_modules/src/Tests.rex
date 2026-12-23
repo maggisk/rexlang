@@ -1,8 +1,9 @@
 -- Tests for user module imports
 
-import Utils (double, square, greet)
-import Lib.Helpers as H
 import Email (make, toString)
+import Lib.Helpers as H
+import Target (target, describe)
+import Utils (double, square, greet)
 
 test "double" =
     assert double 5 == 10
@@ -22,3 +23,7 @@ test "qualified import" =
 test "opaque type via smart constructor" =
     let email = make "test@example.com"
     in assert toString email == "test@example.com"
+
+test "declared for both targets" =
+    assert target == "native" || target == "browser"
+    assert describe "Rex" == "Rex on the " ++ target ++ " target"

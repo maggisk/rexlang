@@ -936,7 +936,7 @@ A function gives the same in a native program and in a browser, but for what com
 | `examples/json_api.rex` | Typed records from JSON strings |
 | `examples/http.rex` | HTTP server with `Std:Http.Server` |
 | `examples/tcp_echo.rex` | TCP echo server with `Std:Net` and `Std:Process` |
-| `examples/user_modules/` | User module imports with `src/` directory |
+| `examples/user_modules/` | User module imports with `src/` directory, and a module with files for each target (`platform`) |
 
 ## Running tests
 
@@ -969,6 +969,7 @@ make test                                        # everything; needs Node.js
 - [x] Bare top-level bindings — `name params = body` (no `let` needed); implicit self and mutual recursion
 - [x] `todo` builtin — development placeholder; allowed in `rex file.rex`, rejected by `build`/`test`/`compile`
 - [x] User modules — import your own `.rex` files from `src/` directory
+- [x] Platform declarations — `platform name : Type` says what the files for each target define; `rex check` checks both targets
 - [x] Qualified names — `Home.update`, `Home.Msg` and `when Home.Clicked n ->` for what a module exports
 - [x] Opaque types — `export opaque type Email = Email String`; type name available for annotations, constructors hidden from importers
 
