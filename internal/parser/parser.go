@@ -1280,7 +1280,10 @@ func (p *parser) isPlatform() bool {
 func (p *parser) parsePlatform(exported bool) (ast.Expr, error) {
 	line := p.peek().Line
 	p.advance() // consume 'platform'
-	if name := p.peek(); isUppercase(name.Value.(string)) {
+	switch name := p.peek(); {
+	case name.Value == "_":
+		return nil, errorAtToken(name, "'platform' declares something that both targets define, and _ is no name for that. Give it one")
+	case isUppercase(name.Value.(string)):
 		return nil, errorAtToken(name, "the name of a value starts with a lowercase letter, got '%s'", name.Value)
 	}
 	e, err := p.parseTypeAnnotation()
