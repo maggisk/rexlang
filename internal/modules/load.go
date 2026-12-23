@@ -1,6 +1,7 @@
 package modules
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -240,6 +241,11 @@ func (l *loader) imports(m *Module, inTests bool) error {
 			if d, ok := err.(*diag.Diagnostic); ok && d.File != "" {
 				return err // in another file
 			}
+			var other *otherTarget
+			file, _ := m.Locate(imp.Line)
+			if base, only := SplitTarget(file.Name); only == "" && errors.As(err, &other) {
+				err = fmt.Errorf("%w. What needs it belongs in %s.%s.rex", err, strings.TrimSuffix(base, ".rex"), other.only)
+			}
 			return m.Report(&diag.Diagnostic{Kind: importError, Msg: err.Error(), Line: imp.Line})
 		}
 	}
@@ -271,13 +277,20 @@ func (l *loader) circular(cycle []*Module) error {
 	return fmt.Errorf("circular import: %s. Modules cannot import each other, so move what they both need to another module", strings.Join(names, " -> "))
 }
 
+// otherTarget is the error for a module that only exists for the other target.
+type otherTarget struct{ module, only, target string }
+
+func (e *otherTarget) Error() string {
+	return fmt.Sprintf("the module %s is only for the %s target, and this is the %s target", e.module, e.only, e.target)
+}
+
 // notFound explains why a module cannot be loaded.
 func (l *loader) notFound(pkg *Package, path string) error {
 	id := symbol.Module{Package: pkg.Name, Path: path, Own: pkg.Own}
 	rel := strings.ReplaceAll(path, ".", "/")
-	for _, t := range targets {
+	for _, t := range Targets {
 		if f, _ := l.readFile(pkg, rel+"."+t+".rex"); t != l.Target && f != nil {
-			return fmt.Errorf("the module %s is only for the %s target, and this is the %s target", &id, t, l.Target)
+			return &otherTarget{module: id.String(), only: t, target: l.Target}
 		}
 	}
 	if pkg.isStd() {

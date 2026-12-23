@@ -114,15 +114,15 @@ func (l *loader) display(path string) string {
 	return rel
 }
 
-// targets that a file can be for, as in Foo.browser.rex.
-var targets = []string{"native", "browser"}
+// Targets that a file can be for, as in Foo.browser.rex.
+var Targets = []string{"native", "browser"}
 
 // SplitTarget returns the path of the file that belongs to all targets, and the
 // target if the given one is only for that: Foo.rex and browser for
 // Foo.browser.rex.
 func SplitTarget(path string) (base, target string) {
 	name := strings.TrimSuffix(path, ".rex")
-	for _, t := range targets {
+	for _, t := range Targets {
 		if rest, ok := strings.CutSuffix(name, "."+t); ok && filepath.Base(rest) != "" {
 			return rest + ".rex", t
 		}

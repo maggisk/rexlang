@@ -26,14 +26,43 @@ type Project struct {
 	types    map[*symbol.Module][]ir.DType
 }
 
-// CheckProject checks every module of the project in a directory.
-func CheckProject(dir, target string) (*Project, error) {
+// manifestOf returns the rex.toml of a project that can be checked.
+func manifestOf(dir string) (*manifest.Manifest, error) {
 	m, err := manifest.Read(dir)
 	if err != nil {
 		return nil, errorf("%v", err)
 	}
 	if m.Package.Name == "" {
 		return nil, errorf("rex.toml must have [package] name for rex check")
+	}
+	return m, nil
+}
+
+// TargetsOf returns the targets that the project in a directory has any module for.
+func TargetsOf(dir string) ([]string, error) {
+	if _, err := manifestOf(dir); err != nil {
+		return nil, err
+	}
+	var targets []string
+	var problem error
+	for _, target := range modules.Targets {
+		if _, err := modules.ModulesOf(dir, target); err != nil {
+			problem = errorf("%v", err)
+		} else {
+			targets = append(targets, target)
+		}
+	}
+	if len(targets) == 0 {
+		return nil, problem
+	}
+	return targets, nil
+}
+
+// CheckProject checks every module of the project in a directory.
+func CheckProject(dir, target string) (*Project, error) {
+	m, err := manifestOf(dir)
+	if err != nil {
+		return nil, err
 	}
 	entries, err := modules.ModulesOf(dir, target)
 	if err != nil {
@@ -57,17 +86,23 @@ func CheckProject(dir, target string) (*Project, error) {
 	return p, nil
 }
 
-// CheckGo writes what the Go companion files refer to next to them, and builds
-// them. It returns false if there are none.
-func (p *Project) CheckGo() (bool, error) {
-	src := filepath.Join(p.Dir, "src")
+// companionDirs returns the directories with companion files. Those have a certain ending, and rex check writes others
+// that have it too: one that is called runtime, and one for the types of each module.
+func (p *Project) companionDirs(ending, runtime string) []string {
 	dirs := map[string]bool{}
-	filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".go") && d.Name() != "rex_runtime.go" && !strings.HasSuffix(path, ".types.go") {
+	filepath.WalkDir(filepath.Join(p.Dir, "src"), func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(path, ending) && d.Name() != runtime && !strings.HasSuffix(path, ".types"+ending) {
 			dirs[filepath.Dir(path)] = true
 		}
 		return nil
 	})
+	return slices.Sorted(maps.Keys(dirs))
+}
+
+// CheckGo writes what the Go companion files refer to next to them, and builds
+// them. It returns false if there are none.
+func (p *Project) CheckGo() (bool, error) {
+	dirs := p.companionDirs(".go", "rex_runtime.go")
 	if len(dirs) == 0 {
 		return false, nil
 	}
@@ -83,7 +118,7 @@ func (p *Project) CheckGo() (bool, error) {
 			known = append(known, ir.Types(m)...)
 		}
 	}
-	for _, dir := range slices.Sorted(maps.Keys(dirs)) {
+	for _, dir := range dirs {
 		if err := writeGenerated(filepath.Join(dir, "rex_runtime.go"), codegen.GenerateLibRuntime(name, p.Types.Program.Entries, known)); err != nil {
 			return true, err
 		}
@@ -147,9 +182,14 @@ func (p *Project) CheckExternals() ([]string, error) {
 	return others, nil
 }
 
-// CheckJavaScript writes the files that companion files in JavaScript can import. It returns their paths.
+// CheckJavaScript writes the files that companion files in JavaScript can import. It returns their paths. If there are no
+// companion files, it writes nothing.
 func (p *Project) CheckJavaScript() ([]string, error) {
-	prelude := filepath.Join(p.Dir, "src", "rex_prelude.mjs")
+	const runtime = "rex_prelude.mjs"
+	if len(p.companionDirs(".mjs", runtime)) == 0 {
+		return nil, nil
+	}
+	prelude := filepath.Join(p.Dir, "src", runtime)
 	written := []string{prelude}
 	if err := writeGenerated(prelude, codegen.GenerateJSPrelude()); err != nil {
 		return nil, err

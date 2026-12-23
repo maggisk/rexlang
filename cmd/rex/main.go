@@ -39,8 +39,8 @@ const usage = `Usage: rex <file.rex> [args...]           run a program. All that
        rex --compile-go <file.rex>        compile to Go, and keep the code in <name>_go
        rex --types <file.rex>             show the types of all definitions
        rex --graph <file.rex>             show what calls what, for Graphviz
-       rex check                          check the package in this directory and its companion files.
-                                          --target=browser is for those in JavaScript
+       rex check                          check the package in this directory and its companion files,
+                                          for both targets. --target=native or browser checks one
        rex fmt <file.rex>...              format files. --check and --diff only say what would change
        rex lsp                            start the language server, for editors
        rex init                           create a rex.toml
@@ -358,59 +358,4 @@ func (o options) showGraph(path string) {
 		fail(err)
 	}
 	callgraph.Build(prog, r.Entry.ID).WriteDot(os.Stdout)
-}
-
-// checkProject checks the library in the current directory, and that the files
-// that implement its externals fit.
-func (o options) checkProject() {
-	cwd, err := os.Getwd()
-	if err != nil {
-		fail(err)
-	}
-	p, err := compile.CheckProject(cwd, cmp.Or(o.target, "native"))
-	if p != nil {
-		for _, w := range p.Warnings {
-			printWarning(w)
-		}
-	}
-	if err != nil {
-		fail(err)
-	}
-	fmt.Println("Rex type-check passed")
-
-	// Those that only the other target has. That no target has one is only said when the files are written that companion files need
-	others, problem := p.CheckExternals()
-	if len(others) > 0 {
-		other := "browser"
-		if o.target == "browser" {
-			other = "native"
-		}
-		fmt.Printf("Only for the %s target: %s\n", other, strings.Join(others, ", "))
-	}
-
-	if o.target == "browser" {
-		written, err := p.CheckJavaScript()
-		if err != nil {
-			fail(err)
-		}
-		for _, path := range written {
-			fmt.Printf("Generated %s\n", path)
-		}
-		if problem != nil {
-			fail(problem)
-		}
-		fmt.Println("JS companion check passed")
-		return
-	}
-	found, err := p.CheckGo()
-	switch {
-	case err != nil:
-		fail(err)
-	case problem != nil:
-		fail(problem)
-	case found:
-		fmt.Println("Go compilation passed")
-	default:
-		fmt.Println("No Go companion files found — skipping Go compilation")
-	}
 }
