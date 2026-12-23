@@ -246,6 +246,7 @@ type Person = { name : String, age : Int }
 alice = Person { name = "Alice", age = 30 }
 bob = Person "Bob" 25           -- positional constructor
 alice.name    -- "Alice"
+(older alice).name       -- a field of anything in parentheses, without a space before the .
 
 -- update (creates a new record)
 bob2 = { alice | name = "Bob", age = 25 }
@@ -819,7 +820,7 @@ Some things that one would expect to work are syntax errors, and the message doe
 | `x<-1` at the start of a line of a `let` or a test | `x < -1`. There, `<-` takes a value out of a `Result`. Everywhere else, `x<-1` compares |
 | a definition in a `let` with parameters in the next line | all parameters in the line of the name, or it looks like a call with a definition below it |
 | `-1` in the column of a `let` or a test, to go on with the line above | `- 1`. Without the space, `-1` begins a line of its own there, except inside `(...)`, `[...]` and `{...}` |
-| `(owner task).name` | `let o = owner task in o.name` |
+| `Task { ... }.name`, `(owner task) .name` | `(Task { ... }).name`, `(owner task).name` |
 | a signature for a local definition, such as `y : Int` in a `let` | none there. A definition at the top level can have one |
 | `import Std:List` | `import Std:List (map)` or `import Std:List as List` |
 | `type Shape = Dot \| Box { width : Int }` | a type of its own for the record: `type Size = { width : Int }` and `type Shape = Dot \| Box Size` |
@@ -933,6 +934,7 @@ A function gives the same in a native program and in a browser, but for what com
 | `examples/annotations.rex` | Optional type annotations |
 | `examples/type_alias.rex` | Type aliases: simple, parametric, function types |
 | `examples/records.rex` | Records: creation, access, update, nested dot-paths |
+| `examples/fields_after_parens.rex` | Fields of what a function gives: `(owner task).name` |
 | `examples/actors.rex` | Actor-model concurrency with `Std:Process`: a counter, and an actor that fails |
 | `examples/chat_actors.rex` | A chat room with actors |
 | `examples/parallel.rex` | Parallel map with `Std:Parallel` |

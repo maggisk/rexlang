@@ -95,6 +95,26 @@ func (p *parser) expectIdent() (string, error) {
 // ---------------------------------------------------------------------------
 
 func (p *parser) parseAtom() (ast.Expr, error) {
+	start := p.peek()
+	atom, err := p.parseWithoutFields()
+	if err != nil {
+		return nil, err
+	}
+	dot, last := p.peek(), p.tokens[p.pos-1]
+	if dot.Kind != lexer.TokDot {
+		return atom, nil
+	}
+	if last.Kind != lexer.TokRParen {
+		return nil, errorAtToken(dot, "only a name or something in parentheses can have a field: (...).name")
+	}
+	if dot.At.Line != last.At.EndLine || dot.At.Col != last.At.EndCol {
+		return nil, errorAtToken(dot, "a field comes directly after the ')', without a space: (...).name")
+	}
+	return p.parseFields(atom, start, last.Line)
+}
+
+// parseWithoutFields leaves out the fields after a closing parenthesis.
+func (p *parser) parseWithoutFields() (ast.Expr, error) {
 	tok := p.peek()
 	switch tok.Kind {
 	case lexer.TokInt:
@@ -148,7 +168,7 @@ func (p *parser) parseAtom() (ast.Expr, error) {
 		if isUppercase(name) {
 			return p.parseUppercase(tok)
 		}
-		return p.parseFields(ast.Var{Name: name, Line: tok.Line, At: tok.At}, tok)
+		return p.parseFields(ast.Var{Name: name, Line: tok.Line, At: tok.At}, tok, tok.Line)
 	case lexer.TokLBrace:
 		// Record update: { expr | field = val, ... }
 		p.advance() // consume '{'
@@ -273,7 +293,7 @@ func (p *parser) parseUppercase(tok lexer.Token) (ast.Expr, error) {
 			return nil, err
 		}
 		if !isUppercase(member) {
-			return p.parseFields(ast.DotAccess{ModuleName: name, FieldName: member, Line: tok.Line, At: p.since(tok)}, tok)
+			return p.parseFields(ast.DotAccess{ModuleName: name, FieldName: member, Line: tok.Line, At: p.since(tok)}, tok, tok.Line)
 		}
 		module, name = name, member
 	}
@@ -305,15 +325,15 @@ func isRightAfter(tok, name lexer.Token) bool {
 }
 
 // parseFields parses .field, any number of times, after an expression that starts
-// with a certain token.
-func (p *parser) parseFields(record ast.Expr, start lexer.Token) (ast.Expr, error) {
+// with a certain token. line is where errors about them stand.
+func (p *parser) parseFields(record ast.Expr, start lexer.Token, line int) (ast.Expr, error) {
 	for p.peek().Kind == lexer.TokDot {
 		p.advance()
 		field, err := p.expectIdent()
 		if err != nil {
 			return nil, err
 		}
-		record = ast.FieldAccess{Record: record, Field: field, Line: start.Line, At: p.since(start)}
+		record = ast.FieldAccess{Record: record, Field: field, Line: line, At: p.since(start)}
 	}
 	return record, nil
 }

@@ -143,7 +143,6 @@ func TestExternalType(t *testing.T) {
 func TestInterpolationTakesOneExpression(t *testing.T) {
 	for _, tt := range []struct{ code, want string }{
 		{`x = "${a ) b}"`, "')'"},
-		{`x = "${(p).name}"`, "'.'"},
 		{`x = "${}"`, "empty"},
 		{"x = tag`${a ) b}`", "')'"},
 	} {
@@ -154,7 +153,7 @@ func TestInterpolationTakesOneExpression(t *testing.T) {
 			t.Errorf("%s: got %q", tt.code, err)
 		}
 	}
-	parseDecls(t, `x = "${a} and ${f (g b)} ${"${c}"}"`)
+	parseDecls(t, `x = "${a} and ${f (g b)} ${"${c}"} ${(p).name}"`)
 }
 
 // Every place an error can point at knows its line, also inside "${...}".
