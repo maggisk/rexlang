@@ -158,3 +158,11 @@ func TestPlatformDeclarations(t *testing.T) {
 		"src/Host.native.rex: 1 src/Host.rex, line 1: src/Host.native.rex does not define 'size'...", "src/Host.rex: 1 src/Host.native.rex does not define 'size'...")
 	s.expect("a new declaration", s.send("didChange", "src/Host.rex", "-- none\n"), "src/Host.rex: ", "src/Host.browser.rex: ", "src/Host.native.rex: ")
 }
+
+func TestSignaturesInALet(t *testing.T) {
+	const start = "f : a -> a\nf x =\n    let\n"
+	s := newSession(t, map[string]string{"rex.toml": "[package]\nname = \"app\"\n", "src/Main.rex": ""})
+	s.expect("open", s.send("didOpen", "src/Main.rex", start+"        g : a -> a\n        g y = y\n    in g x\n"), "src/Main.rex: ")
+	s.expect("the definition is not written yet", s.send("didChange", "src/Main.rex", start+"        g : a -> a\n    in x\n"), "src/Main.rex: 4 ...")
+	s.expect("another type", s.send("didChange", "src/Main.rex", start+"        g : a -> a\n        g y = 1\n    in g x\n"), "src/Main.rex: 5 ...")
+}

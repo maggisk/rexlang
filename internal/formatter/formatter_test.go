@@ -1,6 +1,9 @@
 package formatter
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestSortImports(t *testing.T) {
 	for name, tt := range map[string]struct{ code, want string }{
@@ -37,5 +40,40 @@ func TestSortImports(t *testing.T) {
 				t.Errorf("got:\n%s\nwant:\n%s", got, want)
 			}
 		})
+	}
+}
+
+// The formatter leaves code as it is that already has this form, and what it makes of other code too.
+func TestSmallSyntaxStays(t *testing.T) {
+	const code = `f x =
+    let
+        g : a -> String
+        g _ = "\u{e9} \u{24}{x}"
+
+        Task { name, size = -1.5e-3 } = x
+        Point { x = a } <- (point x).at
+    in
+    match (a, 1e5)
+        when (-1, _) ->
+            (g x).name
+        when [-1 | rest] ->
+            ""
+
+h _ =
+    let rec
+        even : Int -> Bool
+        even n = n == 0 || odd (n - 1)
+    and
+        odd : Int -> Bool
+        odd n = n != 0 && even (n - 1)
+    in even 2
+`
+	if got := Format(code); got != code {
+		t.Errorf("got:\n%s\nwant:\n%s", got, code)
+	}
+	untidy := strings.ReplaceAll(strings.ReplaceAll(code, "    ", "\t"), "\n\n", "  \n\n\n\n\n")
+	once := Format(untidy)
+	if twice := Format(once); twice != once {
+		t.Errorf("once:\n%s\ntwice:\n%s", once, twice)
 	}
 }
