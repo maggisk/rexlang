@@ -191,7 +191,6 @@ func TestMistakesInLet(t *testing.T) {
 		{"no value in one line", "f =\n    let a = in a", 2, noValue("'a'", "=")},
 		{"parameters before an arrow", "f =\n    let g x <- h in 1", 2, noParameters},
 		{"parameters before an arrow, below a let", "f =\n    let\n        a = 1\n        g x y <- h\n    in 1", 4, noParameters},
-		{"a pattern as a parameter", "f =\n    let g (a, b) = 1 in g", 2, "the parameters of 'g' can only be names. Take a value apart in the body, such as: let (a, b) = pair in ..."},
 		{"a record pattern", "f task =\n    let Task { name = n } = task in n", 2, parentheses},
 		{"a record pattern below a let", "f task =\n    let\n        g task\n        Task { name = n } = task\n    in n", 4, parentheses},
 		{"a constructor before an arrow", "f task =\n    let\n        Just n <- task\n    in n", 3, "a pattern in a let has to be in parentheses: (...) <- ..."},

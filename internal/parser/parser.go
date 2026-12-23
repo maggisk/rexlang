@@ -56,9 +56,10 @@ func (p *parser) since(start lexer.Token) diag.Span { return start.At.To(p.token
 
 // function returns the function with some parameters, of which the body has just
 // been parsed: f x y = body is f = \x -> \y -> body.
-func (p *parser) function(params []lexer.Token, body ast.Expr, line int) ast.Expr {
+func (p *parser) function(params []param, body ast.Expr, line int) ast.Expr {
+	end := p.tokens[p.pos-1].At
 	for _, param := range slices.Backward(params) {
-		body = ast.Fun{Param: param.Value.(string), ParamAt: param.At, Body: body, Line: line, At: p.since(param)}
+		body = ast.Fun{Param: param.name, Pat: param.pat, ParamAt: param.at, Body: body, Line: line, At: param.at.To(end)}
 	}
 	return body
 }
@@ -647,7 +648,10 @@ func (p *parser) parseIf() (ast.Expr, error) {
 func (p *parser) parseFun() (ast.Expr, error) {
 	start := p.peek()
 	p.advance() // consume '\'
-	params := p.parseParams()
+	params, err := p.parseParams(nil)
+	if err != nil {
+		return nil, err
+	}
 	if tok := p.peek(); tok.Kind != lexer.TokArrow {
 		return nil, &ParseError{
 			Msg:  fmt.Sprintf("expected parameter or '->', got '%s' at line %d, col %d", tok, tok.Line, tok.Col+1),
@@ -1557,12 +1561,16 @@ func (p *parser) parseImpl() (ast.Expr, error) {
 	saved := p.caseArmCol
 	p.caseArmCol = methodCol
 	for p.peek().Kind == lexer.TokIdent && p.peek().Col >= methodCol {
-		mLine := p.peek().Line
+		nameTok := p.peek()
+		mLine := nameTok.Line
 		mname, err := p.expectIdent()
 		if err != nil {
 			return nil, err
 		}
-		params := p.parseParams()
+		params, err := p.parseParams(&nameTok)
+		if err != nil {
+			return nil, err
+		}
 		if err := p.expect(lexer.TokEq); err != nil {
 			return nil, err
 		}
@@ -1735,20 +1743,15 @@ func (p *parser) parseTypeAnnotation() (ast.Expr, error) {
 	return ast.TypeAnnotation{Name: name, Type: ty, Line: line}, nil
 }
 
-// isToplevelBinding checks if the current position looks like a bare top-level
-// binding: lowercase ident followed by zero or more lowercase idents, then '=',
-// all on the same line.
+// isToplevelBinding reports whether a definition such as f x (a, b) = e starts here. Its parameters start in
+// the line of the name.
 func (p *parser) isToplevelBinding() bool {
-	if p.peek().Kind != lexer.TokIdent || isUppercase(p.peek().Value.(string)) {
+	name := p.peek()
+	if name.Kind != lexer.TokIdent || isUppercase(name.Value.(string)) {
 		return false
 	}
-	line := p.peek().Line
-	i := p.pos + 1
-	for i < len(p.tokens) && p.tokens[i].Kind == lexer.TokIdent &&
-		!isUppercase(p.tokens[i].Value.(string)) && p.tokens[i].Line == line {
-		i++
-	}
-	return i < len(p.tokens) && p.tokens[i].Kind == lexer.TokEq && p.tokens[i].Line == line
+	kind, inner := p.leftSide(0)
+	return kind == definitionLine && inner.Line == name.Line
 }
 
 // parseToplevelBinding parses "name params = body" at the top level.
@@ -1759,7 +1762,10 @@ func (p *parser) parseToplevelBinding() (ast.Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	params := p.parseParams() // lowercase ones, see isToplevelBinding
+	params, err := p.parseParams(&start)
+	if err != nil {
+		return nil, err
+	}
 	if err := p.expect(lexer.TokEq); err != nil {
 		return nil, err
 	}
@@ -1798,8 +1804,11 @@ func parseTokens(tokens []lexer.Token, patternPrefix string) ([]ast.Expr, error)
 			exprs = append(exprs, ann)
 			continue
 		}
-		if kind, _ := p.leftSide(0); kind == arrowLine {
+		switch kind, inner := p.leftSide(0); {
+		case kind == arrowLine:
 			return nil, p.arrowWithoutLet("at the top level")
+		case kind == definitionLine && inner.Line > p.peek().Line && p.paramsBeforeSign():
+			return nil, errorAtToken(inner, paramsInOneLine, p.peek().Value)
 		}
 		// Check for bare top-level binding: name [params] =
 		if p.isToplevelBinding() {

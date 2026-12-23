@@ -26,7 +26,16 @@ func TestPlaces(t *testing.T) {
 			return string(text[at.Col-1 : at.EndCol-1])
 		}
 		check := func(s *symbol.Symbol, at diag.Span) {
-			if s.Name == "_" || strings.HasPrefix(s.Name, ast.PatternPrefix) || at == (diag.Span{}) {
+			if at == (diag.Span{}) {
+				return
+			}
+			if s.Kind == symbol.Local && s.At == (diag.Span{}) {
+				if text := textAt(at); text != "" && text[0] != '(' {
+					t.Errorf("%s: a parameter that is a pattern is at %q", m.ID, text)
+				}
+				return
+			}
+			if s.Name == "_" || strings.HasPrefix(s.Name, ast.PatternPrefix) {
 				return
 			}
 			names++
@@ -106,10 +115,14 @@ func TestPlaces(t *testing.T) {
 // TestPlacesOfParts checks what the comment in expr.go says about places.
 func TestPlacesOfParts(t *testing.T) {
 	for code, want := range map[string]string{
-		"f x = (x + 1)":             "Lambda x = (x + 1), Binary x + 1, Var x, Int 1",
-		"f x = ((x), x)":            "Lambda x = ((x), x), Tuple ((x), x), Var x, Var x",
-		"f x = (x + 1) * (2)":       "Lambda x = (x + 1) * (2), Binary (x + 1) * (2), Binary x + 1, Var x, Int 1, Int 2",
-		"f x y = x":                 "Lambda x y = x, Lambda y = x, Var x",
+		"f x = (x + 1)":       "Lambda x = (x + 1), Binary x + 1, Var x, Int 1",
+		"f x = ((x), x)":      "Lambda x = ((x), x), Tuple ((x), x), Var x, Var x",
+		"f x = (x + 1) * (2)": "Lambda x = (x + 1) * (2), Binary (x + 1) * (2), Binary x + 1, Var x, Int 1, Int 2",
+		"f x y = x":           "Lambda x y = x, Lambda y = x, Var x",
+		"f (a, _) = a":        "Lambda (a, _) = a, Match (a, _) = a, Var (a, _), Var a",
+		"f a (b, _) c () = b": "Lambda a (b, _) c () = b, Lambda (b, _) c () = b, Lambda (b, _) c () = b, Lambda (b, _) c () = b, " +
+			"Match (b, _) c () = b, Var (b, _), Match () = b, Var (), Var b",
+		"f = \\((a), b) y -> a":     "Lambda \\((a), b) y -> a, Lambda ((a), b) y -> a, Match ((a), b) y -> a, Var ((a), b), Var a",
 		"f x = let a = x in a":      "Lambda x = let a = x in a, Let let a = x in a, Var x, Var a",
 		"f x = let (a, _) = x in a": "Lambda x = let (a, _) = x in a, Match let (a, _) = x in a, Var x, Var a",
 		"f x =\n    let\n        a = x\n        _ = 1\n    in a": "Lambda x =/    let/        a = x/        _ = 1/    in a, " +

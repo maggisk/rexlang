@@ -193,13 +193,24 @@ type Let struct {
 	At        diag.Span
 }
 
+// Fun is a function of one parameter: a name, or a pattern that takes the argument apart. f x y = e is
+// f = \x -> \y -> e.
 type Fun struct {
-	Param   string
-	ParamAt diag.Span
+	Param   string // or "" if it is a pattern
+	Pat     Pattern
+	ParamAt diag.Span      // all of the parameter, with the parentheses around a pattern
 	Sym     *symbol.Symbol // the parameter
 	Body    Expr
 	Line    int
 	At      diag.Span
+}
+
+// ParamText returns the parameter the way that it is written.
+func (f Fun) ParamText() string {
+	if f.Pat == nil {
+		return f.Param
+	}
+	return ParamText(f.Pat)
 }
 
 type App struct {

@@ -164,12 +164,12 @@ func (p *parser) parseLetLine(col int, block bool) (letLine, error) {
 		if block {
 			msg = tooFarRight
 		}
-		if p.namesBeforeSign() {
+		if p.paramsBeforeSign() {
 			msg += parametersInOneLine
 		}
 		return line, errorAtToken(inner, "%s", msg)
 	}
-	var params []lexer.Token
+	var params []param
 	var err error
 	what := "this pattern"
 	switch {
@@ -181,12 +181,12 @@ func (p *parser) parseLetLine(col int, block bool) (letLine, error) {
 		line.name = line.start.Value.(string)
 		what = "'" + line.name + "'"
 		p.advance()
-		params = p.parseParams()
-		if tok := p.peek(); len(params) > 0 && line.kind == arrowLine && p.isArrow(p.pos) {
+		if next := p.peek(); line.kind == arrowLine && (next.Kind == lexer.TokIdent || p.isPatternStart(next)) {
 			return line, errorAtToken(line.start, "'%s <- ...' takes the value out of a Result or a Maybe, so it has no parameters. "+
 				"For a function, write '=' in place of '<-'", line.name)
-		} else if p.isPatternStart(tok) {
-			return line, errorAtToken(tok, "the parameters of '%s' can only be names. Take a value apart in the body, such as: let (a, b) = pair in ...", line.name)
+		}
+		if params, err = p.parseParams(&line.start); err != nil {
+			return line, err
 		}
 	case p.isPatternStart(line.start):
 		return line, errorAtToken(line.start, "a pattern in a let has to be in parentheses: (...) %s ...", line.kind.sign())
@@ -225,15 +225,26 @@ func (p *parser) parseLetLine(col int, block bool) (letLine, error) {
 	return line, nil
 }
 
-// namesBeforeSign reports whether there are only lower-case names before the = of the line that starts here, as in
-// a definition with parameters. f x with y = 1 in the next line looks the same.
-func (p *parser) namesBeforeSign() bool {
+// paramsBeforeSign reports whether there is a lower-case name and then only what can be a parameter before the = of the line
+// that starts here, as in a definition. f x with y = 1 in the next line looks the same.
+func (p *parser) paramsBeforeSign() bool {
+	if first := p.peek(); first.Kind != lexer.TokIdent {
+		return false
+	}
+	depth := 0
 	for _, tok := range p.tokens[p.pos:] {
-		if tok.Kind == lexer.TokEq {
+		switch {
+		case tok.Kind == lexer.TokLParen:
+			depth++
+		case tok.Kind == lexer.TokRParen:
+			depth--
+		case tok.Kind == lexer.TokEOF:
+			return false
+		case depth > 0:
+		case tok.Kind == lexer.TokEq:
 			return true
-		}
-		if tok.Kind != lexer.TokIdent || isUppercase(tok.Value.(string)) {
-			break
+		case tok.Kind != lexer.TokIdent || isUppercase(tok.Value.(string)):
+			return false
 		}
 	}
 	return false
@@ -329,6 +340,7 @@ const (
 	tooFarRight    = "this line is further to the right than the start of the line above it, so it belongs to that one. All lines of a let start in the same column"
 	linesNextToLet = "only one line can stand next to a let. If there are more, all of them go below the 'let', further to the right than it"
 
+	paramsInOneLine     = "all parameters of '%s' have to start in the line of its name"
 	parametersInOneLine = ". If this is one definition, all its parameters have to be in the line of its name"
 )
 
@@ -359,7 +371,10 @@ func (p *parser) parseLetRec(letTok lexer.Token) (ast.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		params := p.parseParams()
+		params, err := p.parseParams(&nameTok)
+		if err != nil {
+			return nil, err
+		}
 		if err := p.expect(lexer.TokEq); err != nil {
 			return nil, err
 		}
@@ -389,16 +404,6 @@ func (p *parser) parseLetRec(letTok lexer.Token) (ast.Expr, error) {
 		return ast.Let{Name: b.Name, NameAt: b.NameAt, Body: b.Body, InExpr: rest, Recursive: true, Line: letTok.Line, Col: letTok.Col, At: p.since(letTok)}, nil
 	}
 	return ast.LetRec{Bindings: bindings, InExpr: rest, Line: letTok.Line, Col: letTok.Col, At: p.since(letTok)}, nil
-}
-
-// parseParams parses the parameters of a definition, if it has any.
-func (p *parser) parseParams() []lexer.Token {
-	var params []lexer.Token
-	for p.peek().Kind == lexer.TokIdent {
-		params = append(params, p.peek())
-		p.advance()
-	}
-	return params
 }
 
 // parseLetContinuation parses 'in' and what comes after it. It returns nil if there is no 'in', as at the top

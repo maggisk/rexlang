@@ -278,7 +278,14 @@ func (r *resolver) exprInside(expr ast.Expr) (ast.Expr, error) {
 
 	case ast.Fun:
 		mark := r.locals.mark()
-		e.Sym = r.bind(e.Param, e.ParamAt)
+		if e.Pat == nil {
+			e.Sym = r.bind(e.Param, e.ParamAt)
+		} else {
+			e.Sym = symbol.NewLocal("argument", diag.Span{}) // no name in the source, and nothing can mention it
+			if e.Pat, err = r.pattern(e.Pat, int(e.ParamAt.Line)); err != nil {
+				return nil, err
+			}
+		}
 		e.Body = of(e.Body)
 		r.locals.reset(mark)
 		return e, err

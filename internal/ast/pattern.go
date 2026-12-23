@@ -1,5 +1,11 @@
 package ast
 
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
+
 // PatternPrefix starts the names that the parser gives to the values of
 // top-level patterns.
 const PatternPrefix = "0pattern"
@@ -7,28 +13,29 @@ const PatternPrefix = "0pattern"
 // PatternNames returns the variables a pattern binds, from left to right.
 func PatternNames(pat Pattern) []string {
 	var names []string
-	walkNames(pat, func(name string) { names = append(names, name) })
+	WalkVars(pat, func(v PVar) { names = append(names, v.Name) })
 	return names
 }
 
-func walkNames(pat Pattern, visit func(string)) {
+// WalkVars calls visit for the variables a pattern binds, from left to right.
+func WalkVars(pat Pattern, visit func(PVar)) {
 	switch p := pat.(type) {
 	case PVar:
-		visit(p.Name)
+		visit(p)
 	case PCons:
-		walkNames(p.Head, visit)
-		walkNames(p.Tail, visit)
+		WalkVars(p.Head, visit)
+		WalkVars(p.Tail, visit)
 	case PTuple:
 		for _, sub := range p.Pats {
-			walkNames(sub, visit)
+			WalkVars(sub, visit)
 		}
 	case PCtor:
 		for _, sub := range p.Args {
-			walkNames(sub, visit)
+			WalkVars(sub, visit)
 		}
 	case PRecord:
 		for _, f := range p.Fields {
-			walkNames(f.Pat, visit)
+			WalkVars(f.Pat, visit)
 		}
 	}
 }
@@ -63,4 +70,84 @@ func OnlyName(pat Pattern, name, newName string) Pattern {
 		return PRecord{TypeName: p.TypeName, Fields: fields, At: p.At}
 	}
 	return pat
+}
+
+// PatternText returns a pattern the way that it is written, in one line.
+func PatternText(pat Pattern) string {
+	list := func(pats []Pattern, separator string, text func(Pattern) string) string {
+		parts := make([]string, len(pats))
+		for i, sub := range pats {
+			parts[i] = text(sub)
+		}
+		return strings.Join(parts, separator)
+	}
+	switch p := pat.(type) {
+	case PWild:
+		return "_"
+	case PUnit:
+		return "()"
+	case PVar:
+		return p.Name
+	case PInt:
+		return strconv.Itoa(p.Value)
+	case PFloat:
+		text := fmt.Sprint(p.Value)
+		if !strings.ContainsAny(text, ".e") {
+			text += ".0"
+		}
+		return text
+	case PString:
+		return strconv.Quote(p.Value)
+	case PBool:
+		return strconv.FormatBool(p.Value)
+	case PNil:
+		return "[]"
+	case PCons:
+		items, tail := []Pattern{p.Head}, p.Tail
+		for more, ok := tail.(PCons); ok; more, ok = tail.(PCons) {
+			items, tail = append(items, more.Head), more.Tail
+		}
+		text := "[" + list(items, ", ", patternPart)
+		if _, all := tail.(PNil); !all {
+			text += "|" + patternPart(tail)
+		}
+		return text + "]"
+	case PTuple:
+		return "(" + list(p.Pats, ", ", PatternText) + ")"
+	case PCtor:
+		if len(p.Args) == 0 {
+			return p.Name
+		}
+		return p.Name + " " + list(p.Args, " ", patternPart)
+	case PRecord:
+		fields := make([]string, len(p.Fields))
+		for i, f := range p.Fields {
+			fields[i] = f.Name + " = " + PatternText(f.Pat)
+		}
+		return p.TypeName + " { " + strings.Join(fields, ", ") + " }"
+	}
+	return "..."
+}
+
+// patternPart returns a pattern the way that it is written in a list or as the argument of a constructor.
+func patternPart(pat Pattern) string {
+	switch p := pat.(type) {
+	case PRecord:
+		return ParamText(p)
+	case PCtor:
+		if len(p.Args) > 0 {
+			return ParamText(p)
+		}
+	}
+	return PatternText(pat)
+}
+
+// ParamText returns a pattern the way that it is written as a parameter, with parentheses.
+func ParamText(pat Pattern) string {
+	text := PatternText(pat)
+	switch pat.(type) {
+	case PWild, PVar, PUnit, PTuple:
+		return text
+	}
+	return "(" + text + ")"
 }

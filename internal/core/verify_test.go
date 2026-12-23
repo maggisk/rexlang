@@ -121,6 +121,9 @@ blocks x =
         describe = [least, []] |> ping 1
     in (describe x, describe 1, [1] :: empty, [""] :: empty)
 
+apart (a, b) c () (User { home = Place { city = d } }) =
+    [(c, a), (d, b)] |> map (\(x, y) z -> (x, z, y))
+
 lines x =
     let
         show x |> ignored

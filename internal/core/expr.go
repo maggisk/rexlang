@@ -23,6 +23,9 @@ type Expr interface {
 //     of a tuple do. A larger expression that starts or ends with parentheses has them.
 //   - f x y is the Lambda from x to the end and in it the Lambda from y to the end. The
 //     name of a definition is at Binding.Sym.At, that of a parameter at Param.At.
+//   - A parameter that is a pattern has no name, so Param.At is the zero Span. What takes it apart is a
+//     Match in the innermost Lambda, from the pattern to the end. So the Lambdas on the way there start at the
+//     pattern too: f (a, b) y is twice the Lambda from (a, b) to the end.
 //   - A let goes from the word let to the end of what comes after in. In a let-block it
 //     starts at its line instead. A step of a test is a let from there to the end of
 //     the test.

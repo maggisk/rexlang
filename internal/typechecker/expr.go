@@ -1,6 +1,8 @@
 package typechecker
 
 import (
+	"fmt"
+
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/diag"
@@ -270,11 +272,54 @@ func (tc *checker) checkFun(expr ast.Expr, want expected) (core.Expr, error) {
 		mismatch = tc.attempt(want.ty, ty)
 	}
 	tc.locals[e.Sym] = local{ty: param}
+	var pat core.Pattern
+	if e.Pat != nil {
+		var err error
+		if pat, err = tc.parameter(e, param); err != nil {
+			return nil, err
+		}
+	}
 	body, err := tc.check(e.Body, expected{result, want.why.result()})
 	if err == nil && mismatch != nil {
 		err = tc.explain(mismatch, want, ty, e)
 	}
-	return &core.Lambda{Node: node(want.ty, e.At), Param: e.Sym, Body: body}, err
+	tree := &core.Lambda{Node: node(want.ty, e.At), Param: e.Sym, Body: body}
+	if e.Pat != nil && err == nil {
+		takeApart(tree, e.ParamAt, pat, param)
+	}
+	return tree, err
+}
+
+// parameter checks the pattern that is the parameter of a function. It has to match every value.
+func (tc *checker) parameter(e ast.Fun, ty types.Type) (core.Pattern, error) {
+	tc.line = int(e.ParamAt.Line)
+	pat, matched, err := tc.pattern(e.Pat, ty)
+	if err != nil {
+		d := diag.Of(err)
+		d.Msg = fmt.Sprintf("in the parameter %s: %s", e.ParamText(), d.Msg)
+		return nil, diag.AtLine(d, tc.line)
+	}
+	if missing := missingPatterns([]shape{matched}, tc.print.Code()); len(missing) > 0 {
+		return nil, errorAt(tc.line, "the parameter %s does not match every value, for example not %s. Give it a name, and use 'match' in the function to say what happens then",
+			e.ParamText(), missing[0])
+	}
+	return pat, nil
+}
+
+// takeApart puts the match for the parameter of a function into it. That goes into the innermost function, after
+// all parameters: \(a, b) -> \c -> e is \p -> \c -> match p when (a, b) -> e. So a function has as many parameters
+// as in the source. A match with one arm that fits every value does nothing, so it makes no difference when it runs.
+func takeApart(fn *core.Lambda, at diag.Span, pat core.Pattern, ty types.Type) {
+	argument := &core.Var{Node: node(ty, at), Sym: fn.Param}
+	for {
+		inner, ok := fn.Body.(*core.Lambda)
+		if !ok {
+			break
+		}
+		inner.At = at.To(inner.At) // the pattern is a part of it now
+		fn = inner
+	}
+	fn.Body = &core.Match{Node: node(fn.Body.Type(), at.To(fn.Body.Place())), Scrutinee: argument, Arms: []core.Arm{{Pat: pat, Body: fn.Body}}}
 }
 
 // checkApp checks a function with all its arguments at once. What is expected
