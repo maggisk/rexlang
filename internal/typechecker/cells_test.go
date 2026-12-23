@@ -61,6 +61,18 @@ func (p *actorProgram) step(maker string) string {
 			p.define(name("get"), "() -> Int -> Pid a", fmt.Sprintf(" _ =\n    let p = %s ()\n    in \\_ -> p", maker))
 			return name("get") + " () 1"
 		}},
+		{"through a local function, maybe with a signature", func() string {
+			signature := []string{"", "        own : () -> Pid b\n"}[p.r.Intn(2)]
+			p.define(name("get"), "() -> Pid a", fmt.Sprintf(" _ =\n    let\n%s        own _ = %s ()\n    in own ()", signature, maker))
+			return name("get") + " ()"
+		}},
+		{"through local functions that use each other", func() string {
+			// With a signature, a function has a general type also for the one before it
+			first := []string{"", "        first : Int -> Pid b\n"}[p.r.Intn(2)]
+			second := []string{"    and second", "    and\n        second : Int -> Pid c\n        second"}[p.r.Intn(2)]
+			p.define(name("get"), "() -> Pid a", fmt.Sprintf(" _ =\n    let rec\n%s        first n = if n == 0 then %s () else second (n - 1)\n%s n = if n == 0 then %s () else first (n - 1)\n    in first 1", first, maker, second, maker))
+			return name("get") + " ()"
+		}},
 		{"in a data type", func() string {
 			fmt.Fprintf(p.current, "%stype %s a = %s a\n\n", exportType(name("Box")), name("Box"), name("Box"))
 			p.define(name("box"), fmt.Sprintf("() -> %s (Pid a)", name("Box")), fmt.Sprintf(" _ = %s (%s ())", name("Box"), maker))

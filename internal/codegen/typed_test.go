@@ -26,7 +26,8 @@ import (
 // partial application, functions that take and return functions, companion functions and their types
 // (host_test.go), general functions and local ones that are used with one type or with several, second
 // names for such functions and for partial applications of them, loops, traits whose methods take and return different
-// types, patterns in patterns, and general values. And values of all types that a companion file keeps and gives back.
+// types, patterns in patterns, and general values. Local definitions with a signature and without one, which can go on
+// with others that work for another type. And values of all types that a companion file keeps and gives back.
 //
 // In every second group, a function that many others use asks an actor. So most of the program may wait for a message,
 // also the functions that companion files call, and ir.Waiting has to follow it through all these types.
@@ -485,6 +486,7 @@ type rscope struct {
 	vars   []rvar
 	funcs  []rfunc
 	params []string // type parameters
+	named  []string // those of them that signatures around it name, so that a local one can too
 }
 
 func (s rscope) with(vars ...rvar) rscope {
@@ -503,10 +505,12 @@ type programGen struct {
 	keepers []string // the types for which there are functions that keep and give back a value
 	// What the functions that are being written need of their type parameters
 	needs map[string]map[string]bool
+	// The type parameter of a local function that goes on with others, if every call can choose it
+	each map[string]string
 }
 
 func newProgramGen(seed int64) *programGen {
-	g := &programGen{Rand: rand.New(rand.NewSource(seed)), prefix: fmt.Sprint(seed), needs: map[string]map[string]bool{}}
+	g := &programGen{Rand: rand.New(rand.NewSource(seed)), prefix: fmt.Sprint(seed), needs: map[string]map[string]bool{}, each: map[string]string{}}
 	if g.library = libraryFuncs; g.Intn(2) == 0 {
 		g.decls, g.library = slices.Clone(hostTypes), slices.Concat(libraryFuncs, hostFuncs)
 	}
@@ -697,10 +701,13 @@ func (g *programGen) function() string {
 		f.params = append(f.params, plain(v))
 	}
 	f.result = g.someType(f.vars, 2)
-	sc := rscope{params: f.vars}
+	sc, hasSignature := rscope{params: f.vars}, g.Intn(3) > 0
+	if hasSignature {
+		sc.named = f.vars
+	}
 	body := g.body(&f, sc, 3, 1, g.Intn(3) == 0)
 	signature := ""
-	if g.Intn(3) > 0 {
+	if hasSignature {
 		var needs []string
 		for _, v := range f.vars {
 			for _, trait := range f.needs[v] {
@@ -714,6 +721,48 @@ func (g *programGen) function() string {
 	}
 	g.funcs = append(g.funcs, f)
 	return signature + body + "\n"
+}
+
+// signature returns the signature of a local definition in a line of its own, or "" if it has none. That is so if its
+// type has type parameters that are not in named or in vars, which are its own: those have no name there.
+func (g *programGen) signature(name string, ty *rty, vars []string, needs map[string][]string, named []string, indent int) string {
+	if !ty.onlyMentions(slices.Concat(named, vars)) {
+		return ""
+	}
+	var constraints []string
+	for _, v := range vars {
+		for _, trait := range needs[v] {
+			constraints = append(constraints, trait+" "+v)
+		}
+	}
+	for _, v := range named { // what the signature around it says too can be repeated
+		for _, trait := range slices.Sorted(maps.Keys(g.needs[v])) {
+			if ty.mentions(v) && g.Intn(3) == 0 {
+				constraints = append(constraints, trait+" "+v)
+			}
+		}
+	}
+	text := ""
+	if len(constraints) > 0 {
+		text = "(" + strings.Join(constraints, ", ") + ") => "
+	}
+	return fmt.Sprintf("%s%s : %s%s\n", strings.Repeat("    ", indent), name, text, strings.ReplaceAll(ty.rex(), "Rounds", "Int"))
+}
+
+// maybeSigned returns the signature of a value, or "".
+func (g *programGen) maybeSigned(v rvar, sc rscope, indent int) string {
+	if g.Intn(3) > 0 {
+		return ""
+	}
+	return g.signature(v.name, v.ty, v.vars, nil, sc.named, indent)
+}
+
+// onlyMentions reports whether all type parameters in the type are among some.
+func (t *rty) onlyMentions(params []string) bool {
+	if t.isParam() && t.of != "Rounds" && !slices.Contains(params, t.of) {
+		return false
+	}
+	return !slices.ContainsFunc(t.args, func(a *rty) bool { return !a.onlyMentions(params) })
 }
 
 // loop returns functions at top level that call each other at their end, and have other parameters.
@@ -733,7 +782,7 @@ func (g *programGen) loop() string {
 			group[i].params = append(group[i].params, g.someType(vars, 1))
 		}
 	}
-	code := g.loopBodies(group, rscope{params: vars}, nil, 1, "")
+	code := g.loopBodies(group, rscope{params: vars, named: vars}, nil, 1, "")
 	signatures := ""
 	for i := range group {
 		needs := ""
@@ -765,6 +814,9 @@ func (g *programGen) loopBodies(group []rfunc, sc rscope, around []rfunc, indent
 	for i, f := range group {
 		n := g.name("n")
 		inside, head := sc, f.name+" "+n
+		if own := g.each[f.name]; own != "" {
+			inside.params, inside.named = append(slices.Clone(sc.params), own), append(slices.Clone(sc.named), own)
+		}
 		for _, ty := range f.params[1:] {
 			param, vars := g.param(ty, 2)
 			inside = inside.with(vars...)
@@ -791,6 +843,9 @@ func (g *programGen) goOn(to []rfunc, t *rty, sc rscope, n string, depth, indent
 		return fmt.Sprintf("%sif %s then\n%s%selse\n%s", pad, g.expr(rBool, sc, 2), g.goOn(to, t, sc, n, depth-1, indent+1), pad, g.goOn(to, t, sc, n, depth-1, indent+1))
 	case 3:
 		v := rvar{name: g.name("v"), ty: g.someType(sc.params, 2)}
+		if signature := g.maybeSigned(v, sc, indent+1); signature != "" {
+			return fmt.Sprintf("%slet\n%s%s    %s = %s\n%sin\n%s", pad, signature, pad, v.name, g.expr(v.ty, sc, 2), pad, g.goOn(to, t, sc.with(v), n, depth-1, indent))
+		}
 		return fmt.Sprintf("%slet %s = %s\n%sin\n%s", pad, v.name, g.expr(v.ty, sc, 2), pad, g.goOn(to, t, sc.with(v), n, depth-1, indent))
 	case 4:
 		of := g.someType(sc.params, 2)
@@ -805,13 +860,53 @@ func (g *programGen) goOn(to []rfunc, t *rty, sc rscope, n string, depth, indent
 				group[i].params = append(group[i].params, g.someType(sc.params, 1))
 			}
 		}
-		code := strings.TrimPrefix(g.loopBodies(group, sc, to, indent+2, "and "), "\n")
 		first := strings.Repeat("    ", indent+1)
+		signed := make([]bool, len(group))
+		for i := range group {
+			if signed[i] = g.Intn(2) == 0 && t.onlyMentions(sc.named); signed[i] && g.Intn(2) == 0 {
+				own := g.name("t")
+				group[i].vars, g.each[group[i].name] = []string{own}, own
+				group[i].params = append(group[i].params, plain(own), g.someType([]string{own}, 1))
+			}
+			whole := rfun(append(slices.Clone(group[i].params), t)...)
+			if signed[i] = signed[i] && whole.onlyMentions(slices.Concat(sc.named, group[i].vars)); !signed[i] && len(group[i].vars) > 0 {
+				delete(g.each, group[i].name)
+				group[i].params, group[i].vars = group[i].params[:len(group[i].params)-2], nil
+			}
+		}
+		code := strings.TrimPrefix(g.loopBodies(group, sc, to, indent+2, "and "), "\n")
+		for i, f := range group {
+			if !signed[i] {
+				continue
+			}
+			needs := map[string][]string{}
+			for _, v := range f.vars {
+				needs[v] = slices.Sorted(maps.Keys(g.needs[v]))
+			}
+			signature := g.signature(f.name, rfun(append(slices.Clone(f.params), t)...), f.vars, needs, sc.named, indent+1)
+			start := first + f.name + " "
+			if i > 0 {
+				start = first + "and " + f.name + " "
+			}
+			if !strings.Contains(code, start) {
+				panic("no " + start + "in\n" + code)
+			}
+			below := signature + first + f.name + " "
+			if i > 0 {
+				below = pad + strings.Repeat("    ", g.Intn(2)) + "and\n" + below
+			}
+			code = strings.Replace(code, start, below, 1)
+		}
 		return fmt.Sprintf("%slet rec\n%s%s%sin\n%s", pad, first, strings.TrimPrefix(code, first), pad, g.goOn(slices.Concat(group, group, to), t, sc, n, depth-1, indent))
 	}
 	f := pickOne(g, to)
 	args := []string{f.name, "(" + n + " - 1)"}
+	is := map[string]*rty{}
+	if own := g.each[f.name]; own != "" { // types that have every trait, because nobody knows yet what it needs
+		is[own] = pickOne(g, []*rty{rInt, rFloat})
+	}
 	for _, p := range f.params[1:] {
+		p = p.with(is)
 		args = append(args, g.atom(p, sc, 2))
 	}
 	return pad + strings.Join(args, " ") + "\n"
@@ -1413,14 +1508,18 @@ func (g *programGen) block(t *rty, sc rscope, depth, indent int) string {
 		if binding, f := g.secondName(sc); binding != "" {
 			rest := sc
 			rest.funcs = append(slices.Clone(sc.funcs), f)
-			return let(pad+"    "+binding+"\n", rest)
+			signature := ""
+			if g.Intn(2) == 0 {
+				signature = g.signature(f.name, rfun(append(slices.Clone(f.params), f.result)...), f.vars, f.needs, sc.named, indent+1)
+			}
+			return let(signature+pad+"    "+binding+"\n", rest)
 		}
 	case 0: // a value
 		v := rvar{name: g.name("v"), ty: g.someType(sc.params, 2)}
-		return let(fmt.Sprintf("%s    %s = %s\n", pad, v.name, g.expr(v.ty, sc, 2)), sc.with(v))
+		return let(g.maybeSigned(v, sc, indent+1)+fmt.Sprintf("%s    %s = %s\n", pad, v.name, g.expr(v.ty, sc, 2)), sc.with(v))
 	case 1: // one that takes several steps
 		v := rvar{name: g.name("v"), ty: g.someType(sc.params, 2)}
-		return let(fmt.Sprintf("%s    %s =\n%s", pad, v.name, g.block(v.ty, sc, depth-1, indent+2)), sc.with(v))
+		return let(g.maybeSigned(v, sc, indent+1)+fmt.Sprintf("%s    %s =\n%s", pad, v.name, g.block(v.ty, sc, depth-1, indent+2)), sc.with(v))
 	case 2: // a general one
 		p := g.name("t")
 		of := plain(p)
@@ -1436,10 +1535,10 @@ func (g *programGen) block(t *rty, sc rscope, depth, indent int) string {
 		default:
 			v.ty, code = rfun(of, rlist(of)), "\\x -> [x, x]"
 		}
-		return let(fmt.Sprintf("%s    %s = %s\n", pad, v.name, code), sc.with(v))
+		return let(g.maybeSigned(v, sc, indent+1)+fmt.Sprintf("%s    %s = %s\n", pad, v.name, code), sc.with(v))
 	case 3, 4, 5: // a function, with one type or with several
 		f := rfunc{name: g.name("h"), result: nil}
-		inner := rscope{vars: sc.vars, funcs: sc.funcs, params: slices.Clone(sc.params)}
+		inner := rscope{vars: sc.vars, funcs: sc.funcs, params: slices.Clone(sc.params), named: sc.named}
 		for range g.Intn(3) {
 			f.vars = append(f.vars, g.name("t"))
 		}
@@ -1452,15 +1551,25 @@ func (g *programGen) block(t *rty, sc rscope, depth, indent int) string {
 		}
 		g.Shuffle(len(f.params), func(i, j int) { f.params[i], f.params[j] = f.params[j], f.params[i] })
 		f.result = g.someType(inner.params, 1)
-		repeats := g.Intn(2) == 0
-		code := g.body(&f, inner, depth-1, indent+2, repeats)
+		repeats, whole := g.Intn(2) == 0, rfun(append(slices.Clone(f.params), f.result)...)
+		hasSignature := g.Intn(2) == 0 && whole.onlyMentions(slices.Concat(sc.named, f.vars))
+		if hasSignature {
+			inner.named = slices.Concat(sc.named, f.vars)
+		}
+		code, signature := g.body(&f, inner, depth-1, indent+2, repeats), ""
+		if hasSignature {
+			signature = g.signature(f.name, rfun(append(slices.Clone(f.params), f.result)...), f.vars, f.needs, sc.named, indent+1)
+		}
 		rest := sc
 		rest.funcs = append(slices.Clone(sc.funcs), f)
+		if repeats && hasSignature {
+			return fmt.Sprintf("%slet rec\n%s%s%sin\n%s", pad, signature, code, pad, g.block(t, rest, depth-1, indent))
+		}
 		if repeats {
 			code = strings.Replace(code, strings.Repeat("    ", indent+1), pad+"let rec ", 1)
 			return fmt.Sprintf("%s%sin\n%s", code, pad, g.block(t, rest, depth-1, indent))
 		}
-		return let(code, rest)
+		return let(signature+code, rest)
 	case 6:
 		return fmt.Sprintf("%sif %s then\n%s%selse\n%s", pad, g.expr(rBool, sc, 2), g.block(t, sc, depth-1, indent+1), pad, g.block(t, sc, depth-1, indent+1))
 	case 7, 8, 9, 10:
