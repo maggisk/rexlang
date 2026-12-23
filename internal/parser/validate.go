@@ -14,7 +14,7 @@ func ValidateToplevel(exprs []ast.Expr) error {
 		switch expr.(type) {
 		case ast.Let, ast.LetPat, ast.LetRec, ast.TypeDecl,
 			ast.TraitDecl, ast.ImplDecl, ast.Import, ast.Export,
-			ast.TestDecl, ast.TypeAnnotation, ast.ExternalDecl:
+			ast.TestDecl, ast.TypeAnnotation, ast.ExternalDecl, ast.PlatformDecl:
 			// OK
 		default:
 			return &ParseError{

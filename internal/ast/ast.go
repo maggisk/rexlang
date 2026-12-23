@@ -470,6 +470,15 @@ type ExternalDecl struct {
 	Line     int
 }
 
+// PlatformDecl declares what the file for each target defines: platform name : Type
+// in Foo.rex is about Foo.native.rex and Foo.browser.rex.
+type PlatformDecl struct {
+	Name     string
+	Type     TySyntax
+	Exported bool
+	Line     int
+}
+
 // Implement exprNode for all expression types
 func (IntLit) exprNode()         {}
 func (FloatLit) exprNode()       {}
@@ -503,6 +512,7 @@ func (TestDecl) exprNode()       {}
 func (Assert) exprNode()         {}
 func (TypeAnnotation) exprNode() {}
 func (ExternalDecl) exprNode()   {}
+func (PlatformDecl) exprNode()   {}
 func (RecordCreate) exprNode()   {}
 func (FieldAccess) exprNode()    {}
 func (RecordUpdate) exprNode()   {}

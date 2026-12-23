@@ -1,5 +1,7 @@
 package ast
 
+import "github.com/maggisk/rexlang/internal/symbol"
+
 // Walk calls visit for an expression and then, if that returns true, for the
 // expressions in it, from left to right. The body of a test and those of the
 // methods of an impl count as parts of it.
@@ -76,5 +78,34 @@ func Walk(expr Expr, visit func(Expr) bool) {
 		}
 	case TestDecl:
 		all(e.Body)
+	}
+}
+
+// WalkType calls visit for every type and trait that the syntax of a type names, from left to right, and for
+// type variables, which have no symbol. A list, a tuple and () have no name.
+func WalkType(syntax TySyntax, visit func(name string, s *symbol.Symbol)) {
+	all := func(types []TySyntax) {
+		for _, t := range types {
+			WalkType(t, visit)
+		}
+	}
+	switch t := syntax.(type) {
+	case TyName:
+		visit(t.Name, t.Sym)
+	case TyApp:
+		visit(t.Name, t.Sym)
+		all(t.Args)
+	case TyFun:
+		WalkType(t.Arg, visit)
+		WalkType(t.Ret, visit)
+	case TyList:
+		WalkType(t.Elem, visit)
+	case TyTuple:
+		all(t.Elems)
+	case TyConstrained:
+		for _, c := range t.Constraints {
+			visit(c.Trait, c.Sym)
+		}
+		WalkType(t.Inner, visit)
 	}
 }

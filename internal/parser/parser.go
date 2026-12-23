@@ -1170,6 +1170,8 @@ func (p *parser) parseExport() (ast.Expr, error) {
 		return expr, nil
 	case p.peek().Kind == lexer.TokExternal:
 		return p.parseExternal(true)
+	case p.isPlatform():
+		return p.parsePlatform(true)
 	case p.peek().Kind == lexer.TokOpaque:
 		p.advance() // consume 'opaque'
 		if p.peek().Kind != lexer.TokType {
@@ -1262,6 +1264,31 @@ func (p *parser) parseExternal(exported bool) (ast.Expr, error) {
 		return nil, err
 	}
 	return ast.ExternalDecl{Name: name, Type: ty, Exported: exported, Line: line}, nil
+}
+
+// isPlatform reports whether platform name : Type starts here. The word is an ordinary name everywhere else, also
+// in "export platform" with the next declaration below it.
+func (p *parser) isPlatform() bool {
+	if tok := p.peek(); tok.Kind != lexer.TokIdent || tok.Value != "platform" || p.pos+2 >= len(p.tokens) {
+		return false
+	}
+	name, colon := p.tokens[p.pos+1], p.tokens[p.pos+2]
+	return name.Kind == lexer.TokIdent && name.Col > 0 && colon.Kind == lexer.TokColon
+}
+
+// parsePlatform parses what the file for each target has to define: platform name : Type.
+func (p *parser) parsePlatform(exported bool) (ast.Expr, error) {
+	line := p.peek().Line
+	p.advance() // consume 'platform'
+	if name := p.peek(); isUppercase(name.Value.(string)) {
+		return nil, errorAtToken(name, "the name of a value starts with a lowercase letter, got '%s'", name.Value)
+	}
+	e, err := p.parseTypeAnnotation()
+	if err != nil {
+		return nil, err
+	}
+	declared := e.(ast.TypeAnnotation)
+	return ast.PlatformDecl{Name: declared.Name, Type: declared.Type, Exported: exported, Line: line}, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1824,6 +1851,15 @@ func parseTokens(tokens []lexer.Token, patternPrefix string) ([]ast.Expr, error)
 				return nil, err
 			}
 			exprs = append(exprs, ann)
+			continue
+		}
+		if p.isPlatform() {
+			e, err := p.parsePlatform(pendingExport)
+			if err != nil {
+				return nil, err
+			}
+			pendingExport = false
+			exprs = append(exprs, e)
 			continue
 		}
 		if kind, _ := p.leftSide(0); kind == arrowLine {

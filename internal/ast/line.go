@@ -73,6 +73,8 @@ func LineOf(expr Expr) int {
 		return e.Line
 	case ExternalDecl:
 		return e.Line
+	case PlatformDecl:
+		return e.Line
 	}
 	return 0
 }
