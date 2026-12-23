@@ -134,6 +134,7 @@ true        -- Bool
 1_000_000   -- underscores for readability
 0xFF_00_FF  -- underscores work with all formats
 3.141_592   -- underscores in floats too
+1.5e-3      -- Float with an exponent (0.0015). 1e3 is one too, not an Int
 ```
 
 ### Numbers
@@ -153,6 +154,8 @@ An `Int` has 64 bits in a native program. In JavaScript it is a plain number, an
 ### Strings
 
 A `String` is a list of Unicode code points. `length`, `charAt`, `substring` and the others count those on both targets, so `length "😀"` is 1. Strings are ordered by code points too.
+
+In every kind of string, `\n`, `\r`, `\t`, `\\`, `\"` and `\$` stand for characters that are hard to write otherwise, and `\u{e9}` is the character with the number `e9`, in hexadecimal: `"caf\u{e9}"` is `"café"`. In a tagged template, it is `` \` `` in place of `\"`.
 
 ### Bindings and functions
 
@@ -819,7 +822,6 @@ Some things that one would expect to work are syntax errors, and the message doe
 | `(owner task).name` | `let o = owner task in o.name` |
 | a signature for a local definition, such as `y : Int` in a `let` | none there. A definition at the top level can have one |
 | `import Std:List` | `import Std:List (map)` or `import Std:List as List` |
-| `1.0e3` | `1000.0` |
 | `type Shape = Dot \| Box { width : Int }` | a type of its own for the record: `type Size = { width : Int }` and `type Shape = Dot \| Box Size` |
 
 ## Style
@@ -937,7 +939,7 @@ A function gives the same in a native program and in a browser, but for what com
 | `examples/stream.rex` | Lazy streams with `Std:Stream` |
 | `examples/multiline.rex` | Multi-line strings with `"""` |
 | `examples/tagged_template_html.rex` | A tagged template that escapes HTML |
-| `examples/number_literals.rex` | Hex, octal, binary literals and underscore separators |
+| `examples/number_literals.rex` | Hex, octal, binary literals, underscores and exponents |
 | `examples/let_block.rex` | Let-blocks with multiple bindings |
 | `examples/let_lines.rex` | Lines of a `let` that only do something, and `<-` for `Result` and `Maybe` |
 | `examples/forward_ref.rex` | Forward references between top-level bindings |

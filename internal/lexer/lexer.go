@@ -1,10 +1,12 @@
 package lexer
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/maggisk/rexlang/internal/diag"
@@ -48,8 +50,16 @@ func tokenize(source string, line, indent int) ([]Token, error) {
 	lineStart := 0
 	var tokens []Token
 
+	// column returns where pos is in its line of the file, from 1
+	column := func() int {
+		if line == firstLine {
+			return indent + pos - lineStart + 1
+		}
+		return pos - lineStart + 1
+	}
+
 	lexErr := func(msg string) error {
-		col := pos - lineStart + 1
+		col := column()
 		return &LexError{
 			Msg:  fmt.Sprintf("%s at line %d, col %d", msg, line, col),
 			Line: line,
@@ -78,14 +88,6 @@ func tokenize(source string, line, indent int) ([]Token, error) {
 			}
 		}
 		return nil
-	}
-
-	// column returns where pos is in its line of the file, from 1
-	column := func() int {
-		if line == firstLine {
-			return indent + pos - lineStart + 1
-		}
-		return pos - lineStart + 1
 	}
 
 	for {
@@ -143,7 +145,7 @@ func tokenize(source string, line, indent int) ([]Token, error) {
 			for pos < n && (unicode.IsDigit(runes[pos]) || runes[pos] == '_') {
 				pos++
 			}
-			if pos < n && runes[pos] == '.' {
+			if (pos < n && runes[pos] == '.') || hasExponent(runes, pos) {
 				intPart := string(runes[start:pos])
 				if err := validateUnderscores(intPart); err != nil {
 					return nil, lexErr(err.Error())
@@ -151,20 +153,39 @@ func tokenize(source string, line, indent int) ([]Token, error) {
 				if len(intPart) > 0 && intPart[len(intPart)-1] == '_' {
 					return nil, lexErr("underscore before decimal point")
 				}
-				pos++ // skip '.'
-				dotPos := pos
-				for pos < n && (unicode.IsDigit(runes[pos]) || runes[pos] == '_') {
+				digits := func() string {
+					from := pos
+					for pos < n && (unicode.IsDigit(runes[pos]) || runes[pos] == '_') {
+						pos++
+					}
+					return string(runes[from:pos])
+				}
+				if runes[pos] == '.' {
 					pos++
+					fracPart := digits()
+					if len(fracPart) > 0 && fracPart[0] == '_' {
+						return nil, lexErr("underscore after decimal point")
+					}
+					if err := validateUnderscores(fracPart); err != nil {
+						return nil, lexErr(err.Error())
+					}
 				}
-				fracPart := string(runes[dotPos:pos])
-				if len(fracPart) > 0 && fracPart[0] == '_' {
-					return nil, lexErr("underscore after decimal point")
-				}
-				if err := validateUnderscores(fracPart); err != nil {
-					return nil, lexErr(err.Error())
+				if hasExponent(runes, pos) {
+					pos++
+					if runes[pos] == '+' || runes[pos] == '-' {
+						pos++
+					}
+					if err := validateUnderscores(digits()); err != nil {
+						return nil, lexErr(err.Error())
+					}
 				}
 				full := stripUnderscores(string(runes[start:pos]))
 				f, err := strconv.ParseFloat(full, 64)
+				if errors.Is(err, strconv.ErrRange) {
+					literal := string(runes[start:pos])
+					pos = start
+					return nil, lexErr(literal + " is too large for a Float")
+				}
 				if err != nil {
 					return nil, lexErr(fmt.Sprintf("invalid float literal: %s", string(runes[start:pos])))
 				}
@@ -243,6 +264,12 @@ func tokenize(source string, line, indent int) ([]Token, error) {
 						buf = append(buf, '"')
 					case '$':
 						buf = append(buf, '$')
+					case 'u':
+						r, err := scanCharacter(runes, &pos)
+						if err != nil {
+							return nil, lexErr(err.Error())
+						}
+						buf = append(buf, r)
 					default:
 						return nil, lexErr(fmt.Sprintf("unknown escape: \\%c", esc))
 					}
@@ -303,7 +330,9 @@ func tokenize(source string, line, indent int) ([]Token, error) {
 			if !keywords[s] && s != "true" && s != "false" && pos < n && runes[pos] == '`' {
 				pos++ // skip opening backtick
 				parts, err := scanBacktickTemplate(runes, &pos, n, &line, &lineStart, column)
-				if err != nil {
+				if inside := (*LexError)(nil); errors.As(err, &inside) {
+					return nil, err // in ${...}, and it says where
+				} else if err != nil {
 					return nil, lexErr(err.Error())
 				}
 				tokens = append(tokens, Token{
@@ -511,6 +540,78 @@ func isHexDigit(r rune, prefix rune) bool {
 	return false
 }
 
+// hasExponent reports whether the number that ends before pos has an exponent: an e with digits, or
+// with a sign and digits.
+func hasExponent(runes []rune, pos int) bool {
+	if pos >= len(runes) || runes[pos] != 'e' && runes[pos] != 'E' {
+		return false
+	}
+	pos++
+	if pos < len(runes) && (runes[pos] == '+' || runes[pos] == '-') {
+		pos++
+	}
+	return pos < len(runes) && runes[pos] >= '0' && runes[pos] <= '9'
+}
+
+const characterExample = `. Write its number in braces, in hexadecimal, such as \u{e9}`
+
+// scanCharacter returns the character that \u{...} in a string stands for. pos is after the u, and
+// then after the brace, or at the backslash if there is an error.
+func scanCharacter(runes []rune, pos *int) (rune, error) {
+	start := *pos - 2
+	fail := func(format string, args ...any) (rune, error) {
+		*pos = start
+		return 0, fmt.Errorf(format, args...)
+	}
+	// digits returns those from some place on
+	digits := func(from int) string {
+		to := from
+		for to < len(runes) && isHexDigit(runes[to], 'x') {
+			to++
+		}
+		return string(runes[from:to])
+	}
+	if *pos == len(runes) || runes[*pos] != '{' {
+		// What other languages write: four digits, and two of these for a character above ffff
+		digits := digits(*pos)
+		if digits == "" {
+			return fail(`\u stands for a character by its number%s`, characterExample)
+		}
+		digits = digits[:min(len(digits), 4)]
+		if after := *pos + 4; after+6 <= len(runes) && string(runes[after:after+2]) == `\u` {
+			high, _ := strconv.ParseUint(digits, 16, 32)
+			low, err := strconv.ParseUint(string(runes[after+2:after+6]), 16, 32)
+			if whole := utf16.DecodeRune(rune(high), rune(low)); err == nil && whole != unicode.ReplacementChar {
+				digits = fmt.Sprintf("%x", whole)
+			}
+		}
+		return fail(`\u needs braces around the number: \u{%s}`, digits)
+	}
+	*pos++
+	number := digits(*pos)
+	*pos += len(number)
+	switch {
+	case *pos < len(runes) && !strings.ContainsRune("}\"`\\\n", runes[*pos]):
+		return fail(`%q is no hexadecimal digit, so it cannot be in \u{...}`, runes[*pos])
+	case number == "":
+		return fail(`there is no number in \u{}%s`, characterExample)
+	case *pos == len(runes) || runes[*pos] != '}':
+		return fail(`\u{%s has no }`, number)
+	case len(number) > 6:
+		return fail(`\u{%s} has more than 6 digits`, number)
+	}
+	*pos++
+	value, _ := strconv.ParseUint(number, 16, 32)
+	switch r := rune(value); {
+	case r > unicode.MaxRune:
+		return fail(`\u{%s} is no character, because the last one is \u{10ffff}`, number)
+	case utf16.IsSurrogate(r):
+		return fail(`\u{%s} is no character, because d800 to dfff are only halves of one in UTF-16`, number)
+	default:
+		return r, nil
+	}
+}
+
 // stripUnderscores removes all '_' characters from s.
 func stripUnderscores(s string) string {
 	out := make([]byte, 0, len(s))
@@ -574,6 +675,12 @@ func scanBacktickTemplate(runes []rune, pos *int, n int, line *int, lineStart *i
 				buf = append(buf, '`')
 			case '$':
 				buf = append(buf, '$')
+			case 'u':
+				r, err := scanCharacter(runes, pos)
+				if err != nil {
+					return nil, err
+				}
+				buf = append(buf, r)
 			default:
 				return nil, fmt.Errorf("unknown escape in tagged template: \\%c", esc)
 			}
