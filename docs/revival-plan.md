@@ -2,12 +2,14 @@
 
 Status, 2026-12-23: steps 0–4 (approved 2026-12-12) are **done**, in more than 250
 local commits on the `revival` branch here and 6 in tea-rex. The branch was pushed on
-2026-12-22 as of the end of step 4, and CI passed. Nothing is merged. Step 5 is done
-too. Steps 6 and 7 need more discussion and specs of their own first.
+2026-12-22 as of the end of step 4, and CI passed. Nothing is merged. Steps 5
+and 6 are done too, and step 7 as far as it needs nobody's decision: publishing the
+code, the website and rexlang.dev are open. What was built in step 6 and why is in
+`rex-db/docs/rows-and-transactions-spec.md` and `tea-rex/docs/v1-spec.md`.
 
-Of the appendix, only `rex fmt` on a `"""` string is left (step 7, in
-`conformance/known_failures.txt`). Large integers in JS lose precision on purpose, which
-the README says. Sections 1 and 2 and the appendix describe the state before step 0.
+Nothing of the appendix is left, and `conformance/known_failures.txt` is empty. Large
+integers in JS lose precision on purpose, which the guide says. Sections 1 and 2 and
+the appendix describe the state before step 0.
 
 Based on reading the compiler, stdlib, tea-rex, rex-website, rex-db and
 diamond-viewer, and on about 90 small probe programs run through both the Go
@@ -295,10 +297,11 @@ The points of the language that had come up for step 5 are settled in `small-syn
 patterns (`[h | t]` is the one way to write it) and record patterns directly after a constructor (`Just (Task { done = true })`).
 The errors for both show what to write.
 
-For step 7:
+Left out of step 7:
 
-- `rex fmt` changes the text inside `"""` strings.
-- The language server's answer to `shutdown` has neither `result` nor `error`, which the protocol asks for.
+- `rex fmt` does not break lines or change the indentation. For that it has to print the syntax tree with its comments, and somebody has to
+  decide what every kind of long expression looks like.
+- The language server cannot rename or find all uses, because it only knows the open files and what they import.
 
 Deferred, because nothing goes wrong in ordinary programs:
 

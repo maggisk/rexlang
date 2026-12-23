@@ -2,7 +2,7 @@
 
 > **Keep this file current.** Update CLAUDE.md whenever architecture changes, new conventions are established, key decisions are made, or planned work is completed or added. It is the primary source of truth for working in this repo.
 >
-> **Also update README.md** whenever a new language feature is added: add it to the Language or Standard library section, update the examples table if a new example file was created, and check items off (or remove them from) the Roadmap. The README is the public-facing feature list.
+> **Also update `docs/guide.md`** whenever a feature is added: it has the whole language and the standard library. New example files go into the table in `examples/README.md`. The README is short, for somebody who has never seen Rex, and only changes when that should. Every block of code in both says what it is, and one marked `rex` is a test (`conformance/docs_test.go`).
 
 > Work in progress: `docs/revival-plan.md`. `conformance/known_failures.txt` lists what does not work today. Where this file disagrees with the code, trust the code and fix this file.
 
@@ -24,7 +24,7 @@ go.mod             module github.com/maggisk/rexlang
 cmd/
   rex/             CLI: run, test, build, check, types, graph, fmt, lsp, init, install. Only arguments and output
 conformance/       test suite that runs the rex command on both targets (see Testing)
-docs/              revival-plan.md (current plan), derive-spec.md, actors-spec.md (actors and failures), let-spec.md (lines of a let), param-patterns-spec.md (patterns as parameters), platform-spec.md (`platform` declarations, `rex check` for both targets), small-syntax-spec.md (fields after `)`, negative numbers in patterns, `\u{...}`, exponents, signatures in a `let`)
+docs/              guide.md (the language, for users), go-interop.md, ideas.md (what may come one day), revival-plan.md (current plan), derive-spec.md, actors-spec.md (actors and failures), let-spec.md (lines of a let), param-patterns-spec.md (patterns as parameters), platform-spec.md (`platform` declarations, `rex check` for both targets), small-syntax-spec.md (fields after `)`, negative numbers in patterns, `\u{...}`, exponents, signatures in a `let`)
 internal/
   symbol/          identities: Symbol and Module, one pointer for each thing in a program that has a name
   diag/            Diagnostic: errors and warnings as data; "did you mean"
@@ -113,7 +113,7 @@ gofmt -w .
 
 - **Test blocks, natively**: `./rex test` on `examples/`, `examples/user_modules` and the stdlib.
 - **Go tests**: `go test ./...`, which includes the conformance suite.
-- **Conformance suite** (`conformance/`, described in `conformance/doc.go`): `cases/` holds small programs with the expected result in a comment at the top. The suite also runs the test blocks of the stdlib and the examples in the browser target, and imports and refers to every export of every stdlib module.
+- **Conformance suite** (`conformance/`, described in `conformance/doc.go`): `cases/` holds small programs with the expected result in a comment at the top. The suite also runs the test blocks of the stdlib and the examples in the browser target, imports and refers to every export of every stdlib module, and runs the examples in the README and the guide.
 
 Every language feature and every fixed defect gets a conformance case. Expected results say what Rex should do, not what it does. What does not work yet is listed in `conformance/known_failures.txt` with the plan step that fixes it. The suite fails when an unlisted check fails **and** when a listed one works, so a fix includes deleting its lines. `go test -v ./conformance` shows how each listed check fails.
 
@@ -429,7 +429,7 @@ Html (VDOM types, elements, attributes, events, renderToString, diffing/patching
 ### Before going public
 
 - Try `go install github.com/maggisk/rexlang/cmd/rex@latest` once the code is published. `go install ./cmd/rex` works
-- Polish README (installation instructions, more examples)
+- The README says to build from a clone. When the code is public, `go install ...@latest` is shorter
 
 ## Key decisions already made
 

@@ -377,3 +377,30 @@ func TestModulesOf(t *testing.T) {
 		t.Errorf("%v, want %v", got, want)
 	}
 }
+
+// A module of a directory that lacks a rex.toml can only be imported if that is where the command runs. From elsewhere
+// the error says what is missing, but only if that would help.
+func TestSrcWithoutRexToml(t *testing.T) {
+	message := func(files map[string]string, entry string) string {
+		project(t, ".", files)
+		_, err := load("native", entry)
+		if err == nil {
+			t.Fatal("no error")
+		}
+		return diag.Of(err).Msg
+	}
+	for _, module := range []string{"Lib/A.rex", "Lib/A.native.rex"} {
+		got := message(map[string]string{
+			"shop/src/Pages/Home.rex": "import Lib.A (a)\n",
+			"shop/src/" + module:      "",
+		}, "shop/src/Pages/Home.rex")
+		if want := "cannot import Lib.A: it is in shop/src, but shop has no rex.toml, which makes it a project. 'rex init' there creates one"; filepath.ToSlash(got) != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+	}
+	// Somebody can keep everything in a directory called src
+	got := message(map[string]string{"home/src/tries/x.rex": "import B (b)\n"}, "home/src/tries/x.rex")
+	if !strings.Contains(got, "this file is not in one") {
+		t.Errorf("got %s", got)
+	}
+}

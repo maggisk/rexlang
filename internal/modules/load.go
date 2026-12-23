@@ -267,9 +267,31 @@ func (l *loader) imported(m *Module, imp ast.Import) (*Module, error) {
 		}
 		path = rest
 	} else if pkg.Src == "" && !pkg.isStd() {
+		if src := srcAround(m, path); src != "" {
+			dir := filepath.Dir(src)
+			return nil, fmt.Errorf("cannot import %s: it is in %s, but %s has no rex.toml, which makes it a project. 'rex init' there creates one", path, l.display(src), l.display(dir))
+		}
 		return nil, fmt.Errorf("cannot import %s: the modules of a project are files in its src directory, and this file is not in one", imp.Module)
 	}
 	return l.load(pkg, path)
+}
+
+// srcAround returns the directory src around a module that has the file of another one, or "". It is for modules that
+// belong to no project.
+func srcAround(m *Module, path string) string {
+	file := m.Files[0].Path
+	for dir := filepath.Dir(file); filepath.Dir(dir) != dir; dir = filepath.Dir(dir) {
+		if filepath.Base(dir) != "src" {
+			continue
+		}
+		base := filepath.Join(dir, filepath.FromSlash(strings.ReplaceAll(path, ".", "/")))
+		for _, end := range []string{".rex", ".native.rex", ".browser.rex"} {
+			if _, err := os.Stat(base + end); err == nil {
+				return dir
+			}
+		}
+	}
+	return ""
 }
 
 // circular describes modules that import each other. The last one is the first
