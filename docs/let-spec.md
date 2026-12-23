@@ -36,7 +36,7 @@ A line of a `let` block is one of these, in any order. Each sees the names of th
 
 All lines start in the same column, and what is further to the right belongs to the line above. Two things follow from that:
 
-- All parameters of a definition have to be in the line of its name. `add a` with `b = a + b` further right in the next line is an error,
+- All parameters of a definition have to be in the line of its name, or to begin there if they are patterns (`param-patterns-spec.md`). `add a` with `b = a + b` further right in the next line is an error,
   because it looks the same as a call `add a` with a definition below it.
 - A negative number without a space, such as `-1`, can begin a line, also in a `test`. It is not subtracted from the line above, unless it is in `(...)`,
   `[...]` or `{...}` that began there. `- 1` with a space goes on with the line above, like `|>` and `++` in the same column.

@@ -162,6 +162,20 @@ isOdd n = if n == 0 then false else isEven (n - 1)
 
 Otherwise no `let` is needed at the top level — just `name params = body`. Self-recursion and mutual recursion are handled automatically. Definition order doesn't matter. Only functions can use each other in a circle; a constant that needs itself, as in `x = x + 1`, is an error.
 
+A parameter can be a pattern in parentheses, in every function: at the top level, in a `let`, in an `impl` and in a lambda.
+
+```
+distance (x1, y1) (x2, y2) = sqrt (pow (x2 - x1) 2.0 + pow (y2 - y1) 2.0)
+
+title (Card { title = t }) = t
+
+people |> map (\(name, age) -> "${name} is ${age}")
+
+counter () = spawn ...            -- () makes a function of it, so that each call starts an actor
+```
+
+A pattern that is a parameter has to match every value of its type. For `Just x`, a list or a number, give the parameter a name and use `match` in the function. A function has only one definition, and each name stands only once in its parameters.
+
 Inside expressions, use `let`/`let rec` with `in`:
 
 ```
@@ -385,10 +399,7 @@ A type with an `Eq` of your own has no derived `Ord`, because that could put one
 type Money = Cents Int
 
 impl Show Money where
-    show money =
-        match money
-            when Cents n ->
-                "${n} cents"
+    show (Cents n) = "${n} cents"
 
 "${[Cents 5]}"                          -- "[5 cents]"
 ```
@@ -574,10 +585,7 @@ make s = Email s
 
 export
 toString : Email -> String
-toString e =
-    match e
-        when Email s ->
-            s
+toString (Email s) = s
 ```
 
 From the outside:
@@ -770,6 +778,7 @@ Some things that one would expect to work are syntax errors, and the message doe
 | `when first :: rest ->` | `when [first \| rest] ->` |
 | `when -1 ->` | `when n -> if n == -1 then ... else ...` |
 | `let Task { name = n } = task` | `let (Task { name = n }) = task` |
+| `\Task { name = n } -> n`, `owner Task { name = n } = n` | `\(Task { name = n }) -> n`, `owner (Task { name = n }) = n` |
 | `x<-1` at the start of a line of a `let` or a test | `x < -1`. There, `<-` takes a value out of a `Result`. Everywhere else, `x<-1` compares |
 | a definition in a `let` with parameters in the next line | all parameters in the line of the name, or it looks like a call with a definition below it |
 | `-1` in the column of a `let` or a test, to go on with the line above | `- 1`. Without the space, `-1` begins a line of its own there, except inside `(...)`, `[...]` and `{...}` |
@@ -802,7 +811,7 @@ What the type system catches today:
 - Module errors — importing non-existent modules or unexported names
 - Annotations that promise more than the code does, or leave out a trait it needs
 - Unknown types, missing type arguments, undeclared type variables
-- Values that a `match` or a `let` pattern does not handle, also inside records
+- Values that a `match`, a `let` pattern or a parameter does not handle, also inside records
 - Comparing functions, or values that contain them, with `==` or `<`
 - One actor used with two types of messages
 - A trait method for which nothing says which impl to use
@@ -871,6 +880,7 @@ A function gives the same in a native program and in a browser, but for what com
 | `examples/pipe.rex` | Pipe operator `\|>` |
 | `examples/list.rex` | List stdlib |
 | `examples/tuple.rex` | Tuples and destructuring |
+| `examples/param_patterns.rex` | Patterns as parameters |
 | `examples/mutual_recursion.rex` | Mutual recursion (auto-detected) |
 | `examples/derive.rex` | Showing, comparing and ordering types, and their JSON, without writing impls |
 | `examples/traits.rex` | Traits, parameterized instances, and compile-time constraint tracking |
