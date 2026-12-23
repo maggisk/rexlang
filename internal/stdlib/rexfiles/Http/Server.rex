@@ -3,8 +3,8 @@
 -- One Go builtin (httpServe) handles listening and HTTP parsing.
 -- Everything else is pure Rex.
 
-import Std:List (map, filter, foldl)
-import Std:String (split, indexOf, substring, length)
+import Std:List (filter, map)
+import Std:String (split, toLower)
 import Std:Maybe (Maybe, Just, Nothing)
 import Std:Result (Result)
 
@@ -30,6 +30,10 @@ export type Response =
 -- # Server
 
 
+-- | Answer requests on a port, with a function that makes a response of each. It only returns if that cannot start.
+--
+-- A body of more than 10 MB gives the status 413, and the function does not hear of it. A response to GET with the status 200 gets an ETag,
+-- unless it has one, and only the status 304 is sent if the browser already has the body.
 export external httpServe : Int -> (Request -> Response) -> Result () String
 
 export
@@ -43,7 +47,7 @@ serve = httpServe
 export
 ok : String -> Response
 ok body =
-    Response { status = 200, headers = [("Content-Type", "text/plain")], body = body }
+    Response { status = 200, headers = [("Content-Type", "text/plain; charset=utf-8")], body = body }
 
 test "ok response" =
     assert ((ok "hello").status == 200)
@@ -70,7 +74,7 @@ test "json response" =
 export
 text : Int -> String -> Response
 text code body =
-    Response { status = code, headers = [("Content-Type", "text/plain")], body = body }
+    Response { status = code, headers = [("Content-Type", "text/plain; charset=utf-8")], body = body }
 
 test "text response" =
     assert ((text 404 "not found").status == 404)
@@ -85,15 +89,22 @@ test "redirect" =
     assert ((redirect 302 "/login").status == 302)
 
 
+-- | Set a header of a response. It replaces one of the same name, but there can be several with the name Set-Cookie.
 export
 withHeader : String -> String -> Response -> Response
 withHeader name value resp =
-    match resp
-        when Response { headers = hs } ->
-            { resp | headers = (name, value) :: hs }
+    let
+        isOther (other, _) =
+            toLower other != toLower name || toLower name == "set-cookie"
+    in { resp | headers = (name, value) :: filter isOther resp.headers }
 
 test "withHeader" =
-    assert ((ok "hello" |> withHeader "X-Custom" "value").status == 200)
+    let response = html 200 "hello" |> withHeader "X-Custom" "value" |> withHeader "content-type" "text/css"
+    assert (response.headers == [("content-type", "text/css"), ("X-Custom", "value")])
+
+test "withHeader with cookies" =
+    let response = redirect 302 "/" |> withHeader "Set-Cookie" "a=1" |> withHeader "Set-Cookie" "b=2"
+    assert (response.headers == [("Set-Cookie", "b=2"), ("Set-Cookie", "a=1"), ("Location", "/")])
 
 
 -- # Request helpers
@@ -111,14 +122,18 @@ findPair key pairs =
                 findPair key rest
 
 
+-- | The value of a header, or of the first one with this name. Upper and lower case make no difference.
 export
 getHeader : String -> Request -> Maybe String
-getHeader name (Request { headers = hs }) =
-    findPair name hs
+getHeader name req =
+    req.headers
+    |> map (\(other, value) -> (toLower other, value))
+    |> findPair (toLower name)
 
 test "getHeader found" =
     let req = Request { method = "GET", path = "/", headers = [("Host", "example.com")], body = "", query = [] }
-    in assert (getHeader "Host" req == Just "example.com")
+    assert (getHeader "Host" req == Just "example.com")
+    assert (getHeader "host" req == Just "example.com")
 
 test "getHeader not found" =
     let req = Request { method = "GET", path = "/", headers = [], body = "", query = [] }

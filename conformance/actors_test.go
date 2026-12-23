@@ -455,6 +455,96 @@ goroutine `
 	}
 }
 
+// TestHTTPMessages checks what a handler gets of a request, and what becomes of its response.
+func TestHTTPMessages(t *testing.T) {
+	t.Parallel()
+	r := nativeProgram(t, map[string]string{
+		"src/Ask.rex": "import Std:Http.Server (Request, Response)\n\nexport external ask : (Request -> Response) -> String -> String -> [(String, String)] -> Int -> String\n",
+		"src/Ask.go": `package app
+
+import (
+	"fmt"
+	"net/http/httptest"
+	"slices"
+	"strings"
+)
+
+// ask sends a body of some bytes, and returns the status, the headers and the start of the body.
+func app_Ask_ask(handler any, method, path string, headers *RexList, size int64) string {
+	r := httptest.NewRequest(method, path, strings.NewReader(strings.Repeat("x", int(size))))
+	for l := headers; l != nil; l = l.Tail {
+		header := l.Head.(Tuple2)
+		r.Header.Add(header.F0.(string), header.F1.(string))
+	}
+	w := httptest.NewRecorder()
+	rexHTTPHandler(handler).ServeHTTP(w, r)
+	var lines []string
+	for name, values := range w.Result().Header {
+		lines = append(lines, name+"="+strings.Join(values, "|"))
+	}
+	slices.Sort(lines)
+	return fmt.Sprint(w.Code, " ", lines, " ", strings.TrimSpace(w.Body.String()))
+}
+`,
+		"src/Main.rex": `import Std:IO (println)
+import Std:Http.Server (Request, Response, getHeader, html, json, ok, serve, text, withHeader)
+import Std:String (length)
+import Ask (ask)
+
+handler : Request -> Response
+handler request =
+    match request.path
+        when "/cookies" ->
+            json 200 "1" |> withHeader "Set-Cookie" "a=1" |> withHeader "set-cookie" "b=2"
+        when "/replace" ->
+            json 200 "1" |> withHeader "content-type" "application/problem+json"
+        when "/header" ->
+            text 201 "${getHeader "x-name" request} ${getHeader "X-Other" request}"
+        when "/query" ->
+            text 201 "${request.query}"
+        when "/body" ->
+            text 201 "${length request.body}"
+        when "/own" ->
+            ok "é" |> withHeader "ETag" "\"mine\""
+        when "/serve" ->
+            text 500 "${serve 0 handler}"
+        when _ ->
+            html 404 "no"
+
+export
+main _ =
+    let
+        println (ask handler "POST" "/cookies" [] 0)
+        println (ask handler "POST" "/replace" [] 0)
+        println (ask handler "GET" "/header" [("X-NAME", "Rex"), ("x-name", "second")] 0)
+        println (ask handler "GET" "/query?b=1&a=2&b=3&c&%zz=1&d=%C3%A9+x" [] 0)
+        println (ask handler "POST" "/body" [] 10000000)
+        println (ask handler "POST" "/body" [] 10000001)
+        println (ask handler "GET" "/cookies" [] 0)
+        println (ask handler "GET" "/cookies" [("If-None-Match", "\"6b86b273ff34fce19d6b804eff5a3f57\"")] 0)
+        println (ask handler "GET" "/cookies" [("If-None-Match", "W/\"x\", W/\"6b86b273ff34fce19d6b804eff5a3f57\"")] 0)
+        println (ask handler "GET" "/own" [("If-None-Match", "\"mine\"")] 0)
+        println (ask handler "GET" "/none" [] 0)
+    in 0
+`,
+	})
+	want := `200 [Content-Type=application/json Set-Cookie=b=2|a=1] 1
+200 [Content-Type=application/problem+json] 1
+201 [Content-Type=text/plain; charset=utf-8] Just Rex Nothing
+201 [Content-Type=text/plain; charset=utf-8] [(b, 1), (a, 2), (b, 3), (c, ), (d, é x)]
+201 [Content-Type=text/plain; charset=utf-8] 10000000
+413 [Content-Type=text/plain; charset=utf-8 X-Content-Type-Options=nosniff] Request Entity Too Large
+200 [Content-Type=application/json Etag="6b86b273ff34fce19d6b804eff5a3f57" Set-Cookie=b=2|a=1] 1
+304 [Content-Type=application/json Etag="6b86b273ff34fce19d6b804eff5a3f57" Set-Cookie=b=2|a=1] ` + `
+304 [Content-Type=application/json Etag="6b86b273ff34fce19d6b804eff5a3f57" Set-Cookie=b=2|a=1] ` + `
+304 [Content-Type=text/plain; charset=utf-8 Etag="mine"] 
+404 [Content-Type=text/html; charset=utf-8] no
+`
+	if r.exit != 0 || r.stdout != want || r.stderr != "" {
+		t.Errorf("want\n%s%s", want, fmt.Sprint(r))
+	}
+}
+
 // TestHostRunsFunctions checks that a function which a companion file calls is no actor, also if an actor
 // waits for the companion file. It can use other actors.
 func TestHostRunsFunctions(t *testing.T) {

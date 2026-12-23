@@ -295,10 +295,6 @@ The points of the language that had come up for step 5 are settled in `small-syn
 patterns (`[h | t]` is the one way to write it) and record patterns directly after a constructor (`Just (Task { done = true })`).
 The errors for both show what to write.
 
-For step 6:
-
-- If a response has two `Set-Cookie` headers, `Std:Http.Server` sends only the last one.
-
 For step 7:
 
 - `rex fmt` changes the text inside `"""` strings.

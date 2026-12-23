@@ -19,7 +19,7 @@ handle req =
         when ("GET", ["api", "users"]) ->
             json 200 "[{\"name\": \"Alice\"}, {\"name\": \"Bob\"}]"
         when ("GET", ["hello", name]) ->
-            html 200 "<h1>Hello, ${name}!</h1>"
+            text 200 "Hello, ${name}!"
         when _ ->
             text 404 "not found"
 
