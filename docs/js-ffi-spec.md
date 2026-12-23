@@ -24,12 +24,12 @@ file next to the module, `Foo.mjs` for `Foo.rex`, as `Foo.go` is for the native 
 
 ### A folder of ES modules
 
-`--compile --target=browser` writes an **output directory** of ES modules. That is the default, `--module=esm`. The other
+`rex build --target=browser` writes an **output directory** of ES modules. That is the default, `--module=esm`. The other
 kinds put everything into one file: see [Output emission](#output-emission).
 
 ```bash
-rex --compile --target=browser src/Main.rex              # default: ./dist/
-rex --compile --target=browser --out=public src/Main.rex  # custom output dir
+rex build --target=browser src/Main.rex              # default: ./dist/
+rex build --target=browser --out=public src/Main.rex  # custom output dir
 ```
 
 Output directory:
@@ -56,7 +56,7 @@ export function main() { return $main(null); }
 ### Development workflow
 
 ```bash
-rex --compile --target=browser --out=public src/Main.rex
+rex build --target=browser --out=public src/Main.rex
 cd public && python3 -m http.server
 # open http://localhost:8000 — browser resolves ESM imports natively
 ```
@@ -66,7 +66,7 @@ No bundler, no build step. Reload to see changes.
 ### Production workflow
 
 ```bash
-rex --compile --target=browser --out=dist src/Main.rex
+rex build --target=browser --out=dist src/Main.rex
 npx esbuild dist/Main.mjs --bundle --outfile=public/app.js
 # or: npx vite build dist/
 ```
@@ -650,7 +650,7 @@ export function draw(a1, a2) {
      4|     draw n "x"
 ```
 
-In `rex --test --target=browser`, tests that can reach one do not run and count as skipped:
+In `rex test --target=browser`, tests that can reach one do not run and count as skipped:
 
 ```
 SKIP: draws a picture — Canvas.draw is not available on the browser target

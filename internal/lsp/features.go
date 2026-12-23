@@ -589,8 +589,8 @@ func (s *server) format(f *file, _ diagPos) any {
 		Range   diagRange `json:"range"`
 		NewText string    `json:"newText"`
 	}
-	formatted := formatter.Format(f.text)
-	if formatted == f.text {
+	formatted, err := formatter.Format(f.text)
+	if err != nil || formatted == f.text {
 		return []edit{}
 	}
 	lines := strings.Split(f.text, "\n")

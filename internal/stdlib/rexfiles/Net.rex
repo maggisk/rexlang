@@ -1,5 +1,5 @@
-import Std:Result (Result, Ok, Err)
 import Std:IO (println)
+import Std:Result (Result, Ok, Err)
 
 -- | A socket that waits for connections.
 export external type Listener

@@ -125,7 +125,7 @@ func TestCommandsAgreeAboutMain(t *testing.T) {
 	} {
 		first := ""
 		for _, args := range [][]string{
-			{"main.rex"}, {"build", "main.rex"}, {"--compile-go", "main.rex"}, {"--compile", "--target=browser", "main.rex"},
+			{"main.rex"}, {"build", "main.rex"}, {"build", "--keep-go", "main.rex"}, {"build", "--target=browser", "main.rex"},
 		} {
 			_, r := command(t, map[string]string{"main.rex": source}, args...)
 			if r.exit != 1 || !strings.Contains(r.stderr, want) {
@@ -176,8 +176,8 @@ main _ =
 		output string
 		builds int // enough that equal output is never luck
 	}{
-		{"native", []string{"--compile-go", "main.rex"}, "main_go/main.go", 10},
-		{"browser", []string{"--compile", "--target=browser", "main.rex"}, "dist/Main.mjs", 60},
+		{"native", []string{"build", "--keep-go", "main.rex"}, "main_go/main.go", 10},
+		{"browser", []string{"build", "--target=browser", "main.rex"}, "dist/Main.mjs", 60},
 	}
 	for _, tt := range tests {
 		t.Run(tt.target, func(t *testing.T) {
@@ -216,7 +216,7 @@ test "helper" =
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
 			problem := ""
-			if _, r := command(t, files, "--test", "--target="+target, "a.rex"); r.exit != 0 || r.stdout != "1 passed, 0 failed\n" {
+			if _, r := command(t, files, "test", "--target="+target, "a.rex"); r.exit != 0 || r.stdout != "1 passed, 0 failed\n" {
 				problem = r.String()
 			}
 			check(t, "commands/test-helper-that-ends-with-assert", target, problem)
@@ -260,7 +260,7 @@ test "expression" =
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
 			problem := ""
-			_, r := command(t, files, "--test", "--target="+target, "a.rex")
+			_, r := command(t, files, "test", "--target="+target, "a.rex")
 			if r.exit != 1 || r.stdout != "value\npattern\n6 passed, 1 failed\n" || !strings.Contains(r.stderr, "FAIL: fails") {
 				problem = r.String()
 			}
@@ -358,14 +358,14 @@ func TestPackageWithCompanions(t *testing.T) {
 			check(t, "commands/package-with-companion-files", target, problem)
 
 			problem = ""
-			r := run(t, app, compileTimeout, rexBinary(t), "--test", "--target="+target, "src/Main.rex")
+			r := run(t, app, compileTimeout, rexBinary(t), "test", "--target="+target, "src/Main.rex")
 			if r.exit != 0 || r.stdout != "1 passed, 0 failed\n" {
 				problem = r.String()
 			}
 			check(t, "commands/test-package-with-companion-files", target, problem)
 
 			problem = ""
-			r = run(t, app, compileTimeout, rexBinary(t), "--test", "--target="+target, "src/Main.rex", "src/Other.rex")
+			r = run(t, app, compileTimeout, rexBinary(t), "test", "--target="+target, "src/Main.rex", "src/Other.rex")
 			if r.exit != 0 || r.stdout != "1 passed, 0 failed\n1 passed, 0 failed\n" {
 				problem = r.String()
 			}
@@ -762,7 +762,7 @@ test "arrow" =
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
 			problem := ""
-			_, r := command(t, files, "--test", "--target="+target, "a.rex")
+			_, r := command(t, files, "test", "--target="+target, "a.rex")
 			if r.exit != 1 || r.stdout != "first\n[1, 2]\nlast\na is 1\na let in a test\n2 passed, 1 failed\n" || !strings.Contains(r.stderr, "FAIL: a line that fails") {
 				problem = r.String()
 			}
@@ -788,7 +788,7 @@ func TestBlocksThatIgnoreAValue(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
 			problem := ""
-			if _, r := command(t, map[string]string{"a.rex": code}, "--test", "--target="+target, "a.rex"); r.exit != 0 || r.stdout != fmt.Sprintf("%d passed, 0 failed\n", len(values)) {
+			if _, r := command(t, map[string]string{"a.rex": code}, "test", "--target="+target, "a.rex"); r.exit != 0 || r.stdout != fmt.Sprintf("%d passed, 0 failed\n", len(values)) {
 				problem = r.String()
 			}
 			check(t, "commands/tests-that-ignore-a-value", target, problem)
@@ -809,7 +809,7 @@ func TestLibraryTestsItsCompanionFile(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
 			problem := ""
-			if _, r := command(t, files, "--test", "--target="+target, "src/Native.rex"); r.exit != 0 || r.stdout != "1 passed, 0 failed\n" {
+			if _, r := command(t, files, "test", "--target="+target, "src/Native.rex"); r.exit != 0 || r.stdout != "1 passed, 0 failed\n" {
 				problem = r.String()
 			}
 			check(t, "commands/test-module-with-companion-file", target, problem)
@@ -1032,14 +1032,14 @@ main _ =
 		exit   int
 		output string
 	}{
-		{"--test src/Html.rex", 0, "1 passed"},
+		{"test src/Html.rex", 0, "1 passed"},
 		{"check", 0, ""},
-		{"--types src/Private.rex", 0, "main : [String] -> String -> String"},
+		{"types src/Private.rex", 0, "main : [String] -> String -> String"},
 		{"src/Main.rex", 0, "<main>text</main>!"},
-		{"--types src/Html.rex", 1, wrong},
+		{"types src/Html.rex", 1, wrong},
 		{"src/Html.rex", 1, wrong},
 		{"build src/Html.rex", 1, wrong},
-		{"--compile --target=browser src/Html.rex", 1, wrong},
+		{"build --target=browser src/Html.rex", 1, wrong},
 	}
 	problem := ""
 	for _, tt := range tests {

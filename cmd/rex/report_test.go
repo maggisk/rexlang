@@ -76,7 +76,7 @@ func TestAllErrorsInOneRun(t *testing.T) {
 			t.Errorf("want %s, got %s", want, fmt.Sprintf("%+v", r))
 		}
 	}
-	r = rex(t, dir, "--types", "src/Two.rex")
+	r = rex(t, dir, "types", "src/Two.rex")
 	for _, want := range []string{"── src/Two.rex:1:9", "── src/Two.rex:5:5"} {
 		if strings.Count(r.stderr, "── ") != 2 || !strings.Contains(r.stderr, want) {
 			t.Errorf("want %s, got %s", want, r.stderr)

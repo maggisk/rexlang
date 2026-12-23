@@ -1,8 +1,8 @@
 -- Main module: demonstrates user module imports
 
+import Lib.Helpers as H
 import Std:IO (println)
 import Utils (double, greet)
-import Lib.Helpers as H
 
 main _ =
     let

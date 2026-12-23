@@ -1,7 +1,7 @@
-import Std:Math (toFloat)
 import Std:Bitwise (bitXor, bitAnd, shiftLeft, shiftRight)
-import Std:Process (Pid, spawn, send, receive, call)
 import Std:List (map, length, reverse, sort, sortBy)
+import Std:Math (toFloat)
+import Std:Process (Pid, spawn, send, receive, call)
 
 
 -- # Builtins
@@ -210,4 +210,3 @@ test "shuffle empty list" =
 test "shuffle single element" =
     let result = shuffle [42]
     assert result == [42]
-

@@ -503,7 +503,7 @@ func TestPackageWithMinus(t *testing.T) {
 		}
 	}
 	f.write("my-app/src/Bad.rex", "import lib_a:Text (hidden)\n")
-	if r := rex(t, app, "--types", "src/Bad.rex"); !strings.Contains(r.stderr, "'hidden' is not exported by module 'lib_a:Text'") {
+	if r := rex(t, app, "types", "src/Bad.rex"); !strings.Contains(r.stderr, "'hidden' is not exported by module 'lib_a:Text'") {
 		t.Errorf("%+v", r)
 	}
 
@@ -542,7 +542,7 @@ func TestProblemsInManifests(t *testing.T) {
 	}
 	for _, tt := range tests {
 		f := newFolders(t, map[string]string{"app/rex.toml": tt.text, "app/src/Main.rex": "export\nmain _ = 0\n", "app/src/M.rex": "external f : Int -> Int\n"})
-		for _, args := range [][]string{{"src/Main.rex"}, {"build", "src/Main.rex"}, {"--types", "src/Main.rex"}, {"check"}, {"install"}} {
+		for _, args := range [][]string{{"src/Main.rex"}, {"build", "src/Main.rex"}, {"types", "src/Main.rex"}, {"check"}, {"install"}} {
 			if r := rex(t, f.path("app"), args...); r.exit != 1 || !strings.Contains(r.stderr, tt.want) || !strings.Contains(r.stderr, "rex.toml") {
 				t.Errorf("%s: rex %v: %+v", tt.name, args, r)
 			}
@@ -579,7 +579,7 @@ func TestUnknownSections(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFolders(t, map[string]string{"app/rex.toml": app, "app/src/Main.rex": "main _ = 0\n", "lib/src/L.rex": "x = 1\n"})
 			f.write("app/"+tt.file, tt.text)
-			for _, args := range [][]string{{"--types", "src/Main.rex"}, {"install"}} {
+			for _, args := range [][]string{{"types", "src/Main.rex"}, {"install"}} {
 				r := rex(t, f.path("app"), args...)
 				if tt.want == "" && r.exit != 0 || tt.want != "" && (r.exit != 1 || !strings.Contains(r.stderr, tt.want) || !strings.Contains(r.stderr, tt.file)) {
 					t.Errorf("rex %v: want %q: %+v", args, tt.want, r)
@@ -611,7 +611,7 @@ func TestUnknownSections(t *testing.T) {
 	})
 	// One that cannot be read is not the same as none
 	f := newFolders(t, map[string]string{"app/rex.toml": app, "app/src/Main.rex": "main _ = 0\n", "app/rex.local.toml/": ""})
-	if r := rex(t, f.path("app"), "--types", "src/Main.rex"); r.exit != 1 || !strings.Contains(r.stderr, "rex.local.toml") {
+	if r := rex(t, f.path("app"), "types", "src/Main.rex"); r.exit != 1 || !strings.Contains(r.stderr, "rex.local.toml") {
 		t.Errorf("unreadable: %+v", r)
 	}
 }

@@ -296,7 +296,7 @@ func (tc *checker) declareSignature(def *resolve.Definition) error {
 		} else if !types.SameScheme(d.sig.scheme, scheme) {
 			return tc.notAsDeclared("the signature of", p, d.sig.scheme, scheme, d.sig.line, "Leave the signature out, or change one of them")
 		}
-		d.sig.scheme = scheme // so that --types shows the same for both targets
+		d.sig.scheme = scheme // so that rex types shows the same for both targets
 	}
 	tc.definitions = append(tc.definitions, d)
 	tc.definitionOf[d.sym] = d

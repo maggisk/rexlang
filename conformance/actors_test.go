@@ -40,7 +40,7 @@ func TestActorsHaveNoRaces(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			dir, r := command(t, map[string]string{"main.rex": string(source)}, "--compile-go", "main.rex")
+			dir, r := command(t, map[string]string{"main.rex": string(source)}, "build", "--keep-go", "main.rex")
 			if r.exit != 0 {
 				t.Fatal(r)
 			}
@@ -1153,7 +1153,7 @@ main _ =
 `
 	for _, name := range []string{"one", "two"} {
 		writeFile(t, filepath.Join(dir, name+".rex"), strings.Replace(program, "NAME", name, 1))
-		if r := run(t, dir, compileTimeout, rexBinary(t), "--compile", "--target=browser", "--module=cjs", "--out="+name, name+".rex"); r.exit != 0 {
+		if r := run(t, dir, compileTimeout, rexBinary(t), "build", "--target=browser", "--module=cjs", "--out="+name, name+".rex"); r.exit != 0 {
 			t.Fatal(r)
 		}
 		writeFile(t, filepath.Join(dir, name, "package.json"), "{}")

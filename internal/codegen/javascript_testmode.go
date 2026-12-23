@@ -10,7 +10,7 @@ import (
 )
 
 // This file holds what the JavaScript backend emits only for
-// `rex --test --target=browser`. The module it produces exports
+// `rex test --target=browser`. The module it produces exports
 // runTests(only) and is started by JSTestLauncher.
 
 // JSTestLauncher returns the script that node runs. It imports the compiled

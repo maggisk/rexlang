@@ -6,9 +6,9 @@
 --   Stop         — graceful shutdown
 
 import Std:IO (println)
-import Std:String (toString)
 import Std:Process (Pid, ActorDied, spawn, send, receive, call, tryCall)
 import Std:Result (Ok, Err)
+import Std:String (toString)
 
 type Msg = Inc | Get (Pid Int) | Stop
 

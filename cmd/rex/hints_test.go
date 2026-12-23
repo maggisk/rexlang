@@ -35,7 +35,7 @@ func TestImportHints(t *testing.T) {
 		"src/Field.rex":   "no record type has field 'px'. If this is the Point of A, say so in a signature, or import the type\n",
 		"scripts/run.rex": "unknown type 'Msg'. To use the one of A, add it to the import: import app:A (Msg, click)\n",
 	} {
-		if r := rex(t, app, "--types", file); r.exit != 1 || !strings.Contains(r.stderr, want) {
+		if r := rex(t, app, "types", file); r.exit != 1 || !strings.Contains(r.stderr, want) {
 			t.Errorf("%s: want %s got %s", file, want, r.stderr)
 		}
 	}
@@ -44,7 +44,7 @@ func TestImportHints(t *testing.T) {
 		"rex.toml": "[package]\nname = \"app\"\n", "src/A.rex": types, "src/B.rex": "import A (click)\n\nexport\nb = 1\n",
 		"run.rex": "import app:B (b)\n\nf : Msg -> Int\nf _ = 1\n",
 	})
-	if r := rex(t, dir, "--types", "run.rex"); !strings.Contains(r.stderr, "There is one in app:A. To use it, write: import app:A (Msg)\n") {
+	if r := rex(t, dir, "types", "run.rex"); !strings.Contains(r.stderr, "There is one in app:A. To use it, write: import app:A (Msg)\n") {
 		t.Errorf("%+v", r)
 	}
 }

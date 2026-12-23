@@ -49,15 +49,15 @@ func with(files, more map[string]string) map[string]string {
 func TestCommandsWithPlatformDeclarations(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct{ args, want string }{
-		{"--test src/Host.rex", "2 passed, 0 failed\n"},
-		{"--test src/Host.native.rex", "2 passed, 0 failed\n"},
-		{"--test --only=native src/Host.rex", "1 passed, 0 failed, 1 skipped\n"},
-		{"--test --target=browser src/Host.rex", "2 passed, 0 failed\n"},
-		{"--test src/Host.browser.rex", "2 passed, 0 failed\n"},
-		{"--types src/Host.rex", "total : [String] -> Int\nsize : String -> Size\nempty : [a]\n"},
-		{"--types --target=browser src/Host.rex", "total : [String] -> Int\nsize : String -> Size\nempty : [a]\nnone : [a]\n"},
-		{"--graph src/Host.rex", `"total" -> "size"`},
-		{"--graph src/Host.browser.rex", `"empty" -> "none"`},
+		{"test src/Host.rex", "2 passed, 0 failed\n"},
+		{"test src/Host.native.rex", "2 passed, 0 failed\n"},
+		{"test --only=native src/Host.rex", "1 passed, 0 failed, 1 skipped\n"},
+		{"test --target=browser src/Host.rex", "2 passed, 0 failed\n"},
+		{"test src/Host.browser.rex", "2 passed, 0 failed\n"},
+		{"types src/Host.rex", "total : [String] -> Int\nsize : String -> Size\nempty : [a]\n"},
+		{"types --target=browser src/Host.rex", "total : [String] -> Int\nsize : String -> Size\nempty : [a]\nnone : [a]\n"},
+		{"graph src/Host.rex", `"total" -> "size"`},
+		{"graph src/Host.browser.rex", `"empty" -> "none"`},
 	} {
 		if _, r := command(t, platformProject, strings.Fields(tt.args)...); r.exit != 0 || !strings.HasSuffix(r.stdout, tt.want) && !strings.Contains(r.stdout, tt.want) {
 			t.Errorf("rex %s: want %q\n%s", tt.args, tt.want, r)
@@ -87,14 +87,14 @@ func TestWriteWhatIsDeclared(t *testing.T) {
 				files[file] = start
 			}
 			for range 3 {
-				_, r := command(t, files, "--types", "--target="+target, "src/Main.rex")
+				_, r := command(t, files, "types", "--target="+target, "src/Main.rex")
 				found := regexp.MustCompile(`(?s)\n    (\w[^\n]* =\n)    (    todo "\w+"\n)`).FindStringSubmatch(r.stderr)
 				if r.exit != 1 || found == nil || !strings.Contains(r.stderr, file) || !strings.Contains(r.stderr, "── src/Main.rex") {
 					t.Fatalf("%s", r)
 				}
 				files[file] += "\n" + found[1] + found[2]
 			}
-			if _, r := command(t, files, "--types", "--target="+target, "src/Main.rex"); r.exit != 0 {
+			if _, r := command(t, files, "types", "--target="+target, "src/Main.rex"); r.exit != 0 {
 				t.Errorf("%s\n%s", files[file], r)
 			}
 		}

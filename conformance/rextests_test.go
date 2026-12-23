@@ -53,7 +53,7 @@ func runRexTests(t *testing.T, file, name string) {
 	if project, src, ok := strings.Cut(name, "/src/"); ok {
 		dir, arg = filepath.Join(repoRoot, project), path.Join("src", src)
 	}
-	r := run(t, dir, testsTimeout, rexBinary(t), "--test", "--target=browser", arg)
+	r := run(t, dir, testsTimeout, rexBinary(t), "test", "--target=browser", arg)
 
 	names := testNames(t, file)
 	problems := map[string]string{}

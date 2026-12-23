@@ -8,16 +8,65 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/maggisk/rexlang/internal/compile"
+	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/modules"
 )
 
-// runTestFiles runs the tests in all files on one target and reports whether
-// every file compiled and passed.
-func (o options) runTestFiles(files []string, only string) bool {
+// test runs the tests in some files and directories, or in those of the project, and reports whether all went well.
+func (o options) test(paths []string, only string) bool {
+	if len(paths) == 0 {
+		if info, err := os.Stat("src"); err != nil || !info.IsDir() {
+			exitUsage("Usage: rex test [--target=browser] [--safe] [--only=<text>] [<file.rex or dir>...]\nWithout files, it tests those in src, and there is no such directory here.")
+		}
+		paths = []string{"src"}
+	}
+	var files []string
+	found := map[string]bool{} // files that nobody named
+	for _, path := range paths {
+		if info, err := os.Stat(path); err != nil || !info.IsDir() {
+			files = append(files, path)
+			continue
+		}
+		for _, file := range filesWithTests(path, cmp.Or(o.target, "native")) {
+			files, found[file] = append(files, file), true
+		}
+	}
+	if len(files) == 0 {
+		failUsage("there are no tests for the %s target in %s", cmp.Or(o.target, "native"), strings.Join(paths, ", "))
+	}
+	return o.runTestFiles(files, only, func(file string) bool { return found[file] })
+}
+
+var testBlock = regexp.MustCompile(`(?m)^test\s+"`)
+
+// filesWithTests returns the files in a directory with the modules that exist for a target and have tests.
+func filesWithTests(dir, target string) []string {
+	hasTests := func(path string) bool {
+		text, err := os.ReadFile(path)
+		return err == nil && testBlock.Match(text)
+	}
+	var files []string
+	for _, path := range rexFiles(dir) {
+		base, only := modules.SplitTarget(path)
+		overlay := strings.TrimSuffix(path, ".rex") + "." + target + ".rex"
+		_, noBase := os.Stat(base)
+		switch {
+		case only == "" && (hasTests(path) || hasTests(overlay)), only == target && noBase != nil && hasTests(path):
+			files = append(files, path)
+		}
+	}
+	return files
+}
+
+// runTestFiles runs the tests in all files on one target and reports whether every file compiled and passed. If a file
+// that nobody asked for by name needs what only the other target has, it is left out.
+func (o options) runTestFiles(files []string, only string, optional func(file string) bool) bool {
 	// An overlay file such as Foo.browser.rex picks its own target.
 	targetOf := func(file string) string {
 		_, target := modules.SplitTarget(file)
@@ -30,7 +79,7 @@ func (o options) runTestFiles(files []string, only string) bool {
 		}
 	}
 	for i, file := range files {
-		paths[i] = o.fileFor(file, "")
+		paths[i] = o.fileFor(file)
 	}
 	run := runNativeTests
 	if o.target == "browser" {
@@ -44,10 +93,16 @@ func (o options) runTestFiles(files []string, only string) bool {
 	}
 
 	compiled := make([]*compile.Result, len(files))
+	left := make([]bool, len(files))
 	for i, path := range paths {
+		if optional(files[i]) && o.onlyForTheOther(path) {
+			fmt.Fprintf(os.Stderr, "Note: %s is not for the %s, so its tests did not run\n", path, map[string]string{"native": "native target", "browser": "browser"}[o.target])
+			left[i] = true
+			continue
+		}
 		compiled[i], _ = o.check(path, compile.Tests)
 	}
-	if len(files) == 1 {
+	if len(files) == 1 && !left[0] {
 		return compiled[0] != nil && run(compiled[0], only, os.Stdout, os.Stderr)
 	}
 
@@ -73,7 +128,7 @@ func (o options) runTestFiles(files []string, only string) bool {
 	var failed []string
 	for i, path := range paths {
 		fmt.Print(outputs[i].String())
-		if !ok[i] {
+		if !ok[i] && !left[i] {
 			failed = append(failed, path)
 		}
 	}
@@ -81,6 +136,12 @@ func (o options) runTestFiles(files []string, only string) bool {
 		fmt.Fprintf(os.Stderr, "%s%d of %d files failed%s:\n  %s\n", colorRed, len(failed), len(files), colorReset, strings.Join(failed, "\n  "))
 	}
 	return len(failed) == 0
+}
+
+// onlyForTheOther reports whether a file does not compile because of things that only the other target has.
+func (o options) onlyForTheOther(path string) bool {
+	_, err := compile.Check(compile.Options{Path: path, Target: o.target, For: compile.Tests})
+	return err != nil && !slices.ContainsFunc(diag.All(err), func(d *diag.Diagnostic) bool { return !d.NotHere })
 }
 
 func runNativeTests(r *compile.Result, only string, stdout, stderr io.Writer) bool {

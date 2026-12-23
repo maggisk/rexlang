@@ -46,13 +46,15 @@ cd rexlang && go build -o rex ./cmd/rex/
 
 ```bash
 rex examples/io.rex                           # run a program
-rex --test examples/factorial.rex             # run tests
-rex --test --target=browser examples/list.rex # run tests as JavaScript (needs Node.js)
-rex build src/App.rex                         # produce a standalone binary
-rex --compile --target=browser src/Main.rex   # compile to JS for browser, in dist/
-rex --types src/Main.rex                      # show inferred types
-rex fmt src/Main.rex                          # auto-format
-rex lsp                                       # start language server
+rex test examples/factorial.rex               # run the tests of a file
+rex test                                      # run all tests of a project
+rex test --target=browser                     # run them as JavaScript (needs Node.js)
+rex build src/App.rex                         # make a program that runs without rex
+rex build --target=browser src/Main.rex       # make JavaScript and a page, in dist/
+rex types src/Main.rex                        # show the types of all definitions
+rex check                                     # check a package for all its targets
+rex fmt src                                   # format files
+rex lsp                                       # start the language server
 rex --help                                    # all commands and options
 ```
 
@@ -725,16 +727,16 @@ test "double works" =
 
 A test has the same kinds of lines as a `let`: `let name = e` for a definition, and others only do something, such as `assert` or `println`. A comparison without `assert` is an error, because nothing would check it.
 
-Run with `--test` (no `main` required):
+Run with `rex test` (no `main` required):
 
 ```bash
-./rex --test myfile.rex
-./rex --test --target=browser myfile.rex   # the same tests as JavaScript
+./rex test myfile.rex
+./rex test --target=browser myfile.rex   # the same tests as JavaScript
 ```
 
 The second form runs on Node.js and prints the same results. A test that can reach something which a browser does not have is skipped and says so: `SKIP: home — Std:Env.getEnv is not available on the browser target`.
 
-Tests are parsed and type-checked in normal mode but only executed with `--test`. Test bodies are isolated — bindings don't leak.
+Tests are parsed and type-checked in normal mode but only executed with `rex test`. Test bodies are isolated — bindings don't leak.
 
 ### Error handling
 
@@ -852,7 +854,7 @@ Use `todo` as a placeholder for unfinished code. It type-checks as any type but 
 handle x = todo "implement error handling"
 ```
 
-The compiler warns whenever `todo` appears, also in a module or package that the program imports. `rex file.rex` allows it (dev mode), but `rex build`, `rex --test`, and `rex --compile` reject it — so `todo` can't slip into production builds.
+The compiler warns whenever `todo` appears, also in a module or package that the program imports. `rex file.rex` allows it (dev mode), but `rex build` and `rex test` reject it — so `todo` can't slip into production builds.
 
 ### Comments
 
@@ -1014,8 +1016,8 @@ A function gives the same in a native program and in a browser, but for what com
 ## Running tests
 
 ```bash
-./rex --test internal/stdlib/rexfiles/List.rex   # tests of one stdlib module
-./rex --test --only="length" myfile.rex          # run only matching tests
+./rex test internal/stdlib/rexfiles/List.rex   # tests of one stdlib module
+./rex test --only="length" myfile.rex          # run only matching tests
 go test ./conformance                            # programs with known results, on both targets
 make test                                        # everything; needs Node.js
 ```
@@ -1035,7 +1037,7 @@ make test                                        # everything; needs Node.js
 - [x] Exhaustiveness checking — reject non-exhaustive `match` at compile time, with examples of what is missing; refutable `let` patterns rejected; warnings for unreachable arms
 - [x] `Num` — arithmetic for `Int` and `Float` in one function
 - [x] `external type` — types of the host language
-- [x] `--types` flag — show inferred types for all bindings in a file (`./rex --types src/Main.rex`)
+- [x] `rex types` — show inferred types for all bindings in a file (`./rex types src/Main.rex`)
 - [x] Type annotations — optional `add : Int -> Int -> Int` before a binding, also in a `let`
 - [x] Let-blocks — `let` with indented bindings terminated by `in`
 - [x] Lines that only do something, and `<-` for `Result` and `Maybe`, in `let`
@@ -1059,9 +1061,10 @@ make test                                        # everything; needs Node.js
 
 ### Tooling
 
-- [x] `--types` — type query for files
+- [x] `rex types` — type query for files
 - [x] Installable `rex` CLI (`go install`)
 - [x] Error messages with the exact place, and all independent mistakes in one run
+- [x] `rex fmt` — whitespace, blank lines and imports; it never changes what a program means
 - [x] Language server — errors, types, definitions, outline, completion, formatting
 - [x] Package system — `rex.toml` with git and path dependencies, also of packages; `rex init`, `rex install`
 
@@ -1069,7 +1072,7 @@ make test                                        # everything; needs Node.js
 
 - [x] IR (A-normal form) — calls with all arguments, traits as dictionaries and tail calls as loops, for both backends
 - [x] Go backend — `rex file.rex` compiles to Go, builds a native binary, and runs it; all stdlib and user modules supported; actors as goroutines with mailboxes of any size
-- [x] JS backend — `--compile --target=browser` emits `Main.mjs` + `index.html`; actors run by a small scheduler; `Std:Js` FFI for browser APIs
+- [x] JS backend — `rex build --target=browser` emits `Main.mjs` + `index.html`; actors run by a small scheduler; `Std:Js` FFI for browser APIs
 
 ## Simmering
 

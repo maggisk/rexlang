@@ -159,6 +159,12 @@ func (m *Module) parse() error {
 	return nil
 }
 
+// Syntax returns the mistakes in the syntax of a file, or nil. name is the one that messages use.
+func Syntax(name, path, text string) error {
+	_, err := parseFile(&File{Name: name, Path: path, Text: strings.TrimPrefix(text, "\ufeff"), first: 1})
+	return err
+}
+
 func parseFile(f *File) ([]ast.Expr, error) {
 	exprs, err := parser.ParseFrom(f.Text, f.first)
 	kind := "Parse error"

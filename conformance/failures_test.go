@@ -317,7 +317,7 @@ main _ =
 	for _, target := range targets {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
-			dir, r := command(t, files, "--test", "--target="+target, "src/Main.rex")
+			dir, r := command(t, files, "test", "--target="+target, "src/Main.rex")
 			if r.exit != 0 || r.stdout != "starts with 6 12\n1 passed, 0 failed\n" {
 				t.Error(r)
 			}
@@ -367,7 +367,7 @@ test "passes too" =
 			if target == "browser" {
 				crash, trace = "TypeError: Cannot read properties of undefined (reading 'such')", "Host.mjs"
 			}
-			_, r := command(t, files, "--test", "--target="+target, "src/Main.rex")
+			_, r := command(t, files, "test", "--target="+target, "src/Main.rex")
 			lines := strings.Split(r.stderr, "\n")
 			want := []string{"FAIL: divides — error: division by zero", "FAIL: refuses — error: refused", "FAIL: crashes — " + crash}
 			if r.exit != 1 || r.stdout != "2 passed, 3 failed\n" || len(lines) < 4 || !slices.Equal(lines[:3], want) || !strings.Contains(r.stderr, trace) {
@@ -379,7 +379,7 @@ test "passes too" =
 		t.Run("constant/"+target, func(t *testing.T) {
 			t.Parallel()
 			code := "started = 1 / 0\n\ntest \"one\" =\n    assert (started == 1)\n\ntest \"two\" =\n    assert true\n"
-			_, r := command(t, map[string]string{"a.rex": code}, "--test", "--target="+target, "a.rex")
+			_, r := command(t, map[string]string{"a.rex": code}, "test", "--target="+target, "a.rex")
 			if r.exit != 1 || r.stdout != "" || r.stderr != "FAIL: the tests did not start — error: division by zero\n" {
 				t.Error(r)
 			}
@@ -444,7 +444,7 @@ test "goes on" =
 	for _, target := range targets {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
-			_, r := command(t, map[string]string{"a.rex": strings.Replace(code, "tryCall)", "tryCall, ActorDied)", 1)}, "--test", "--target="+target, "a.rex")
+			_, r := command(t, map[string]string{"a.rex": strings.Replace(code, "tryCall)", "tryCall, ActorDied)", 1)}, "test", "--target="+target, "a.rex")
 			want := `FAIL: waits for ever — error: call waits for an answer that cannot come, because everything else waits too
 FAIL: waits for ever too — error: tryCall waits for an answer that cannot come, because everything else waits too
 FAIL: reads another mailbox — error: receive got the pid of another actor. Only an actor itself can take messages out of its mailbox
@@ -513,7 +513,7 @@ work ms =
 export
 main _ =
     `+tt.main+"\n")
-			if r := run(t, dir, compileTimeout, rexBinary(t), "--compile", "--target=browser", "--module=global", "main.rex"); r.exit != 0 {
+			if r := run(t, dir, compileTimeout, rexBinary(t), "build", "--target=browser", "--module=global", "main.rex"); r.exit != 0 {
 				t.Fatal(r)
 			}
 			writeFile(t, filepath.Join(dir, "page.mjs"), `import { readFileSync } from "node:fs";

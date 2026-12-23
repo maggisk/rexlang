@@ -30,19 +30,18 @@ var version = "dev"
 var compileTiming = &timing{}
 
 const usage = `Usage: rex <file.rex> [args...]           run a program. All that comes after the file belongs to it
-       rex build <file.rex>               make a program that runs without rex. --out=<path> says where
-       rex --test <file.rex>...           run tests. --only=<text> takes those with a name that contains it,
-                                          and --target=browser runs them as JavaScript
-       rex --compile --target=browser <file.rex>
-                                          compile to JavaScript. --out=<dir> says where, instead of dist, and
+       rex test [<file.rex or dir>...]    run tests, those of all files in src if none is given.
+                                          --only=<text> takes those with a name that contains it
+       rex build <file.rex>               make a program that runs without rex. --out=<path> says where,
+                                          and --keep-go keeps its Go code in <name>_go
+       rex build --target=browser <file.rex>
+                                          make JavaScript and a page. --out=<dir> says where, instead of dist, and
                                           --module=esm, cjs, global or global:<name> what kind of module
-       rex --compile-go <file.rex>        compile to Go, and keep the code in <name>_go
-       rex --types <file.rex>             show the types of all definitions
-       rex --graph <file.rex>             show what calls what, for Graphviz
        rex check                          check the package in this directory and its companion files,
-                                          for the targets in rex.toml or else for both.
-                                          --target=native or browser checks one
-       rex fmt <file.rex>...              format files. --check and --diff only say what would change
+                                          for the targets in rex.toml or else for both
+       rex types <file.rex>               show the types of all definitions
+       rex graph <file.rex>               show what calls what, for Graphviz
+       rex fmt <file.rex or dir>...       format files. --check and --diff only say what would change
        rex lsp                            start the language server, for editors
        rex init                           create a rex.toml
        rex install                        fetch the dependencies in rex.toml
@@ -52,27 +51,33 @@ const usage = `Usage: rex <file.rex> [args...]           run a program. All that
        rex --help                         show this
 
 Options for every command that compiles. To run a program, they come before the file:
+       --target=native or browser         what to compile for. A file such as Page.browser.rex says it itself
        --safe                             a todo that is left is an error
        --time                             show how long each step takes`
 
 // commands has the words that are no file to run.
 var commands = []string{
-	"build", "check", "fmt", "init", "install", "lsp", "help", "--help", "-h", "--version", "-v",
-	"--test", "--compile", "--compile-go", "--types", "--graph",
+	"test", "build", "check", "types", "graph", "fmt", "lsp", "init", "install", "help", "--help", "-h", "--version", "-v",
+}
+
+// before has what some commands were called before. They still work, for scripts, but nothing mentions them.
+var before = map[string][]string{
+	"--test": {"test"}, "--types": {"types"}, "--graph": {"graph"}, "--compile": {"build"}, "--compile-go": {"build", "--keep-go"},
 }
 
 // options holds the flags that can stand anywhere on the command line, except after a program that is run.
 type options struct {
-	target   string // native or browser
-	module   string // the kind of JavaScript module: esm, cjs, global or global:Name
-	safe     bool   // a todo that is left is an error
-	finished bool   // the command makes something to keep, so the same holds
+	target      string // native or browser
+	module      string // the kind of JavaScript module: esm, cjs, global or global:Name
+	moduleGiven bool
+	safe        bool // a todo that is left is an error
+	finished    bool // the command makes something to keep, so the same holds
 }
 
 // readArgs takes the options of rex out of the command line. The rest starts with the command, or with the file
 // of a program. What follows such a file is for the program, whatever it looks like.
 func readArgs(all []string) (opts options, args []string) {
-	opts.module = "esm"
+	forBrowser := false
 	for i, a := range all {
 		switch {
 		case a == "--safe":
@@ -80,17 +85,23 @@ func readArgs(all []string) (opts options, args []string) {
 		case strings.HasPrefix(a, "--target="):
 			opts.target = strings.TrimPrefix(a, "--target=")
 		case strings.HasPrefix(a, "--module="):
-			opts.module = strings.TrimPrefix(a, "--module=")
+			opts.module, opts.moduleGiven = strings.TrimPrefix(a, "--module="), true
 		case a == "--time":
 			compileTiming.enabled = true
 			compileTiming.start = time.Now()
 		case a == "--help" || a == "-h": // also after a command
 			return opts, []string{a}
+		case len(args) == 0 && before[a] != nil:
+			args = append(args, before[a]...)
+			forBrowser = a == "--compile"
 		case len(args) == 0 && !slices.Contains(commands, a):
 			return opts, all[i:]
 		default:
 			args = append(args, a)
 		}
+	}
+	if forBrowser && opts.target == "" {
+		opts.target = "browser"
 	}
 	return opts, args
 }
@@ -104,6 +115,9 @@ func main() {
 		failUsage("unknown target '%s'. Use --target=native or --target=browser.", opts.target)
 	}
 
+	if !opts.moduleGiven {
+		opts.module = "esm"
+	}
 	if err := codegen.CheckModule(opts.module); err != nil {
 		failUsage("%v", err)
 	}
@@ -124,42 +138,23 @@ func main() {
 		lsp.Run()
 	case "check":
 		opts.checkProject()
-	case "build":
-		out, file := outAndFile(args, "Usage: rex build [--out=<path>] <file.rex>")
+	case "test":
+		flags, files := readFlags("test", args, "--only=")
 		opts.finished = true
-		opts.build(file, out)
-	case "--compile":
-		const usage = "Usage: rex --compile --target=browser [--out=<dir>] <file.rex>"
-		if opts.target == "" {
-			exitUsage(usage)
-		}
-		out, file := outAndFile(args, usage)
-		opts.finished = true
-		opts.compileJavaScript(file, out)
-	case "--compile-go":
-		opts.finished = true
-		opts.compileGo(onlyFile(args, "Usage: rex --compile-go <file.rex>"))
-	case "--types":
-		opts.showTypes(onlyFile(args, "Usage: rex --types <file.rex>"))
-	case "--graph":
-		opts.showGraph(onlyFile(args, "Usage: rex --graph <file.rex>"))
-	case "--test":
-		var only string
-		var files []string
-		for _, a := range args {
-			if pattern, ok := strings.CutPrefix(a, "--only="); ok {
-				only = pattern
-			} else {
-				files = append(files, a)
-			}
-		}
-		if len(files) == 0 {
-			exitUsage("Usage: rex --test [--target=browser] [--safe] [--only=<pattern>] <file.rex> [file.rex ...]")
-		}
-		opts.finished = true
-		if !opts.runTestFiles(files, only) {
+		if !opts.test(files, flags["--only="]) {
 			os.Exit(1)
 		}
+	case "build":
+		flags, files := readFlags("build", args, "--out=", "--keep-go")
+		_, keepGo := flags["--keep-go"]
+		opts.finished = true
+		opts.build(onlyFile(files, "Usage: rex build [--target=browser] [--out=<path>] <file.rex>"), flags["--out="], keepGo)
+	case "types":
+		_, files := readFlags("types", args)
+		opts.showTypes(onlyFile(files, "Usage: rex types <file.rex>"))
+	case "graph":
+		_, files := readFlags("graph", args)
+		opts.showGraph(onlyFile(files, "Usage: rex graph <file.rex>"))
 	default:
 		if strings.HasPrefix(command, "-") {
 			failUsage("there is no option %s. rex --help lists all of them", command)
@@ -173,17 +168,24 @@ func exitUsage(text string) {
 	os.Exit(1)
 }
 
-// outAndFile reads --out= and the name of the only file.
-func outAndFile(args []string, usage string) (out, file string) {
-	var files []string
+// readFlags takes the options of one command out of its arguments. Those with a value end in '='.
+func readFlags(command string, args []string, known ...string) (flags map[string]string, files []string) {
+	flags = map[string]string{}
 	for _, a := range args {
-		if path, ok := strings.CutPrefix(a, "--out="); ok {
-			out = path
-		} else {
+		name, value, hasValue := strings.Cut(a, "=")
+		if hasValue {
+			name += "="
+		}
+		switch {
+		case !strings.HasPrefix(a, "-"):
 			files = append(files, a)
+		case slices.Contains(known, name):
+			flags[name] = value
+		default:
+			failUsage("rex %s has no option %s. rex --help lists all of them", command, a)
 		}
 	}
-	return out, onlyFile(files, usage)
+	return flags, files
 }
 
 func onlyFile(args []string, usage string) string {
@@ -193,23 +195,14 @@ func onlyFile(args []string, usage string) string {
 	return args[0]
 }
 
-// commandFor says how to make a program from a file for a target.
-var commandFor = map[string]string{"native": "rex build", "browser": "rex --compile --target=browser"}
-
-// fileFor returns the file that a program starts with, and settles the target. A
-// file for one target, such as Foo.browser.rex, stands for the module Foo on that
-// target. only is the target that the command is for, or "" if it is for all.
-func (o *options) fileFor(path, only string) string {
+// fileFor returns the file that a program starts with, and settles the target. A file for one target, such as
+// Foo.browser.rex, stands for the module Foo on that target.
+func (o *options) fileFor(path string) string {
 	base, target := modules.SplitTarget(path)
-	switch {
-	case only != "" && o.target != "" && o.target != only:
-		failUsage("this command is for the %s target, not for %s. Write: %s %s", only, o.target, commandFor[o.target], path)
-	case only != "" && target != "" && target != only:
-		failUsage("%s is for the %s target, and this command is for %s. Write: %s %s", path, target, only, commandFor[target], path)
-	case o.target != "" && target != "" && o.target != target:
+	if o.target != "" && target != "" && o.target != target {
 		failUsage("%s is for the %s target, not for %s. Leave out --target=%s", path, target, o.target, o.target)
 	}
-	o.target = cmp.Or(only, target, o.target, "native")
+	o.target = cmp.Or(target, o.target, "native")
 	if target == "" {
 		return path
 	}
@@ -231,7 +224,12 @@ func failUsage(format string, args ...any) {
 // ---------------------------------------------------------------------------
 
 func (o options) run(path string, programArgs []string) {
-	r := o.mustCheck(o.fileFor(path, "native"), compile.Program)
+	if _, target := modules.SplitTarget(path); target == "browser" && o.target != "native" {
+		failUsage("rex runs programs natively, and this one is for the browser. Write: rex build %s", path)
+	} else if target == "" && o.target == "browser" {
+		failUsage("rex runs programs natively, and this one is for the browser. Write: rex build --target=browser %s", path)
+	}
+	r := o.mustCheck(o.fileFor(path), compile.Program)
 	err := r.UseNative(func(binary string) error {
 		compileTiming.print()
 		cmd := exec.Command(binary, programArgs...)
@@ -256,14 +254,37 @@ func exitCode(exit *exec.ExitError, stderr io.Writer) int {
 	return exit.ExitCode()
 }
 
-func (o options) build(path, out string) {
-	path = o.fileFor(path, "native")
+// build makes a native program, or JavaScript for a browser.
+func (o options) build(path, out string, keepGo bool) {
+	path = o.fileFor(path)
+	if o.target == "browser" {
+		if keepGo {
+			failUsage("--keep-go keeps Go code, and this build is for the browser")
+		}
+		o.buildJavaScript(path, cmp.Or(out, "dist"))
+		return
+	}
+	if o.moduleGiven {
+		failUsage("--module is about JavaScript. Write: rex build --target=browser --module=%s %s", o.module, path)
+	}
 	if out == "" {
 		out = strings.ToLower(strings.TrimSuffix(filepath.Base(path), ".rex"))
 	}
 	r := o.mustCheck(path, compile.Program)
 	if real, err := filepath.EvalSymlinks(out); err == nil && !isProgram(real) {
 		failUsage("%s is a file, but no compiled program, so this does not replace it. Give the program another name. Write: rex build --out=%[1]s-program %s", out, path)
+	}
+	if keepGo {
+		binary, err := filepath.Abs(out)
+		if err == nil {
+			err = r.BuildGoIn(out+"_go", binary)
+		}
+		if err != nil {
+			fail(err)
+		}
+		compileTiming.print()
+		fmt.Printf("Built %s. Its Go code is in %s_go/\n", out, out)
+		return
 	}
 	var program []byte
 	err := r.UseNative(func(binary string) (err error) {
@@ -312,36 +333,17 @@ func isProgram(path string) bool {
 	return slices.Contains([]string{"\x7fELF", "\xcf\xfa\xed\xfe", "\xca\xfe\xba\xbe"}, string(start)) || string(start[:2]) == "MZ"
 }
 
-// compileGo keeps the generated Go code in <name>_go/.
-func (o options) compileGo(path string) {
-	path = o.fileFor(path, "native")
+func (o options) buildJavaScript(path, dir string) {
 	r := o.mustCheck(path, compile.Program)
-	out := strings.TrimSuffix(filepath.Base(path), ".rex")
-	dir := out + "_go"
-	binary, err := filepath.Abs(out)
-	if err == nil {
-		err = r.BuildGoIn(dir, binary)
-	}
-	if err != nil {
-		fail(err)
-	}
-	fmt.Printf("Compiled %s → %s (%s)\n", path, out, filepath.Join(dir, "main.go"))
-}
-
-func (o options) compileJavaScript(path, dir string) {
-	path = o.fileFor(path, "browser")
-	r := o.mustCheck(path, compile.Program)
-	if dir == "" {
-		dir = "dist"
-	}
 	if err := r.BuildJavaScript(dir, o.module); err != nil {
 		fail(err)
 	}
-	fmt.Printf("Compiled %s → %s/\n", path, dir)
+	compileTiming.print()
+	fmt.Printf("Built %s/\n", strings.TrimSuffix(dir, "/"))
 }
 
 func (o options) showTypes(path string) {
-	r := o.mustCheck(o.fileFor(path, ""), compile.Library)
+	r := o.mustCheck(o.fileFor(path), compile.Library)
 	names := r.Definitions()
 	schemes := make([]types.Scheme, len(names))
 	for i, s := range names {
@@ -353,7 +355,7 @@ func (o options) showTypes(path string) {
 }
 
 func (o options) showGraph(path string) {
-	r := o.mustCheck(o.fileFor(path, ""), compile.Editing)
+	r := o.mustCheck(o.fileFor(path), compile.Editing)
 	prog, err := r.Reachable(r.Definitions())
 	if err != nil {
 		fail(err)

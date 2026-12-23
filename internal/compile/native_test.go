@@ -239,7 +239,7 @@ func TestFailedBuild(t *testing.T) {
 			}
 			r := check(t, filepath.Join(dir, "src/Main.rex"), "native")
 			if err := r.BuildGoIn(filepath.Join(dir, "go"), filepath.Join(dir, "program")); err == nil || !strings.Contains(err.Error(), tt.want[0]) {
-				t.Errorf("--compile-go: %v", err)
+				t.Errorf("--keep-go: %v", err)
 			}
 			if err := os.WriteFile(filepath.Join(dir, "src/Nat.go"), []byte(right), 0644); err != nil {
 				t.Fatal(err)
@@ -328,7 +328,7 @@ func TestBuildInWorkspace(t *testing.T) {
 	}
 }
 
-// The folder of --compile-go belongs to the user, who can also put files there.
+// The folder of --keep-go belongs to the user, who can also put files there.
 // Only those from the last time have to go.
 func TestBuildGoTwice(t *testing.T) {
 	dir := project(t, map[string]string{

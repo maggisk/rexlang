@@ -4,10 +4,10 @@
 -- Test: echo "hello" | nc localhost 9000
 
 import Std:IO (println)
-import Std:String (toString)
 import Std:Net (tcpListen, tcpAccept, tcpRead, tcpWrite, tcpClose, tcpCloseListener)
 import Std:Process (spawn)
 import Std:Result (Ok, Err)
+import Std:String (toString)
 
 
 -- Echo handler: reads from conn until EOF, echoes back each message

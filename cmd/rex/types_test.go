@@ -2,7 +2,7 @@ package main
 
 import "testing"
 
-// The types that --types prints are what the module would write in a signature.
+// The types that rex types prints are what the module would write in a signature.
 func TestTypesOfOtherModules(t *testing.T) {
 	files := map[string]string{
 		"src/Pages/Home.rex":  "export type Model = { n : Int }\n\nexport\nhome = Model 1\n",
@@ -35,7 +35,7 @@ shown : (L.Show a, Show a) => a -> (built-in Int, String)
 `,
 		"src/Other.rex": "a : Pages.Home.Model\nb : Pages.About.Model\nc : (Pages.Home.Model, Pages.About.Model)\n",
 	} {
-		if r := rex(t, dir, "--types", file); r.stdout != want {
+		if r := rex(t, dir, "types", file); r.stdout != want {
 			t.Errorf("%s:\n%s%s", file, r.stdout, r.stderr)
 		}
 	}
@@ -58,7 +58,7 @@ empty = []
 		"b.rex": module + "\ntest \"t\" =\n    let _ = idleFor 1\n    assert empty == [1]\n",
 	})
 	for _, file := range []string{"a.rex", "b.rex"} {
-		if r := rex(t, dir, "--types", file); r.stdout != want {
+		if r := rex(t, dir, "types", file); r.stdout != want {
 			t.Errorf("%s:\n%s%s", file, r.stdout, r.stderr)
 		}
 	}

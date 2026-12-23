@@ -1,9 +1,9 @@
 import Std:Json (Json, JNull, JBool, JStr, JNum, JArr, JObj, parse, getField, stringify)
-import Std:Result (Result, Ok, Err)
-import Std:Maybe (Maybe, Just, Nothing)
-import Std:Math (round, toFloat)
 import Std:List (foldr, length, reverse)
 import Std:Map as Map
+import Std:Math (round, toFloat)
+import Std:Maybe (Maybe, Just, Nothing)
+import Std:Result (Result, Ok, Err)
 import Std:String (join)
 
 

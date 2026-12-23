@@ -42,7 +42,7 @@ run() {
 }
 
 user_modules() {
-    (cd examples/user_modules && with_limit ../../rex --test src/Tests.rex)
+    (cd examples/user_modules && with_limit ../../rex test src/Tests.rex)
 }
 
 # .browser.rex files have no native version
@@ -51,9 +51,9 @@ while IFS= read -r file; do
     stdlib_files+=("$file")
 done < <(find internal/stdlib/rexfiles -name '*.rex' ! -name '*.browser.rex' | sort)
 
-run "Examples" with_limit ./rex --test examples/*.rex
+run "Examples" with_limit ./rex test examples/*.rex
 run "Example with user modules" user_modules
-run "Stdlib" with_limit ./rex --test "${stdlib_files[@]}"
+run "Stdlib" with_limit ./rex test "${stdlib_files[@]}"
 run "Go tests" go test -count=1 ./...
 
 if [ ${#failed[@]} -eq 0 ]; then

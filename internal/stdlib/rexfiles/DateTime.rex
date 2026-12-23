@@ -6,9 +6,9 @@
 
 import Std:Json (Encode, encode, encodeString)
 import Std:Json.Decode as Decode
-import Std:Result (Result, Ok, Err)
-import Std:Maybe (Just, Nothing)
 import Std:List (reverse)
+import Std:Maybe (Just, Nothing)
+import Std:Result (Result, Ok, Err)
 import Std:String (padLeft, parseInt, toList, join)
 
 

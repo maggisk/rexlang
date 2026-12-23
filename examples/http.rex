@@ -1,6 +1,6 @@
+import Std:Http.Server (serve, ok, html, json, text, segments, getQuery, Request, Response)
 import Std:IO (println)
 import Std:Result (Ok, Err)
-import Std:Http.Server (serve, ok, html, json, text, segments, getQuery, Request, Response)
 import Std:String (split)
 
 handle : Request -> Response

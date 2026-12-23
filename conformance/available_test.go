@@ -63,7 +63,7 @@ test "both two" =
 	} {
 		t.Run(tt.target+" "+tt.only, func(t *testing.T) {
 			t.Parallel()
-			_, r := command(t, files, "--test", "--target="+tt.target, "--only="+tt.only, "src/Page.rex")
+			_, r := command(t, files, "test", "--target="+tt.target, "--only="+tt.only, "src/Page.rex")
 			if r.exit != 0 || r.stdout != tt.stdout || r.stderr != tt.stderr {
 				t.Errorf("want %s and %s: %s", tt.stdout, tt.stderr, r)
 			}
@@ -78,7 +78,7 @@ func TestExternalWithANameOfTheLibrary(t *testing.T) {
 
 test "uses it" =
     assert (bitNot 0 == -1)
-`}, "--test", "--target=browser", "Bitwise.rex")
+`}, "test", "--target=browser", "Bitwise.rex")
 	if r.exit != 0 || r.stdout != "0 passed, 0 failed, 1 skipped\n" || r.stderr != "SKIP: uses it — Bitwise.bitNot is not available on the browser target\n" {
 		t.Error(r)
 	}
@@ -95,7 +95,7 @@ func TestExternalsThatATargetDoesNotHave(t *testing.T) {
 		inJS  = "export function draw(n, text) {}\n"
 		inGo  = "package app\n\nfunc app_Host_draw(n int64, text string) {}\n"
 	)
-	compile := []string{"--compile", "--target=browser", "src/Main.rex"}
+	compile := []string{"build", "--target=browser", "src/Main.rex"}
 	for _, tt := range []struct {
 		name string
 		more map[string]string
@@ -123,7 +123,7 @@ func TestExternalsThatATargetDoesNotHave(t *testing.T) {
 		{"when the program starts", map[string]string{"src/Main.rex": "import Std:IO (readFile)\n\n_ = readFile \"settings\"\n\nexport\nmain _ = 0\n"}, compile,
 			[]string{"Std:IO.readFile is not available on the browser target", `3| _ = readFile "settings"`}},
 		{"when the tests start", map[string]string{"src/Main.rex": "import Std:IO (readFile)\n\n_ = readFile \"settings\"\n\ntest \"t\" =\n    assert true\n"},
-			[]string{"--test", "--target=browser", "src/Main.rex"},
+			[]string{"test", "--target=browser", "src/Main.rex"},
 			[]string{"Std:IO.readFile is not available on the browser target", `3| _ = readFile "settings"`}},
 		{"when a package starts", map[string]string{"rex.toml": toml + "\n[dependencies]\nlib = { path = \"lib\" }\n", "lib/rex.toml": "[package]\nname = \"lib\"\n",
 			"lib/src/Log.rex": "import Std:IO (appendFile)\n\nbegin _ = appendFile \"log\" \"start\"\n\n_ = begin ()\n\nexport\nline = \"-\"\n",

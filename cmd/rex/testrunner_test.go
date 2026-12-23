@@ -173,7 +173,7 @@ func TestRunnerSameOnBothTargets(t *testing.T) {
 			t.Run(tt.name+"/"+target, func(t *testing.T) {
 				t.Parallel()
 				dir := writeFiles(t, tt.files)
-				got := rex(t, dir, append([]string{"--test", "--target=" + target}, tt.args...)...)
+				got := rex(t, dir, append([]string{"test", "--target=" + target}, tt.args...)...)
 				if want := (cliResult{tt.exit, tt.stdout, tt.stderr}); got != want {
 					t.Errorf("got  %+q\nwant %+q", got, want)
 				}
@@ -201,9 +201,9 @@ func TestEndedBySignal(t *testing.T) {
 		want cliResult
 	}{
 		{[]string{"src/Main.rex"}, cliResult{137, "", ended}},
-		{[]string{"--test", "src/End.rex"}, cliResult{1, "", ended}},
-		{[]string{"--test", "--target=browser", "src/End.rex"}, cliResult{1, "", ended}},
-		{[]string{"--test", "src/End.rex", "src/Fine.rex"}, cliResult{1, ended + "1 passed, 0 failed\n", "1 of 2 files failed:\n  src/End.rex\n"}},
+		{[]string{"test", "src/End.rex"}, cliResult{1, "", ended}},
+		{[]string{"test", "--target=browser", "src/End.rex"}, cliResult{1, "", ended}},
+		{[]string{"test", "src/End.rex", "src/Fine.rex"}, cliResult{1, ended + "1 passed, 0 failed\n", "1 of 2 files failed:\n  src/End.rex\n"}},
 	} {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
 			t.Parallel()
@@ -264,7 +264,7 @@ test "t" =
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := rex(t, writeFiles(t, tt.files), append([]string{"--test", "--target=browser"}, tt.args...)...)
+			got := rex(t, writeFiles(t, tt.files), append([]string{"test", "--target=browser"}, tt.args...)...)
 			if got.exit != 1 {
 				t.Errorf("exit code %d, want 1", got.exit)
 			}
@@ -283,7 +283,7 @@ func TestBrowserRunnerUsesOverlayFiles(t *testing.T) {
 		"Where.browser.rex": "test \"in the browser\" =\n    assert (name == \"anywhere\")\n",
 	}
 	// Naming the overlay file is enough to select its target.
-	for _, args := range [][]string{{"--test", "--target=browser", "Where.rex"}, {"--test", "Where.browser.rex"}} {
+	for _, args := range [][]string{{"test", "--target=browser", "Where.rex"}, {"test", "Where.browser.rex"}} {
 		got := rex(t, writeFiles(t, files), args...)
 		if got.exit != 0 || got.stdout != "1 passed, 0 failed\n" {
 			t.Errorf("rex %v: %+q", args, got)
@@ -304,13 +304,13 @@ func TestRunnerSaysWhereAssertsAre(t *testing.T) {
 	}
 	dir := writeFiles(t, files)
 	for _, target := range []string{"native", "browser"} {
-		got := rex(t, dir, "--test", "--target="+target, "src/Foo.rex")
+		got := rex(t, dir, "test", "--target="+target, "src/Foo.rex")
 		want := "FAIL: base — assert failed at line 8\nFAIL: helper — assert failed at line 4\nFAIL: module — assert failed at line 4 of src/Lib.rex\nFAIL: overlay — assert failed at line 3 of src/Foo." + target + ".rex\n"
 		if got.stderr != want {
 			t.Errorf("%s: got\n%swant\n%s", target, got.stderr, want)
 		}
 	}
-	if got := rex(t, dir, "--test", "src/Web.browser.rex"); got.stderr != "FAIL: only — assert failed at line 2\n" {
+	if got := rex(t, dir, "test", "src/Web.browser.rex"); got.stderr != "FAIL: only — assert failed at line 2\n" {
 		t.Errorf("%+v", got)
 	}
 }
@@ -318,7 +318,7 @@ func TestRunnerSaysWhereAssertsAre(t *testing.T) {
 func TestBrowserRunnerWithoutNode(t *testing.T) {
 	dir := writeFiles(t, map[string]string{"a.rex": "test \"t\" =\n    assert true\n"})
 	t.Setenv("PATH", t.TempDir())
-	got := rex(t, dir, "--test", "--target=browser", "a.rex")
+	got := rex(t, dir, "test", "--target=browser", "a.rex")
 	if got.exit != 1 || !strings.Contains(got.stderr, "'node' was not found on your PATH") {
 		t.Errorf("%+q", got)
 	}
@@ -326,7 +326,7 @@ func TestBrowserRunnerWithoutNode(t *testing.T) {
 
 func TestRunnerRejectsUnknownTarget(t *testing.T) {
 	dir := writeFiles(t, map[string]string{"a.rex": "test \"t\" =\n    assert true\n"})
-	got := rex(t, dir, "--test", "--target=js", "a.rex")
+	got := rex(t, dir, "test", "--target=js", "a.rex")
 	if got.exit != 1 || !strings.Contains(got.stderr, "unknown target 'js'") {
 		t.Errorf("%+q", got)
 	}

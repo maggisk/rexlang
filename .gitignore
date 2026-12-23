@@ -1,7 +1,7 @@
 /rex
 .DS_Store
 
-# What rex makes: builds, --compile, --compile-go and rex install
+# What rex build makes and rex install fetches
 .cache/
 dist/
 *_go/

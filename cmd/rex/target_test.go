@@ -19,7 +19,7 @@ func TestCommandsAndTargets(t *testing.T) {
 		"src/Main.native.rex":  "server = 1\n",
 		"src/Web.browser.rex":  main,
 	}
-	const compile, build = "Write: rex --compile --target=browser ", "Write: rex build "
+	const run = "rex runs programs natively, and this one is for the browser. Write: rex build "
 	const kinds = "Use --module=esm (the default), --module=cjs, --module=global or --module=global:Name"
 	tests := []struct {
 		args, want string // want is part of the error, or "" if it works
@@ -27,40 +27,44 @@ func TestCommandsAndTargets(t *testing.T) {
 		{"src/Main.rex", ""},
 		{"src/Main.native.rex", ""},
 		{"--target=native src/Main.rex", ""},
-		{"--target=browser src/Main.rex", compile + "src/Main.rex"},
-		{"src/Main.browser.rex", compile + "src/Main.browser.rex"},
-		{"src/Web.browser.rex", compile + "src/Web.browser.rex"},
+		{"--target=browser src/Main.rex", run + "--target=browser src/Main.rex"},
+		{"src/Main.browser.rex", run + "src/Main.browser.rex"},
+		{"src/Web.browser.rex", run + "src/Web.browser.rex"},
+		{"--target=browser src/Main.native.rex", "Leave out --target=browser"},
 		{"build src/Main.native.rex", ""},
-		{"build --target=browser src/Main.rex", compile + "src/Main.rex"},
-		{"build src/Main.browser.rex", compile + "src/Main.browser.rex"},
-		{"--compile-go src/Main.native.rex", ""},
-		{"--compile-go --target=browser src/Main.rex", compile + "src/Main.rex"},
-		{"--compile-go src/Main.browser.rex", compile + "src/Main.browser.rex"},
-		{"--compile --target=browser src/Main.browser.rex", ""},
-		{"--compile --target=browser src/Main.native.rex", build + "src/Main.native.rex"},
-		{"--compile --target=native src/Main.rex", build + "src/Main.rex"},
-		{"--compile src/Main.rex", "Usage: rex --compile --target=browser"},
-		{"--types --target=browser src/Main.rex", ""},
-		{"--types src/Main.browser.rex", ""},
-		{"--types --target=browser src/Main.native.rex", "Leave out --target=browser"},
-		{"--graph src/Main.browser.rex", ""},
-		{"--graph --target=native src/Main.browser.rex", "Leave out --target=native"},
-		{"--test --target=native src/Main.native.rex", ""},
-		{"--test --target=browser src/Main.native.rex", "Leave out --target=browser"},
+		{"build --target=browser src/Main.rex", ""},
+		{"build src/Main.browser.rex", ""},
+		{"build src/Web.browser.rex", ""},
+		{"build --target=browser src/Main.browser.rex", ""},
+		{"build --target=browser src/Main.native.rex", "Leave out --target=browser"},
+		{"build --target=native src/Main.browser.rex", "Leave out --target=native"},
+		{"build --keep-go src/Main.native.rex", ""},
+		{"build --keep-go --target=browser src/Main.rex", "--keep-go keeps Go code, and this build is for the browser"},
+		{"build --keep-go src/Main.browser.rex", "--keep-go keeps Go code, and this build is for the browser"},
+		{"build", "Usage: rex build"},
+		{"build src/Main.rex src/Web.browser.rex", "Usage: rex build"},
+		{"types --target=browser src/Main.rex", ""},
+		{"types src/Main.browser.rex", ""},
+		{"types --target=browser src/Main.native.rex", "Leave out --target=browser"},
+		{"graph src/Main.browser.rex", ""},
+		{"graph --target=native src/Main.browser.rex", "Leave out --target=native"},
+		{"test --target=native src/Main.native.rex", ""},
+		{"test --target=browser src/Main.native.rex", "Leave out --target=browser"},
 		{"--target=wasm src/Main.rex", "unknown target 'wasm'"},
-		{"--compile --target=browser --module=esm src/Web.browser.rex", ""},
-		{"--compile --target=browser --module=cjs src/Web.browser.rex", ""},
-		{"--compile --target=browser --module=global src/Web.browser.rex", ""},
-		{"--compile --target=browser --module=global:$my_App2 src/Web.browser.rex", ""},
-		{"--compile --target=browser --module=global:Þór src/Web.browser.rex", ""},
-		{"--compile --target=browser --module=weird src/Web.browser.rex", kinds},
-		{"--compile --target=browser --module= src/Web.browser.rex", kinds},
-		{"--compile --target=browser --module=Global:X src/Web.browser.rex", kinds},
-		{"--compile --target=browser --module=global: src/Web.browser.rex", "'' cannot be the name of a variable in JavaScript"},
-		{"--compile --target=browser --module=global:a;b src/Web.browser.rex", "'a;b' cannot be the name of a variable in JavaScript"},
-		{"--compile --target=browser --module=global:My.App src/Web.browser.rex", "'My.App' cannot be the name of a variable in JavaScript"},
-		{"--compile --target=browser --module=global:2x src/Web.browser.rex", "'2x' cannot be the name of a variable in JavaScript"},
-		{"--compile --target=browser --module=global:class src/Web.browser.rex", "'class' cannot be the name of a variable in JavaScript"},
+		{"build --module=esm src/Web.browser.rex", ""},
+		{"build --module=cjs src/Web.browser.rex", ""},
+		{"build --module=global src/Web.browser.rex", ""},
+		{"build --module=global:$my_App2 src/Web.browser.rex", ""},
+		{"build --module=global:Þór src/Web.browser.rex", ""},
+		{"build --module=cjs src/Main.rex", "--module is about JavaScript. Write: rex build --target=browser --module=cjs src/Main.rex"},
+		{"build --module=weird src/Web.browser.rex", kinds},
+		{"build --module= src/Web.browser.rex", kinds},
+		{"build --module=Global:X src/Web.browser.rex", kinds},
+		{"build --module=global: src/Web.browser.rex", "'' cannot be the name of a variable in JavaScript"},
+		{"build --module=global:a;b src/Web.browser.rex", "'a;b' cannot be the name of a variable in JavaScript"},
+		{"build --module=global:My.App src/Web.browser.rex", "'My.App' cannot be the name of a variable in JavaScript"},
+		{"build --module=global:2x src/Web.browser.rex", "'2x' cannot be the name of a variable in JavaScript"},
+		{"build --module=global:class src/Web.browser.rex", "'class' cannot be the name of a variable in JavaScript"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.args, func(t *testing.T) {
@@ -100,10 +104,20 @@ func TestOptionsAndArguments(t *testing.T) {
 		{"--safe --target=native src/Main.rex --safe", 0, "[--safe]\n"},
 		{"--safe src/Todo.rex", 1, "todo"},
 		{"--saef src/Main.rex", 1, "there is no option --saef. rex --help lists all of them"},
-		{"--test src/Test.rex --only=one --target=browser", 0, "1 passed"},
-		{"--compile src/Main.rex --out=out --target=browser", 0, "→ out/"},
-		{"build src/Main.rex --out=program --target=native", 0, "Built program"},
-		{"--types src/Main.rex --time", 0, "main : "},
+		{"test src/Test.rex --only=one --target=browser", 0, "1 passed"},
+		{"build src/Main.rex --out=out --target=browser", 0, "Built out/"},
+		{"build src/Main.rex --out=program --target=native", 0, "Built program\n"},
+		{"build src/Main.rex --keep-go", 0, "Built main. Its Go code is in main_go/\n"},
+		{"types src/Main.rex --time", 0, "main : "},
+		{"test --saef src/Test.rex", 1, "rex test has no option --saef"},
+		{"types --out=x src/Main.rex", 1, "rex types has no option --out=x"},
+		// What these commands were called before
+		{"--test src/Test.rex --only=one", 0, "1 passed"},
+		{"--compile src/Main.rex --out=out --target=browser", 0, "Built out/"},
+		{"--compile src/Main.rex", 0, "Built dist/"},
+		{"--compile-go src/Main.rex", 0, "Built main. Its Go code is in main_go/\n"},
+		{"--types src/Main.rex", 0, "main : "},
+		{"--graph src/Main.rex", 0, "digraph"},
 	} {
 		t.Run(tt.args, func(t *testing.T) {
 			t.Parallel()
@@ -117,7 +131,7 @@ func TestOptionsAndArguments(t *testing.T) {
 
 // The usage has every command, and it is no error to ask for it.
 func TestHelp(t *testing.T) {
-	for _, args := range []string{"--help", "-h", "help", "build --help", "--test -h"} {
+	for _, args := range []string{"--help", "-h", "help", "build --help", "test -h", "--test --help"} {
 		r := rex(t, t.TempDir(), strings.Fields(args)...)
 		if r.exit != 0 || r.stdout != usage+"\n" || r.stderr != "" {
 			t.Errorf("rex %s: %+v", args, r)
@@ -149,16 +163,16 @@ func TestByteOrderMark(t *testing.T) {
 	if r := rex(t, dir, "src/Main.rex"); r.stdout != "2\n" || r.exit != 0 {
 		t.Errorf("%+v", r)
 	}
-	if r := rex(t, dir, "--compile-go", "src/Main.rex"); r.exit != 0 {
+	if r := rex(t, dir, "build", "--keep-go", "src/Main.rex"); r.exit != 0 {
 		t.Errorf("%+v", r)
 	}
-	if r := rex(t, dir, "--compile", "--target=browser", "src/Main.rex"); r.exit != 0 {
+	if r := rex(t, dir, "build", "--target=browser", "src/Main.rex"); r.exit != 0 {
 		t.Errorf("%+v", r)
 	}
-	if r := rex(t, dir, "--types", "src/Wrong.rex"); !strings.Contains(r.stderr, "src/Wrong.rex:1:7 \n") || !strings.Contains(r.stderr, "1| f x = )\n") {
+	if r := rex(t, dir, "types", "src/Wrong.rex"); !strings.Contains(r.stderr, "src/Wrong.rex:1:7 \n") || !strings.Contains(r.stderr, "1| f x = )\n") {
 		t.Errorf("%+v", r)
 	}
-	if r := rex(t, dir, "--types", "src/Type.rex"); !strings.Contains(r.stderr, "1| f = 1 + \"\"\n") {
+	if r := rex(t, dir, "types", "src/Type.rex"); !strings.Contains(r.stderr, "1| f = 1 + \"\"\n") {
 		t.Errorf("%+v", r)
 	}
 	if r := rex(t, dir, "fmt", "--check", "src/Main.rex"); r.exit != 0 {

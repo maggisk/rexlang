@@ -4,9 +4,9 @@
 -- Everything else is pure Rex.
 
 import Std:List (filter, map)
-import Std:String (split, toLower)
 import Std:Maybe (Maybe, Just, Nothing)
 import Std:Result (Result)
+import Std:String (split, toLower)
 
 
 -- # Types

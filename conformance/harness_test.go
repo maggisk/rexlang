@@ -281,7 +281,7 @@ func compile(t *testing.T, dir, target, entry string) (result, []string) {
 	t.Helper()
 	rex := rexBinary(t)
 	if target == "browser" {
-		return run(t, dir, compileTimeout, rex, "--compile", "--target=browser", "--out=dist", entry),
+		return run(t, dir, compileTimeout, rex, "build", "--target=browser", "--out=dist", entry),
 			[]string{"node", filepath.Join(dir, "dist", "Main.mjs")}
 	}
 	program := filepath.Join(dir, "program")

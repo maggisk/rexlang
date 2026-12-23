@@ -1,9 +1,9 @@
-import Std:String (endsWith, join, length, take)
-import Std:Maybe (Maybe, Just, Nothing)
 import Std:List (reverse)
 import Std:Map as Map
 import Std:Math (toFloat)
+import Std:Maybe (Maybe, Just, Nothing)
 import Std:Result (Result, Ok, Err)
+import Std:String (endsWith, join, length, take)
 
 
 -- # Builtins

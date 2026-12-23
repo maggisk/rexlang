@@ -28,11 +28,11 @@ func TestTodoInImportedModules(t *testing.T) {
 			want string
 		}{
 			{[]string{file}, 0, ""},
-			{[]string{"--types", file}, 0, ""},
+			{[]string{"types", file}, 0, ""},
 			{[]string{"--safe", file}, 1, "--safe: todo must be resolved"},
 			{[]string{"build", file}, 1, "todo must be resolved before building"},
-			{[]string{"--test", file}, 1, "todo must be resolved before building or testing"},
-			{[]string{"--compile", "--target=browser", file}, 1, "todo must be resolved before building"},
+			{[]string{"test", file}, 1, "todo must be resolved before building or testing"},
+			{[]string{"build", "--target=browser", file}, 1, "todo must be resolved before building"},
 		} {
 			r := rex(t, app, tt.args...)
 			if r.exit != tt.exit || strings.Count(r.stderr, wants.todo) != 1 || !strings.Contains(r.stderr, tt.want) {
@@ -44,7 +44,7 @@ func TestTodoInImportedModules(t *testing.T) {
 		}
 	}
 	// Each is printed once, however many files import the module
-	if r := rex(t, app, "--test", "src/Main.rex", "src/Main.rex", "src/Own.rex"); strings.Count(r.stderr, "src/Own.rex:2: todo") != 1 {
+	if r := rex(t, app, "test", "src/Main.rex", "src/Main.rex", "src/Own.rex"); strings.Count(r.stderr, "src/Own.rex:2: todo") != 1 {
 		t.Errorf("%+v", r)
 	}
 }
