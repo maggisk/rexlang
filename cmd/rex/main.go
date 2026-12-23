@@ -40,7 +40,8 @@ const usage = `Usage: rex <file.rex> [args...]           run a program. All that
        rex --types <file.rex>             show the types of all definitions
        rex --graph <file.rex>             show what calls what, for Graphviz
        rex check                          check the package in this directory and its companion files,
-                                          for both targets. --target=native or browser checks one
+                                          for the targets in rex.toml or else for both.
+                                          --target=native or browser checks one
        rex fmt <file.rex>...              format files. --check and --diff only say what would change
        rex lsp                            start the language server, for editors
        rex init                           create a rex.toml

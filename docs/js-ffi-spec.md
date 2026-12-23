@@ -520,7 +520,8 @@ rex check --target=browser  # only for the browser, with the JS companions
    each of them, in any of the ways that JavaScript has.
 3. List those that only have a Go version: `Only for the native target: Db.open`. That is
    no error, because a library can have externals for one target. An external that
-   neither file has is one.
+   neither file has is one, and so is one that `platform` declares and that has no version
+   for the target.
 4. Generate `rex_prelude.mjs` in `src/` (committed, for dev-time imports).
 5. Generate `<Module>.types.mjs` for each module with type declarations.
 

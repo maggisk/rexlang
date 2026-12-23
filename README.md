@@ -106,6 +106,16 @@ In JavaScript, `src/Db.mjs` exports a function called `open`. See [docs/js-ffi-s
 
 `rex check` checks a whole project for native and for the browser, says for each what it found, and fails if one of them has an error. `rex check --target=native` or `--target=browser` checks one. Files are only generated for a target if the project has companion files for it.
 
+A project that is only meant for one target says so in its `rex.toml`, and `rex check` then checks that one:
+
+```toml
+[package]
+name = "shop"
+targets = ["native"]
+```
+
+Nothing else looks at `targets`, and it means nothing in a dependency.
+
 ## Language
 
 ### Primitives
@@ -533,7 +543,7 @@ setTitle title =
 setTitle _ = ()
 ```
 
-The type of `setTitle` is the declared one on both targets. A file that does not define it, or defines it with another type, is an error when you compile for that target, and `rex check` finds it for both. The definition needs no signature and no `export`, and can be an `external`. `platform` is not a keyword: elsewhere it is a name like any other.
+The type of `setTitle` is the declared one on both targets. A file that does not define it, or defines it with another type, is an error when you compile for that target, and `rex check` finds it for both. The definition needs no signature and no `export`. It can be an `external`, and then `rex check` wants its companion function on that target. A type in the declaration has to be the same on both targets, so it cannot come from a file for one target, of this module or another. For something of the host, write `external type Handle` in `Page.rex`. `platform` is not a keyword: elsewhere it is a name like any other.
 
 A page cannot read files, listen on a port or see the environment. A program for the browser that can reach `readFile`, for example, does not compile, and the error shows the place in your code that leads there. Importing a module that also has functions for native programs is fine, as long as the program cannot reach them. It is the same for the externals of packages: one that has no version for a target can only be used on the other.
 
