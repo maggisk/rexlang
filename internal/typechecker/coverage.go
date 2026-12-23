@@ -268,7 +268,11 @@ func (s shape) pattern(code *types.Code) string {
 	}
 	out := name
 	for _, a := range s.args {
-		out += " " + a.atom(code)
+		if text := a.atom(code); text[0] == '-' {
+			out += " (" + text + ")"
+		} else {
+			out += " " + text
+		}
 	}
 	return out
 }

@@ -39,7 +39,7 @@ func (tc *checker) pattern(pat ast.Pattern, ty types.Type) (core.Pattern, shape,
 	case ast.PInt:
 		return &core.PInt{Node: node(ty, p.At), Value: p.Value}, literal(fmt.Sprint(p.Value)), fits(types.TInt)
 	case ast.PFloat:
-		text := fmt.Sprint(p.Value)
+		text := fmt.Sprint(p.Value + 0) // -0.0 matches the same values as 0.0
 		if !strings.ContainsAny(text, ".e") {
 			text += ".0"
 		}

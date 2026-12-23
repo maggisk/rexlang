@@ -3,6 +3,7 @@ package lexer
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"unicode"
@@ -30,6 +31,10 @@ var keywords = map[string]bool{
 	"export": true, "external": true, "as": true, "trait": true, "impl": true,
 	"where": true, "test": true, "assert": true, "alias": true, "opaque": true,
 }
+
+// smallestInt has a value of its own, with a sign, if it stands directly after a '-'. No other token of a
+// number is negative.
+const smallestInt = "9223372036854775808"
 
 // Tokenize converts source code into a slice of tokens.
 func Tokenize(source string) ([]Token, error) {
@@ -197,6 +202,9 @@ func tokenize(source string, line, indent int) ([]Token, error) {
 				}
 				stripped := stripUnderscores(raw)
 				i, err := strconv.Atoi(stripped)
+				if stripped == smallestInt && start > 0 && runes[start-1] == '-' {
+					i, err = math.MinInt, nil // the parser says where it can stand
+				}
 				if err != nil {
 					return nil, lexErr(fmt.Sprintf("invalid integer literal: %s", string(runes[start:pos])))
 				}

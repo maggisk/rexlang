@@ -107,9 +107,9 @@ func PatternText(pat Pattern) string {
 		for more, ok := tail.(PCons); ok; more, ok = tail.(PCons) {
 			items, tail = append(items, more.Head), more.Tail
 		}
-		text := "[" + list(items, ", ", patternPart)
+		text := "[" + list(items, ", ", PatternPart)
 		if _, all := tail.(PNil); !all {
-			text += "|" + patternPart(tail)
+			text += "|" + PatternPart(tail)
 		}
 		return text + "]"
 	case PTuple:
@@ -118,7 +118,12 @@ func PatternText(pat Pattern) string {
 		if len(p.Args) == 0 {
 			return p.Name
 		}
-		return p.Name + " " + list(p.Args, " ", patternPart)
+		return p.Name + " " + list(p.Args, " ", func(arg Pattern) string {
+			if text := PatternPart(arg); text[0] != '-' {
+				return text
+			}
+			return ParamText(arg)
+		})
 	case PRecord:
 		fields := make([]string, len(p.Fields))
 		for i, f := range p.Fields {
@@ -129,8 +134,8 @@ func PatternText(pat Pattern) string {
 	return "..."
 }
 
-// patternPart returns a pattern the way that it is written in a list or as the argument of a constructor.
-func patternPart(pat Pattern) string {
+// PatternPart returns a pattern the way that it is written in a list or as the argument of a constructor.
+func PatternPart(pat Pattern) string {
 	switch p := pat.(type) {
 	case PRecord:
 		return ParamText(p)

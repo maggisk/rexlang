@@ -229,6 +229,8 @@ match shape
         w * h
 ```
 
+Patterns can have numbers, with a sign too, strings, `true` and `false`, tuples, lists, constructors and records inside each other: `when (-1, Just (Card { title = "a" })) ->`.
+
 A `match` has to handle every value. When it does not, the error shows patterns for what is missing, also inside records and other constructors, such as `Just (Task { done = false })`. An arm that can never be reached gives a warning.
 
 ### Algebraic data types
@@ -814,7 +816,7 @@ Some things that one would expect to work are syntax errors, and the message doe
 | `when Just Task { done = true } ->` | `when Just (Task { done = true }) ->`. In an expression, `Just Task { ... }` works |
 | `when [Just n \| rest] ->`, `when [Task { done = true } \| rest] ->` | `when [(Just n) \| rest] ->`, `when [(Task { done = true }) \| rest] ->` |
 | `when first :: rest ->` | `when [first \| rest] ->` |
-| `when -1 ->` | `when n -> if n == -1 then ... else ...` |
+| `when Just -1 ->` | `when Just (-1) ->`, as in an expression. In a tuple, a list or a field, `-1` needs no parentheses |
 | `let Task { name = n } = task` | `let (Task { name = n }) = task` |
 | `\Task { name = n } -> n`, `owner Task { name = n } = n` | `\(Task { name = n }) -> n`, `owner (Task { name = n }) = n` |
 | `x<-1` at the start of a line of a `let` or a test | `x < -1`. There, `<-` takes a value out of a `Result`. Everywhere else, `x<-1` compares |
@@ -913,6 +915,7 @@ A function gives the same in a native program and in a browser, but for what com
 | `examples/fibonacci.rex` | Recursive Fibonacci |
 | `examples/adt.rex` | Algebraic data types |
 | `examples/pattern_match.rex` | Pattern matching on multiple types |
+| `examples/negative_patterns.rex` | Negative numbers in patterns |
 | `examples/higher_order.rex` | Higher-order functions |
 | `examples/pipe.rex` | Pipe operator `\|>` |
 | `examples/list.rex` | List stdlib |

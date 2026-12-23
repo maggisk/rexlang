@@ -432,3 +432,37 @@ f p =
             x
 `)
 }
+
+// --- Negative numbers ---
+
+func TestExhaustive_Negative(t *testing.T) {
+	const decl = "type T = A Int Bool | B Float\n\n"
+	expectExhaustiveError(t, "an Int", "f x =\n    match x\n        when -1 -> 1\n        when 0 -> 1", "    1\n")
+	expectExhaustiveError(t, "an argument", decl+"f x =\n    match x\n        when A (-1) true -> 1\n        when A 0 _ -> 1", "    A (-1) false\n", "    B _\n")
+	expectExhaustiveError(t, "a Float argument", decl+"f x =\n    match x\n        when (B (-1.5), true) -> 1", "    (B (-1.5), false)\n")
+	expectExhaustiveError(t, "a list", "f x =\n    match x\n        when [-1, 2 | _] -> 1", "    [-1, 0|_]\n")
+	expectOK(t, "all", decl+"f x =\n    match x\n        when A (-1) _ -> 1\n        when A _ _ -> 1\n        when B _ -> 1")
+}
+
+func TestUnreachable_Negative(t *testing.T) {
+	for _, tt := range []struct {
+		arms string
+		line int // of the only arm that never gets a value, or 0
+	}{
+		{"when -1 -> 1\n        when 1 -> 1\n        when -1 -> 1", 5},
+		{"when (-1) -> 1\n        when 1 -> 1\n        when -0x1 -> 1", 5},
+		{"when -1.5 -> 1\n        when 1.5 -> 1\n        when -15e-1 -> 1", 5},
+		{"when 0.0 -> 1\n        when -0.0 -> 1", 4},
+		{"when -0.0 -> 1\n        when 0.0 -> 1", 4},
+		{"when -0 -> 1\n        when 0 -> 1", 4},
+		{"when (-1, 1) -> 1\n        when (1, -1) -> 1\n        when (-1, -1) -> 1", 0},
+		{"when [-1 | _] -> 1\n        when [-1] -> 1", 4},
+	} {
+		warnings := warningsOf(t, "f x =\n    match x\n        "+tt.arms+"\n        when _ -> 1")
+		switch {
+		case tt.line == 0 && len(warnings) == 0:
+		case len(warnings) != 1 || warnings[0].Line != tt.line:
+			t.Errorf("%s\ngives %v, want one for line %d", tt.arms, warnings, tt.line)
+		}
+	}
+}

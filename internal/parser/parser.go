@@ -3,6 +3,7 @@ package parser
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"unicode"
@@ -118,6 +119,10 @@ func (p *parser) parseWithoutFields() (ast.Expr, error) {
 	tok := p.peek()
 	switch tok.Kind {
 	case lexer.TokInt:
+		if tok.Value.(int) < 0 {
+			// Only a pattern has a number with its sign, so there would be no Int for this without the sign
+			return nil, errorAtToken(tok, "invalid integer literal: %d at line %d, col %d", uint64(math.MaxInt)+1, tok.Line, tok.Col+1)
+		}
 		p.advance()
 		return ast.IntLit{Value: tok.Value.(int), Line: tok.Line, At: tok.At}, nil
 	case lexer.TokFloat:
@@ -739,6 +744,8 @@ func (p *parser) parseAtomPattern() (ast.Pattern, error) {
 	case lexer.TokString:
 		p.advance()
 		return ast.PString{Value: tok.Value.(string), At: tok.At}, nil
+	case lexer.TokMinus:
+		return p.parseNegativePattern()
 	case lexer.TokBool:
 		p.advance()
 		return ast.PBool{Value: tok.Value.(bool), At: tok.At}, nil
@@ -778,14 +785,14 @@ func (p *parser) parseAtomPattern() (ast.Pattern, error) {
 			return ast.PNil{At: p.since(tok)}, nil
 		}
 		items := []ast.Pattern{}
-		item, err := p.parseAtomPattern()
+		item, err := p.parseItemPattern()
 		if err != nil {
 			return nil, err
 		}
 		items = append(items, item)
 		for p.peek().Kind == lexer.TokComma {
 			p.advance()
-			item, err := p.parseAtomPattern()
+			item, err := p.parseItemPattern()
 			if err != nil {
 				return nil, err
 			}
@@ -831,51 +838,64 @@ func isPatternAtomStart(kind string) bool {
 }
 
 func (p *parser) parsePattern() (ast.Pattern, error) {
-	tok := p.peek()
-	if tok.Kind == lexer.TokIdent && isUppercase(tok.Value.(string)) {
-		name := p.parseTypeName()
-		// Record pattern: Person { name = n, age = a }
-		if p.peek().Kind == lexer.TokLBrace {
-			p.advance() // consume '{'
-			var fields []ast.PRecordField
-			for p.peek().Kind != lexer.TokRBrace {
-				fname, err := p.expectIdent()
-				if err != nil {
-					return nil, err
-				}
-				if err := p.expect(lexer.TokEq); err != nil {
-					return nil, err
-				}
-				pat, err := p.parsePattern()
-				if err != nil {
-					return nil, err
-				}
-				fields = append(fields, ast.PRecordField{Name: fname, Pat: pat})
-				if p.peek().Kind == lexer.TokComma {
-					p.advance()
-				}
-			}
-			if err := p.expect(lexer.TokRBrace); err != nil {
-				return nil, err
-			}
-			return ast.PRecord{TypeName: name, Fields: fields, At: p.since(tok)}, nil
-		}
-		var args []ast.Pattern
-		for {
-			t := p.peek()
-			if isPatternAtomStart(t.Kind) {
-				arg, err := p.parseAtomPattern()
-				if err != nil {
-					return nil, err
-				}
-				args = append(args, arg)
-			} else {
-				break
-			}
-		}
-		return ast.PCtor{Name: name, Args: args, At: p.since(tok)}, nil
+	pat, err := p.parseWithoutCons()
+	if err != nil {
+		return nil, err
 	}
-	return p.parseAtomPattern()
+	return pat, p.noCons(pat)
+}
+
+// parseWithoutCons parses a pattern and does not look at what comes after it.
+func (p *parser) parseWithoutCons() (ast.Pattern, error) {
+	tok := p.peek()
+	if tok.Kind != lexer.TokIdent || !isUppercase(tok.Value.(string)) {
+		return p.parseAtomPattern()
+	}
+	name := p.parseTypeName()
+	if p.peek().Kind == lexer.TokLBrace {
+		return p.parseRecordPattern(name, tok)
+	}
+	var args []ast.Pattern
+	last := tok // the start of the last argument
+	for isPatternAtomStart(p.peek().Kind) {
+		last = p.peek()
+		arg, err := p.parseAtomPattern()
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, arg)
+	}
+	if p.peek().Kind == lexer.TokMinus || p.isRecordAfter(args) {
+		return nil, p.argumentWithoutParentheses(name, args, last)
+	}
+	return ast.PCtor{Name: name, Args: args, At: p.since(tok)}, nil
+}
+
+// parseRecordPattern parses { name = n, age = a } after the name of a type, which starts with a certain token.
+func (p *parser) parseRecordPattern(name string, start lexer.Token) (ast.Pattern, error) {
+	p.advance() // consume '{'
+	var fields []ast.PRecordField
+	for p.peek().Kind != lexer.TokRBrace {
+		fname, err := p.expectIdent()
+		if err != nil {
+			return nil, err
+		}
+		if err := p.expect(lexer.TokEq); err != nil {
+			return nil, err
+		}
+		pat, err := p.parsePattern()
+		if err != nil {
+			return nil, err
+		}
+		fields = append(fields, ast.PRecordField{Name: fname, Pat: pat})
+		if p.peek().Kind == lexer.TokComma {
+			p.advance()
+		}
+	}
+	if err := p.expect(lexer.TokRBrace); err != nil {
+		return nil, err
+	}
+	return ast.PRecord{TypeName: name, Fields: fields, At: p.since(start)}, nil
 }
 
 // ---------------------------------------------------------------------------
