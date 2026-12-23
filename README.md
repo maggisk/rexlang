@@ -104,6 +104,8 @@ The Go function for an external is called after the package, the module and the 
 
 In JavaScript, `src/Db.mjs` exports a function called `open`. See [docs/js-ffi-spec.md](docs/js-ffi-spec.md).
 
+`rex check` checks a whole project for native and for the browser, says for each what it found, and fails if one of them has an error. `rex check --target=native` or `--target=browser` checks one. Files are only generated for a target if the project has companion files for it.
+
 ## Language
 
 ### Primitives
@@ -509,7 +511,29 @@ A name means the innermost thing that has it: a parameter or `let` hides an impo
 
 Trait impls are not imported. They apply everywhere.
 
-A module can have files for one target, next to the one for all: `Page.browser.rex` and `Page.native.rex` add definitions to `Page.rex`.
+A module can have files for one target, next to the one for all: `Page.browser.rex` and `Page.native.rex` add definitions to `Page.rex`. What both of them have to define is declared in `Page.rex` with `platform`:
+
+```
+-- Page.rex
+export platform setTitle : String -> ()
+
+greet name = setTitle "Hello, ${name}"
+
+-- Page.browser.rex
+import Std:Js (jsGlobal, jsSet, jsFromString)
+import Std:Result (withDefault)
+
+setTitle title =
+    let
+        document = jsGlobal "document" |> withDefault (jsFromString "")
+        _ = jsSet "title" document (jsFromString title)
+    in ()
+
+-- Page.native.rex
+setTitle _ = ()
+```
+
+The type of `setTitle` is the declared one on both targets. A file that does not define it, or defines it with another type, is an error when you compile for that target, and `rex check` finds it for both. The definition needs no signature and no `export`, and can be an `external`. `platform` is not a keyword: elsewhere it is a name like any other.
 
 A page cannot read files, listen on a port or see the environment. A program for the browser that can reach `readFile`, for example, does not compile, and the error shows the place in your code that leads there. Importing a module that also has functions for native programs is fine, as long as the program cannot reach them. It is the same for the externals of packages: one that has no version for a target can only be used on the other.
 

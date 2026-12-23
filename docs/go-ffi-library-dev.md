@@ -148,6 +148,9 @@ Run in a library directory:
 cd rex-db && rex check
 ```
 
+It checks the project for native and then for the browser (see `js-ffi-spec.md`). `rex check --target=native` only does the first,
+which is this:
+
 1. Rex type-check all `.rex` files. **Abort on failure** — generated types
    would be garbage from a partially-checked program.
 2. Generate `rex_runtime.go` in each directory containing companions
@@ -158,7 +161,7 @@ cd rex-db && rex check
 7. Report success or Go compiler errors, and list the externals that only a `.mjs` file has: `Only for the browser target: Dom.draw`. An external that
    neither file has is an error
 
-For CI: `rex check` exits non-zero if Rex type-checking or Go compilation fails.
+For CI: `rex check` exits non-zero if Rex type-checking fails for one of the targets, or Go compilation does.
 
 If no companion `.go` files exist, skip Go compilation (pure Rex library).
 

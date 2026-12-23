@@ -1,8 +1,8 @@
 # Rex revival plan
 
 Status, 2026-12-23: steps 0–4 (approved 2026-12-12) are **done**, in more than 250
-local commits on the `revival` branch here and 2 in tea-rex. The branch was pushed on
-2026-12-22 as of the end of step 4, and CI passed. Nothing is merged. Steps 5a and 5b are
+local commits on the `revival` branch here and 6 in tea-rex. The branch was pushed on
+2026-12-22 as of the end of step 4, and CI passed. Nothing is merged. Steps 5a, 5b and 5c are
 done too. The rest of steps 5–7 needs more discussion and specs of its own first.
 
 Of the appendix, only `rex fmt` on a `"""` string is left (step 7, in
@@ -165,7 +165,7 @@ See section 5. Each gets its own short spec.
 
 - **5a. Effect lines and `<-` in `let`**: `let-spec.md`. Done.
 - **5b. Patterns as parameters**: `param-patterns-spec.md`. Done.
-- **5c. Platform declarations**: `platform-spec.md`, accepted.
+- **5c. Platform declarations**: `platform-spec.md`. Done.
 - The points below: to be discussed.
 
 ### Step 6 — Rebuild the libraries on top (M–L)
@@ -198,7 +198,7 @@ Counted over about 3,000 lines in the sibling projects.
 | **`<-` in let-blocks** for `Result`/`Maybe` | 28 `when Err` arms, some only passing the error on | 5 |
 | **Effect lines without `_ =`** | 113 lines that bind a result to `_` | 5 |
 | **Patterns in lambdas and parameters** | `\pair -> match pair when (p, v) -> ...` | 5 |
-| **Platform contracts** | `.native` and `.browser` files are never checked against each other; `rex check` skips them | 5 |
+| **Platform contracts** (done) | `.native` and `.browser` files were never checked against each other; `rex check` skipped them | 5 |
 | **Type imports, qualified constructors** | `App.rex` and `Kanban.rex` both define `Msg` and `Model` | 2 |
 | **Float-friendly arithmetic** | `sum` and `product` only accept `[Int]` | 1, 3 |
 | **Browser tests** | 0 tests for the DOM diffing code | 0 |
