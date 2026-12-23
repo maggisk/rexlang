@@ -1135,6 +1135,11 @@ func exportAll(e ast.LetRec) ast.LetRec {
 func (p *parser) parseExport() (ast.Expr, error) {
 	exportTok := p.peek()
 	p.advance() // consume 'export'
+	if p.peek().Line == exportTok.Line {
+		if err := p.noDefinition(); err != nil {
+			return nil, err
+		}
+	}
 	switch {
 	case p.peek().Kind == lexer.TokLet:
 		expr, err := p.parseLet()
@@ -1754,6 +1759,23 @@ func (p *parser) isToplevelBinding() bool {
 	return kind == definitionLine && inner.Line == name.Line
 }
 
+// noDefinition is the error for what looks like a definition at the top level but is none, or nil.
+func (p *parser) noDefinition() error {
+	name := p.peek()
+	kind, inner := p.leftSide(0)
+	if name.Kind != lexer.TokIdent || kind != definitionLine {
+		return nil
+	}
+	if next := p.tokens[p.pos+1]; next.Kind == lexer.TokIdent && isUppercase(next.Value.(string)) &&
+		slices.Contains([]string{"data", "newtype", "typ", "enum", "record", "struct"}, name.Value.(string)) {
+		return errorAtToken(name, "a type is defined with 'type': type %s = ...", next.Value)
+	}
+	if inner.Line > name.Line && p.paramsBeforeSign() {
+		return errorAtToken(inner, paramsInOneLine, name.Value)
+	}
+	return nil
+}
+
 // parseToplevelBinding parses "name params = body" at the top level.
 // Returns ast.Let with Recursive: true and InExpr: nil.
 func (p *parser) parseToplevelBinding() (ast.Expr, error) {
@@ -1804,11 +1826,11 @@ func parseTokens(tokens []lexer.Token, patternPrefix string) ([]ast.Expr, error)
 			exprs = append(exprs, ann)
 			continue
 		}
-		switch kind, inner := p.leftSide(0); {
-		case kind == arrowLine:
+		if kind, _ := p.leftSide(0); kind == arrowLine {
 			return nil, p.arrowWithoutLet("at the top level")
-		case kind == definitionLine && inner.Line > p.peek().Line && p.paramsBeforeSign():
-			return nil, errorAtToken(inner, paramsInOneLine, p.peek().Value)
+		}
+		if err := p.noDefinition(); err != nil {
+			return nil, err
 		}
 		// Check for bare top-level binding: name [params] =
 		if p.isToplevelBinding() {

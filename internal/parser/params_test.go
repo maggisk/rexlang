@@ -183,6 +183,7 @@ func TestMistakesInParameters(t *testing.T) {
 		{"a name twice in an impl", "impl Eq A where\n    eq a a = true", 2, twice("a", "'eq'")},
 
 		{"parameters in the next line", "f a\n    (b, c) = a", 2, oneLine("f")},
+		{"parameters in the line after an export", "export f\n    (a, b) = a", 2, oneLine("f")},
 		{"names in the next line", "f a\n    b = a", 2, oneLine("f")},
 		{"a parameter behind a long one", "f (Card {\n    title = t\n}) x = t", 3, oneLine("f")},
 		{"a parameter behind a long one in a let", "f x =\n    let g (a,\n        b) c = a\n    in 1", 3, oneLine("g")},
@@ -199,6 +200,8 @@ func TestMistakesInParameters(t *testing.T) {
 		{"before an arrow at the top level", "f (a, b) <- e", 1, noArrowOnTop},
 		{"without let in a test", "test \"t\" =\n    f (a, b) = a", 2, "a definition in a test starts with 'let', such as: let x = ..."},
 		{"an expression in parentheses", "f (a + 1) = a", 1, "expected ')', got '+' at line 1, col 6"},
+		{"another word for type", "data Color = Red | Blue", 1, "a type is defined with 'type': type Color = ..."},
+		{"another word for type after export", "x = 1\n\nexport newtype Id a = Id a", 3, "a type is defined with 'type': type Id = ..."},
 		{"no parameters", "f = \\ -> 1", 1, "fn requires at least one parameter at line 1, col 7"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
