@@ -71,11 +71,7 @@ func (p *parser) expect(kind string) error {
 		p.advance()
 		return nil
 	}
-	return &ParseError{
-		Msg:  fmt.Sprintf("expected '%s', got '%s' at line %d, col %d", kind, tok, tok.Line, tok.Col+1),
-		Line: tok.Line,
-		Col:  tok.Col,
-	}
+	return unexpected(tok, "expected '%s', got '%s'", kind, tok)
 }
 
 func (p *parser) expectIdent() (string, error) {
@@ -84,11 +80,7 @@ func (p *parser) expectIdent() (string, error) {
 		p.advance()
 		return tok.Value.(string), nil
 	}
-	return "", &ParseError{
-		Msg:  fmt.Sprintf("expected identifier, got '%s' at line %d, col %d", tok, tok.Line, tok.Col+1),
-		Line: tok.Line,
-		Col:  tok.Col,
-	}
+	return "", unexpected(tok, "expected identifier, got '%s'", tok)
 }
 
 // ---------------------------------------------------------------------------
@@ -121,7 +113,7 @@ func (p *parser) parseWithoutFields() (ast.Expr, error) {
 	case lexer.TokInt:
 		if tok.Value.(int) < 0 {
 			// Only a pattern has a number with its sign, so there would be no Int for this without the sign
-			return nil, errorAtToken(tok, "invalid integer literal: %d at line %d, col %d", uint64(math.MaxInt)+1, tok.Line, tok.Col+1)
+			return nil, unexpected(tok, "invalid integer literal: %d", uint64(math.MaxInt)+1)
 		}
 		p.advance()
 		return ast.IntLit{Value: tok.Value.(int), Line: tok.Line, At: tok.At}, nil
@@ -276,11 +268,7 @@ func (p *parser) parseWithoutFields() (ast.Expr, error) {
 		}
 		return ast.ListLit{Items: items, Line: tok.Line, At: p.since(tok)}, nil
 	default:
-		return nil, &ParseError{
-			Msg:  fmt.Sprintf("unexpected token: '%s' at line %d, col %d", tok, tok.Line, tok.Col+1),
-			Line: tok.Line,
-			Col:  tok.Col,
-		}
+		return nil, unexpected(tok, "unexpected token: '%s'", tok)
 	}
 }
 
@@ -391,11 +379,7 @@ func parseInterpolated(tokens []lexer.Token, line int) (ast.Expr, error) {
 		return nil, err
 	}
 	if tok := p.peek(); tok.Kind != lexer.TokEOF {
-		return nil, &ParseError{
-			Msg:  fmt.Sprintf("unexpected '%s' at line %d: \"${...}\" takes a single expression", tok, tok.Line),
-			Line: tok.Line,
-			Col:  tok.Col,
-		}
+		return nil, errorAtToken(tok, "unexpected '%s' at line %d: \"${...}\" takes a single expression", tok, tok.Line)
 	}
 	return expr, nil
 }
@@ -685,21 +669,16 @@ func (p *parser) parseFun() (ast.Expr, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.peek().Kind == lexer.TokMinus {
+		return nil, p.withoutParentheses()
+	}
 	if tok := p.peek(); tok.Kind != lexer.TokArrow {
-		return nil, &ParseError{
-			Msg:  fmt.Sprintf("expected parameter or '->', got '%s' at line %d, col %d", tok, tok.Line, tok.Col+1),
-			Line: tok.Line,
-			Col:  tok.Col,
-		}
+		return nil, unexpected(tok, "expected parameter or '->', got '%s'", tok)
 	}
 	arrow := p.peek()
 	p.advance() // consume '->'
 	if len(params) == 0 {
-		return nil, &ParseError{
-			Msg:  fmt.Sprintf("fn requires at least one parameter at line %d, col %d", arrow.Line, arrow.Col+1),
-			Line: arrow.Line,
-			Col:  arrow.Col,
-		}
+		return nil, unexpected(arrow, "fn requires at least one parameter")
 	}
 	// Trailing lambda: bound body by indentation so it terminates
 	// when the next token drops to/below the body's start column.
@@ -813,6 +792,9 @@ func (p *parser) parseAtomPattern() (ast.Pattern, error) {
 			if err != nil {
 				return nil, err
 			}
+			if err := p.noCons(items, tail); err != nil {
+				return nil, err
+			}
 		}
 		if err := p.expect(lexer.TokRBrack); err != nil {
 			return nil, err
@@ -826,11 +808,7 @@ func (p *parser) parseAtomPattern() (ast.Pattern, error) {
 		}
 		return tail, nil
 	}
-	return nil, &ParseError{
-		Msg:  fmt.Sprintf("expected pattern, got '%s' at line %d, col %d", tok, tok.Line, tok.Col+1),
-		Line: tok.Line,
-		Col:  tok.Col,
-	}
+	return nil, unexpected(tok, "expected pattern, got '%s'", tok)
 }
 
 func isPatternAtomStart(kind string) bool {
@@ -850,7 +828,7 @@ func (p *parser) parsePattern() (ast.Pattern, error) {
 	if err != nil {
 		return nil, err
 	}
-	return pat, p.noCons(pat)
+	return pat, p.noCons(nil, pat)
 }
 
 // parseWithoutCons parses a pattern and does not look at what comes after it.
@@ -920,11 +898,7 @@ func (p *parser) parseMatch() (ast.Expr, error) {
 
 	if p.peek().Kind != lexer.TokWhen {
 		tok := p.peek()
-		return nil, &ParseError{
-			Msg:  fmt.Sprintf("expected 'when' after match expression, got '%s' at line %d, col %d", tok, tok.Line, tok.Col+1),
-			Line: tok.Line,
-			Col:  tok.Col,
-		}
+		return nil, unexpected(tok, "expected 'when' after match expression, got '%s'", tok)
 	}
 	firstWhenCol := p.peek().Col
 	saved := p.caseArmCol
@@ -978,11 +952,7 @@ func (p *parser) parseTypeHead() (name string, params []string, err error) {
 		return "", nil, err
 	}
 	if !isUppercase(name) {
-		return "", nil, &ParseError{
-			Msg:  fmt.Sprintf("type name must start with uppercase, got '%s' at line %d, col %d", name, nameTok.Line, nameTok.Col+1),
-			Line: nameTok.Line,
-			Col:  nameTok.Col,
-		}
+		return "", nil, unexpected(nameTok, "type name must start with uppercase, got '%s'", name)
 	}
 	for tok := p.peek(); tok.Kind == lexer.TokIdent && tok.Line == nameTok.Line && !isUppercase(tok.Value.(string)); tok = p.peek() {
 		p.advance()
@@ -1224,7 +1194,7 @@ func (p *parser) parseExport() (ast.Expr, error) {
 		p.advance() // consume 'opaque'
 		if p.peek().Kind != lexer.TokType {
 			tok := p.peek()
-			return nil, &ParseError{Msg: fmt.Sprintf("expected 'type' after 'opaque' at line %d, col %d", tok.Line, tok.Col+1), Line: tok.Line, Col: tok.Col}
+			return nil, unexpected(tok, "expected 'type' after 'opaque'")
 		}
 		expr, err := p.parseTypeDecl()
 		if err != nil {
@@ -1564,11 +1534,7 @@ func (p *parser) parseTypeSigAtom() (ast.TySyntax, error) {
 		}
 		return ast.TyName{Name: name}, nil
 	default:
-		return nil, &ParseError{
-			Msg:  fmt.Sprintf("expected type, got '%s' at line %d, col %d", tok, tok.Line, tok.Col+1),
-			Line: tok.Line,
-			Col:  tok.Col,
-		}
+		return nil, unexpected(tok, "expected type, got '%s'", tok)
 	}
 }
 
@@ -1696,11 +1662,7 @@ func (p *parser) parseTest() (ast.Expr, error) {
 	p.advance() // consume 'test'
 	tok := p.peek()
 	if tok.Kind != lexer.TokString {
-		return nil, &ParseError{
-			Msg:  fmt.Sprintf("expected test name string, got '%s' at line %d, col %d", tok, tok.Line, tok.Col+1),
-			Line: tok.Line,
-			Col:  tok.Col,
-		}
+		return nil, unexpected(tok, "expected test name string, got '%s'", tok)
 	}
 	name := tok.Value.(string)
 	p.advance()

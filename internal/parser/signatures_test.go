@@ -78,6 +78,8 @@ func TestLocalSignatures(t *testing.T) {
 			[]string{"a : Int -> Int", "b : Int -> Int"}},
 		{"and without a signature", "f =\n    let rec\n        a : Int -> Int\n        a n = b n\n    and b n = a n\n    in 1", []string{"a : Int -> Int"}},
 		{"only after and", "f =\n    let rec a n = b n\n    and\n        b : Int -> Int\n        b n = a n\n    in 1", []string{"b : Int -> Int"}},
+		{"only after and, with another definition below", "f =\n    let rec a y = c y 1\n    and\n        b : Int -> Int\n        b y = y\n    and c y z = g\n        (b y)\n        z\n    in 1", []string{"b : Int -> Int"}},
+		{"only after and, with a negative number below", "f =\n    let rec a y = c y 1\n    and\n        b : Int -> Int\n        b y = y\n    and c y z = y\n        -1\n    in 1", []string{"b : Int -> Int"}},
 		{"let rec in a test", "test \"t\" =\n    let rec\n        go : Int -> Int\n        go n = go n\n    assert go 1 == 1", []string{"go : Int -> Int"}},
 		{"a let in a test", "test \"t\" =\n    let\n        x : Int\n        x = 1\n    in assert x == 1", []string{"x : Int"}},
 		{"let rec at the top level", "let rec\n    go : Int -> Int\n    go n = go n\n", []string{"go : Int -> Int"}},
@@ -96,6 +98,8 @@ func TestMistakesInLocalSignatures(t *testing.T) {
 		both      = "a signature has a line of its own, right above the definition: both go below the "
 		equals    = "a signature has a line of its own: write 'x : ...', and 'x = ...' in the next line, in the same column"
 		noDef     = "there is a signature for 'x', but no definition right below it"
+		right     = "the lines of a let have to be further to the right than the 'let'"
+		empty     = "this let is empty: write a definition after it, or something to do"
 		inTest    = "a signature in a test stands in a let that has an 'in', below the 'let' and right above the definition"
 	)
 	defines := func(what string) string {
@@ -151,6 +155,13 @@ func TestMistakesInLocalSignatures(t *testing.T) {
 		{"let rec without a definition", "f =\n    let rec\n        x : Int\n    in x", 3, noDef},
 		{"let rec with a pattern", "f =\n    let rec\n        x : Int\n        (x, y) = 1\n    in x", 3, onlyNames + ", not a pattern"},
 		{"let rec twice", "f =\n    let rec\n        x : Int\n        x : Int\n        x n = 1\n    in x", 4, "'x' has two signatures"},
+		{"let rec without and below and", "f =\n    let rec a y = 1\n    and\n        x : Int -> Int\n        x n = 1\n        z n = 1\n    in x", 6,
+			"after 'let rec', there can only be definitions with 'and' between them. This line goes into a let of its own, after 'in'"},
+		{"below the let, in its column", "f x =\n    let\n    g : Int -> Int\n    g y = y\n    in g x", 3, right},
+		{"below the let, left of it", "f = let\n    g : Int -> Int\n    g y = y\n    in g x", 2, right},
+		{"at the top level, below a let that has nothing", "f x =\n    let\n\ng : Int -> Int\ng y = y\n", 2, empty},
+		{"in a let, below another one that has nothing", "f x =\n    let\n        a =\n            let\n        g : Int -> Int\n        g y = y\n    in 1", 4, empty},
+		{"a declaration for each target", lines("platform x : Int", "x = 1"), 3, "'platform' can only stand at the top level of a module"},
 		{"let rec without and", "f =\n    let rec\n        y : Int -> Int\n        y n = 1\n        x : Int -> Int\n        x n = 1\n    in x", 5,
 			"after 'let rec', there can only be definitions with 'and' between them. This line goes into a let of its own, after 'in'"},
 		{"in a test", "test \"t\" =\n    x : Int\n    let x = 1\n    assert x == 1", 2, inTest},

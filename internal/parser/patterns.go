@@ -1,6 +1,8 @@
 package parser
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
@@ -38,7 +40,7 @@ func (p *parser) parseItemPattern() (ast.Pattern, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := p.noCons(pat); err != nil {
+	if err := p.noCons(nil, pat); err != nil {
 		return nil, err
 	}
 	what := ""
@@ -59,14 +61,14 @@ func (p *parser) parseItemPattern() (ast.Pattern, error) {
 // mostInAdvice is how long a pattern can be for an error to show it as it has to be written.
 const mostInAdvice = 50
 
-// noCons is the error for h :: t, where the first part has been parsed.
-func (p *parser) noCons(first ast.Pattern) error {
+// noCons is the error for h :: t, where the first part has been parsed. In [a | h :: t], a is before it.
+func (p *parser) noCons(before []ast.Pattern, first ast.Pattern) error {
 	cons := p.peek()
 	if cons.Kind != lexer.TokColonColon {
 		return nil
 	}
 	advice := "[first | rest]"
-	items, more := []ast.Pattern{first}, true
+	items, more := append(slices.Clone(before), first), true
 	for more && p.peek().Kind == lexer.TokColonColon {
 		p.advance()
 		next, err := p.parseWithoutCons()
@@ -107,35 +109,74 @@ func (p *parser) isRecordAfter(args []ast.Pattern) bool {
 // argumentWithoutParentheses is the error for Just -1 and Just Task { ... }. What comes before the - or the brace
 // has been parsed, and last is where the last argument starts.
 func (p *parser) argumentWithoutParentheses(name string, args []ast.Pattern, last lexer.Token) error {
-	at, what, advice := p.peek(), "a negative number", ""
-	if at.Kind == lexer.TokLBrace {
+	at, what, isRecord := p.peek(), "a negative number", p.peek().Kind == lexer.TokLBrace
+	if isRecord {
 		at, what = last, "a record"
-		advice = name + " (" + args[len(args)-1].(ast.PCtor).Name + " { ... })"
 	}
+	needs := func(advice string) error { return errorAtToken(at, "%s needs parentheses here: %s", what, advice) }
+
+	args, part, err := p.parseWithParentheses(args)
+	if err != nil && !isRecord {
+		return err
+	}
+	if before := nameAtEnd(args[:len(args)-1]); before != "" {
+		return needs(fmt.Sprintf("%s. If it belongs to %s, write (%s %s)", part, before, before, part))
+	}
+	short := name + " " + part
 	// The other arguments can have the same mistake
-	for {
-		var arg ast.Pattern
-		var err error
-		switch next := p.peek(); {
-		case next.Kind == lexer.TokMinus:
-			arg, err = p.parseNegativePattern()
-		case p.isRecordAfter(args):
-			record := args[len(args)-1].(ast.PCtor)
-			args = args[:len(args)-1]
-			arg, err = p.parseRecordPattern(record.Name, next)
-		case isPatternAtomStart(next.Kind):
-			arg, err = p.parseAtomPattern()
-		default:
-			if text := ast.PatternText(ast.PCtor{Name: name, Args: args}); advice == "" || len(text) <= mostInAdvice {
-				advice = text
+	for err == nil {
+		switch {
+		case p.peek().Kind == lexer.TokMinus || p.isRecordAfter(args):
+			if args, _, err = p.parseWithParentheses(args); nameAtEnd(args[:len(args)-1]) != "" {
+				return needs(part)
 			}
-			return errorAtToken(at, "%s needs parentheses here: %s", what, advice)
+		case isPatternAtomStart(p.peek().Kind):
+			var arg ast.Pattern
+			arg, err = p.parseAtomPattern()
+			args = append(args, arg)
+		default:
+			if text := ast.PatternText(ast.PCtor{Name: name, Args: args}); !isRecord || len(text) <= mostInAdvice {
+				return needs(text)
+			}
+			return needs(short)
 		}
-		if err != nil && advice == "" {
-			return err
-		} else if err != nil {
-			return errorAtToken(at, "%s needs parentheses here: %s", what, advice)
-		}
-		args = append(args, arg)
 	}
+	if !isRecord {
+		return err
+	}
+	return needs(short)
+}
+
+// parseWithParentheses parses an argument that needs parentheses and has none: a negative number, or a record of which
+// the name is the last one in args. It returns the arguments with this one at the end, and how to write it.
+func (p *parser) parseWithParentheses(args []ast.Pattern) ([]ast.Pattern, string, error) {
+	if p.peek().Kind == lexer.TokMinus {
+		number, err := p.parseNegativePattern()
+		if err != nil {
+			return append(args, nil), "", err
+		}
+		return append(args, number), "(" + ast.PatternText(number) + ")", nil
+	}
+	last := len(args) - 1
+	name := args[last].(ast.PCtor).Name
+	record, err := p.parseRecordPattern(name, p.peek())
+	args = append(args[:last], record)
+	if err == nil {
+		if text := ast.PatternPart(record); len(text) <= mostInAdvice {
+			return args, text, nil
+		}
+	}
+	return args, "(" + name + " { ... })", err
+}
+
+// nameAtEnd returns the constructor that the last pattern consists of, or "". Only its type says whether it takes what
+// comes next, as in Just Just -1, or not, as in Pair Nothing -1.
+func nameAtEnd(pats []ast.Pattern) string {
+	if len(pats) == 0 {
+		return ""
+	}
+	if ctor, ok := pats[len(pats)-1].(ast.PCtor); ok && len(ctor.Args) == 0 {
+		return ctor.Name
+	}
+	return ""
 }

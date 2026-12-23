@@ -107,7 +107,22 @@ func (p *parser) isArrow(i int) bool {
 }
 
 func errorAtToken(tok lexer.Token, format string, args ...any) error {
-	return &ParseError{Msg: fmt.Sprintf(format, args...), Line: tok.Line, Col: tok.Col}
+	line, col := placeOf(tok)
+	return &ParseError{Msg: fmt.Sprintf(format, args...), Line: line, Col: col}
+}
+
+// unexpected is the error for a token that cannot stand where it does. The message ends with the place.
+func unexpected(tok lexer.Token, format string, args ...any) error {
+	line, col := placeOf(tok)
+	return errorAtToken(tok, "%s at line %d, col %d", fmt.Sprintf(format, args...), line, col+1)
+}
+
+// placeOf returns the line and the column of a token, which starts at 0. Token.Col counts from the brace in "${...}".
+func placeOf(tok lexer.Token) (line, col int) {
+	if tok.At.Line == 0 {
+		return tok.Line, tok.Col
+	}
+	return int(tok.At.Line), int(tok.At.Col) - 1
 }
 
 // arrowWithoutLet is the error for a line x <- e outside of a let, which starts here.
@@ -260,6 +275,8 @@ func (p *parser) parseLocalSignature(col int, nextTo string) (*ast.TypeAnnotatio
 	switch {
 	case name == "_":
 		return nil, errorAtToken(start, "only a name can have a signature, and _ is none")
+	case name == "platform" && sign.Kind == lexer.TokIdent && p.tokens[p.pos+2].Kind == lexer.TokColon:
+		return nil, errorAtToken(start, "'platform' can only stand at the top level of a module")
 	case sign.Kind != lexer.TokColon:
 		return nil, errorAtToken(start, "only a name can have a signature. Its parameters come in the definition below: write '%s : ...'", name)
 	case nextTo != "":
@@ -418,11 +435,17 @@ func (p *parser) parseLet() (ast.Expr, error) {
 	case next.Line > letTok.Line && next.Col > letTok.Col && canStartLine(next.Kind):
 		return p.parseLetBlock(letTok)
 	case !canStartLine(next.Kind):
-		return nil, errorAtToken(letTok, "this let is empty: write a definition after it, or something to do")
+		return nil, errorAtToken(letTok, emptyLet)
 	}
 
 	// What belongs to the line has to be further right than the 'let'
 	saved := p.caseArmCol
+	if kind, _ := p.leftSide(letTok.Col); kind == signatureLine && next.Line > letTok.Line {
+		if next.Col < letTok.Col && next.Col <= max(saved, 0) { // it belongs to something around the let
+			return nil, errorAtToken(letTok, emptyLet)
+		}
+		return nil, errorAtToken(next, linesLeftOfLet)
+	}
 	p.caseArmCol = max(saved, letTok.Col)
 	line, err := p.parseLetLine(letTok.Col, false)
 	p.caseArmCol = saved
@@ -451,7 +474,7 @@ func (p *parser) afterOneLine(letTok lexer.Token, line letLine) error {
 		return errorAtToken(next, strayEquals)
 	}
 	if line.start.Line > letTok.Line && next.Line > line.start.Line && next.Col == line.start.Col && canStartLine(next.Kind) {
-		return errorAtToken(line.start, "the lines of a let have to be further to the right than the 'let'")
+		return errorAtToken(line.start, linesLeftOfLet)
 	}
 	return nil
 }
@@ -459,6 +482,8 @@ func (p *parser) afterOneLine(letTok lexer.Token, line letLine) error {
 const (
 	strayEquals    = "'=' cannot stand here. On its left side in a let, there can be a name, a name with parameters, a record or a pattern in parentheses"
 	tooFarRight    = "this line is further to the right than the start of the line above it, so it belongs to that one. All lines of a let start in the same column"
+	emptyLet       = "this let is empty: write a definition after it, or something to do"
+	linesLeftOfLet = "the lines of a let have to be further to the right than the 'let'"
 	linesNextToLet = "only one line can stand next to a let. If there are more, all of them go below the 'let', further to the right than it"
 
 	paramsInOneLine     = "all parameters of '%s' have to start in the line of its name"
@@ -477,8 +502,9 @@ func (p *parser) startOfLine() lexer.Token {
 // parseLetRec parses let rec f = ... and g = ...
 func (p *parser) parseLetRec(letTok lexer.Token) (ast.Expr, error) {
 	var bindings []ast.LetRecBinding
-	// If the first definition is below the let, no other line can start in its column
-	col := letTok.Col
+	// If the first definition is below the let, no other line can start in its column. If one has a signature, no other line
+	// can start in the column of both. That goes for what belongs to this one only
+	col, own := letTok.Col, 0
 	if rec, name := p.peek(), p.tokens[p.pos+1]; rec.Line > letTok.Line {
 		col = max(col, rec.Col)
 	} else if name.Line > rec.Line {
@@ -488,6 +514,7 @@ func (p *parser) parseLetRec(letTok lexer.Token) (ast.Expr, error) {
 		keyword := p.peek()
 		p.advance() // consume 'rec' or 'and'
 		done := p.startsLine()
+		own = col
 		var signature *ast.TypeAnnotation
 		if kind, _ := p.leftSide(p.peek().Col); kind == signatureLine {
 			nextTo := ""
@@ -496,7 +523,7 @@ func (p *parser) parseLetRec(letTok lexer.Token) (ast.Expr, error) {
 			} else if p.peek().Line == keyword.Line {
 				nextTo = "'and'"
 			}
-			col = max(col, p.peek().Col)
+			own = max(col, p.peek().Col)
 			var err error
 			if signature, err = p.parseLocalSignature(p.peek().Col, nextTo); err != nil {
 				return nil, err
@@ -515,7 +542,7 @@ func (p *parser) parseLetRec(letTok lexer.Token) (ast.Expr, error) {
 			return nil, err
 		}
 		saved := p.caseArmCol
-		p.caseArmCol = max(saved, col)
+		p.caseArmCol = max(saved, own)
 		body, err := p.parseExpr()
 		p.caseArmCol = saved
 		done()
@@ -528,7 +555,7 @@ func (p *parser) parseLetRec(letTok lexer.Token) (ast.Expr, error) {
 		}
 		bindings = append(bindings, ast.LetRecBinding{Name: name, NameAt: nameTok.At, Signature: signature, Body: p.function(params, body, line), Line: line})
 	}
-	if next := p.peek(); next.Line > letTok.Line && next.Col == col && col > letTok.Col && canStartLine(next.Kind) {
+	if next := p.peek(); next.Line > letTok.Line && next.Col == own && own > letTok.Col && canStartLine(next.Kind) {
 		return nil, errorAtToken(next, "after 'let rec', there can only be definitions with 'and' between them. This line goes into a let of its own, after 'in'")
 	}
 	rest, err := p.parseLetContinuation()

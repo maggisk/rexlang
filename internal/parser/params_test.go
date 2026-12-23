@@ -202,6 +202,9 @@ func TestMistakesInParameters(t *testing.T) {
 		{"an expression in parentheses", "f (a + 1) = a", 1, "expected ')', got '+' at line 1, col 6"},
 		{"another word for type", "data Color = Red | Blue", 1, "a type is defined with 'type': type Color = ..."},
 		{"another word for type after export", "x = 1\n\nexport newtype Id a = Id a", 3, "a type is defined with 'type': type Id = ..."},
+		{"a negative number", "f = \\-1 -> 2", 1, notEvery("-1")},
+		{"a negative number after a name", "f = \\x -1.5 -> 2", 1, notEvery("-1.5")},
+		{"a minus", "f = \\-x -> 2", 1, "in a pattern, '-' can only stand directly before a number, such as -1"},
 		{"no parameters", "f = \\ -> 1", 1, "fn requires at least one parameter at line 1, col 7"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

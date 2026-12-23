@@ -70,6 +70,13 @@ func TestMistakesInPatterns(t *testing.T) {
 		{"[Just -1]", "a negative number needs parentheses here: Just (-1)"},
 		{"T { a = Just -1 }", "a negative number needs parentheses here: Just (-1)"},
 		{"- 1", "3:14 a negative number has no space after the '-': -1"},
+		{"Just Just -1", "3:24 a negative number needs parentheses here: (-1). If it belongs to Just, write (Just (-1))"},
+		{"Pair Nothing -1", "a negative number needs parentheses here: (-1). If it belongs to Nothing, write (Nothing (-1))"},
+		{"Pair -1 Just -2", "3:19 a negative number needs parentheses here: (-1)"},
+		{"Just Just Task { a = 1 }", "3:24 a record needs parentheses here: (Task { a = 1 }). If it belongs to Just, write (Just (Task { a = 1 }))"},
+		{"[a | b :: c]", list + "[a, b | c], not with '::'"},
+		{"[a, b | c :: d :: e]", list + "[a, b, c, d | e], not with '::'"},
+		{"[a | b :: []]", list + "[a, b], not with '::'"},
 		{"Just - 1", "a negative number has no space after the '-': -1"},
 		{"(- 1.5, x)", "a negative number has no space after the '-': -1.5"},
 		{"-x", "3:14 in a pattern, '-' can only stand directly before a number, such as -1"},
@@ -121,5 +128,26 @@ func TestMistakesInPatterns(t *testing.T) {
 	}
 	if _, err := patternOf("- 9223372036854775808"); err == nil {
 		t.Error("no error for a space before the smallest Int")
+	}
+}
+
+// Errors inside of "${...}" stand where the mistake is, and not where the braces begin.
+func TestPlacesOfErrorsInStrings(t *testing.T) {
+	for _, tt := range []struct{ code, want string }{
+		{"f x = \"abc ${1 + -9223372036854775808}\"", "1:19 invalid integer literal: 9223372036854775808 at line 1, col 19"},
+		{"f x = \"abc ${(x }\"", "expected ')', got 'eof'"},
+		{"f x = \"abc ${x )}\"", "1:16 unexpected ')' at line 1: \"${...}\" takes a single expression"},
+		{"f x = \"abc ${g [x )}\"", "1:19 expected ']', got ')' at line 1, col 19"},
+		{"f x = \"\"\"\n  abc ${g [x )}\"\"\"", "2:14 expected ']', got ')' at line 2, col 14"},
+	} {
+		_, err := Parse(tt.code)
+		var wrong *ParseError
+		if !errors.As(err, &wrong) {
+			t.Errorf("%s: %v", tt.code, err)
+			continue
+		}
+		if got := fmt.Sprintf("%d:%d %s", wrong.Line, wrong.Col+1, wrong.Msg); !strings.Contains(got, tt.want) {
+			t.Errorf("%s\ngives %s\nwant  %s", tt.code, got, tt.want)
+		}
 	}
 }
