@@ -46,14 +46,12 @@ rngFromSystem _ = rngMake (systemSeed ())
 
 -- Xorshift32 step
 step : Rng -> (Int, Rng)
-step rng =
-    match rng
-        when Rng state ->
-            let
-                s1 = mask32 (bitXor state (shiftLeft state 13))
-                s2 = mask32 (bitXor s1 (shiftRight s1 17))
-                s3 = mask32 (bitXor s2 (shiftLeft s2 5))
-            in (s3, Rng s3)
+step (Rng state) =
+    let
+        s1 = mask32 (bitXor state (shiftLeft state 13))
+        s2 = mask32 (bitXor s1 (shiftRight s1 17))
+        s3 = mask32 (bitXor s2 (shiftLeft s2 5))
+    in (s3, Rng s3)
 
 test "deterministic sequence" =
     let rng = rngMake 42
@@ -194,14 +192,10 @@ test "randomBool works" =
 export
 shuffle : [a] -> [a]
 shuffle lst =
-    let
-        number pair = let (n, _) = pair in n
-        element pair = let (_, x) = pair in x
-    in
     lst
         |> map (\x -> (randomFloat (), x))
-        |> sortBy number
-        |> map element
+        |> sortBy (\(number, _) -> number)
+        |> map (\(_, x) -> x)
 
 test "shuffle preserves length" =
     let original = [1, 2, 3, 4, 5]

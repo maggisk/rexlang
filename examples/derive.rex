@@ -79,10 +79,7 @@ test "for any type" =
 type Money = Cents Int
 
 impl Show Money where
-    show money =
-        match money
-            when Cents n ->
-                "${n / 100}.${n / 10 % 10}${n % 10} EUR"
+    show (Cents n) = "${n / 100}.${n / 10 % 10}${n % 10} EUR"
 
 type Offer = { name : String, price : Money }
 
@@ -95,10 +92,7 @@ test "an impl of your own" =
 type Color = Hex String
 
 impl Encode Color where
-    encode color =
-        match color
-            when Hex digits ->
-                JStr ("#" ++ digits)
+    encode (Hex digits) = JStr ("#" ++ digits)
 
 impl Decode Color where
     decoder =

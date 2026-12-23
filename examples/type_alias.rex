@@ -16,10 +16,7 @@ isPositive n = n > 0
 type alias Pair a b = (a, b)
 
 swap : Pair a b -> Pair b a
-swap p =
-    match p
-        when (a, b) ->
-            (b, a)
+swap (a, b) = (b, a)
 
 -- Alias for list type
 type alias IntList = [Int]

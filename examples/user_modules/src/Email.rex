@@ -9,7 +9,4 @@ make s = Email s
 
 export
 toString : Email -> String
-toString e =
-    match e
-        when Email s ->
-            s
+toString (Email s) = s

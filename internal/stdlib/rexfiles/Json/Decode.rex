@@ -35,10 +35,7 @@ export type Decoder a = Decoder (Json -> Result a DecodeError)
 -- | Run a decoder on a Json value.
 export
 run : Decoder a -> Json -> Result a DecodeError
-run decoder json =
-    match decoder
-        when Decoder f ->
-            f json
+run (Decoder f) json = f json
 
 
 -- | Parse a JSON string and run a decoder on the result.
@@ -762,14 +759,12 @@ nth i items =
                 nth (i - 1) t
 
 decodePart : String -> Decoder a -> Json -> (a -> b) -> Result b DecodeError
-decodePart key part value make =
-    match part
-        when Decoder f ->
-            match f value
-                when Ok x ->
-                    Ok (make x)
-                when Err e ->
-                    Err ({ e | path = key :: e.path })
+decodePart key (Decoder f) value make =
+    match f value
+        when Ok x ->
+            Ok (make x)
+        when Err e ->
+            Err ({ e | path = key :: e.path })
 
 -- | Start with the parts of a tuple, if it is an array with so many elements.
 exactly : Int -> Json -> a -> Result a DecodeError

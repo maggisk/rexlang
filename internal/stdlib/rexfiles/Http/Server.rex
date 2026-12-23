@@ -119,10 +119,8 @@ findPair key pairs =
 
 export
 getHeader : String -> Request -> Maybe String
-getHeader name req =
-    match req
-        when Request { headers = hs } ->
-            findPair name hs
+getHeader name (Request { headers = hs }) =
+    findPair name hs
 
 test "getHeader found" =
     let req = Request { method = "GET", path = "/", headers = [("Host", "example.com")], body = "", query = [] }
@@ -135,10 +133,8 @@ test "getHeader not found" =
 
 export
 getQuery : String -> Request -> Maybe String
-getQuery name req =
-    match req
-        when Request { query = qs } ->
-            findPair name qs
+getQuery name (Request { query = qs }) =
+    findPair name qs
 
 test "getQuery found" =
     let req = Request { method = "GET", path = "/", headers = [], body = "", query = [("page", "2")] }

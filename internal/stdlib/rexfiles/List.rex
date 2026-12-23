@@ -538,7 +538,7 @@ zip lst1 lst2 =
 test "zip" =
     let pairs = zip [1, 2, 3] [4, 5, 6]
     assert (length pairs == 3)
-    assert (pairs |> foldl (\acc pair -> let (a, b) = pair in acc + a + b) 0 == 21)
+    assert (pairs |> foldl (\acc (a, b) -> acc + a + b) 0 == 21)
 
 
 -- | Combine two lists element-wise with a function.

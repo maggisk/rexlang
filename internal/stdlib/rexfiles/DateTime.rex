@@ -510,19 +510,13 @@ test "parse dates that do not exist" =
 -- | Extract epoch milliseconds from an Instant.
 export
 toMillis : Instant -> Int
-toMillis instant =
-    match instant
-        when Instant ms ->
-            ms
+toMillis (Instant ms) = ms
 
 
 -- | Decompose an Instant into date/time parts (UTC).
 export
 toParts : Instant -> DateTimeParts
-toParts instant =
-    match instant
-        when Instant ms ->
-            millisToParts ms 0
+toParts (Instant ms) = millisToParts ms 0
 
 test "toParts epoch" =
     let p = toParts (fromMillis 0)
@@ -539,20 +533,16 @@ test "toParts epoch" =
 -- summer has summer time.
 export
 toLocalParts : Instant -> DateTimeParts
-toLocalParts instant =
-    match instant
-        when Instant ms ->
-            millisToParts ms (dateTimeUtcOffset ms)
+toLocalParts (Instant ms) =
+    millisToParts ms (dateTimeUtcOffset ms)
 
 
 -- | Format an Instant using a format pattern (UTC).
 -- Supported tokens: YYYY, MM, DD, HH, mm, ss, SSS.
 export
 format : String -> Instant -> String
-format fmt instant =
-    match instant
-        when Instant ms ->
-            formatParts fmt (millisToParts ms 0)
+format fmt (Instant ms) =
+    formatParts fmt (millisToParts ms 0)
 
 test "format ISO" =
     let i = fromMillis 0
@@ -573,10 +563,8 @@ test "format known date" =
 -- | Format an Instant using a format pattern (local timezone).
 export
 formatLocal : String -> Instant -> String
-formatLocal fmt instant =
-    match instant
-        when Instant ms ->
-            formatParts fmt (millisToParts ms (dateTimeUtcOffset ms))
+formatLocal fmt (Instant ms) =
+    formatParts fmt (millisToParts ms (dateTimeUtcOffset ms))
 
 
 -- # Weekday
@@ -584,34 +572,32 @@ formatLocal fmt instant =
 -- | Get the day of the week for an Instant (UTC).
 export
 weekday : Instant -> Weekday
-weekday instant =
-    match instant
-        when Instant ms ->
-            let
-                -- Handle negative millis (dates before epoch) correctly
-                epochDays =
-                    if ms >= 0 then
-                        ms / 86400000
-                    else
-                        (ms - 86399999) / 86400000
-                -- Jan 1 1970 was Thursday; Monday = 0
-                dow = ((epochDays + 3) % 7 + 7) % 7
-            in
-            match dow
-                when 0 ->
-                    Monday
-                when 1 ->
-                    Tuesday
-                when 2 ->
-                    Wednesday
-                when 3 ->
-                    Thursday
-                when 4 ->
-                    Friday
-                when 5 ->
-                    Saturday
-                when _ ->
-                    Sunday
+weekday (Instant ms) =
+    let
+        -- Handle negative millis (dates before epoch) correctly
+        epochDays =
+            if ms >= 0 then
+                ms / 86400000
+            else
+                (ms - 86399999) / 86400000
+        -- Jan 1 1970 was Thursday; Monday = 0
+        dow = ((epochDays + 3) % 7 + 7) % 7
+    in
+    match dow
+        when 0 ->
+            Monday
+        when 1 ->
+            Tuesday
+        when 2 ->
+            Wednesday
+        when 3 ->
+            Thursday
+        when 4 ->
+            Friday
+        when 5 ->
+            Saturday
+        when _ ->
+            Sunday
 
 test "weekday epoch is Thursday" =
     assert weekday (fromMillis 0) == Thursday
@@ -668,18 +654,12 @@ test "duration constructors" =
 -- | Extract the total milliseconds from a Duration.
 export
 toMilliseconds : Duration -> Int
-toMilliseconds d =
-    match d
-        when Duration ms ->
-            ms
+toMilliseconds (Duration ms) = ms
 
 -- | Convert a Duration to total seconds (truncated).
 export
 toSeconds : Duration -> Int
-toSeconds d =
-    match d
-        when Duration ms ->
-            ms / 1000
+toSeconds (Duration ms) = ms / 1000
 
 
 -- # Instant arithmetic
@@ -739,16 +719,11 @@ test "diff instants" =
 -- Equality and order are derived, and so is everything for Weekday.
 
 impl Show Instant where
-    show instant =
-        match instant
-            when Instant ms ->
-                formatParts "YYYY-MM-DDTHH:mm:ss" (millisToParts ms 0)
+    show (Instant ms) =
+        formatParts "YYYY-MM-DDTHH:mm:ss" (millisToParts ms 0)
 
 impl Show Duration where
-    show d =
-        match d
-            when Duration ms ->
-                "${ms}ms"
+    show (Duration ms) = "${ms}ms"
 
 -- | As JSON, both are a number of milliseconds.
 impl Encode Instant where

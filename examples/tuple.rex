@@ -1,16 +1,10 @@
--- Tuple type and let destructuring
+-- Tuples, and patterns as parameters and in a let
 
-swap pair =
-    let (a, b) = pair
-    in (b, a)
+swap (a, b) = (b, a)
 
-fst pair =
-    let (a, _) = pair
-    in a
+fst (a, _) = a
 
-snd pair =
-    let (_, b) = pair
-    in b
+snd (_, b) = b
 
 test "swap" =
     assert (swap (1, 2) == (2, 1))
