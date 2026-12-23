@@ -173,7 +173,7 @@ isEven n = if n == 0 then true else isOdd (n - 1)
 isOdd n = if n == 0 then false else isEven (n - 1)
 ```
 
-`let (low, high) = (1, 10)` takes a tuple apart, at the top level too. A record needs parentheses: `let (Person { name = n }) = alice`.
+`let (low, high) = (1, 10)` takes a tuple apart, at the top level too. So does `let Person { name = n } = alice` with a record. Other constructors need parentheses: `let (Card n) = card`.
 
 Otherwise no `let` is needed at the top level — just `name params = body`. Self-recursion and mutual recursion are handled automatically. Definition order doesn't matter. Only functions can use each other in a circle; a constant that needs itself, as in `x = x + 1`, is an error.
 
@@ -817,7 +817,7 @@ Some things that one would expect to work are syntax errors, and the message doe
 | `when [Just n \| rest] ->`, `when [Task { done = true } \| rest] ->` | `when [(Just n) \| rest] ->`, `when [(Task { done = true }) \| rest] ->` |
 | `when first :: rest ->` | `when [first \| rest] ->` |
 | `when Just -1 ->` | `when Just (-1) ->`, as in an expression. In a tuple, a list or a field, `-1` needs no parentheses |
-| `let Task { name = n } = task` | `let (Task { name = n }) = task` |
+| `let Card n = card` | `let (Card n) = card`. Only a record needs no parentheses |
 | `\Task { name = n } -> n`, `owner Task { name = n } = n` | `\(Task { name = n }) -> n`, `owner (Task { name = n }) = n` |
 | `x<-1` at the start of a line of a `let` or a test | `x < -1`. There, `<-` takes a value out of a `Result`. Everywhere else, `x<-1` compares |
 | a definition in a `let` with parameters in the next line | all parameters in the line of the name, or it looks like a call with a definition below it |
@@ -946,6 +946,7 @@ A function gives the same in a native program and in a browser, but for what com
 | `examples/tagged_template_html.rex` | A tagged template that escapes HTML |
 | `examples/number_literals.rex` | Hex, octal, binary literals, underscores and exponents |
 | `examples/let_block.rex` | Let-blocks with multiple bindings |
+| `examples/let_records.rex` | Taking records apart in a `let` |
 | `examples/let_lines.rex` | Lines of a `let` that only do something, and `<-` for `Result` and `Maybe` |
 | `examples/forward_ref.rex` | Forward references between top-level bindings |
 | `examples/testing.rex` | Built-in test framework |

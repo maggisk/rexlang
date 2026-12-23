@@ -27,8 +27,8 @@ type lineKind int
 
 const (
 	effectLine     lineKind = iota // e
-	definitionLine                 // name params = e, (pattern) = e
-	arrowLine                      // name <- e, (pattern) <- e
+	definitionLine                 // name params = e, (pattern) = e, Task { ... } = e
+	arrowLine                      // name <- e, (pattern) <- e, Task { ... } <- e
 )
 
 // sign returns what stands between the two sides of a line.
@@ -188,6 +188,10 @@ func (p *parser) parseLetLine(col int, block bool) (letLine, error) {
 		if params, err = p.parseParams(&line.start); err != nil {
 			return line, err
 		}
+	case p.isRecordStart():
+		if line.pat, err = p.parsePattern(); err != nil {
+			return line, err
+		}
 	case p.isPatternStart(line.start):
 		return line, errorAtToken(line.start, "a pattern in a let has to be in parentheses: (...) %s ...", line.kind.sign())
 	}
@@ -205,7 +209,7 @@ func (p *parser) parseLetLine(col int, block bool) (letLine, error) {
 	} else if sign.Kind == lexer.TokEq {
 		p.advance()
 	} else {
-		return line, errorAtToken(line.start, "only a name, a name with parameters or a pattern in parentheses can stand on the left side here")
+		return line, errorAtToken(line.start, "only a name, a name with parameters, a record or a pattern in parentheses can stand on the left side here")
 	}
 
 	next := p.peek()
@@ -283,6 +287,20 @@ func (p *parser) isPatternStart(tok lexer.Token) bool {
 	return isPatternAtomStart(tok.Kind) && (tok.Kind != lexer.TokIdent || isUppercase(tok.Value.(string)))
 }
 
+// isRecordStart reports whether the name of a type and a brace come next: Task { or A.Task {
+func (p *parser) isRecordStart() bool {
+	for i := p.pos; i+1 < len(p.tokens); i += 2 {
+		name, next := p.tokens[i], p.tokens[i+1]
+		if name.Kind != lexer.TokIdent || !isUppercase(name.Value.(string)) {
+			return false
+		}
+		if next.Kind != lexer.TokDot {
+			return next.Kind == lexer.TokLBrace
+		}
+	}
+	return false
+}
+
 // ---------------------------------------------------------------------------
 // Let
 // ---------------------------------------------------------------------------
@@ -336,7 +354,7 @@ func (p *parser) afterOneLine(letTok lexer.Token, line letLine) error {
 }
 
 const (
-	strayEquals    = "'=' cannot stand here. On its left side in a let, there can be a name, a name with parameters or a pattern in parentheses"
+	strayEquals    = "'=' cannot stand here. On its left side in a let, there can be a name, a name with parameters, a record or a pattern in parentheses"
 	tooFarRight    = "this line is further to the right than the start of the line above it, so it belongs to that one. All lines of a let start in the same column"
 	linesNextToLet = "only one line can stand next to a let. If there are more, all of them go below the 'let', further to the right than it"
 

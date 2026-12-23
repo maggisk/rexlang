@@ -53,6 +53,13 @@ func TestLinesOfLet(t *testing.T) {
 		{"f = let _ <- g y in x", "[] <- g y; in x"},
 		{"f = let (a, b) <- g y in x", "[a b] <- g y; in x"},
 		{"f = let (Task { name = n }) <- g y in x", "[n] <- g y; in x"},
+		{"f = let Task { name = n } = task in n", "[n] = task; in n"},
+		{"f = let Task { name = n } <- g y in n", "[n] <- g y; in n"},
+		{"f = let A.Task { name = n, owner = A.Person { name = m } } = task in n", "[n m] = task; in n"},
+		{"f = let Task { } = task in n", "[] = task; in n"},
+		{"f =\n    let\n        g Task { a = 1 }\n        Task {\n            name = n,\n        size = Size { width = w }\n        } = task\n            |> g\n        Task { name = m } <- task\n        Task { name = 1 } == n\n        Task { name = 1 } |> g\n        Task { name = 1 } < -1\n    in n",
+			"do g Task { a = 1 }; [n w] = task |> g; [m] <- task; do Task { name = 1 } == n; do Task { name = 1 } |> g; do Task { name = 1 } < -1; in n"},
+		{"f =\n    let\n        Task { a = 1 }\n        b = 1\n    in n", "do Task { a = 1 }; b = 1; in n"},
 		{"f =\n    let\n        a = 1\n        -2 |> g\n        b = a\n            -1\n        c = a\n        - 1\n    in b", "a = 1; do -2 |> g; b = a -1; c = a - 1; in b"},
 		{"f =\n    let\n        a = g (b\n        -1) [b\n        -1] (b,\n        -1)\n        g { r | a = b\n        -1 }\n        g (let\n            b\n            -1\n            in 2)\n        -1\n    in b",
 			"a = g (b -1) [b -1] (b, -1); do g { r | a = b -1 }; do g (let b -1 in 2); do -1; in b"},
@@ -148,6 +155,7 @@ func TestMistakesInLet(t *testing.T) {
 		belowRec      = "after 'let rec', there can only be definitions with 'and' between them. This line goes into a let of its own, after 'in'"
 		noIn          = "this let has no 'in': write 'in' below its lines, and then what the let gives"
 		inOrLine      = "there should be an 'in' before this, or it is a line of the let above and has to start in the same column as the others"
+		leftSides     = "only a name, a name with parameters, a record or a pattern in parentheses can stand on the left side here"
 		parentheses   = "a pattern in a let has to be in parentheses: (...) = ..."
 		noArrowInTest = "'<-' cannot be used in a test without a let that has an 'in': there is nothing that an Err or Nothing could end. Use 'match' to say what happens then. (To compare with a negative number, write x < -1)"
 		noArrowOnTop  = "'<-' cannot be used at the top level without a let that has an 'in': there is nothing that an Err or Nothing could end. Use 'match' to say what happens then. (To compare with a negative number, write x < -1)"
@@ -191,11 +199,17 @@ func TestMistakesInLet(t *testing.T) {
 		{"no value in one line", "f =\n    let a = in a", 2, noValue("'a'", "=")},
 		{"parameters before an arrow", "f =\n    let g x <- h in 1", 2, noParameters},
 		{"parameters before an arrow, below a let", "f =\n    let\n        a = 1\n        g x y <- h\n    in 1", 4, noParameters},
-		{"a record pattern", "f task =\n    let Task { name = n } = task in n", 2, parentheses},
-		{"a record pattern below a let", "f task =\n    let\n        g task\n        Task { name = n } = task\n    in n", 4, parentheses},
+		{"a constructor", "f task =\n    let Just n = task in n", 2, parentheses},
+		{"a constructor without arguments", "f task =\n    let\n        g task\n        Nothing = task\n    in n", 4, parentheses},
+		{"a record in a constructor", "f task =\n    let Just Task { name = n } = task in n", 2, parentheses},
+		{"a record and more", "f task =\n    let Task { name = n } m = task in n", 2, leftSides},
+		{"a record and a list", "f task =\n    let Task { name = n } :: m = task in n", 2, strayEquals},
+		{"a record without a value", "f task =\n    let\n        Task { name = n } =\n        a = 1\n    in n", 3, noValue("this pattern", "=")},
+		{"an update", "f task =\n    let { task | name = n } = task in n", 2, leftSides},
+		{"half a record", "f task =\n    let Task { name } = task in n", 2, "expected '=', got '}' at line 2, col 21"},
 		{"a constructor before an arrow", "f task =\n    let\n        Just n <- task\n    in n", 3, "a pattern in a let has to be in parentheses: (...) <- ..."},
 		{"a list pattern", "f task =\n    let\n        [n] = task\n    in n", 3, parentheses},
-		{"a field", "f task =\n    let\n        task.name = 1\n    in n", 3, "only a name, a name with parameters or a pattern in parentheses can stand on the left side here"},
+		{"a field", "f task =\n    let\n        task.name = 1\n    in n", 3, leftSides},
 		{"an expression before =", "f task =\n    let\n        1 + 1 = 2\n    in n", 3, strayEquals},
 		{"an arrow at the top level", "x <- f", 1, noArrowOnTop},
 		{"an arrow in a let at the top level", "g = 1\n\nlet (x, y) <- f", 3, noArrowOnTop},

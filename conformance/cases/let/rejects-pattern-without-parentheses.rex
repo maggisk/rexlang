@@ -1,14 +1,14 @@
--- A pattern in a let is in parentheses, or it would be a function with parameters.
+-- A pattern in a let is in parentheses, or it could be a function with parameters. Only a record needs none.
 -- rejects:
 --   a pattern in a let has to be in parentheses: (...) = ...
 -- shows:
---   Task { name = n } = task
+--   Card n = card
 
-type Task = { name : String }
+type Card = Card String
 
-nameOf task =
+nameOf card =
     let
-        Task { name = n } = task
+        Card n = card
     in n
 
 main _ = 0

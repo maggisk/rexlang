@@ -30,8 +30,8 @@ A line of a `let` block is one of these, in any order. Each sees the names of th
 
 | Line | Meaning |
 |---|---|
-| `name params = e`, `(pattern) = e` | a definition, as before |
-| `name <- e`, `_ <- e`, `(pattern) <- e` | the value in an `Ok` or a `Just`. On an `Err` or `Nothing` the `let` ends there |
+| `name params = e`, `(pattern) = e`, `Task { ... } = e` | a definition, as before |
+| `name <- e`, `_ <- e`, `(pattern) <- e`, `Task { ... } <- e` | the value in an `Ok` or a `Just`. On an `Err` or `Nothing` the `let` ends there |
 | `e` | do it. Its type has to be `()` |
 
 All lines start in the same column, and what is further to the right belongs to the line above. Two things follow from that:
@@ -55,7 +55,8 @@ The same can stand directly after `let` if there is only one: `let println e in 
 - **In a `test`** the lines follow the same rule. Today `x == 3` with a forgotten `assert` is a line that does nothing, and the test
   passes. For a `Bool` the error suggests `assert`.
 - The line can be any expression, also an `if`, a `match`, or one that goes on in the next lines, which are indented further.
-- `Task { name = n } = task` is still an error that says to put the pattern in parentheses.
+- `Card n = card` is an error that says to put the pattern in parentheses. A record needs none: `Task { name = n } = task` is a definition, and
+  `Task { ... }` without a `=` or `<-` behind it is a line that does something (see `small-syntax-spec.md`).
 
 `print` and `println` return `()` and no longer their argument. So `println x` can be a line. A pipe that shows a value on its way needs a
 function of its own: `shown x = let println x in x`.

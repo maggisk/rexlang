@@ -1529,7 +1529,7 @@ func (g *programGen) pattern(t *rty, depth int) (string, []rvar) {
 	part := func(ty *rty) string {
 		pat, more := g.pattern(ty, depth-1)
 		vars = append(vars, more...)
-		if strings.Contains(pat, " ") && pat[0] != '(' && pat[0] != '[' {
+		if strings.Contains(pat, " ") && pat[0] != '(' && pat[0] != '[' || pat[0] == '-' {
 			return "(" + pat + ")"
 		}
 		return pat
@@ -1546,9 +1546,9 @@ func (g *programGen) pattern(t *rty, depth int) (string, []rvar) {
 	}
 	switch t.of {
 	case "Int":
-		return fmt.Sprint(g.Intn(4)), nil
+		return fmt.Sprint(g.Intn(6) - 2), nil
 	case "Float":
-		return pickOne(g, []string{"0.5", "1.0", "2.25"}), nil
+		return pickOne(g, []string{"0.5", "-1.0", "-0.0", "1e0", "2.25"}), nil
 	case "String":
 		return pickOne(g, []string{`""`, `"a"`, `"b"`}), nil
 	case "Bool":

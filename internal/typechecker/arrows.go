@@ -135,6 +135,8 @@ func patternText(pat ast.Pattern) string {
 		return "_"
 	case ast.PUnit:
 		return "()"
+	case ast.PRecord:
+		return p.TypeName + " { ... }"
 	case ast.PTuple:
 		parts := make([]string, len(p.Pats))
 		for i, part := range p.Pats {
