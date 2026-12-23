@@ -23,7 +23,7 @@ type definition struct {
 	line     int
 	exported bool
 	sig      *signature
-	tree     *core.Binding // at top level
+	tree     *core.Binding
 
 	// It is a constant that is worked out once, so its type has no constraints. See
 	// keepOneType
@@ -165,31 +165,57 @@ func (tc *checker) checkGroup(group []*definition) error {
 	return nil
 }
 
-// checkSigned checks a definition against its signature. The type variables of
-// the signature are fixed: inside the body they stand for unknown types, about
-// which only is known what the signature says.
+// checkSigned checks a definition at top level against its signature.
 func (tc *checker) checkSigned(d *definition) error {
+	ty, vars, err := tc.checkAgainst(d)
+	if err != nil {
+		return err
+	}
+	tc.onlyDeclared = d.sig.onlyDeclared
+	if err := tc.finishFrame(); err != nil {
+		return diag.AtLine(err, d.line)
+	}
+	return tc.checkSharing(d, ty, vars)
+}
+
+// checkAgainst checks the body of a definition against its signature. The type variables of the signature are
+// fixed: inside the body they stand for unknown types, about which only is known what the signature says. It returns
+// them, and the type.
+func (tc *checker) checkAgainst(d *definition) (types.Type, []*types.Var, error) {
 	tc.level++
+	outerDeclared := tc.onlyDeclared
+	tc.onlyDeclared = d.sig.onlyDeclared
 	scheme := d.sig.scheme
 	vars, args := make([]*types.Var, len(scheme.Params)), make([]types.Type, len(scheme.Params))
+	outside := len(tc.around)
 	for i, p := range d.sig.written {
 		vars[i] = tc.rigid(p.Name)
 		args[i] = vars[i]
+		tc.around = append(tc.around, aroundVariable{is: vars[i], of: d, param: scheme.Params[i]})
 	}
 	ty := tc.applied(scheme, args)
 	why := because{kind: becauseSignature, name: d.label(), whole: ty}
 	if d.sig.onlyDeclared {
-		why.of, tc.onlyDeclared = tc.fileOf(d.sig.platform), true
+		why.of = tc.fileOf(d.sig.platform)
 	}
 	body, err := tc.check(d.body, expected{ty, why})
 	if err != nil {
-		return diag.AtLine(err, d.line)
+		return nil, nil, diag.AtLine(err, d.line)
 	}
+	tc.around, tc.onlyDeclared = tc.around[:outside], outerDeclared
+	tc.level--
 	d.tree = &core.Binding{Sym: d.sym, Body: body}
-	if err := tc.finishFrame(); err != nil {
-		return diag.AtLine(err, d.line)
-	}
-	if v := tc.sharedVariable(d.body, ty, nil); v != nil {
+	tc.signed = append(tc.signed, signedDefinition{d, vars})
+	return ty, vars, nil
+}
+
+// checkSharing makes sure that the uses of a definition can have the types that its signature promises, although they
+// share actors that evaluating it starts. It has just been checked, with vars for the parameters of the signature.
+func (tc *checker) checkSharing(d *definition, ty types.Type, vars []*types.Var) error {
+	scheme := d.sig.scheme
+	// What stands in a signature around this one is one type for all uses
+	fixed := slices.DeleteFunc(unknowns(ty), func(v *types.Var) bool { return slices.Contains(vars, v) })
+	if v := tc.sharedVariable(d.body, ty, fixed); v != nil {
 		return errorAt(d.sig.line, "%s says that %s can be any type, but '%s' is one actor, or something that uses one%s, and an actor works with one type. Write that type instead of %s. If '%s' is a function that starts actors, write out its parameters",
 			tc.whatSays(d), v.Rigid, d.label(), tc.cells.through(), v.Rigid, d.label())
 	}
@@ -200,7 +226,6 @@ func (tc *checker) checkSigned(d *definition) error {
 			tc.whatSays(d), c.Param.Name, tc.print.Symbols(c.Trait)[0], d.label(), d.label(), tc.cells.through(), c.Param.Name, d.label(),
 			d.writtenAs(), tc.print.Code().Scheme(withParameter), d.label())
 	}
-	tc.signed = append(tc.signed, signedDefinition{d, vars})
 	return nil
 }
 
@@ -391,17 +416,14 @@ func (tc *checker) define(defs []*definition, recursive bool) (inside, error) {
 		for i, j := range component {
 			members[i] = defs[j]
 		}
-		bindings, trees, err := tc.inferDefinitions(members, recursive)
-		if err != nil {
+		usesItself := len(component) > 1 || slices.Contains(uses[component[0]], component[0])
+		if err := tc.defineGroup(members, recursive, usesItself); err != nil {
 			return nil, err
 		}
+		groups[g] = &core.Group{Bindings: make([]*core.Binding, len(members)), Recursive: usesItself}
 		for i, d := range members {
-			tc.locals[d.sym] = local{binding: bindings[i]}
-			if len(bindings[i].scheme.Params) > 0 || bindings[i].group != nil {
-				tc.general[d.sym] = bindings[i]
-			}
+			groups[g].Bindings[i] = d.tree
 		}
-		groups[g] = &core.Group{Bindings: trees, Recursive: len(component) > 1 || slices.Contains(uses[component[0]], component[0])}
 	}
 	return func(body core.Expr, at diag.Span) core.Expr {
 		for _, g := range slices.Backward(groups) {
@@ -411,14 +433,113 @@ func (tc *checker) define(defs []*definition, recursive bool) (inside, error) {
 	}, nil
 }
 
+// defineGroup checks local definitions that use each other, or a single one, and adds them to the scope. As at top level,
+// the type of one with a signature is known, so only the others are inferred together.
+func (tc *checker) defineGroup(members []*definition, recursive, usesItself bool) error {
+	known := func(d *definition, b *binding) {
+		tc.locals[d.sym] = local{binding: b}
+		if len(b.scheme.Params) > 0 || b.group != nil {
+			tc.general[d.sym] = b
+		}
+	}
+	signed := map[*definition]*binding{}
+	unsigned := map[*symbol.Symbol]int{}
+	for i, d := range members {
+		if d.sig == nil {
+			unsigned[d.sym] = i
+			continue
+		}
+		signed[d] = &binding{scheme: d.sig.scheme, parameters: d.parameters()}
+		if usesItself {
+			known(d, signed[d])
+		}
+	}
+	if usesItself && len(signed) > 0 { // the bodies have to know this about each other
+		cells := tc.cellsIn(members)
+		for _, b := range signed {
+			b.makesCells = cells
+		}
+	}
+	order := [][]int{resolve.InOrder(len(members))}
+	if len(signed) > 0 {
+		uses := make([][]int, len(members))
+		for i, d := range members {
+			uses[i] = resolve.Uses(d.body, unsigned)
+		}
+		order = resolve.Components(resolve.InOrder(len(members)), uses)
+	}
+	for _, component := range order {
+		if d := members[component[0]]; d.sig != nil {
+			b := signed[d]
+			cells, err := tc.checkLocal(d)
+			if err != nil {
+				return err
+			}
+			if !usesItself {
+				b.makesCells = cells
+				b.repeats = d.parameters() == 0 && len(b.scheme.Constraints) > 0 && !tc.doesNothing(d.body)
+				known(d, b)
+			}
+			continue
+		}
+		together := make([]*definition, len(component))
+		for i, j := range component {
+			together[i] = members[j]
+		}
+		bindings, trees, err := tc.inferDefinitions(together, recursive)
+		if err != nil {
+			return err
+		}
+		for i, d := range together {
+			d.tree = trees[i]
+			known(d, bindings[i])
+		}
+	}
+	return nil
+}
+
+// checkLocal checks a local definition against its signature. It returns what in it can create cells.
+func (tc *checker) checkLocal(d *definition) (*cellSource, error) {
+	outerCells := tc.cells
+	tc.cells = nil
+	ty, vars, err := tc.checkAgainst(d)
+	if err != nil {
+		return nil, err
+	}
+	if err := tc.settleFields(false); err != nil {
+		return nil, err
+	}
+	if err := tc.decideLines(tc.level); err != nil {
+		return nil, err
+	}
+	if err := tc.checkSharing(d, ty, vars); err != nil {
+		return nil, err
+	}
+	inner := tc.cells
+	tc.cells = outerCells
+	tc.noteCells(inner)
+	return inner, nil
+}
+
 func (tc *checker) defineLet(e ast.Let) (inside, error) {
-	return tc.define([]*definition{{sym: e.Sym, body: e.Body, line: e.Line}}, e.Recursive)
+	d := &definition{sym: e.Sym, body: e.Body, line: e.Line}
+	if e.Signature != nil {
+		if err := tc.localSignature(d, e.Signature); err != nil {
+			return nil, err
+		}
+	}
+	return tc.define([]*definition{d}, e.Recursive)
 }
 
 func (tc *checker) defineLetRec(e ast.LetRec) (inside, error) {
 	defs := make([]*definition, len(e.Bindings))
 	for i, b := range e.Bindings {
 		defs[i] = &definition{sym: b.Sym, body: b.Body, line: b.Line}
+		if b.Signature != nil {
+			if err := tc.localSignature(defs[i], b.Signature); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return tc.define(defs, true)
 }

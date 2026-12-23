@@ -787,13 +787,13 @@ opt _ = None
 
 `
 	for _, tt := range []struct{ code, want string }{
-		{"x = None == None", "cannot tell which impl of Default (==) needs here: it compares values of type Opt _, and nothing says what _ is. Use a definition at top level here, with a signature that says it"},
-		{"x = [None] >= []", "cannot tell which impl of Default (>=) needs here: it compares values of type [Opt _], and nothing says what _ is. Use a definition at top level here, with a signature that says it"},
-		{"x = Wrap None != Wrap None", "cannot tell which impl of Default (!=) needs here: it compares values of type Wrap _, and nothing says what _ is. Use a definition at top level here, with a signature that says it"},
-		{"x = \"a ${opt 1}\"", "cannot tell which impl of Default ${...} needs here: it shows a value of type Opt _, and nothing says what _ is. Use a definition at top level here, with a signature that says it"},
-		{"x = \"a ${None}\"", "cannot tell which impl of Default ${...} needs here: it shows a value of type Opt _, and nothing says what _ is. Use a definition at top level here, with a signature that says it"},
+		{"x = None == None", "cannot tell which impl of Default (==) needs here: it compares values of type Opt _, and nothing says what _ is. Use a definition with a signature here that says it"},
+		{"x = [None] >= []", "cannot tell which impl of Default (>=) needs here: it compares values of type [Opt _], and nothing says what _ is. Use a definition with a signature here that says it"},
+		{"x = Wrap None != Wrap None", "cannot tell which impl of Default (!=) needs here: it compares values of type Wrap _, and nothing says what _ is. Use a definition with a signature here that says it"},
+		{"x = \"a ${opt 1}\"", "cannot tell which impl of Default ${...} needs here: it shows a value of type Opt _, and nothing says what _ is. Use a definition with a signature here that says it"},
+		{"x = \"a ${None}\"", "cannot tell which impl of Default ${...} needs here: it shows a value of type Opt _, and nothing says what _ is. Use a definition with a signature here that says it"},
 		{"x = eq None None", "cannot tell which impl of Default 'eq' needs here: its type is Opt _ -> Opt _ -> Bool, and nothing says what _ is"},
-		{"x =\n    let y = None\n    in \"${y}\"", "cannot tell which impl of Default ${...} needs here: it shows a value of type Opt _, and nothing says what _ is. Use a definition at top level here, with a signature that says it"},
+		{"x =\n    let y = None\n    in \"${y}\"", "cannot tell which impl of Default ${...} needs here: it shows a value of type Opt _, and nothing says what _ is. Use a definition with a signature here that says it"},
 	} {
 		_, err := checkWith(nil, start+tt.code+"\n")
 		if err == nil || !strings.HasPrefix(diag.Of(err).Msg, tt.want) {

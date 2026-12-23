@@ -289,10 +289,9 @@ func (p *parser) parseWithoutFields() (ast.Expr, error) {
 // Type { field = ... } or a method of an impl, Type:member.
 func (p *parser) parseUppercase(tok lexer.Token) (ast.Expr, error) {
 	name := tok.Value.(string)
-	module, last := "", tok
+	module := ""
 	if p.peek().Kind == lexer.TokDot {
 		p.advance()
-		last = p.peek()
 		member, err := p.expectIdent()
 		if err != nil {
 			return nil, err
@@ -311,17 +310,26 @@ func (p *parser) parseUppercase(tok lexer.Token) (ast.Expr, error) {
 	}
 	// Type:member has no space on either side. x : Int and Std:List in an import
 	// are something else.
-	if colon := p.peek(); colon.Kind == lexer.TokColon && isRightAfter(colon, last) && p.pos+1 < len(p.tokens) {
-		if next := p.tokens[p.pos+1]; next.Kind == lexer.TokIdent && next.Line == colon.Line && next.Col == colon.Col+1 && !isUppercase(next.Value.(string)) {
-			p.advance() // consume ':'
-			p.advance() // consume member
-			return ast.TypeMember{TypeName: qualified, Member: next.Value.(string), Line: tok.Line, At: p.since(tok)}, nil
-		}
+	if p.isMember(p.pos) {
+		member := p.tokens[p.pos+1].Value.(string)
+		p.advance() // consume ':'
+		p.advance() // consume member
+		return ast.TypeMember{TypeName: qualified, Member: member, Line: tok.Line, At: p.since(tok)}, nil
 	}
 	if module != "" {
 		return ast.DotAccess{ModuleName: module, FieldName: name, Line: tok.Line, At: p.since(tok)}, nil
 	}
 	return ast.Var{Name: name, Line: tok.Line, At: tok.At}, nil
+}
+
+// isMember reports whether a token is the colon of something like Card:show, without a space on either side.
+func (p *parser) isMember(i int) bool {
+	if i == 0 || i+1 >= len(p.tokens) || p.tokens[i].Kind != lexer.TokColon {
+		return false
+	}
+	name, colon, next := p.tokens[i-1], p.tokens[i], p.tokens[i+1]
+	return name.Kind == lexer.TokIdent && isUppercase(name.Value.(string)) && isRightAfter(colon, name) &&
+		next.Kind == lexer.TokIdent && next.Line == colon.Line && next.Col == colon.Col+1 && !isUppercase(next.Value.(string))
 }
 
 // isRightAfter reports whether a token follows a name without a space.
@@ -1729,6 +1737,11 @@ func (p *parser) parseTestLine(bodyCol int) (ast.Expr, error) {
 		return nil, p.arrowWithoutLet("in a test")
 	case definitionLine:
 		return nil, errorAtToken(start, "a definition in a test starts with 'let', such as: let x = ...")
+	case signatureLine:
+		if p.tokens[p.pos+1].Kind != lexer.TokColon {
+			break // platform fetch : Int, for example
+		}
+		return nil, errorAtToken(start, "a signature in a test stands in a let that has an 'in', below the 'let' and right above the definition")
 	}
 	e, err := p.parseExpr()
 	if err != nil {

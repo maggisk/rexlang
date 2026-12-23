@@ -27,6 +27,7 @@ func TestTypeOfPlatformDeclaration(t *testing.T) {
 		{"a signature with what an alias stands for", "f : Pair Int -> Int", "f : (Int, Int) -> Int\nf (x, _) = x", "(Int, Int) -> Int"},
 		{"an external", "f : a -> [b] -> a", "external f : x -> [y] -> x", "a -> [b] -> a"},
 		{"a part of a pattern", "f : Int -> Int", "let (f, g) = (\\x -> x, 1)", "Int -> Int"},
+		{"a signature in a let that shares its type variable", "f : a -> a", "f x =\n    let\n        y : a\n        y = x\n    in y", "a -> a"},
 		{"it uses itself with other types", "f : a -> Int", "f x = if true then 1 else f [x]", "a -> Int"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -87,6 +88,11 @@ func TestPlatformDefinitionThatDoesNotFit(t *testing.T) {
 			"the declaration of 'f' (line 1 of Main.rex) says that a can be any type with Show. Then 'f' is worked out again for each use"},
 		{"a new actor for each use, what to write", "f : Show a => [a]", "import Std:Process (spawn, receive)\nf =\n    let _ = spawn \\me ->\n        let _ = receive me\n        in ()\n    in []", 2,
 			"write f () where you use it:\n\n    platform f : Show a => () -> [a]\n    f _ = ..."},
+
+		{"a constraint in a let that the declaration does not have", "f : a -> String", "\nf x =\n    let\n        g : Show a => a -> String\n        g y = show y\n    in g x", 4,
+			"the signature asks for Show a, but a is the same type as in the declaration (line 1 of Main.rex) of 'f', which does not say so. Change the declaration to:\n\n    platform f : Show a => a -> String"},
+		{"a signature in a let", "f : a -> Int", "f _ =\n    let\n        g : b -> b\n        g _ = 1\n    in g 1", 4, "The signature lets b be any type, but the code only works if it is Int"},
+		{"after a signature in a let", "f : a -> a", "f _ =\n    let\n        g : b -> b\n        g y = y\n    in g 1", 5, "The declaration lets a be any type, but the code only works if it is Int"},
 
 		{"nonsense in the declaration", "f : Show b => a -> Int", "f _ = 1", -1, "the signature asks for Show b, but there is no b"},
 	} {

@@ -111,7 +111,7 @@ func paste(t *testing.T, files map[string]string, err error) map[string]string {
 		done()
 	}
 	if m := find(`Change the signature to:\n\n    (\w+)( : .*)`); m != nil {
-		replace("Main", `(?m)^`+m[1]+` : .*$`, m[1]+m[2])
+		replace("Main", `(?m)\b`+m[1]+` : .*$`, m[1]+m[2])
 		done()
 	}
 	if m := find(`Change its type there(?: in (\S+))? to:\n\n    (\w+)( : .*)`); m != nil {
@@ -219,6 +219,11 @@ func TestSuggestionsWork(t *testing.T) {
 		{"a hidden Num", "trait Num a where\n    num : a -> a\n\nf : a -> a\nf x = x + x\n", ""},
 		{"own types in a list, a tuple and a function", "import A as A\n\nf : ([A.P A.Model], A.Model -> A.Msg) -> a -> String\nf _ x = show x\n", ""},
 		{"in a test", "test \"t\" =\n    import Tr (sh)\n    let g x = sh x\n    assert true\n\nf : a -> String\nf x = show x\n", ""},
+		{"in a let", "f : a -> Int\nf x =\n    let\n        g : a -> b -> String\n        g _ y = show y\n    in 1\n", ""},
+		{"in a let, and the trait is not imported", "import Tr (sh2)\n\nf _ =\n    let\n        g : a -> String\n        g y = sh2 y\n    in g 1\n", ""},
+		{"in a let in a test", "test \"t\" =\n    import Tr (sh2)\n    let\n        g : a -> String\n        g y = sh2 y\n    in assert g 1 == \"\"\n", ""},
+		{"a constraint in a let that the signature around it lacks", "import A as A\n\nf : A.P a -> a -> String\nf _ x =\n    let\n        g : (Show a, Eq a) => a -> String\n        g y = show y\n    in g x\n", ""},
+		{"a shared variable in a let that needs something", "f : a -> String\nf x =\n    let\n        g : a -> String\n        g y = show y\n    in g x\n", ""},
 		// Types that only a test would decide
 		{"what an actor gets", "import Std:Process (spawn, send)\n\nsink = spawn \\_ -> ()\n\ntest \"t\" =\n    let _ = send sink \"a\"\n    assert true\n", ""},
 		{"what one of two actors gets", "import Std:Process (spawn, send)\n\nfirst = spawn \\_ -> ()\n\nsecond = spawn \\_ -> ()\n\npair x y = y\n\ntest \"t\" =\n    let _ = send first (pair second \"x\")\n    assert true\n", ""},

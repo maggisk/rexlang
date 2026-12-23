@@ -1,7 +1,7 @@
 -- If nothing decides the type of what is decoded, there is no decoder for it.
 -- rejects:
 --   cannot tell which impl of Decode 'decoder' needs here: its type is Decoder _, and nothing says what _ is
---   Use a definition at top level here, with a signature that says it, or write Type:decoder, such as Card:decoder
+--   Use a definition with a signature here that says it, or write Type:decoder, such as Card:decoder
 -- shows:
 --   match decodeString decoder text
 

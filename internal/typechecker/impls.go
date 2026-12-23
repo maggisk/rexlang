@@ -136,7 +136,7 @@ func (tc *checker) implTarget(d ast.ImplDecl) (types.TCon, error) {
 	fail := func(format string, args ...any) (types.TCon, error) {
 		return types.TCon{}, errorAt(0, format, args...)
 	}
-	ty, err := tc.resolveType(d.TargetType, anyVariable())
+	ty, err := tc.resolveType(d.TargetType, tc.anyVariable())
 	if err != nil {
 		return types.TCon{}, err
 	}
@@ -196,6 +196,9 @@ func (tc *checker) checkImplMethod(inst *instance, m ast.ImplMethod) error {
 		trait:  inst.trait,
 		method: method,
 		line:   m.Line,
+	}
+	for _, v := range inst.vars {
+		tc.around = append(tc.around, aroundVariable{is: v, impl: inst})
 	}
 	// The variables of the method's own get names that the impl does not use
 	taken := map[string]bool{}

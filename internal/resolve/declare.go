@@ -49,12 +49,18 @@ func (r *resolver) collect() (*declarations, error) {
 			if e.InExpr != nil {
 				return nil, errorAt(e.Line, "a top-level definition has no 'in': '%s' can be used everywhere in the module", e.Name)
 			}
+			if e.Signature != nil {
+				d.signatures = append(d.signatures, *e.Signature)
+			}
 			d.lets = append(d.lets, e)
 		case ast.LetRec:
 			if e.InExpr != nil {
 				return nil, errorAt(e.Line, "a top-level definition has no 'in': '%s' can be used everywhere in the module", e.Bindings[0].Name)
 			}
 			for _, b := range e.Bindings {
+				if b.Signature != nil {
+					d.signatures = append(d.signatures, *b.Signature)
+				}
 				d.lets = append(d.lets, ast.Let{Name: b.Name, NameAt: b.NameAt, Recursive: true, Exported: b.Exported, Body: b.Body, Line: b.Line})
 			}
 		default:

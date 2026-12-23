@@ -383,6 +383,21 @@ sorted : Ord a => [a] -> [a]
 sorted xs = sort xs
 ```
 
+A definition in a `let` can have an annotation too, in the line above it. For `let rec`, and after `and`, both lines go below:
+
+```
+pairs : a -> [b] -> [(a, b)]
+pairs x ys =
+    let
+        with : b -> (a, b)
+        with y = (x, y)
+        size : c -> Int
+        size _ = 1
+    in map with ys
+```
+
+A type variable that the annotation around it has too is the same type: `a` and `b` in `with` are the types that `pairs` works with. `c` is one of its own, so `size` works for every type. What `a` and `b` need, such as `Show a =>`, stands in the annotation of `pairs`. In a method, that goes for the type variables of the impl, such as the `a` in `impl Show (Box a)`, and what those need follows from the methods.
+
 Every type in an annotation has to exist and have the right number of arguments. Type variables in a `type` declaration have to be listed on its left side.
 
 ### Traits (typeclasses)
@@ -823,7 +838,7 @@ Some things that one would expect to work are syntax errors, and the message doe
 | a definition in a `let` with parameters in the next line | all parameters in the line of the name, or it looks like a call with a definition below it |
 | `-1` in the column of a `let` or a test, to go on with the line above | `- 1`. Without the space, `-1` begins a line of its own there, except inside `(...)`, `[...]` and `{...}` |
 | `Task { ... }.name`, `(owner task) .name` | `(Task { ... }).name`, `(owner task).name` |
-| a signature for a local definition, such as `y : Int` in a `let` | none there. A definition at the top level can have one |
+| `let x : Int = 1`, `let rec go : Int -> Int` | the signature in a line of its own, right above the definition, and both below the `let`, `let rec` or `and` |
 | `import Std:List` | `import Std:List (map)` or `import Std:List as List` |
 | `type Shape = Dot \| Box { width : Int }` | a type of its own for the record: `type Size = { width : Int }` and `type Shape = Dot \| Box Size` |
 
@@ -947,6 +962,7 @@ A function gives the same in a native program and in a browser, but for what com
 | `examples/number_literals.rex` | Hex, octal, binary literals, underscores and exponents |
 | `examples/let_block.rex` | Let-blocks with multiple bindings |
 | `examples/let_records.rex` | Taking records apart in a `let` |
+| `examples/local_signatures.rex` | Type annotations for definitions in a `let` |
 | `examples/let_lines.rex` | Lines of a `let` that only do something, and `<-` for `Result` and `Maybe` |
 | `examples/forward_ref.rex` | Forward references between top-level bindings |
 | `examples/testing.rex` | Built-in test framework |

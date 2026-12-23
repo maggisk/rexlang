@@ -366,8 +366,15 @@ type checkedMethod struct {
 // signatureLacks reports what the body of a definition needs of the type
 // variables in its signature, and shows the signature that says so.
 func (tc *checker) signatureLacks(d *definition, lacks []types.Constraint) error {
+	needs, what, advice := tc.addToSignature(d, lacks)
+	return errorAt(d.sig.line, "the body of '%s' needs %s, but its %s does not say so. %s", d.sym.Name, needs, what, advice)
+}
+
+// addToSignature says how to add constraints to a signature. what is what to call it, and needs the constraints.
+func (tc *checker) addToSignature(d *definition, lacks []types.Constraint) (needs, what, advice string) {
 	signature, needs, nameless := suggestSignature(tc.print, d.writtenAs(), d.sig.scheme, lacks)
-	what, advice, leave := "signature", "Change the signature to:"+signature, "Leave the signature out, or export what it needs"
+	what, advice = "signature", "Change the signature to:"+signature
+	leave := "Leave the signature out, or export what it needs"
 	if p := d.sig.platform; p != nil {
 		where := tc.module.Source.LineFrom(d.sig.line, p.Line)
 		if d.sig.onlyDeclared {
@@ -380,7 +387,7 @@ func (tc *checker) signatureLacks(d *definition, lacks []types.Constraint) error
 	if nameless != "" {
 		advice = fmt.Sprintf("It cannot either, because there is no way to import %s here. %s", nameless, leave)
 	}
-	return errorAt(d.sig.line, "the body of '%s' needs %s, but its %s does not say so. %s", d.sym.Name, needs, what, advice)
+	return needs, what, advice
 }
 
 // methodLacks does the same for a method of an impl, whose type is in the trait.

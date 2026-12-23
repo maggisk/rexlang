@@ -186,6 +186,7 @@ type Let struct {
 	Pattern   string // when it is the value of a top-level pattern: what that looks like
 	Recursive bool
 	Exported  bool
+	Signature *TypeAnnotation // of a local definition, in the line above it, or nil
 	Body      Expr
 	InExpr    Expr // nil = top-level
 	Line      int
@@ -340,12 +341,13 @@ type LetRec struct {
 }
 
 type LetRecBinding struct {
-	Name     string
-	NameAt   diag.Span
-	Sym      *symbol.Symbol
-	Exported bool
-	Body     Expr
-	Line     int
+	Name      string
+	NameAt    diag.Span
+	Sym       *symbol.Symbol
+	Exported  bool
+	Signature *TypeAnnotation // or nil
+	Body      Expr
+	Line      int
 }
 
 // Do is a line of a let that only does something: let println x in rest. The type of Body has

@@ -416,6 +416,9 @@ func (r *resolver) localDefinition(expr ast.Expr) (ast.Expr, error) {
 
 func (r *resolver) let(e ast.Let) (ast.Let, error) {
 	var err error
+	if e.Signature, err = r.signature(e.Signature); err != nil {
+		return e, err
+	}
 	if e.Recursive {
 		e.Sym = r.bind(e.Name, e.NameAt)
 	}
@@ -426,6 +429,17 @@ func (r *resolver) let(e ast.Let) (ast.Let, error) {
 		e.Sym = r.bind(e.Name, e.NameAt)
 	}
 	return e, nil
+}
+
+// signature resolves the types that the signature of a local definition names. There can be none.
+func (r *resolver) signature(s *ast.TypeAnnotation) (*ast.TypeAnnotation, error) {
+	if s == nil {
+		return nil, nil
+	}
+	resolved := *s // tests and other modules can share the syntax tree
+	var err error
+	resolved.Type, err = r.typ(s.Type, s.Line)
+	return &resolved, err
 }
 
 func (r *resolver) letRec(e ast.LetRec) (ast.LetRec, error) {
@@ -441,6 +455,9 @@ func (r *resolver) letRec(e ast.LetRec) (ast.LetRec, error) {
 	}
 	for i, b := range bindings {
 		var err error
+		if bindings[i].Signature, err = r.signature(b.Signature); err != nil {
+			return e, err
+		}
 		if bindings[i].Body, err = r.expr(b.Body); err != nil {
 			return e, diag.AtLine(err, b.Line)
 		}

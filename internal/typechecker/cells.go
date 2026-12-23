@@ -91,6 +91,9 @@ import (
 // with impls that nobody knew where it was defined. If one of those can create
 // cells, e counts as something that does, and is not just a value (see isValue).
 //
+// A local definition with a signature has a general type also where it is used before it is checked: in a let rec, by the
+// others. So what the bodies mention is collected first (cellsIn).
+//
 // Here, what a name mentions is the symbol that it stands for. Two things with one
 // name are told apart, and a local variable is never taken for something else.
 //
@@ -227,7 +230,7 @@ func (tc *checker) findCellMakers(more map[instanceKey]*instance) {
 	}
 	mentions := func(user any, expr ast.Expr) {
 		seen := map[*symbol.Symbol]bool{}
-		name := func(s *symbol.Symbol) {
+		tc.mentionsIn(expr, func(s *symbol.Symbol) {
 			if s.Kind == symbol.Local || seen[s] {
 				return
 			}
@@ -241,28 +244,7 @@ func (tc *checker) findCellMakers(more map[instanceKey]*instance) {
 			for _, c := range b.scheme.Constraints { // a method needs its own trait
 				use(user, c.Trait)
 			}
-		}
-		ast.Walk(expr, func(e ast.Expr) bool {
-			switch e := e.(type) {
-			case ast.Var:
-				name(e.Sym)
-			case ast.TaggedTemplate:
-				name(e.Sym)
-			case ast.TypeMember: // the type decides later which trait it is
-				for _, trait := range tc.traits {
-					if _, ok := trait.method(e.Member); ok || e.Member == "decode" && trait.Sym == tc.source.Json.Decode {
-						use(user, trait.Sym)
-					}
-				}
-			case ast.Binop:
-				if trait := tc.traitOfOperator(e.Op); trait != nil {
-					use(user, trait)
-				}
-			case ast.StringInterp:
-				use(user, tc.source.Prelude.Show)
-			}
-			return true
-		})
+		}, func(trait *symbol.Symbol) { use(user, trait) })
 	}
 	for _, d := range tc.definitions {
 		mentions(d.sym, d.body)
@@ -308,6 +290,48 @@ func (tc *checker) findCellMakers(more map[instanceKey]*instance) {
 			}
 		}
 	}
+}
+
+// mentionsIn calls name for every name in an expression, and trait for the traits that something else in it uses.
+func (tc *checker) mentionsIn(expr ast.Expr, name, trait func(*symbol.Symbol)) {
+	ast.Walk(expr, func(e ast.Expr) bool {
+		switch e := e.(type) {
+		case ast.Var:
+			name(e.Sym)
+		case ast.TaggedTemplate:
+			name(e.Sym)
+		case ast.TypeMember: // the type decides later which trait it is
+			for _, t := range tc.traits {
+				if _, ok := t.method(e.Member); ok || e.Member == "decode" && t.Sym == tc.source.Json.Decode {
+					trait(t.Sym)
+				}
+			}
+		case ast.Binop:
+			if t := tc.traitOfOperator(e.Op); t != nil {
+				trait(t)
+			}
+		case ast.StringInterp:
+			trait(tc.source.Prelude.Show)
+		}
+		return true
+	})
+}
+
+// cellsIn says what in local definitions can create cells, before they are checked. They are known to be functions that use
+// each other. A name in them that has no type yet is one of them, is defined in one of them, or has no general type.
+func (tc *checker) cellsIn(defs []*definition) *cellSource {
+	outer := tc.cells
+	tc.cells = nil
+	for _, d := range defs {
+		tc.mentionsIn(d.body, func(s *symbol.Symbol) {
+			if b := tc.lookup(s); b != nil {
+				tc.mentionsName(b)
+			}
+		}, tc.mentionsTrait)
+	}
+	found := tc.cells
+	tc.cells = outer
+	return found
 }
 
 // sharedVariable looks for a type variable of a signature that cannot stand for

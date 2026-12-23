@@ -12,10 +12,14 @@ import (
 // typeVariables decides what a type variable in the syntax of a type stands for.
 type typeVariables func(name string) (types.Type, error)
 
-// anyVariable is for one signature, where a variable needs no declaration.
-func anyVariable() typeVariables {
+// anyVariable is for one signature, where a variable needs no declaration. If a signature around it has the variable
+// too, both mean the same type.
+func (tc *checker) anyVariable() typeVariables {
 	var params []*types.Param
 	return func(name string) (types.Type, error) {
+		if outer := tc.aroundCalled(name); outer != nil {
+			return outer.is, nil
+		}
 		if p := paramCalled(params, name); p != nil {
 			return p, nil
 		}

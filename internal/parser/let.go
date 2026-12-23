@@ -29,6 +29,7 @@ const (
 	effectLine     lineKind = iota // e
 	definitionLine                 // name params = e, (pattern) = e, Task { ... } = e
 	arrowLine                      // name <- e, (pattern) <- e, Task { ... } <- e
+	signatureLine                  // name : Type, for the definition in the next line
 )
 
 // sign returns what stands between the two sides of a line.
@@ -40,7 +41,7 @@ func (k lineKind) sign() string {
 }
 
 // leftSide looks at the line of a let that starts here, without parsing it, and says of what kind it is. Names,
-// literals and brackets can start all three kinds, and what comes after those decides. Lines start at col, so
+// literals and brackets can start all of them, and what comes after those decides. Lines start at col, so
 // there the next one does.
 //
 // inner is the token that starts the last line of what is on the left side of = or <-, if that has several,
@@ -88,6 +89,8 @@ func (p *parser) leftSide(col int) (kind lineKind, inner lexer.Token) {
 			return definitionLine, inner
 		case p.isArrow(i):
 			return arrowLine, inner
+		case tok.Kind == lexer.TokColon && !p.isMember(i):
+			return signatureLine, inner
 		}
 		return effectLine, first
 	}
@@ -134,6 +137,8 @@ type letLine struct {
 	pat   ast.Pattern // of a definition without a name, or before <-
 	arrow diag.Span
 	body  ast.Expr
+	// What the line above says about the type of the name, or nil
+	signature *ast.TypeAnnotation
 }
 
 // around returns the let with this line and what comes after it. start is where it begins.
@@ -146,7 +151,7 @@ func (l letLine) around(rest ast.Expr, start lexer.Token, col int, at diag.Span)
 	case l.pat != nil:
 		return ast.LetPat{Pat: l.pat, Body: l.body, InExpr: rest, Line: start.Line, Col: col, At: at}
 	}
-	return ast.Let{Name: l.name, NameAt: l.start.At, Body: l.body, InExpr: rest, Line: start.Line, Col: col, At: at}
+	return ast.Let{Name: l.name, NameAt: l.start.At, Signature: l.signature, Body: l.body, InExpr: rest, Line: start.Line, Col: col, At: at}
 }
 
 // parseLetLine parses a line of a let. What belongs to it is right of col, where lines start.
@@ -168,6 +173,19 @@ func (p *parser) parseLetLine(col int, block bool) (letLine, error) {
 			msg += parametersInOneLine
 		}
 		return line, errorAtToken(inner, "%s", msg)
+	}
+	if line.kind == signatureLine {
+		nextTo := "'let'"
+		if block {
+			nextTo = ""
+		}
+		signature, err := p.parseLocalSignature(col, nextTo)
+		if err != nil {
+			return line, err
+		}
+		line, err = p.parseLetLine(col, block)
+		line.signature = signature
+		return line, err
 	}
 	var params []param
 	var err error
@@ -227,6 +245,91 @@ func (p *parser) parseLetLine(col int, block bool) (letLine, error) {
 	}
 	line.body = p.function(params, body, line.start.Line)
 	return line, nil
+}
+
+// parseLocalSignature parses the line name : Type above a local definition, and makes sure that the next line defines the name.
+// Lines start at col. nextTo is the keyword that the signature stands next to, or "".
+func (p *parser) parseLocalSignature(col int, nextTo string) (*ast.TypeAnnotation, error) {
+	const noPattern = "only a name can have a signature, not a pattern"
+	const noArrow = "only a definition with '=' can have a signature, not a line with '<-'"
+	start, sign := p.peek(), p.tokens[p.pos+1]
+	if start.Kind != lexer.TokIdent || isUppercase(start.Value.(string)) || sign.Kind == lexer.TokDot {
+		return nil, errorAtToken(start, noPattern)
+	}
+	name := start.Value.(string)
+	switch {
+	case name == "_":
+		return nil, errorAtToken(start, "only a name can have a signature, and _ is none")
+	case sign.Kind != lexer.TokColon:
+		return nil, errorAtToken(start, "only a name can have a signature. Its parameters come in the definition below: write '%s : ...'", name)
+	case nextTo != "":
+		return nil, errorAtToken(start, "a signature has a line of its own, right above the definition: both go below the %s", nextTo)
+	}
+	from := p.pos
+	saved := p.caseArmCol
+	p.caseArmCol = max(saved, col)
+	annotation, err := p.parseTypeAnnotation()
+	p.caseArmCol = saved
+	if p.endsEarly(from, col, err != nil) {
+		return nil, errorAtToken(start, "the type in the signature of '%s' ends too early: what belongs to it is further to the right than the '%s'", name, name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	signature := annotation.(ast.TypeAnnotation)
+
+	noDefinition := errorAtToken(start, "there is a signature for '%s', but no definition right below it", name)
+	next, line := p.peek(), p.startOfLine()
+	isDefined := line.Line > start.Line && line.Kind == lexer.TokIdent && line.Value == name
+	switch {
+	case isDefined && line.Col != col && (next.Kind == lexer.TokEq || next.At == line.At && p.isToplevelBinding()):
+		return nil, errorAtToken(line, "the definition of '%s' has to start in the same column as its signature", name)
+	case next.Kind == lexer.TokEq:
+		return nil, errorAtToken(next, "a signature has a line of its own: write '%s : ...', and '%s = ...' in the next line, in the same column", name, name)
+	case p.isArrow(p.pos):
+		return nil, errorAtToken(start, noArrow)
+	case next.Kind == lexer.TokEOF || next.Kind == lexer.TokIn:
+		return nil, noDefinition
+	case next.At != line.At:
+		return nil, errorAtToken(next, "this does not belong to the type in the signature of '%s'", name)
+	case next.Col != col:
+		return nil, noDefinition
+	}
+	defines := func(what string) error {
+		return errorAtToken(start, "there is a signature for '%s', but the next line %s '%s'. A signature stands right above the definition of its name", name, what, next.Value)
+	}
+	hasName := next.Kind == lexer.TokIdent && !isUppercase(next.Value.(string))
+	switch kind, _ := p.leftSide(col); {
+	case kind == arrowLine:
+		return nil, errorAtToken(start, noArrow)
+	case kind == signatureLine && hasName && next.Value == name:
+		return nil, errorAtToken(next, "'%s' has two signatures", name)
+	case kind == signatureLine && hasName:
+		return nil, defines("is the signature of")
+	case kind == definitionLine && !hasName:
+		return nil, errorAtToken(start, noPattern)
+	case kind == definitionLine && next.Value != name:
+		return nil, defines("defines")
+	case kind != definitionLine:
+		return nil, noDefinition
+	}
+	return &signature, nil
+}
+
+// endsEarly reports whether what was parsed since a token goes on in another line of the let, which start at col. failed says
+// that the next token was a mistake.
+func (p *parser) endsEarly(from, col int, failed bool) bool {
+	to := p.pos
+	if failed {
+		to = min(to+1, len(p.tokens))
+	}
+	for i := from + 1; i < to; i++ {
+		tok := p.tokens[i]
+		if tok.Kind == lexer.TokEOF || tok.Line > p.tokens[i-1].Line && tok.Col <= col && (canStartLine(tok.Kind) || tok.Kind == lexer.TokIn) {
+			return true
+		}
+	}
+	return false
 }
 
 // paramsBeforeSign reports whether there is a lower-case name and then only what can be a parameter before the = of the line
@@ -382,8 +485,23 @@ func (p *parser) parseLetRec(letTok lexer.Token) (ast.Expr, error) {
 		col = max(col, name.Col)
 	}
 	for first := true; first || p.peek().Kind == lexer.TokAnd; first = false {
+		keyword := p.peek()
 		p.advance() // consume 'rec' or 'and'
 		done := p.startsLine()
+		var signature *ast.TypeAnnotation
+		if kind, _ := p.leftSide(p.peek().Col); kind == signatureLine {
+			nextTo := ""
+			if p.peek().Line == keyword.Line && first {
+				nextTo = "'let rec'"
+			} else if p.peek().Line == keyword.Line {
+				nextTo = "'and'"
+			}
+			col = max(col, p.peek().Col)
+			var err error
+			if signature, err = p.parseLocalSignature(p.peek().Col, nextTo); err != nil {
+				return nil, err
+			}
+		}
 		nameTok := p.peek()
 		name, err := p.expectIdent()
 		if err != nil {
@@ -405,10 +523,10 @@ func (p *parser) parseLetRec(letTok lexer.Token) (ast.Expr, error) {
 			return nil, err
 		}
 		line := nameTok.Line
-		if first {
+		if first && signature == nil {
 			line = letTok.Line
 		}
-		bindings = append(bindings, ast.LetRecBinding{Name: name, NameAt: nameTok.At, Body: p.function(params, body, line), Line: line})
+		bindings = append(bindings, ast.LetRecBinding{Name: name, NameAt: nameTok.At, Signature: signature, Body: p.function(params, body, line), Line: line})
 	}
 	if next := p.peek(); next.Line > letTok.Line && next.Col == col && col > letTok.Col && canStartLine(next.Kind) {
 		return nil, errorAtToken(next, "after 'let rec', there can only be definitions with 'and' between them. This line goes into a let of its own, after 'in'")
@@ -419,7 +537,7 @@ func (p *parser) parseLetRec(letTok lexer.Token) (ast.Expr, error) {
 	}
 	if len(bindings) == 1 {
 		b := bindings[0]
-		return ast.Let{Name: b.Name, NameAt: b.NameAt, Body: b.Body, InExpr: rest, Recursive: true, Line: letTok.Line, Col: letTok.Col, At: p.since(letTok)}, nil
+		return ast.Let{Name: b.Name, NameAt: b.NameAt, Signature: b.Signature, Body: b.Body, InExpr: rest, Recursive: true, Line: b.Line, Col: letTok.Col, At: p.since(letTok)}, nil
 	}
 	return ast.LetRec{Bindings: bindings, InExpr: rest, Line: letTok.Line, Col: letTok.Col, At: p.since(letTok)}, nil
 }

@@ -297,7 +297,7 @@ func (t *Trait) takesValue() bool {
 }
 
 // sayItInASignature is advice for everything that has a type.
-const sayItInASignature = ". Use a definition at top level here, with a signature that says it"
+const sayItInASignature = ". Use a definition with a signature here that says it"
 
 // whichImpl reports that it matters which type something is, and nothing says it.
 func (f *finisher) whichImpl(trait *symbol.Symbol, from asker) {

@@ -33,6 +33,7 @@ A line of a `let` block is one of these, in any order. Each sees the names of th
 | `name params = e`, `(pattern) = e`, `Task { ... } = e` | a definition, as before |
 | `name <- e`, `_ <- e`, `(pattern) <- e`, `Task { ... } <- e` | the value in an `Ok` or a `Just`. On an `Err` or `Nothing` the `let` ends there |
 | `e` | do it. Its type has to be `()` |
+| `name : Type` | the signature of the definition in the next line (`small-syntax-spec.md`) |
 
 All lines start in the same column, and what is further to the right belongs to the line above. Two things follow from that:
 

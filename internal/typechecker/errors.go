@@ -179,6 +179,9 @@ func (tc *checker) hint(c *clash, want expected, found types.Type, e ast.Expr, a
 	}
 	switch c.kind {
 	case tooGeneral:
+		if want.why.kind == becauseArgument && slices.Contains(tc.shares, shared{c.a.(*types.Var), want.why.name}) {
+			return fmt.Sprintf(".\nThe signature of '%s' has the type variable %s of a signature around it, so it means the same type there. With another name, it stands for any type", want.why.name, a)
+		}
 		if v, ok := c.b.(*types.Var); ok && v.Rigid != "" {
 			return fmt.Sprintf(".\n%s lets %s and %s be different types, but the code only works if they are the same type", says, min(a, b), max(a, b))
 		}

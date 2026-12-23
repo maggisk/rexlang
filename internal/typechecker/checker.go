@@ -199,6 +199,10 @@ type frame struct {
 	cells      *cellSource // a name was mentioned that can create cells, see cells.go
 	// It is a definition whose type only a declaration with platform says
 	onlyDeclared bool
+	// The type variables of the signatures around this place, from the outside, and those of the impl. The
+	// signature of a local definition can use them, and shares notes that it does
+	around []aroundVariable
+	shares []shared
 }
 
 // startFrame starts with a new group, method or test.

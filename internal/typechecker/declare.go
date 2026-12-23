@@ -168,13 +168,28 @@ func (tc *checker) resolveSignature(syntax ast.TySyntax) (types.Scheme, error) {
 		constraints = append(constraints, c.Constraints...)
 		syntax = c.Inner
 	}
-	ty, err := tc.resolveType(syntax, anyVariable())
+	ty, err := tc.resolveType(syntax, tc.anyVariable())
 	if err != nil {
 		return types.Scheme{}, err
 	}
 	scheme := types.Scheme{Params: paramsIn(ty), Ty: ty}
+	var lacks []types.Constraint // of one signature around this one
+	var lacking *aroundVariable
 	for _, c := range constraints {
 		p := paramCalled(scheme.Params, c.Var)
+		if outer := tc.aroundCalled(c.Var); p == nil && outer != nil && slices.Contains(unknowns(ty), outer.is) {
+			if slices.Contains(outer.is.Traits, c.Sym) {
+				continue // the signature around this one says so
+			}
+			if outer.of == nil {
+				return types.Scheme{}, errorAt(0, "the signature asks for %s %s, but %s is a type variable of %s, where nothing says that: what %s needs follows from the methods. Leave %s %s out",
+					c.Trait, c.Var, c.Var, tc.headOf(outer.impl), c.Var, c.Trait, c.Var)
+			}
+			if lacking == nil || lacking.of == outer.of {
+				lacking, lacks = outer, append(lacks, types.Constraint{Trait: c.Sym, Param: outer.param})
+			}
+			continue
+		}
 		if p == nil {
 			return types.Scheme{}, errorAt(0, "the signature asks for %s %s, but there is no %s in the type %s", c.Trait, c.Var, c.Var, tc.print.Type(ty))
 		}
@@ -183,7 +198,55 @@ func (tc *checker) resolveSignature(syntax ast.TySyntax) (types.Scheme, error) {
 			scheme.Constraints = append(scheme.Constraints, constraint)
 		}
 	}
+	if lacking != nil {
+		needs, what, advice := tc.addToSignature(lacking.of, lacks)
+		return types.Scheme{}, errorAt(0, "the signature asks for %s, but %s is the same type as in the %s of '%s', which does not say so. %s",
+			needs, lacking.is.Rigid, what, lacking.of.label(), advice)
+	}
 	return scheme, nil
+}
+
+// aroundVariable is a type variable of a signature, inside of the definition that the signature is about, or one of an impl.
+type aroundVariable struct {
+	is    *types.Var
+	of    *definition  // or nil
+	param *types.Param // what it is in the signature
+	impl  *instance    // if there is no definition
+}
+
+// headOf returns how an impl starts, for an error in it.
+func (tc *checker) headOf(inst *instance) string {
+	code := tc.print.Code()
+	return "impl " + code.Name(inst.trait.Sym) + " " + code.Argument(inst.targetType())
+}
+
+// aroundCalled returns the type variable that a name means because of a signature around this place, or nil.
+func (tc *checker) aroundCalled(name string) *aroundVariable {
+	for i := range slices.Backward(tc.around) {
+		if tc.around[i].is.Rigid == name {
+			return &tc.around[i]
+		}
+	}
+	return nil
+}
+
+// shared says that the signature of a local definition has a type variable of one around it.
+type shared struct {
+	is *types.Var
+	by string
+}
+
+// localSignature resolves the signature of a local definition.
+func (tc *checker) localSignature(d *definition, s *ast.TypeAnnotation) error {
+	scheme, err := tc.resolveSignature(s.Type)
+	if err != nil {
+		return diag.AtLine(err, s.Line)
+	}
+	d.sig = &signature{scheme: scheme, line: s.Line, written: scheme.Params}
+	for _, v := range unknowns(scheme.Ty) {
+		tc.shares = append(tc.shares, shared{v, d.sym.Name})
+	}
+	return nil
 }
 
 // paramsIn returns the type parameters in a type, in the order in which they

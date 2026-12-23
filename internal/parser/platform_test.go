@@ -57,16 +57,10 @@ func TestPlatform(t *testing.T) {
 		{"export platform\nfetch : Int\nfetch = 1", "list platform, signature fetch, define fetch"},
 		{"export platform, fetch\nfetch : Int\nfetch = 1", "list platform fetch, signature fetch, define fetch"},
 		{"f platform = platform 1 platform.platform", "define f"},
-		{"f x =\n    let\n        platform : Int\n        platform = 1\n    in platform", ""},
+		{"f x =\n    let\n        platform : Int\n        platform = 1\n    in platform", "define f"},
 		{"x = platform\nfetch : Int\nfetch = 1", "define x, signature fetch, define fetch"},
 	} {
 		exprs, err := Parse(tt.code)
-		if tt.want == "" {
-			if err == nil {
-				t.Errorf("%s\nis accepted", tt.code)
-			}
-			continue
-		}
 		if err != nil {
 			t.Errorf("%s\n%v", tt.code, err)
 		} else if got := declared(exprs); got != tt.want {
