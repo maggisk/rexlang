@@ -46,6 +46,8 @@ fetch _ callback =
 - **The type is that of the declaration**, on both targets, for the uses and for the check of the definition. It works like a signature: the definition can be
   more general, and nobody sees that. A definition can have a signature of its own, but it has to say the same, apart from the names of type variables. An `external` too.
 - The type can only use what `Foo.rex` itself defines or imports. A type that only a file for one target knows would not be the same on both.
+  The same goes for a type that comes from a file for one target of another module, also through an alias or under another name. A host type that both targets have is
+  `external type Handle` in `Foo.rex`.
 - Whether the name is exported is said by the declaration alone. `export` at the definition is fine if the declaration has it, and an error if not.
 - What the files for the targets define beyond the declarations is as before: it is there on that target, and nothing compares it.
 
@@ -54,5 +56,16 @@ fetch _ callback =
 - `rex check` checks a project for native and for the browser. `--target=native` and `--target=browser` check one of them. It says for each target what it found, and fails if
   one of them has an error.
 - A module that only exists for one target (`Js.browser.rex` without `Js.rex`) is checked for that one.
-- A project that is only meant for one target has to pass too: externals that only the other target has are listed as before, and are no error. Files are only generated for a target
+- An `external` that a `platform` declaration promises needs its companion function on each target. If one is missing, that is an error.
+- A project that is only meant for one target says so in its `rex.toml`, and `rex check` then checks that one:
+
+  ```toml
+  [package]
+  name = "shop"
+  targets = ["native"]
+  ```
+
+  Without `targets` it is both. It only decides what `rex check` does without `--target`. If a check fails for one target only, because of a module, an import or an external that
+  does not exist there, the error also mentions this setting.
+- Externals without a declaration that only the other target has are listed as before, and are no error. Files are only generated for a target
   if the project has companion files for it, so a library with Go code gets no JavaScript files.
