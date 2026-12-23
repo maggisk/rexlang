@@ -997,7 +997,7 @@ make test                                        # everything; needs Node.js
 - [x] `Num` — arithmetic for `Int` and `Float` in one function
 - [x] `external type` — types of the host language
 - [x] `--types` flag — show inferred types for all bindings in a file (`./rex --types src/Main.rex`)
-- [x] Type annotations — optional `add : Int -> Int -> Int` before binding
+- [x] Type annotations — optional `add : Int -> Int -> Int` before a binding, also in a `let`
 - [x] Let-blocks — `let` with indented bindings terminated by `in`
 - [x] Lines that only do something, and `<-` for `Result` and `Maybe`, in `let`
 - [x] Bare top-level bindings — `name params = body` (no `let` needed); implicit self and mutual recursion

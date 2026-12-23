@@ -339,6 +339,7 @@ export opaque type Rng = | Rng Int
 - [x] Lines that only do something, and `<-` for `Result` and `Maybe` (`docs/let-spec.md`)
 - [x] Patterns as parameters: `\(name, age) -> ...`, `distance (x1, y1) (x2, y2) = ...` (`docs/param-patterns-spec.md`)
 - [x] `platform name : Type`: what the files for each target have to define. `rex check` checks both targets (`docs/platform-spec.md`)
+- [x] Small additions to the syntax: `(f x).name`, negative numbers in patterns, `\u{e9}`, `1e5`, signatures and records without parentheses in a `let` (`docs/small-syntax-spec.md`)
 - [x] Traits v2 Phase 1 — parameterized instances (`impl Show (List a)`, `impl Eq (Maybe a)`, etc.)
 - [x] Traits v2 Phase 2 — constraint tracking in types (`Ord a => ...`), compile-time enforcement
 - [x] Derived `Show`, `Eq` and `Ord` for every type, which operators, `${...}` and `println` use

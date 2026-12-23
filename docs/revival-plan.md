@@ -2,8 +2,8 @@
 
 Status, 2026-12-23: steps 0–4 (approved 2026-12-12) are **done**, in more than 250
 local commits on the `revival` branch here and 6 in tea-rex. The branch was pushed on
-2026-12-22 as of the end of step 4, and CI passed. Nothing is merged. Steps 5a, 5b and 5c are
-done too. The rest of steps 5–7 needs more discussion and specs of its own first.
+2026-12-22 as of the end of step 4, and CI passed. Nothing is merged. Step 5 is done
+too. Steps 6 and 7 need more discussion and specs of their own first.
 
 Of the appendix, only `rex fmt` on a `"""` string is left (step 7, in
 `conformance/known_failures.txt`). Large integers in JS lose precision on purpose, which
@@ -166,7 +166,7 @@ See section 5. Each gets its own short spec.
 - **5a. Effect lines and `<-` in `let`**: `let-spec.md`. Done.
 - **5b. Patterns as parameters**: `param-patterns-spec.md`. Done.
 - **5c. Platform declarations**: `platform-spec.md`. Done.
-- **5d. Small additions to the syntax**: `small-syntax-spec.md`, accepted.
+- **5d. Small additions to the syntax**: `small-syntax-spec.md`. Done.
 
 ### Step 6 — Rebuild the libraries on top (M–L)
 
@@ -291,14 +291,9 @@ higher-kinded types, macros, reviving WasmGC.
 
 ### For the next steps
 
-For the talk about step 5, points of the language that came up (what to write today is in the README, "Where the grammar needs help"):
-
-- `\u` escapes in strings, and literals such as `1e21`. Neither exists.
-- Signatures for local definitions.
-- `(f x).field`.
-- `h :: t` and negative numbers in patterns.
-- Record patterns directly after a constructor: `when Just Task { done = true } ->`.
-- `let R { x = p } = r` without parentheses.
+The points of the language that had come up for step 5 are settled in `small-syntax-spec.md`. Left out on purpose are `h :: t` in
+patterns (`[h | t]` is the one way to write it) and record patterns directly after a constructor (`Just (Task { done = true })`).
+The errors for both show what to write.
 
 For step 6:
 
