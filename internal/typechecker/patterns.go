@@ -11,9 +11,8 @@ import (
 	"github.com/maggisk/rexlang/internal/types"
 )
 
-// pattern checks that a pattern fits values of a type, and gives its variables
-// their types. It returns the pattern in the typed tree, and what it matches.
-func (tc *checker) pattern(pat ast.Pattern, ty types.Type) (core.Pattern, shape, error) {
+// patternInside is pattern. Its errors can lack the place.
+func (tc *checker) patternInside(pat ast.Pattern, ty types.Type) (core.Pattern, shape, error) {
 	// fits compares with the type that the pattern is for
 	fits := func(of types.Type) error {
 		if c := tc.unify(ty, of); c != nil {
@@ -112,10 +111,11 @@ func (tc *checker) pattern(pat ast.Pattern, ty types.Type) (core.Pattern, shape,
 		for i, f := range p.Fields {
 			index, ok := info.field(f.Name)
 			if !ok {
-				return nil, shape{}, errorAt(0, "record '%s' has no field '%s'%s", p.TypeName, f.Name, diag.DidYouMean(f.Name, ctor.Fields))
+				err := errorAt(0, "record '%s' has no field '%s'%s", p.TypeName, f.Name, diag.DidYouMean(f.Name, ctor.Fields))
+				return nil, shape{}, diag.At(err, int(f.At.Line), f.At)
 			}
 			if slices.ContainsFunc(p.Fields[:i], func(other ast.PRecordField) bool { return other.Name == f.Name }) {
-				return nil, shape{}, errorAt(0, "the pattern has the field '%s' twice", f.Name)
+				return nil, shape{}, diag.At(errorAt(0, "the pattern has the field '%s' twice", f.Name), int(f.At.Line), f.At)
 			}
 			tree.Fields[i].Name = f.Name
 			if tree.Fields[i].Pat, s.args[index], err = tc.pattern(f.Pat, info.fieldType(index, args)); err != nil {
@@ -125,6 +125,17 @@ func (tc *checker) pattern(pat ast.Pattern, ty types.Type) (core.Pattern, shape,
 		return tree, s, nil
 	}
 	return nil, shape{}, errorAt(0, "unknown pattern %T", pat)
+}
+
+// pattern checks that a pattern fits values of a type, and gives its variables
+// their types. It returns the pattern in the typed tree, and what it matches.
+func (tc *checker) pattern(pat ast.Pattern, ty types.Type) (core.Pattern, shape, error) {
+	tree, s, err := tc.patternInside(pat, ty)
+	if err != nil {
+		at := ast.PatternPlace(pat)
+		return nil, shape{}, diag.At(err, int(at.Line), at)
+	}
+	return tree, s, nil
 }
 
 // patterns checks the patterns for the arguments of a constructor.

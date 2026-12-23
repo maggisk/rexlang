@@ -97,7 +97,7 @@ f x = ""`, 1, []string{"unknown type 'Strng'", "'String'"}},
 		{"unknown type in a type", `
 type A = A Int
 type T =
-    { x : Intt }`, 2, []string{"unknown type 'Intt'", "'Int'"}},
+    { x : Intt }`, 3, []string{"unknown type 'Intt'", "'Int'"}},
 		{"unknown type in an external", `
 external f : Foo -> Int`, 1, []string{"unknown type 'Foo'"}},
 		{"unknown type in a trait", `

@@ -23,6 +23,7 @@ type fieldUse struct {
 	with []string // the fields that the same expression uses of the record
 	ty   types.Type
 	line int
+	at   diag.Span
 }
 
 // useField works out the type of a field, now or later.
@@ -31,7 +32,7 @@ func (tc *checker) useField(use *fieldUse) error {
 	if err == nil && !done {
 		tc.fields = append(tc.fields, use)
 	}
-	return diag.AtLine(err, use.line)
+	return diag.At(err, use.line, use.at)
 }
 
 // settleField works out the type of a field, if the record allows that now.
@@ -204,9 +205,9 @@ func (tc *checker) combineFields() error {
 		record := tc.prune(use.record)
 		switch candidates := tc.recordsWith(with[record]); {
 		case len(candidates) == 1:
-			return diag.AtLine(tc.isRecordOf(record.(*types.Var), candidates[0]), use.line)
+			return diag.At(tc.isRecordOf(record.(*types.Var), candidates[0]), use.line, use.at)
 		case len(candidates) == 0:
-			return diag.AtLine(tc.noRecordWith(with[record]), use.line)
+			return diag.At(tc.noRecordWith(with[record]), use.line, use.at)
 		case unclear == nil:
 			unclear = use
 		}
@@ -216,8 +217,8 @@ func (tc *checker) combineFields() error {
 	for i, info := range candidates {
 		symbols[i] = info.Sym
 	}
-	return errorAt(unclear.line, "ambiguous field '%s': the record types %s have it, and nothing says which one this is. Add a signature that does",
-		unclear.path[0].Field, joinAnd(tc.print.Symbols(symbols...)))
+	return diag.At(errorAt(unclear.line, "ambiguous field '%s': the record types %s have it, and nothing says which one this is. Add a signature that does",
+		unclear.path[0].Field, joinAnd(tc.print.Symbols(symbols...))), unclear.line, unclear.at)
 }
 
 func fieldList(fields []string) string {
@@ -236,7 +237,7 @@ func (tc *checker) inferFieldAccess(e ast.FieldAccess) (*core.Access, error) {
 	if err != nil {
 		return nil, err
 	}
-	use := &fieldUse{record: record, path: []core.PathPart{{Field: e.Field}}, with: []string{e.Field}, ty: tc.fresh(), line: e.Line}
+	use := &fieldUse{record: record, path: []core.PathPart{{Field: e.Field}}, with: []string{e.Field}, ty: tc.fresh(), line: e.Line, at: e.At}
 	return &core.Access{Node: node(use.ty, e.At), Record: tree, Field: e.Field}, tc.useField(use)
 }
 
@@ -262,7 +263,7 @@ func (tc *checker) checkRecordUpdate(expr ast.Expr, want expected) (core.Expr, e
 		for j, name := range upd.Path {
 			path[j].Field = name
 		}
-		use := &fieldUse{record: record, path: path, with: with, ty: tc.fresh(), line: e.Line}
+		use := &fieldUse{record: record, path: path, with: with, ty: tc.fresh(), line: int(upd.At.Line), at: upd.At}
 		if err := tc.useField(use); err != nil {
 			return nil, err
 		}
@@ -302,10 +303,10 @@ func (tc *checker) checkRecordCreate(expr ast.Expr, want expected) (core.Expr, e
 	given := make([]string, 0, len(e.Fields))
 	for _, f := range e.Fields {
 		if _, ok := info.field(f.Name); !ok {
-			return nil, errorAt(0, "unknown field '%s' in %s%s", f.Name, e.TypeName, diag.DidYouMean(f.Name, info.Ctors[0].Fields))
+			return nil, diag.At(errorAt(0, "unknown field '%s' in %s%s", f.Name, e.TypeName, diag.DidYouMean(f.Name, info.Ctors[0].Fields)), int(f.At.Line), f.At)
 		}
 		if slices.Contains(given, f.Name) {
-			return nil, errorAt(0, "field '%s' is given twice in %s", f.Name, e.TypeName)
+			return nil, diag.At(errorAt(0, "field '%s' is given twice in %s", f.Name, e.TypeName), int(f.At.Line), f.At)
 		}
 		given = append(given, f.Name)
 	}

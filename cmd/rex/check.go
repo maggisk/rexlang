@@ -27,8 +27,9 @@ func (o options) checkProject() {
 	if err != nil {
 		fail(err)
 	}
+	same := func(a, b *diag.Diagnostic) bool { return *a == *b }
 	var failed []string
-	var first diag.Diagnostic // what is wrong with the file for both targets is only shown once
+	var first []*diag.Diagnostic // what is wrong with the files for both targets is only shown once
 	for _, target := range targets {
 		if !slices.Contains(withModules, target) {
 			fmt.Printf("%s: No module is for this target\n", target)
@@ -38,11 +39,11 @@ func (o options) checkProject() {
 		if err == nil {
 			continue
 		}
-		if failed = append(failed, target); len(failed) > 1 && *diag.Of(err) == first {
+		if failed = append(failed, target); len(failed) > 1 && slices.EqualFunc(diag.All(err), first, same) {
 			fmt.Fprintf(os.Stderr, "%s: the same error\n", target)
 			continue
 		}
-		first = *diag.Of(err)
+		first = diag.All(err)
 		fmt.Fprintf(os.Stderr, "%s: there is an error\n", target)
 		printError(err)
 	}
@@ -50,7 +51,7 @@ func (o options) checkProject() {
 	case 0:
 	case 1:
 		hint := ""
-		if first.NotHere && len(withModules) > 1 {
+		if len(withModules) > 1 && slices.ContainsFunc(first, func(d *diag.Diagnostic) bool { return d.NotHere }) {
 			hint = map[string]string{
 				"browser": ". If the project is only meant for native, say so in the [package] section of rex.toml: targets = [\"native\"]",
 				"native":  ". If the project is only meant for the browser, say so in the [package] section of rex.toml: targets = [\"browser\"]",

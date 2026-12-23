@@ -274,7 +274,7 @@ func TestLoadErrors(t *testing.T) {
 			"src/Main.rex":     "import A (a)\n",
 			"src/A.rex":        "a = 1\nb = 2\nc = 3\n",
 			"src/A.native.rex": "d = 4\ne = )\n",
-		}, "src/A.native.rex", 2, []string{"line 2"}},
+		}, "src/A.native.rex", 2, []string{"unexpected ')'"}},
 		{"an expression at top level", "native", map[string]string{"src/Main.rex": "x = 1\n\n1 + 2\n"},
 			"src/Main.rex", 3, []string{"only declarations"}},
 		{"packages that disagree", "native", map[string]string{

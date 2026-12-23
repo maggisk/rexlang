@@ -6,6 +6,7 @@ import (
 
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/core"
+	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
@@ -116,7 +117,7 @@ func (tc *checker) finishTrees(s *requirementSolver) error {
 	tc.signed, tc.methods, tc.loose = nil, nil, nil
 	clear(tc.general)
 	if problems := append(f.unclear, f.problems...); len(problems) > 0 {
-		return first(problems)
+		return together(problems)
 	}
 	return tc.methodsEnd(methods)
 }
@@ -248,15 +249,17 @@ func (f *finisher) evidence(trait *symbol.Symbol, ty types.Type, from asker) cor
 		inst = f.tc.shownFunction()
 	}
 	if inst == nil {
-		f.problems = append(f.problems, f.tc.lacksInstance(trait, ty, int(from.at.Place().Line)))
+		at := from.at.Place()
+		f.problems = append(f.problems, diag.At(f.tc.lacksInstance(trait, ty, int(at.Line)), int(at.Line), at))
 		return nil
 	}
 	if trait == symbol.Num {
 		return core.Number{Type: con.Sym}
 	}
 	if !f.inDerived {
-		if err := f.tc.closed(inst, ty, int(from.at.Place().Line)); err != nil {
-			f.problems = append(f.problems, err)
+		at := from.at.Place()
+		if err := f.tc.closed(inst, ty, int(at.Line)); err != nil {
+			f.problems = append(f.problems, diag.At(err, int(at.Line), at))
 		}
 	}
 	if inst.how != nil && !inst.made {
@@ -323,8 +326,8 @@ func (f *finisher) whichImpl(trait *symbol.Symbol, from asker) {
 	} else {
 		advice = tc.exampleOfUse(at)
 	}
-	err := errorAt(int(at.At.Line), "cannot tell which impl of %s '%s' needs here: its type is %s, and nothing says what _ is%s",
-		tc.print.Symbols(trait)[0], name, tc.print.Type(at.Ty), advice)
+	err := diag.At(errorAt(int(at.At.Line), "cannot tell which impl of %s '%s' needs here: its type is %s, and nothing says what _ is%s",
+		tc.print.Symbols(trait)[0], name, tc.print.Type(at.Ty), advice), int(at.At.Line), at.At)
 	if isMethod {
 		f.unclear = append(f.unclear, err)
 	} else {

@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
@@ -186,7 +187,7 @@ func (tc *checker) require(trait *symbol.Symbol, ty types.Type) *clash {
 			return nil
 		}
 		if t.Rigid != "" {
-			tc.required = append(tc.required, requirement{trait: trait, ty: t, line: tc.line})
+			tc.required = append(tc.required, requirement{trait: trait, ty: t, line: tc.line, at: tc.place})
 			return nil
 		}
 		tc.record(t)
@@ -206,7 +207,7 @@ func (tc *checker) require(trait *symbol.Symbol, ty types.Type) *clash {
 			tc.settle(inst)
 		}
 		if inst.open() { // it can need more than is known yet
-			tc.required = append(tc.required, requirement{trait: trait, ty: t, line: tc.line})
+			tc.required = append(tc.required, requirement{trait: trait, ty: t, line: tc.line, at: tc.place})
 		}
 		for _, n := range inst.needs {
 			if c := tc.require(n.trait, t.Args[n.argument]); c != nil {
@@ -223,17 +224,18 @@ type asked struct {
 	trait *symbol.Symbol
 	ty    types.Type
 	line  int
+	at    diag.Span
 }
 
 // ask requires a trait for the type of an expression.
 func (tc *checker) ask(trait *symbol.Symbol, ty types.Type, e ast.Expr) *clash {
 	tc.at(e)
-	tc.asked = append(tc.asked, asked{trait, ty, tc.line})
+	tc.asked = append(tc.asked, asked{trait, ty, tc.line, tc.place})
 	return tc.require(trait, ty)
 }
 
-// askedAt returns the line where something asked for a trait of a variable, or 0.
-func (tc *checker) askedAt(trait *symbol.Symbol, v *types.Var) int {
+// askedAt returns where something asked for a trait of a variable, or 0.
+func (tc *checker) askedAt(trait *symbol.Symbol, v *types.Var) (int, diag.Span) {
 	var contains func(types.Type) bool
 	contains = func(ty types.Type) bool {
 		switch t := ty.(type) {
@@ -246,10 +248,10 @@ func (tc *checker) askedAt(trait *symbol.Symbol, v *types.Var) int {
 	}
 	for _, a := range tc.asked {
 		if v != nil && a.trait == trait && contains(a.ty) {
-			return a.line
+			return a.line, a.at
 		}
 	}
-	return 0
+	return 0, diag.Span{}
 }
 
 // instantiate returns the type of a name at one use, and what its type
@@ -263,7 +265,7 @@ func (tc *checker) instantiate(b *binding) (types.Type, []types.Type) {
 		v := tc.fresh()
 		args[i] = v
 		if b.open() {
-			tc.required = append(tc.required, requirement{from: b.inside[i], ty: v, line: tc.line})
+			tc.required = append(tc.required, requirement{from: b.inside[i], ty: v, line: tc.line, at: tc.place})
 		}
 	}
 	return tc.applied(b.scheme, args), args

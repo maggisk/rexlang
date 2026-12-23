@@ -56,6 +56,17 @@ rex lsp                                       # start language server
 rex --help                                    # all commands and options
 ```
 
+An error shows the place and, if there is a likely fix, what to write. One run lists every mistake that does not follow from another one:
+
+```
+-- NAME ERROR ── src/Main.rex:14:8 
+
+unbound variable: lookup. There is one in Std:Map. To use it, write: import Std:Map (lookup)
+
+    14| user = lookup 1 users
+      |        ^^^^^^
+```
+
 ## Go interop
 
 Rex compiles to Go, and values have real Go types. This is what Go functions for a Rex module get and return:

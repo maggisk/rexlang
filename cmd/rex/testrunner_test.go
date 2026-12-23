@@ -90,9 +90,9 @@ func TestRunnerSameOnBothTargets(t *testing.T) {
 	const bad = "test \"no\" =\n    assert false\n"
 	const typeError = "x : Int\nx = \"one\"\n\ntest \"t\" =\n    assert true\n"
 	typeErrorOutput := func(file string) string {
-		return "\n-- TYPE ERROR ── " + file + " \n\n" +
+		return "\n-- TYPE ERROR ── " + file + ":2:5 \n\n" +
 			"type annotation mismatch for 'x': declared Int but inferred String\n\n" +
-			"     2| x = \"one\"\n\n"
+			"     2| x = \"one\"\n      |     ^^^^^\n\n"
 	}
 
 	tests := []struct {

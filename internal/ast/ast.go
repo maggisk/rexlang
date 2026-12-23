@@ -78,6 +78,7 @@ type PRecord struct {
 type PRecordField struct {
 	Name string
 	Pat  Pattern
+	At   diag.Span // of the name
 }
 
 func (PWild) patternNode()   {}
@@ -269,6 +270,7 @@ type RecordCreate struct {
 type RecordFieldExpr struct {
 	Name  string
 	Value Expr
+	At    diag.Span // of the name
 }
 
 type FieldAccess struct {
@@ -288,6 +290,7 @@ type RecordUpdate struct {
 type RecordFieldUpdate struct {
 	Path  []string // ["name"] for flat, ["user", "name"] for nested
 	Value Expr
+	At    diag.Span // of the path
 }
 
 type CtorDef struct {
@@ -373,10 +376,13 @@ type Bind struct {
 }
 
 type Import struct {
-	Module string   // e.g. "std:List"
-	Names  []string // selective import names (empty when alias form)
-	Alias  string   // e.g. "L" (empty when selective form)
-	Line   int
+	Module   string // e.g. "std:List"
+	ModuleAt diag.Span
+	Names    []string // selective import names (empty when alias form)
+	NamesAt  []diag.Span
+	Alias    string // e.g. "L" (empty when selective form)
+	AliasAt  diag.Span
+	Line     int
 }
 
 // DotAccess is a value of another module. Package resolve turns it into a Var
@@ -426,6 +432,7 @@ type TraitMethod struct {
 
 type ImplDecl struct {
 	TraitName  string
+	TraitAt    diag.Span
 	Trait      *symbol.Symbol
 	TargetType TySyntax
 	Methods    []ImplMethod
@@ -524,14 +531,18 @@ func (RecordUpdate) exprNode()   {}
 // ---------------------------------------------------------------------------
 
 // TyName is a type without arguments, or a type variable.
+// At is where the name is. The rest of a type has no place.
+
 type TyName struct {
 	Name string
 	Sym  *symbol.Symbol // nil for a variable
+	At   diag.Span
 }
 type TyApp struct {
 	Name string
 	Sym  *symbol.Symbol
 	Args []TySyntax
+	At   diag.Span
 }
 type TyFun struct {
 	Arg TySyntax
@@ -552,6 +563,7 @@ type TyConstraint struct {
 	Trait string
 	Sym   *symbol.Symbol // the trait
 	Var   string
+	At    diag.Span // of the name of the trait
 }
 
 type TyConstrained struct {

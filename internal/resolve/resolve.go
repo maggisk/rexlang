@@ -36,6 +36,7 @@ import (
 	"maps"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/modules"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
@@ -224,18 +225,34 @@ func (t *Test) Names() types.Names { return t.scope }
 // traits.
 func (m *Module) Exports(name string) []*symbol.Symbol { return m.exports.named(name) }
 
-// Resolve resolves the names in a program. An error is a *diag.Diagnostic.
+// Resolve resolves the names in a program. An error is a *diag.Diagnostic or diag.Errors: a mistake in one module says
+// nothing about those that do not import it.
 func Resolve(source *modules.Program) (*Program, error) {
 	p := &Program{Source: source}
 	r := &resolver{program: p, modules: map[*modules.Module]*Module{}, methods: map[*symbol.Symbol]map[string]*symbol.Symbol{}}
-	tests := make([]func() error, 0, len(source.Entries))
+	var errs []*diag.Diagnostic
+	broken := map[*modules.Module]bool{} // those that have an error, or import something that has one
+	isBroken := func(src *modules.Module) bool {
+		for _, imported := range src.Imports {
+			broken[src] = broken[src] || broken[imported]
+		}
+		return broken[src]
+	}
 	for _, src := range source.Modules {
+		if isBroken(src) {
+			continue
+		}
 		m := &Module{ID: src.ID, Source: src, exports: newTable(), all: newTable()}
 		r.modules[src] = m
 		p.Modules = append(p.Modules, m)
 		r.enter(m)
 		if err := r.module(); err != nil {
-			return nil, src.Report(err)
+			errs = append(errs, src.ReportAll(err)...)
+			broken[src] = true
+			if src == source.Prelude {
+				break
+			}
+			continue
 		}
 		m.scope = r.top
 		p.Json.add(m)
@@ -249,25 +266,22 @@ func Resolve(source *modules.Program) (*Program, error) {
 			}
 			p.Prelude = prelude(m)
 		}
-		if src.Entry {
-			// What only tests import is loaded after the module itself
-			tests = append(tests, func() error {
-				r.enter(m)
-				r.top = m.scope
-				if err := r.tests(); err != nil {
-					return src.Report(err)
-				}
-				return nil
-			})
-		}
 	}
-	for _, resolveTests := range tests {
-		if err := resolveTests(); err != nil {
-			return nil, err
-		}
-	}
+	// What only tests import comes after the module itself
 	for _, src := range source.Entries {
-		p.Entries = append(p.Entries, r.modules[src])
+		if isBroken(src) {
+			continue
+		}
+		m := r.modules[src]
+		p.Entries = append(p.Entries, m)
+		r.enter(m)
+		r.top = m.scope
+		if r.tests(); len(r.errs) > 0 {
+			errs = append(errs, src.ReportAll(r.problems())...)
+		}
+	}
+	if len(errs) > 0 {
+		return nil, diag.Together(errs)
 	}
 	return p, nil
 }
@@ -278,23 +292,21 @@ func (r *resolver) module() error {
 	if err != nil {
 		return err
 	}
-	if err := r.imports(decls.imports); err != nil {
-		return err
+	if r.imports(decls.imports); len(r.errs) > 0 {
+		return r.problems()
 	}
 	if err := r.platforms(decls); err != nil {
 		return err
 	}
-	if err := r.declare(decls); err != nil {
-		return err
+	if r.declare(decls); len(r.errs) > 0 {
+		return r.problems()
 	}
 	if err := r.definePlatforms(decls); err != nil {
 		return err
 	}
-	if err := r.export(decls.exports); err != nil {
-		return err
-	}
-	if err := r.bodies(); err != nil {
-		return err
+	r.export(decls.exports)
+	if r.bodies(); len(r.errs) > 0 {
+		return r.problems()
 	}
 	return r.platformTypes(decls)
 }

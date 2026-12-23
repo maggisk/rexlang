@@ -3,6 +3,7 @@ package typechecker
 import (
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/core"
+	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
@@ -114,7 +115,7 @@ func (tc *checker) isNumber(ty types.Type, sign string, e ast.Expr) error {
 			hint = ". Use ++ to join strings"
 		}
 		s := tc.print.Types(ty, types.TInt, types.TFloat)
-		return errorAt(ast.LineOf(e), "(%s) works on %s and %s, but this is %s%s", sign, s[1], s[2], s[0], hint)
+		return diag.At(errorAt(0, "(%s) works on %s and %s, but this is %s%s", sign, s[1], s[2], s[0], hint), ast.LineOf(e), ast.PlaceOf(e))
 	}
 	return nil
 }

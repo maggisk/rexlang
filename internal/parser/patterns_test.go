@@ -81,7 +81,7 @@ func TestMistakesInPatterns(t *testing.T) {
 		{"(- 1.5, x)", "a negative number has no space after the '-': -1.5"},
 		{"-x", "3:14 in a pattern, '-' can only stand directly before a number, such as -1"},
 		{"-(1)", "in a pattern, '-' can only stand directly before a number"},
-		{"--1", "expected '->', got 'eof'"}, // a comment
+		{"--1", "there should be a '->' after this"}, // a comment
 		{"-Just", "in a pattern, '-' can only stand directly before a number"},
 		{"x - 1", "expected '->', got '-'"},
 		{"1 -1", "expected '->', got '-'"},
@@ -134,11 +134,11 @@ func TestMistakesInPatterns(t *testing.T) {
 // Errors inside of "${...}" stand where the mistake is, and not where the braces begin.
 func TestPlacesOfErrorsInStrings(t *testing.T) {
 	for _, tt := range []struct{ code, want string }{
-		{"f x = \"abc ${1 + -9223372036854775808}\"", "1:19 invalid integer literal: 9223372036854775808 at line 1, col 19"},
-		{"f x = \"abc ${(x }\"", "expected ')', got 'eof'"},
-		{"f x = \"abc ${x )}\"", "1:16 unexpected ')' at line 1: \"${...}\" takes a single expression"},
-		{"f x = \"abc ${g [x )}\"", "1:19 expected ']', got ')' at line 1, col 19"},
-		{"f x = \"\"\"\n  abc ${g [x )}\"\"\"", "2:14 expected ']', got ')' at line 2, col 14"},
+		{"f x = \"abc ${1 + -9223372036854775808}\"", "1:19 invalid integer literal: 9223372036854775808"},
+		{"f x = \"abc ${(x }\"", "there should be a ')' after this"},
+		{"f x = \"abc ${x )}\"", "1:16 unexpected ')': \"${...}\" takes a single expression"},
+		{"f x = \"abc ${g [x )}\"", "1:19 expected ']', got ')'"},
+		{"f x = \"\"\"\n  abc ${g [x )}\"\"\"", "2:14 expected ']', got ')'"},
 	} {
 		_, err := Parse(tt.code)
 		var wrong *ParseError

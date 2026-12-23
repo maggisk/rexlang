@@ -28,6 +28,8 @@
 //	-- rejects:         the message of the compile error contains each of these
 //	                    lines. The source line it shows does not count
 //	-- shows:           that source line contains this. Goes with rejects:
+//	-- marks:           what is underlined there, one line for each error in the order in which
+//	                    they are printed. Goes with rejects:
 //	-- fails:           the program ends with exit code 1, and prints exactly these lines
 //	                    to stderr. Can follow expect:, for output before the failure
 //	-- logs:            the same for a program that succeeds

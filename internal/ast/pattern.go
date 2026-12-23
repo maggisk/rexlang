@@ -65,7 +65,7 @@ func OnlyName(pat Pattern, name, newName string) Pattern {
 	case PRecord:
 		fields := make([]PRecordField, len(p.Fields))
 		for i, f := range p.Fields {
-			fields[i] = PRecordField{Name: f.Name, Pat: OnlyName(f.Pat, name, newName)}
+			fields[i] = PRecordField{Name: f.Name, Pat: OnlyName(f.Pat, name, newName), At: f.At}
 		}
 		return PRecord{TypeName: p.TypeName, Fields: fields, At: p.At}
 	}

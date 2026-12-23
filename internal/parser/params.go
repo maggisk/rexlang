@@ -108,5 +108,6 @@ func noNameTwice(params []param, function *lexer.Token) error {
 		Msg:  fmt.Sprintf("'%s' stands twice in the parameters of %s. Give each its own name, or write _ for what is not needed", twice.Name, of),
 		Line: int(twice.At.Line),
 		Col:  int(twice.At.Col) - 1,
+		At:   twice.At,
 	}
 }

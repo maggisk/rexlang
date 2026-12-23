@@ -169,9 +169,8 @@ func (r *resolver) definePlatforms(d *declarations) error {
 // has to be from the file for both.
 func (r *resolver) platformTypes(d *declarations) error {
 	for _, p := range d.platforms {
-		var err error
-		if p.Type, err = r.typ(p.Type, p.Line); err != nil {
-			return err
+		if p.Type = r.typ(p.Type); len(r.errs) > 0 {
+			return r.problems()
 		}
 		if there := r.fromOneFile(r.Module, p.Type, map[nameIn]bool{}); there != nil {
 			return errorAt(p.Line, "%s", r.notOnBoth(there, p.Line))

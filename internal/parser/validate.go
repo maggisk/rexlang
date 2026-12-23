@@ -1,8 +1,6 @@
 package parser
 
 import (
-	"fmt"
-
 	"github.com/maggisk/rexlang/internal/ast"
 )
 
@@ -20,6 +18,7 @@ func ValidateToplevel(exprs []ast.Expr) error {
 			return &ParseError{
 				Msg:  "bare expression at top level — only declarations (name = ..., type, trait, impl, import, export, test) are allowed",
 				Line: ast.LineOf(expr),
+				At:   ast.PlaceOf(expr),
 			}
 		}
 	}
@@ -187,9 +186,10 @@ func checkArmBody(arm ast.MatchArm) error {
 	// Body on subsequent line must be indented past the 'when' column
 	if arm.BodyCol <= arm.Col {
 		return &ParseError{
-			Msg:  fmt.Sprintf("match arm body must be indented past 'when' (line %d, col %d), but body is at col %d", arm.Line, arm.Col+1, arm.BodyCol+1),
+			Msg:  "match arm body must be indented past 'when': start it further to the right",
 			Line: arm.BodyLine,
 			Col:  arm.BodyCol,
+			At:   ast.PlaceOf(arm.Body),
 		}
 	}
 	return nil

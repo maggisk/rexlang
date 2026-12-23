@@ -44,6 +44,7 @@ type loader struct {
 	order    []*Module
 	forTests bool
 	warnings []*diag.Diagnostic
+	errs     []*diag.Diagnostic
 }
 
 type moduleKey struct {
@@ -53,8 +54,8 @@ type moduleKey struct {
 
 const importError = "Import error"
 
-// Load loads a program. An error is a *diag.Diagnostic. Then the program has the
-// modules that were found until then, in any order and without what is missing.
+// Load loads a program. An error is a *diag.Diagnostic or diag.Errors: what is wrong in one file says nothing about
+// others. Then the program has the modules that were found, in any order and without what is missing.
 func Load(config Config) (*Program, error) {
 	cwd := config.Dir
 	if cwd == "" {
@@ -78,17 +79,22 @@ func Load(config Config) (*Program, error) {
 	for _, name := range config.Entries {
 		m, err := l.entry(name)
 		if err != nil {
-			return incomplete(), err
+			l.errs = append(l.errs, diag.All(err)...)
+			continue
 		}
 		entries = append(entries, m)
+	}
+	if len(l.errs) > 0 {
+		return incomplete(), diag.Together(l.errs)
 	}
 	// A test can import a module that imports the one it tests. So this comes
 	// when all entries are complete.
 	l.forTests = true
 	for _, m := range entries {
-		if err := l.imports(m, true); err != nil {
-			return incomplete(), err
-		}
+		l.imports(m, true)
+	}
+	if len(l.errs) > 0 {
+		return incomplete(), diag.Together(l.errs)
 	}
 	p := &Program{Target: config.Target, Modules: l.order, Entries: entries, Warnings: l.warnings}
 	p.Prelude = l.modules[moduleKey{std, symbol.PreludePath}]
@@ -137,7 +143,7 @@ func (l *loader) entry(name string) (*Module, error) {
 		m, err = l.load(pkg, module)
 	}
 	if err != nil {
-		if d, ok := err.(*diag.Diagnostic); !ok || d.File == "" {
+		if diag.Of(err).File == "" {
 			return nil, fail(err)
 		}
 		return nil, err
@@ -177,7 +183,7 @@ func (l *loader) filesNextTo(path, name string) ([]*File, error) {
 }
 
 // load returns a module of a package, with everything it imports. If there is an
-// error, the module can be incomplete or nil.
+// error, the module can be incomplete or nil. Errors in what it imports are only in l.errs.
 func (l *loader) load(pkg *Package, path string) (*Module, error) {
 	if m := l.modules[moduleKey{pkg, path}]; m != nil {
 		if i := slices.Index(l.loading, m); i >= 0 {
@@ -221,16 +227,14 @@ func (l *loader) loadFiles(pkg *Package, path string, files []*File) (*Module, e
 		}
 	}
 	l.loading = append(l.loading, m)
-	if err := l.imports(m, false); err != nil {
-		return m, err
-	}
+	l.imports(m, false)
 	l.loading = l.loading[:len(l.loading)-1]
 	l.order = append(l.order, m)
 	return m, nil
 }
 
-// imports loads what a module imports, or what its tests do.
-func (l *loader) imports(m *Module, inTests bool) error {
+// imports loads what a module imports, or what its tests do. Errors go to l.errs.
+func (l *loader) imports(m *Module, inTests bool) {
 	for _, imp := range importsOf(m.Decls, inTests) {
 		if m.Imports[imp.Module] != nil {
 			continue
@@ -238,8 +242,9 @@ func (l *loader) imports(m *Module, inTests bool) error {
 		imported, err := l.imported(m, imp)
 		m.Imports[imp.Module] = imported
 		if err != nil {
-			if d, ok := err.(*diag.Diagnostic); ok && d.File != "" {
-				return err // in another file
+			if diag.Of(err).File != "" { // in another file
+				l.errs = append(l.errs, diag.All(err)...)
+				continue
 			}
 			var other *otherTarget
 			errors.As(err, &other)
@@ -247,10 +252,9 @@ func (l *loader) imports(m *Module, inTests bool) error {
 			if base, only := SplitTarget(file.Name); only == "" && other != nil {
 				err = fmt.Errorf("%w. What needs it belongs in %s.%s.rex", err, strings.TrimSuffix(base, ".rex"), other.only)
 			}
-			return m.Report(&diag.Diagnostic{Kind: importError, Msg: err.Error(), Line: imp.Line, NotHere: other != nil})
+			l.errs = append(l.errs, m.Report(&diag.Diagnostic{Kind: importError, Msg: err.Error(), Line: imp.Line, At: imp.ModuleAt, NotHere: other != nil}))
 		}
 	}
-	return nil
 }
 
 // imported returns the module that an import statement names.

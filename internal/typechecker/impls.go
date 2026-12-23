@@ -63,13 +63,12 @@ func (inst *instance) name() string { return inst.trait.Sym.Name + " " + inst.ta
 // Declaring
 // ---------------------------------------------------------------------------
 
-func (tc *checker) declareImpls(decls []ast.ImplDecl) error {
+func (tc *checker) declareImpls(decls []ast.ImplDecl) {
 	for _, d := range decls {
 		if err := tc.declareImpl(d); err != nil {
-			return diag.AtLine(err, d.Line)
+			tc.fail(diag.AtLine(err, d.Line))
 		}
 	}
-	return nil
 }
 
 func (tc *checker) declareImpl(d ast.ImplDecl) error {

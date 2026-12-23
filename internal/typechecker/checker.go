@@ -66,7 +66,8 @@ type Result struct {
 
 // Check checks the types of a program. If one of the entry modules is going to
 // run, starts says so: its main has to be a function to start with. An error is
-// a *diag.Diagnostic. There is a result in any case, for the warnings.
+// a *diag.Diagnostic or diag.Errors: what does not depend on a mistake is checked too.
+// There is a result in any case, for the warnings.
 func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, error) {
 	prog := &program{
 		source:   p,
@@ -90,8 +91,26 @@ func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, erro
 			}
 		}
 	}
+	var errs []*diag.Diagnostic
+	report := func(tc *checker, startsHere bool) {
+		var found []*diag.Diagnostic
+		for i, f := range tc.failures {
+			d := f.err
+			if i < mostAdvised {
+				d = diag.Of(prog.advise(tc, f, startsHere))
+			}
+			found = append(found, d)
+		}
+		errs = append(errs, tc.module.Source.ReportAll(diag.Together(found))...)
+	}
+	broken := map[*resolve.Module]bool{} // those that have an error, or import something that has one
+	isBroken := func(m *resolve.Module) bool { return broken[m] }
 	var entries []*checker
 	for _, m := range p.Modules {
+		if slices.ContainsFunc(m.Imports, isBroken) {
+			broken[m] = true
+			continue
+		}
 		startsHere := starts != nil && m.Source.Entry && starts(m)
 		tc, err := prog.check(m, startsHere, nil)
 		if err == nil && m.Source.Entry {
@@ -100,19 +119,24 @@ func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, erro
 		}
 		warn(tc)
 		if err != nil {
-			return result, m.Source.Report(prog.advise(tc, err, startsHere))
+			broken[m] = true
+			report(tc, startsHere)
 		}
 	}
 	// Tests can use modules that use the tested one
 	for _, tc := range entries {
+		imported := func(t *resolve.Test) bool { return slices.ContainsFunc(t.Imports, isBroken) }
+		if slices.ContainsFunc(tc.module.Tests, imported) {
+			warn(tc)
+			continue
+		}
 		err := tc.checkTests()
 		warn(tc)
 		if err != nil {
-			startsHere := starts != nil && starts(tc.module)
-			return result, tc.module.Source.Report(prog.advise(tc, err, startsHere))
+			report(tc, starts != nil && starts(tc.module))
 		}
 	}
-	return result, nil
+	return result, diag.Together(errs)
 }
 
 // program holds what is known about all modules.
@@ -174,13 +198,16 @@ type checker struct {
 	// it ends with. See advice.go
 	explained *diag.Diagnostic
 	hinted    string
+	failures  []failure    // the errors
+	skipped   map[int]bool // definitions and impls that use one with an error, by number, so nobody knows whether they have one too
 
 	usedMain   bool // main counts as something that can start a program, see checkMain
 	ignoreMain bool // it must not
 
 	lastID int32
-	line   int  // of the expression that is being checked
-	trying bool // attempt records changes to variables in trail
+	line   int       // of the expression that is being checked
+	place  diag.Span // all of it
+	trying bool      // attempt records changes to variables in trail
 	trail  []change
 	frame
 }
@@ -203,6 +230,30 @@ type frame struct {
 	// signature of a local definition can use them, and shares notes that it does
 	around []aroundVariable
 	shares []shared
+}
+
+// failure is an error, with what is needed to find better advice for it.
+type failure struct {
+	err       *diag.Diagnostic
+	explained *diag.Diagnostic
+	hinted    string
+	current   int
+}
+
+// fail notes an error. The checker goes on with what does not depend on the wrong part.
+func (tc *checker) fail(err error) {
+	for _, d := range diag.All(err) {
+		tc.failures = append(tc.failures, failure{d, tc.explained, tc.hinted, tc.current})
+	}
+}
+
+// problems returns the errors that were found, or nil.
+func (tc *checker) problems() error {
+	errs := make([]*diag.Diagnostic, len(tc.failures))
+	for i, f := range tc.failures {
+		errs[i] = f.err
+	}
+	return diag.Together(errs)
 }
 
 // startFrame starts with a new group, method or test.
@@ -234,6 +285,7 @@ func (p *program) checker(m *resolve.Module) *checker {
 		needs:        map[instanceKey][]need{},
 		heads:        map[instanceKey]*instance{},
 		notClosed:    map[*instance]bool{},
+		skipped:      map[int]bool{},
 		typesInScope: m.TypesInScope(),
 		print:        types.Printer{In: m.Names()},
 		uses:         m.Uses(),
@@ -269,49 +321,80 @@ func (tc *checker) checkModule(starts bool) error {
 	if err := tc.checkDefinitions(starts); err != nil {
 		return err
 	}
-	return tc.finish()
+	if err := tc.finish(); err == errCheckAgain {
+		return err
+	} else if err != nil {
+		tc.fail(err)
+	}
+	return tc.problems()
 }
 
 // checkDefinitions is the first part of that. After it, types that nothing has decided
 // are still open.
 func (tc *checker) checkDefinitions(starts bool) error {
 	m := tc.module
-	if err := tc.declareTypes(m.Types); err != nil {
-		return err
+	tc.declareTypes(m.Types)
+	if len(tc.failures) == 0 {
+		tc.declareTraits(m.Traits)
+		tc.declareExternals(m.Externals)
+		tc.declareSignatures(m.Definitions)
 	}
-	if err := tc.declareTraits(m.Traits); err != nil {
-		return err
+	if len(tc.failures) == 0 {
+		tc.declareImpls(m.Impls)
 	}
-	if err := tc.declareExternals(m.Externals); err != nil {
-		return err
-	}
-	if err := tc.declareSignatures(m.Definitions); err != nil {
-		return err
-	}
-	if err := tc.declareImpls(m.Impls); err != nil {
-		return err
+	if len(tc.failures) > 0 {
+		return tc.problems()
 	}
 	groups, err := tc.groupDefinitions()
 	if err != nil {
-		return err
+		tc.fail(err)
+		return tc.problems()
+	}
+	unknown := map[int]bool{} // definitions of which nobody knows the type because of an error
+	usesUnknown := func(number int) bool {
+		return len(unknown) > 0 && slices.ContainsFunc(tc.uses[number], func(used int) bool { return unknown[used] })
 	}
 	for _, group := range groups {
-		if err := tc.checkGroup(group); err != nil {
-			return err
+		skip := slices.ContainsFunc(group, func(d *definition) bool { return usesUnknown(d.number) })
+		if !skip {
+			lines := slices.Clone(tc.lines)
+			err := tc.checkGroup(group)
+			if err == nil {
+				continue
+			}
+			tc.fail(err)
+			tc.lines = lines
+			// What it has said about constants without a complete type can be wrong
+			for _, u := range tc.unfinished {
+				for _, d := range group {
+					unknown[u.def.number] = unknown[u.def.number] || slices.Contains(tc.uses[d.number], u.def.number)
+				}
+			}
+		}
+		for _, d := range group {
+			tc.skipped[d.number] = skip
+			unknown[d.number] = d.sig == nil
 		}
 	}
 	for i, inst := range tc.impls {
 		tc.current = len(tc.definitions) + i
+		if usesUnknown(tc.current) {
+			tc.skipped[tc.current] = true
+			continue
+		}
 		for _, m := range inst.decl.Methods {
 			if err := tc.checkImplMethod(inst, m); err != nil {
-				return diag.AtLine(err, m.Line)
+				tc.fail(diag.AtLine(err, m.Line))
 			}
 		}
 	}
-	if tc.ignoreMain {
-		return nil
+	if tc.ignoreMain || len(tc.failures) > 0 {
+		return tc.problems()
 	}
-	return tc.checkMain(starts)
+	if err := tc.checkMain(starts); err != nil {
+		tc.fail(err)
+	}
+	return tc.problems()
 }
 
 // finish completes what was checked, now that everything is known.
@@ -339,11 +422,18 @@ func (tc *checker) checkTests() error {
 		tc.current = len(tc.uses) + i
 		tree, err := tc.checkTest(test)
 		if err != nil {
-			return diag.AtLine(err, test.Line)
+			tc.fail(diag.AtLine(err, test.Line))
+			tc.lines = nil
+			continue
 		}
 		tc.ownTree.Tests = append(tc.ownTree.Tests, &core.Test{Name: test.Name, Line: test.Line, Body: tree})
 	}
-	return tc.finishRequirements()
+	if len(tc.failures) == 0 {
+		if err := tc.finishRequirements(); err != nil {
+			tc.fail(err)
+		}
+	}
+	return tc.problems()
 }
 
 // checkMain makes the main of a module a function from List String to Int, if it can
@@ -361,10 +451,10 @@ func (tc *checker) checkMain(starts bool) error {
 		if !starts {
 			return nil
 		}
-		return errorAt(main.line, "main has to be a function, because the program starts by calling it: main args = ...")
+		return diag.At(errorAt(main.line, "main has to be a function, because the program starts by calling it: main args = ..."), main.line, main.sym.At)
 	}
 	tc.startFrame()
-	tc.line = main.line
+	tc.line, tc.place = main.line, main.sym.At
 	b := tc.bindings[main.sym]
 	want := types.TFun(types.TList(types.TString), types.TInt)
 	if !starts {
@@ -378,7 +468,7 @@ func (tc *checker) checkMain(starts bool) error {
 	ty, args := tc.instantiate(b)
 	if c := tc.unify(want, ty); c != nil {
 		s := tc.print.Symbols(symbol.String, symbol.Int)
-		return errorAt(main.line, "main must have type List %s -> %s, got %s", s[0], s[1], tc.print.Scheme(b.scheme))
+		return diag.At(errorAt(main.line, "main must have type List %s -> %s, got %s", s[0], s[1], tc.print.Scheme(b.scheme)), main.line, main.sym.At)
 	}
 	tc.tree.Start = &core.Var{Node: node(want, main.sym.At), Sym: main.sym, Types: args}
 	tc.loose = append(tc.loose, looseTree{tc.tree.Start, tc.traits, tc.print})

@@ -11,6 +11,7 @@ package modules
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -83,6 +84,16 @@ func (m *Module) Locate(line int) (*File, int) {
 	return m.Files[0], line
 }
 
+// ReportAll returns the errors that an error in this module consists of, each with its file and source line, in the
+// order of the source.
+func (m *Module) ReportAll(err error) []*diag.Diagnostic {
+	errs := diag.InOrder(slices.Clone(diag.All(err)))
+	for i, d := range errs {
+		errs[i] = m.Report(d)
+	}
+	return errs
+}
+
 // Report returns an error in this module with its file and source line.
 func (m *Module) Report(err error) *diag.Diagnostic {
 	d := diag.Of(err)
@@ -92,6 +103,10 @@ func (m *Module) Report(err error) *diag.Diagnostic {
 	located := *d
 	file, line := m.Locate(d.Line)
 	located.File, located.Path, located.Line = file.Name, file.Path, line
+	if d.At.Line > 0 {
+		before := int32(d.Line - line)
+		located.At.Line, located.At.EndLine = d.At.Line-before, d.At.EndLine-before
+	}
 	located.Source = file.line(line)
 	return &located
 }
@@ -157,22 +172,33 @@ func parseFile(f *File) ([]ast.Expr, error) {
 			return nil, err
 		}
 	}
-	d := &diag.Diagnostic{Kind: kind, Msg: err.Error(), Line: lineOf(err), File: f.Name, Path: f.Path}
-	d.Source = f.line(d.Line)
-	return nil, d
+	return nil, f.problems(kind, err)
 }
 
-// lineOf returns the line of an error from the parser or lexer, or 0.
-func lineOf(err error) int {
+// problems returns the errors of the parser or lexer in a file.
+func (f *File) problems(kind string, err error) error {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		var errs []*diag.Diagnostic
+		for _, e := range joined.Unwrap() {
+			errs = append(errs, diag.All(f.problems(kind, e))...)
+		}
+		return diag.Together(diag.InOrder(errs))
+	}
+	d := &diag.Diagnostic{Kind: kind, Msg: err.Error(), File: f.Name, Path: f.Path}
 	var parseErr *parser.ParseError
 	var lexErr *lexer.LexError
 	switch {
 	case errors.As(err, &parseErr):
-		return parseErr.Line
+		d.Msg, d.Line, d.At = parseErr.Msg, parseErr.Line, parseErr.At
 	case errors.As(err, &lexErr):
-		return lexErr.Line
+		line, col := int32(lexErr.Line), int32(lexErr.Col)
+		d.Msg, d.Line, d.At = lexErr.Msg, lexErr.Line, diag.Span{Line: line, Col: col, EndLine: line, EndCol: col + 1}
+		if lexErr.Rest {
+			d.At.EndCol = math.MaxInt32
+		}
 	}
-	return 0
+	d.Source = f.line(d.Line)
+	return d
 }
 
 // decodeModule has the trait of Card:decoder, and the function that makes Card:decode of it.

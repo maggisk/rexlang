@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
@@ -61,15 +62,16 @@ func (tc *checker) resolveType(syntax ast.TySyntax, variable typeVariables) (typ
 	switch t := syntax.(type) {
 	case ast.TyName:
 		if t.Sym == nil {
-			return variable(t.Name)
+			v, err := variable(t.Name)
+			return v, diag.At(err, int(t.At.Line), t.At)
 		}
-		return tc.namedType(t.Name, t.Sym, nil)
+		return tc.namedType(t.Name, t.Sym, nil, t.At)
 	case ast.TyApp:
 		args, err := tc.resolveTypes(t.Args, variable)
 		if err != nil {
 			return nil, err
 		}
-		return tc.namedType(t.Name, t.Sym, args)
+		return tc.namedType(t.Name, t.Sym, args, t.At)
 	case ast.TyFun:
 		arg, err := tc.resolveType(t.Arg, variable)
 		if err != nil {
@@ -116,16 +118,16 @@ func (tc *checker) resolveTypes(syntax []ast.TySyntax, variable typeVariables) (
 
 // namedType returns a declared or built-in type with its arguments. name is what
 // the source calls it.
-func (tc *checker) namedType(name string, s *symbol.Symbol, args []types.Type) (types.Type, error) {
+func (tc *checker) namedType(name string, s *symbol.Symbol, args []types.Type, at diag.Span) (types.Type, error) {
 	info := tc.types[s]
 	if len(args) != len(info.Params) {
-		return nil, errorAt(0, "%s", wrongArgumentCount(name, info, len(args)))
+		return nil, diag.At(errorAt(0, "%s", wrongArgumentCount(name, info, len(args))), int(at.Line), at)
 	}
 	if info.Kind != aliasType {
 		return info.applied(args), nil
 	}
 	if info.Alias == nil {
-		return nil, errorAt(0, "the type alias %s is defined in terms of itself. Use 'type' with a constructor for a recursive type", name)
+		return nil, diag.At(errorAt(0, "the type alias %s is defined in terms of itself. Use 'type' with a constructor for a recursive type", name), int(at.Line), at)
 	}
 	return types.Substitute(info.Alias, info.Params, args), nil
 }

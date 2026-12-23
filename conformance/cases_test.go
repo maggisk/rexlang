@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // TestCases runs every case under cases/ on both targets.
@@ -129,6 +130,7 @@ type expectation struct {
 	stdout  string
 	rejects []string
 	shows   []string
+	marks   []string
 	fails   []string
 	logs    []string
 	mayLog  []string
@@ -166,7 +168,7 @@ func parseExpectation(source, target string) (e *expectation, header int, err er
 			continue
 		}
 		switch key {
-		case "expect", "rejects", "shows", "fails", "logs", "may log", "warns",
+		case "expect", "rejects", "shows", "marks", "fails", "logs", "may log", "warns",
 			"expect native", "expect browser", "rejects native", "rejects browser", "fails native", "fails browser":
 			if value != "" {
 				return nil, 0, fmt.Errorf("the text for '%s:' goes on the next line", key)
@@ -220,6 +222,8 @@ func parseExpectation(source, target string) (e *expectation, header int, err er
 			e.rejects = lines
 		case "shows":
 			e.shows = lines
+		case "marks":
+			e.marks = lines
 		case "fails":
 			e.fails = lines
 		case "logs":
@@ -233,8 +237,9 @@ func parseExpectation(source, target string) (e *expectation, header int, err er
 	if e.rejects != nil && (e.stdout != "" || e.fails != nil || e.logs != nil || e.warns != nil) {
 		return nil, 0, fmt.Errorf("a program that is rejected does not run")
 	}
-	if e.shows != nil && !slices.ContainsFunc(order, func(key string) bool { return strings.HasPrefix(key, "rejects") }) {
-		return nil, 0, fmt.Errorf("'shows:' goes together with 'rejects:'")
+	rejected := slices.ContainsFunc(order, func(key string) bool { return strings.HasPrefix(key, "rejects") })
+	if (e.shows != nil || e.marks != nil) && !rejected {
+		return nil, 0, fmt.Errorf("'shows:' and 'marks:' go together with 'rejects:'")
 	}
 	if e.fails != nil && (e.logs != nil || e.exit != 0) {
 		return nil, 0, fmt.Errorf("'fails:' says what is on stderr, and that the exit code is 1")
@@ -263,13 +268,27 @@ func (e *expectation) checkRejection(compiled result) string {
 	if problem := missingLines("the source line in the error", echoed, e.shows); problem != "" {
 		return problem + "The whole error:\n" + indent(compiled.stderr)
 	}
+	if e.marks != nil {
+		var marked []string
+		for _, m := range markedSource.FindAllStringSubmatch(compiled.stderr, -1) {
+			source, from := []rune(m[1]), utf8.RuneCountInString(m[2])
+			marked = append(marked, string(source[from:from+len(m[3])]))
+		}
+		if !slices.Equal(marked, e.marks) {
+			return fmt.Sprintf("the errors mark\n%sbut should mark\n%sThe whole output:\n%s",
+				indent(strings.Join(marked, "\n")), indent(strings.Join(e.marks, "\n")), indent(compiled.stderr))
+		}
+	}
 	return ""
 }
 
-// echoedSource matches the source line that an error shows below its message,
+// echoedSource matches the source line that an error shows below its message, with the marks below it,
 // as in "  12| f x = x". A message has to make sense without it, so it does not
 // count for rejects.
-var echoedSource = regexp.MustCompile(`(?m)^\s*\d+\s*\|.*\n?`)
+var echoedSource = regexp.MustCompile(`(?m)^[ ]*\d+\|.*\n([ ]*\|.*\n)?`)
+
+// markedSource also has the line, what is in front of the marks, and the marks.
+var markedSource = regexp.MustCompile(`(?m)^[ ]*\d+\| (.*)\n[ ]*\| (\s*)(\^+)$`)
 
 func (e *expectation) checkRun(r result) string {
 	switch {

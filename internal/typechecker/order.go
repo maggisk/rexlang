@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/core"
+	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/resolve"
 	"github.com/maggisk/rexlang/internal/symbol"
 )
@@ -298,8 +299,8 @@ func (tc *checker) needsItself(constant *core.Binding, n needed) error {
 	if advice != "" && trait != nil && tc.needsItselfFirst(constant) { // a function would call itself without end
 		advice += ". That alone would never end. " + tc.laterInstead(trait)
 	}
-	return errorAt(d.line, "the constant %s is defined through itself: %s. A constant cannot mention itself, not even inside a function or an impl%s",
-		path[0], strings.Join(path, " -> "), advice)
+	return diag.At(errorAt(d.line, "the constant %s is defined through itself: %s. A constant cannot mention itself, not even inside a function or an impl%s",
+		path[0], strings.Join(path, " -> "), advice), d.line, d.sym.At)
 }
 
 // parameterInstead tells how to make a function of a constant.

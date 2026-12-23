@@ -1,6 +1,6 @@
 -- The way of writing it that many other languages have.
 -- rejects:
---   \u needs braces around the number: \u{00e9} at line 12, col 21
+--   \u needs braces around the number: \u{00e9}
 -- shows:
 --   "caf\u00e9"
 

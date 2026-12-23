@@ -109,8 +109,9 @@ func checkCycles(defs []*definition, uses [][]int) error {
 				for i, j := range cycle {
 					names[i] = defs[j].label()
 				}
-				return errorAt(defs[start].line, "the constant %s is defined through itself: %s. A constant cannot mention itself, not even inside a function%s",
-					names[0], strings.Join(names, " -> "), parameterInstead(defs[start]))
+				d := defs[start]
+				return diag.At(errorAt(d.line, "the constant %s is defined through itself: %s. A constant cannot mention itself, not even inside a function%s",
+					names[0], strings.Join(names, " -> "), parameterInstead(d)), d.line, d.sym.At)
 			}
 		}
 	}
@@ -348,7 +349,7 @@ func (tc *checker) generalize(tys []types.Type) []*binding {
 		for j, p := range params {
 			for _, trait := range traits[p] {
 				b.scheme.Constraints = append(b.scheme.Constraints, types.Constraint{Trait: trait, Param: b.scheme.Params[j]})
-				tc.required = append(tc.required, requirement{trait: trait, ty: p, line: tc.line})
+				tc.required = append(tc.required, requirement{trait: trait, ty: p, line: tc.line, at: tc.place})
 			}
 		}
 	}
@@ -556,7 +557,8 @@ func (tc *checker) definePattern(e ast.LetPat) (inside, error) {
 		return nil, diag.AtLine(err, e.Line)
 	}
 	if missing := missingPatterns([]shape{matched}, tc.print.Code()); len(missing) > 0 {
-		return nil, errorAt(e.Line, "the pattern in this let does not match every value, for example not %s. Use 'match' to say what happens then", missing[0])
+		err := errorAt(e.Line, "the pattern in this let does not match every value, for example not %s. Use 'match' to say what happens then", missing[0])
+		return nil, diag.At(err, e.Line, ast.PatternPlace(e.Pat))
 	}
 	return func(body core.Expr, at diag.Span) core.Expr {
 		return &core.Match{Node: node(body.Type(), at), Scrutinee: value, Arms: []core.Arm{{Pat: pat, Body: body}}}
@@ -682,7 +684,7 @@ func (tc *checker) finishTypes() error {
 		return err
 	}
 	for _, u := range tc.unfinished {
-		tc.line = u.def.line
+		tc.line, tc.place = u.def.line, u.def.sym.At
 		for _, v := range unknowns(u.binding.scheme.Ty) {
 			if slices.Contains(v.Traits, symbol.Num) {
 				if c := tc.unify(v, types.TInt); c != nil {

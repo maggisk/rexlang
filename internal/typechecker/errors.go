@@ -78,14 +78,14 @@ func (b because) result() because {
 func (tc *checker) explain(c *clash, want expected, found types.Type, e ast.Expr) error {
 	switch c.kind {
 	case missingInstance:
-		line := tc.askedAt(c.trait, c.of)
+		line, at := tc.askedAt(c.trait, c.of)
 		if line == 0 {
-			line = ast.LineOf(e)
+			line, at = ast.LineOf(e), ast.PlaceOf(e)
 		}
-		return tc.lacksInstance(c.trait, c.a, line)
+		return diag.At(tc.lacksInstance(c.trait, c.a, line), line, at)
 	case infinite:
 		s := tc.print.Types(c.a, c.b)
-		return errorAt(ast.LineOf(e), "infinite type: this code needs a type %s that is the same as %s, which contains it", s[0], s[1])
+		return diag.At(errorAt(0, "infinite type: this code needs a type %s that is the same as %s, which contains it", s[0], s[1]), ast.LineOf(e), ast.PlaceOf(e))
 	}
 	if a := want.why.arrow; a != nil {
 		err := tc.explainAfter(c, a, want, found, ast.LineOf(e), func(a, b string) string { return tc.hint(c, want, found, e, a, b) })
@@ -156,7 +156,7 @@ func (tc *checker) explain(c *clash, want expected, found types.Type, e ast.Expr
 	default:
 		msg = fmt.Sprintf("type mismatch: expected %s, got %s", w, f)
 	}
-	return tc.withHint(ast.LineOf(e), msg, tc.hint(c, want, found, e, s[3], s[4]))
+	return diag.At(tc.withHint(ast.LineOf(e), msg, tc.hint(c, want, found, e, s[3], s[4])), ast.LineOf(e), ast.PlaceOf(e))
 }
 
 // withHint returns an error that can have its cause somewhere else in the module. Then

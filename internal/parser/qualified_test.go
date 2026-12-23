@@ -63,10 +63,10 @@ func TestQualifiedNames(t *testing.T) {
 			Ret: ast.TyFun{Arg: ast.TyApp{Name: "S.Size", Args: []ast.TySyntax{ast.TyName{Name: "Int"}}}, Ret: ast.TyName{Name: "A.Msg"}},
 		},
 	}
-	if got := decls[0].(ast.TypeAnnotation).Type; !reflect.DeepEqual(got, wantType) {
+	if got := decls[0].(ast.TypeAnnotation).Type; !sameTypes(got, wantType) {
 		t.Errorf("signature: got %#v", got)
 	}
-	if impl := decls[1].(ast.ImplDecl); impl.TraitName != "S.Shape" || !reflect.DeepEqual(impl.TargetType, ast.TyName{Name: "A.Msg"}) {
+	if impl := decls[1].(ast.ImplDecl); impl.TraitName != "S.Shape" || !sameTypes(impl.TargetType, ast.TyName{Name: "A.Msg"}) {
 		t.Errorf("impl: got %#v", impl)
 	}
 }

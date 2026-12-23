@@ -34,7 +34,7 @@ func (tc *checker) check(e ast.Expr, want expected) (core.Expr, error) {
 	tc.at(e)
 	tree, err := tc.checkExpr(e, want)
 	if err != nil {
-		return nil, diag.AtLine(err, ast.LineOf(e))
+		return nil, diag.At(err, ast.LineOf(e), ast.PlaceOf(e))
 	}
 	return tree, nil
 }
@@ -45,7 +45,7 @@ func node(ty types.Type, at diag.Span) core.Node { return core.Node{Ty: ty, At: 
 // at notes which expression is being looked at, for what is checked later.
 func (tc *checker) at(e ast.Expr) {
 	if line := ast.LineOf(e); line > 0 {
-		tc.line = line
+		tc.line, tc.place = line, ast.PlaceOf(e)
 	}
 }
 
@@ -292,16 +292,17 @@ func (tc *checker) checkFun(expr ast.Expr, want expected) (core.Expr, error) {
 
 // parameter checks the pattern that is the parameter of a function. It has to match every value.
 func (tc *checker) parameter(e ast.Fun, ty types.Type) (core.Pattern, error) {
-	tc.line = int(e.ParamAt.Line)
+	tc.line, tc.place = int(e.ParamAt.Line), e.ParamAt
 	pat, matched, err := tc.pattern(e.Pat, ty)
 	if err != nil {
 		d := diag.Of(err)
 		d.Msg = fmt.Sprintf("in the parameter %s: %s", e.ParamText(), d.Msg)
-		return nil, diag.AtLine(d, tc.line)
+		return nil, diag.At(d, int(e.ParamAt.Line), e.ParamAt)
 	}
 	if missing := missingPatterns([]shape{matched}, tc.print.Code()); len(missing) > 0 {
-		return nil, errorAt(tc.line, "the parameter %s does not match every value, for example not %s. Give it a name, and use 'match' in the function to say what happens then",
+		err := errorAt(0, "the parameter %s does not match every value, for example not %s. Give it a name, and use 'match' in the function to say what happens then",
 			e.ParamText(), missing[0])
+		return nil, diag.At(err, int(e.ParamAt.Line), e.ParamAt)
 	}
 	return pat, nil
 }
@@ -359,7 +360,11 @@ func (tc *checker) checkApp(expr ast.Expr, want expected) (core.Expr, error) {
 		if !ok {
 			v, unknown := tc.prune(ty).(*types.Var)
 			if !unknown || v.Rigid != "" {
-				return nil, tc.tooManyArguments(name, fn, i, len(apps), ast.LineOf(app.Arg))
+				err, wrong := tc.tooManyArguments(name, fn, i, len(apps), ast.LineOf(app.Arg)), app.Arg
+				if i == 0 {
+					wrong = head
+				}
+				return nil, diag.At(err, ast.LineOf(wrong), ast.PlaceOf(wrong))
 			}
 			param, rest = tc.fresh(), tc.fresh()
 			if c := tc.unify(ty, types.TFun(param, rest)); c != nil {
@@ -429,7 +434,7 @@ func (tc *checker) checkMatch(expr ast.Expr, want expected) (core.Expr, error) {
 	tree := &core.Match{Node: node(want.ty, e.At), Scrutinee: scrutinee, Arms: make([]core.Arm, len(e.Arms))}
 	shapes := make([]shape, len(e.Arms))
 	for i, a := range e.Arms {
-		tc.line = a.Line
+		tc.line, tc.place = a.Line, ast.PatternPlace(a.Pat)
 		if tree.Arms[i].Pat, shapes[i], err = tc.pattern(a.Pat, value); err != nil {
 			return nil, diag.AtLine(err, a.Line)
 		}

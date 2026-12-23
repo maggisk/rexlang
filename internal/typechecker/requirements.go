@@ -47,6 +47,7 @@ type requirement struct {
 	from  types.Type
 	ty    types.Type
 	line  int // what caused it
+	at    diag.Span
 	of    *instance
 }
 
@@ -215,13 +216,13 @@ func (s *requirementSolver) lacking() []error {
 	var problems []error
 	for _, lack := range s.lacks {
 		if lack.of == nil {
-			problems = append(problems, s.tc.lacksInstance(lack.trait, lack.ty, lack.line))
+			problems = append(problems, diag.At(s.tc.lacksInstance(lack.trait, lack.ty, lack.line), lack.line, lack.at))
 		}
 	}
 	for _, inst := range s.derived {
 		for _, use := range s.uses[inst] {
 			if use.of == nil && s.impossible[inst] {
-				problems = append(problems, s.tc.cannotDerive(s, inst, use.ty, use.line))
+				problems = append(problems, diag.At(s.tc.cannotDerive(s, inst, use.ty, use.line), use.line, use.at))
 			}
 		}
 	}
@@ -259,7 +260,7 @@ func (tc *checker) finishRequirements() error {
 		}
 	}
 	if len(problems) > 0 {
-		return first(problems)
+		return together(problems)
 	}
 	for _, d := range tc.inferred {
 		b := d.binding
@@ -327,15 +328,19 @@ func (tc *checker) complete(impls []*instance) {
 // type, as it should, and it makes no difference whether something else used the impl before.
 // If the type cannot have one, the end of the tests says so.
 func (tc *checker) settle(inst *instance) {
-	s := tc.solveRequirements([]requirement{{trait: inst.trait.Sym, ty: inst.tree.Scheme.Ty, line: tc.line}})
+	s := tc.solveRequirements([]requirement{{trait: inst.trait.Sym, ty: inst.tree.Scheme.Ty, line: tc.line, at: tc.place}})
 	possible := slices.DeleteFunc(s.derived, func(inst *instance) bool { return s.impossible[inst] })
 	s.findNeeds(possible)
 	tc.complete(possible)
 }
 
-// first returns the error that comes first in the source.
-func first(problems []error) error {
-	return slices.MinFunc(problems, func(a, b error) int { return diag.Of(a).Line - diag.Of(b).Line })
+// together returns errors as one, in the order of the source.
+func together(problems []error) error {
+	errs := make([]*diag.Diagnostic, len(problems))
+	for i, err := range problems {
+		errs[i] = diag.Of(err)
+	}
+	return diag.Together(diag.InOrder(errs))
 }
 
 // inferredDefinition is a definition without a signature, at top level or local.

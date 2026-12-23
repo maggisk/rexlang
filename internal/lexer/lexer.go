@@ -18,10 +18,12 @@ type LexError struct {
 	Msg  string
 	Line int
 	Col  int
+	// Rest says that it is about all of the line from there on
+	Rest bool
 }
 
 func (e *LexError) Error() string {
-	return e.Msg
+	return fmt.Sprintf("%s at line %d, col %d", e.Msg, e.Line, e.Col)
 }
 
 var keywords = map[string]bool{
@@ -64,12 +66,11 @@ func tokenize(source string, line, indent int) ([]Token, error) {
 	}
 
 	lexErr := func(msg string) error {
-		col := column()
-		return &LexError{
-			Msg:  fmt.Sprintf("%s at line %d, col %d", msg, line, col),
-			Line: line,
-			Col:  col,
-		}
+		return &LexError{Msg: msg, Line: line, Col: column()}
+	}
+	// open is the error for something that starts at a place and has no end
+	open := func(line, col int, msg string) error {
+		return &LexError{Msg: msg, Line: line, Col: col, Rest: true}
 	}
 
 	skipWhitespace := func() error {
@@ -212,6 +213,7 @@ func tokenize(source string, line, indent int) ([]Token, error) {
 			}
 
 		case c == '"':
+			startLine, startCol := line, column()
 			pos++ // skip opening '"'
 			// Check for triple-quote
 			tripleQuote := pos+1 < n && runes[pos] == '"' && runes[pos+1] == '"'
@@ -234,11 +236,14 @@ func tokenize(source string, line, indent int) ([]Token, error) {
 			for {
 				if pos >= n {
 					if tripleQuote {
-						return nil, lexErr("unterminated multi-line string")
+						return nil, open(startLine, startCol, `the string that starts here has no end. Write """ after it`)
 					}
-					return nil, lexErr("unterminated string")
+					return nil, open(startLine, startCol, noClosingQuote)
 				}
 				ch := runes[pos]
+				if ch == '\n' && !tripleQuote {
+					return nil, open(startLine, startCol, noClosingQuote)
+				}
 				pos++
 				// Check for closing delimiter
 				if ch == '"' {
@@ -255,7 +260,7 @@ func tokenize(source string, line, indent int) ([]Token, error) {
 				}
 				if ch == '\\' {
 					if pos >= n {
-						return nil, lexErr("unterminated string escape")
+						return nil, open(startLine, startCol, noClosingQuote)
 					}
 					esc := runes[pos]
 					pos++
@@ -292,7 +297,8 @@ func tokenize(source string, line, indent int) ([]Token, error) {
 					// Find matching '}' using mutual recursion helpers
 					exprStart := pos
 					if err := skipInterp(runes, &pos, n); err != nil {
-						return nil, lexErr(err.Error())
+						pos = exprStart - 2
+						return nil, open(line, column(), err.Error())
 					}
 					exprSrc := string(runes[exprStart : pos-1]) // exclude closing '}'
 					exprTokens, err := tokenize(exprSrc, line, column()-1-(pos-exprStart))
@@ -336,8 +342,13 @@ func tokenize(source string, line, indent int) ([]Token, error) {
 			s := string(runes[start:pos])
 			// Check for tagged template: ident`...` (no space between ident and backtick)
 			if !keywords[s] && s != "true" && s != "false" && pos < n && runes[pos] == '`' {
-				pos++ // skip opening backtick
+				pos = start
+				startLine, startCol := line, column()
+				pos += len([]rune(s)) + 1 // the opening backtick too
 				parts, err := scanBacktickTemplate(runes, &pos, n, &line, &lineStart, column)
+				if errors.Is(err, errNoBacktick) {
+					return nil, open(startLine, startCol, err.Error())
+				}
 				if inside := (*LexError)(nil); errors.As(err, &inside) {
 					return nil, err // in ${...}, and it says where
 				} else if err != nil {
@@ -390,7 +401,8 @@ func tokenize(source string, line, indent int) ([]Token, error) {
 				pos++
 				tokens = append(tokens, Token{Kind: TokBangEq, Line: tokLine, Col: tokCol})
 			} else {
-				return nil, lexErr("unexpected character: !")
+				pos--
+				return nil, lexErr("unexpected '!'. The opposite of a Bool is 'not x', and '!=' compares")
 			}
 
 		case c == '=':
@@ -431,7 +443,8 @@ func tokenize(source string, line, indent int) ([]Token, error) {
 				pos++
 				tokens = append(tokens, Token{Kind: TokAmpAmp, Line: tokLine, Col: tokCol})
 			} else {
-				return nil, lexErr("unexpected character: &")
+				pos--
+				return nil, lexErr("unexpected '&'. Two conditions are joined with '&&'")
 			}
 
 		case c == '-':
@@ -495,10 +508,13 @@ func tokenize(source string, line, indent int) ([]Token, error) {
 			tokens = append(tokens, Token{Kind: TokDot, Line: tokLine, Col: tokCol})
 
 		case c == ';':
-			return nil, lexErr("unexpected character: ;")
+			return nil, lexErr("unexpected ';'. A line needs nothing at its end")
+
+		case c == '\'':
+			return nil, lexErr("unexpected '''. Text stands in double quotes: \"...\"")
 
 		default:
-			return nil, lexErr(fmt.Sprintf("unexpected character: %c", c))
+			return nil, lexErr(fmt.Sprintf("unexpected '%c'", c))
 		}
 		at.EndLine, at.EndCol = int32(line), int32(column())
 		tokens[len(tokens)-1].At = at
@@ -507,13 +523,20 @@ func tokenize(source string, line, indent int) ([]Token, error) {
 	return tokens, nil
 }
 
+const noClosingQuote = `this string has no closing " in its line. A string with several lines starts and ends with """`
+
+var (
+	errStringInside = errors.New(`a string in this ${...} has no closing " in its line`)
+	errNoBacktick   = errors.New("the template that starts here has no closing `")
+)
+
 // skipInterp advances pos past a ${...} expression body (pos is right after the '{').
 // On return, pos points just past the closing '}'.
 func skipInterp(runes []rune, pos *int, n int) error {
 	depth := 1
 	for depth > 0 {
 		if *pos >= n {
-			return fmt.Errorf("unterminated interpolation")
+			return errors.New("this ${ has no closing }")
 		}
 		ch := runes[*pos]
 		*pos++
@@ -657,7 +680,7 @@ func scanBacktickTemplate(runes []rune, pos *int, n int, line *int, lineStart *i
 	var parts []InterpPart
 	for {
 		if *pos >= n {
-			return nil, fmt.Errorf("unterminated tagged template")
+			return nil, errNoBacktick
 		}
 		ch := runes[*pos]
 		*pos++
@@ -666,7 +689,7 @@ func scanBacktickTemplate(runes []rune, pos *int, n int, line *int, lineStart *i
 		}
 		if ch == '\\' {
 			if *pos >= n {
-				return nil, fmt.Errorf("unterminated escape in tagged template")
+				return nil, errNoBacktick
 			}
 			esc := runes[*pos]
 			*pos++
@@ -729,7 +752,7 @@ func scanBacktickTemplate(runes []rune, pos *int, n int, line *int, lineStart *i
 func skipBacktickString(runes []rune, pos *int, n int) error {
 	for {
 		if *pos >= n {
-			return fmt.Errorf("unterminated tagged template in interpolation")
+			return errors.New("a template in this ${...} has no closing `")
 		}
 		ch := runes[*pos]
 		*pos++
@@ -758,7 +781,7 @@ func skipString(runes []rune, pos *int, n int) error {
 		*pos += 2 // skip past the opening """
 		for {
 			if *pos >= n {
-				return fmt.Errorf("unterminated multi-line string in interpolation")
+				return errors.New(`a string in this ${...} has no closing """`)
 			}
 			ch := runes[*pos]
 			*pos++
@@ -785,9 +808,12 @@ func skipString(runes []rune, pos *int, n int) error {
 	// Regular single-line string
 	for {
 		if *pos >= n {
-			return fmt.Errorf("unterminated string in interpolation")
+			return errStringInside
 		}
 		ch := runes[*pos]
+		if ch == '\n' {
+			return errStringInside
+		}
 		*pos++
 		switch ch {
 		case '"':

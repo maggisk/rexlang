@@ -77,6 +77,9 @@ type resolver struct {
 	top     moduleScope
 	locals  scope
 	testing *Test // or nil outside of tests
+
+	errs  []*diag.Diagnostic // of the module or its tests
+	noted map[string]bool    // the messages of those in the current declaration, see report
 }
 
 // moduleScope is what a module can use at its top level.
@@ -227,6 +230,7 @@ func (r *resolver) enter(m *Module) {
 	r.Module = m
 	r.top = moduleScope{names: newTable(), origins: map[*symbol.Symbol]origin{}, aliases: map[string]*Module{}, prelude: r.prelude, module: m, program: r.program}
 	r.locals = scope{}
+	r.errs, r.noted = nil, nil
 }
 
 const nameError = "Name error"

@@ -10,96 +10,93 @@ import (
 	"github.com/maggisk/rexlang/internal/symbol"
 )
 
+// report notes an error in what is being resolved, and what exactly is wrong there. The rest is resolved as well,
+// to find all errors at once. A mistake that is made again in the same declaration is only noted once.
+func (r *resolver) report(err error, line int, at diag.Span) {
+	d := diag.Of(diag.At(err, line, at))
+	if !r.noted[d.Msg] {
+		if r.noted == nil {
+			r.noted = map[string]bool{}
+		}
+		r.noted[d.Msg] = true
+		r.errs = append(r.errs, d)
+	}
+}
+
+// problems returns the errors that were noted, or nil.
+func (r *resolver) problems() error { return diag.Together(r.errs) }
+
 // bodies resolves the names inside of the declarations of the module. Tests come
 // later.
-func (r *resolver) bodies() error {
-	var err error
+func (r *resolver) bodies() {
 	for i, t := range r.Types {
+		r.noted = nil
 		for j, c := range t.Ctors {
-			if t.Ctors[j].ArgTypes, err = r.types(c.ArgTypes, t.Line); err != nil {
-				return err
-			}
+			t.Ctors[j].ArgTypes = r.types(c.ArgTypes)
 		}
 		fields := make([]ast.RecordFieldDef, len(t.RecordFields))
 		for j, f := range t.RecordFields {
-			if f.Type, err = r.typ(f.Type, t.Line); err != nil {
-				return err
-			}
+			f.Type = r.typ(f.Type)
 			fields[j] = f
 		}
 		if t.RecordFields != nil {
 			t.RecordFields = fields
 		}
 		if t.AliasType != nil {
-			if t.AliasType, err = r.typ(t.AliasType, t.Line); err != nil {
-				return err
-			}
+			t.AliasType = r.typ(t.AliasType)
 		}
 		r.Types[i] = t
 	}
 	for _, t := range r.Traits {
+		r.noted = nil
 		for j, m := range t.Methods {
-			if t.Methods[j].Type, err = r.typ(m.Type, m.Line); err != nil {
-				return err
-			}
+			t.Methods[j].Type = r.typ(m.Type)
 		}
 	}
 	for i, e := range r.Externals {
-		if r.Externals[i].Type, err = r.typ(e.Type, e.Line); err != nil {
-			return err
-		}
+		r.noted = nil
+		r.Externals[i].Type = r.typ(e.Type)
 	}
 	impls := make([]ast.ImplDecl, len(r.Impls))
 	for i, impl := range r.Impls {
-		if impls[i], err = r.impl(impl); err != nil {
-			return err
-		}
+		r.noted = nil
+		impls[i] = r.impl(impl)
 	}
 	r.Impls = impls
 	for _, d := range r.Definitions {
+		r.noted = nil
 		if d.Signature != nil {
-			if d.Signature.Type, err = r.typ(d.Signature.Type, d.Signature.Line); err != nil {
-				return err
-			}
+			d.Signature.Type = r.typ(d.Signature.Type)
 		}
-		if d.Body, err = r.expr(d.Body); err != nil {
-			return diag.AtLine(err, d.Line)
-		}
+		d.Body = r.expr(d.Body)
 	}
-	return nil
 }
 
-func (r *resolver) impl(impl ast.ImplDecl) (ast.ImplDecl, error) {
+func (r *resolver) impl(impl ast.ImplDecl) ast.ImplDecl {
 	var err error
 	if impl.Trait, err = r.typeOrTrait(symbol.Trait, impl.TraitName, impl.Line); err != nil {
-		return impl, err
+		r.report(err, impl.Line, impl.TraitAt)
 	}
-	if impl.TargetType, err = r.typ(impl.TargetType, impl.Line); err != nil {
-		return impl, err
-	}
+	impl.TargetType = r.typ(impl.TargetType)
 	methods := make([]ast.ImplMethod, len(impl.Methods))
 	for i, m := range impl.Methods {
 		m.Sym = r.methods[impl.Trait][m.Name]
-		if m.Body, err = r.expr(m.Body); err != nil {
-			return impl, diag.AtLine(err, m.Line)
-		}
+		m.Body = r.expr(m.Body)
 		methods[i] = m
 	}
 	impl.Methods = methods
-	return impl, nil
+	return impl
 }
 
 // tests resolves the tests of the module.
-func (r *resolver) tests() error {
+func (r *resolver) tests() {
 	for _, t := range r.Tests {
-		if err := r.test(t); err != nil {
-			return diag.AtLine(err, t.Line)
-		}
+		r.noted = nil
+		r.test(t)
 	}
-	return nil
 }
 
-func (r *resolver) test(t *Test) error {
+func (r *resolver) test(t *Test) {
 	outer := r.top
 	defer func() { r.top, r.locals, r.testing = outer, scope{}, nil }()
 	r.top.inTest, r.testing = true, t
@@ -112,15 +109,14 @@ func (r *resolver) test(t *Test) error {
 	imported, aliases := map[string]*symbol.Symbol{}, map[string]bool{}
 	body := make([]ast.Expr, 0, len(t.Body))
 	for _, expr := range t.Body {
-		var err error
 		switch e := expr.(type) {
 		case ast.Import:
 			if e.Alias != "" && !aliases[e.Alias] {
 				aliases[e.Alias] = true
 				delete(r.top.aliases, e.Alias)
 			}
-			var m *Module
-			m, err = r.importModule(e, func(s *symbol.Symbol, name string, line int) error {
+			before := len(r.errs)
+			m := r.importModule(e, func(s *symbol.Symbol, name string, line int) error {
 				key := kindName(s.Kind) + " " + name
 				if other := imported[key]; other != nil && other != s {
 					return errorAt(line, "this test imports '%s' twice, from %s and from %s", name, other.Module, s.Module)
@@ -129,38 +125,35 @@ func (r *resolver) test(t *Test) error {
 				r.bindImported(s, name)
 				return nil
 			})
-			if err == nil {
-				t.Imports = appendNew(t.Imports, m)
+			if len(r.errs) > before {
+				return // a name is missing
 			}
+			t.Imports = appendNew(t.Imports, m)
 		case ast.Let:
 			if e.InExpr == nil {
-				expr, err = r.let(e)
+				expr = r.let(e)
 			} else {
-				expr, err = r.expr(e)
+				expr = r.expr(e)
 			}
 		case ast.LetRec:
 			if e.InExpr == nil {
-				expr, err = r.letRec(e)
+				expr = r.letRec(e)
 			} else {
-				expr, err = r.expr(e)
+				expr = r.expr(e)
 			}
 		case ast.LetPat:
 			if e.InExpr == nil {
-				expr, err = r.letPat(e)
+				expr = r.letPat(e)
 			} else {
-				expr, err = r.expr(e)
+				expr = r.expr(e)
 			}
 		default:
-			expr, err = r.expr(e)
-		}
-		if err != nil {
-			return diag.AtLine(err, ast.LineOf(expr))
+			expr = r.expr(e)
 		}
 		body = append(body, expr)
 	}
 	t.Body = body
 	t.scope = r.top
-	return nil
 }
 
 // bindImported makes something that a test imports visible in the test. It hides
@@ -191,49 +184,41 @@ func (r *resolver) bindImported(s *symbol.Symbol, name string) {
 // Expressions
 // ---------------------------------------------------------------------------
 
-func (r *resolver) exprs(exprs []ast.Expr) ([]ast.Expr, error) {
+func (r *resolver) exprs(exprs []ast.Expr) []ast.Expr {
 	out := make([]ast.Expr, len(exprs))
 	for i, e := range exprs {
-		var err error
-		if out[i], err = r.expr(e); err != nil {
-			return nil, err
-		}
+		out[i] = r.expr(e)
 	}
-	return out, nil
+	return out
 }
 
-// expr returns an expression with the symbols of its names filled in.
-func (r *resolver) expr(expr ast.Expr) (ast.Expr, error) {
-	resolved, err := r.exprInside(expr)
-	return resolved, diag.AtLine(err, ast.LineOf(expr))
-}
-
-func (r *resolver) exprInside(expr ast.Expr) (ast.Expr, error) {
-	var err error
-	// of resolves a part. After an error it does nothing
-	of := func(part ast.Expr) ast.Expr {
+// expr returns an expression with the symbols of its names filled in. After an error, some are missing.
+func (r *resolver) expr(expr ast.Expr) ast.Expr {
+	report := func(err error) {
 		if err != nil {
-			return nil
+			r.report(err, ast.LineOf(expr), ast.PlaceOf(expr))
 		}
-		part, err = r.expr(part)
-		return part
 	}
+	var err error
 	switch e := expr.(type) {
 	case ast.IntLit, ast.FloatLit, ast.StringLit, ast.BoolLit, ast.UnitLit:
-		return e, nil
+		return e
 
 	case ast.Var:
 		e.Sym, err = r.value(e.Name, e.Line)
-		return e, err
+		report(err)
+		return e
 	case ast.DotAccess:
 		name := e.ModuleName + "." + e.FieldName
 		s, err := r.value(name, e.Line)
-		return ast.Var{Name: name, Line: e.Line, Sym: s, At: e.At}, err
+		report(err)
+		return ast.Var{Name: name, Line: e.Line, Sym: s, At: e.At}
 	case ast.TypeMember:
 		if e.Sym, err = r.typeOrTrait(symbol.Type, e.TypeName, e.Line); err != nil {
 			d := diag.Of(err)
 			d.Msg = fmt.Sprintf("in '%s:%s': %s", e.TypeName, e.Member, d.Msg)
-			return nil, d
+			report(d)
+			return e
 		}
 		if m := r.modules[r.Source.DecodeImport()]; m != nil && e.Decodes() {
 			if r.testing != nil {
@@ -242,39 +227,38 @@ func (r *resolver) exprInside(expr ast.Expr) (ast.Expr, error) {
 				r.Imports = appendNew(r.Imports, m)
 			}
 		}
-		return e, nil
+		return e
 
 	case ast.StringInterp:
-		e.Parts, err = r.exprs(e.Parts)
-		return e, err
+		e.Parts = r.exprs(e.Parts)
+		return e
 	case ast.TaggedTemplate:
-		if e.Sym, err = r.value(e.Tag, e.Line); err != nil {
-			return nil, err
-		}
-		e.Values, err = r.exprs(e.Values)
-		return e, err
+		e.Sym, err = r.value(e.Tag, e.Line)
+		report(err)
+		e.Values = r.exprs(e.Values)
+		return e
 
 	case ast.UnaryMinus:
-		e.Expr = of(e.Expr)
-		return e, err
+		e.Expr = r.expr(e.Expr)
+		return e
 	case ast.Binop:
-		e.Left, e.Right = of(e.Left), of(e.Right)
-		return e, err
+		e.Left, e.Right = r.expr(e.Left), r.expr(e.Right)
+		return e
 	case ast.If:
-		e.Cond, e.ThenExpr, e.ElseExpr = of(e.Cond), of(e.ThenExpr), of(e.ElseExpr)
-		return e, err
+		e.Cond, e.ThenExpr, e.ElseExpr = r.expr(e.Cond), r.expr(e.ThenExpr), r.expr(e.ElseExpr)
+		return e
 	case ast.App:
-		e.Func, e.Arg = of(e.Func), of(e.Arg)
-		return e, err
+		e.Func, e.Arg = r.expr(e.Func), r.expr(e.Arg)
+		return e
 	case ast.ListLit:
-		e.Items, err = r.exprs(e.Items)
-		return e, err
+		e.Items = r.exprs(e.Items)
+		return e
 	case ast.TupleLit:
-		e.Items, err = r.exprs(e.Items)
-		return e, err
+		e.Items = r.exprs(e.Items)
+		return e
 	case ast.Assert:
-		e.Expr = of(e.Expr)
-		return e, err
+		e.Expr = r.expr(e.Expr)
+		return e
 
 	case ast.Fun:
 		mark := r.locals.mark()
@@ -282,64 +266,61 @@ func (r *resolver) exprInside(expr ast.Expr) (ast.Expr, error) {
 			e.Sym = r.bind(e.Param, e.ParamAt)
 		} else {
 			e.Sym = symbol.NewLocal("argument", diag.Span{}) // no name in the source, and nothing can mention it
-			if e.Pat, err = r.pattern(e.Pat, int(e.ParamAt.Line)); err != nil {
-				return nil, err
-			}
+			e.Pat = r.pattern(e.Pat, int(e.ParamAt.Line))
 		}
-		e.Body = of(e.Body)
+		e.Body = r.expr(e.Body)
 		r.locals.reset(mark)
-		return e, err
+		return e
 
 	case ast.Match:
-		e.Scrutinee = of(e.Scrutinee)
-		if err != nil {
-			return nil, err
-		}
+		e.Scrutinee = r.expr(e.Scrutinee)
 		arms := make([]ast.MatchArm, len(e.Arms))
 		for i, arm := range e.Arms {
 			mark := r.locals.mark()
-			if arm.Pat, err = r.pattern(arm.Pat, arm.Line); err != nil {
-				return nil, err
-			}
-			arm.Body = of(arm.Body)
+			arm.Pat = r.pattern(arm.Pat, arm.Line)
+			arm.Body = r.expr(arm.Body)
 			r.locals.reset(mark)
-			if err != nil {
-				return nil, err
-			}
 			arms[i] = arm
 		}
 		e.Arms = arms
-		return e, nil
+		return e
 
 	case ast.Let, ast.LetRec, ast.LetPat, ast.Do, ast.Bind:
-		return r.localDefinition(e)
+		mark := r.locals.mark()
+		resolved, ok := r.localDefinition(e)
+		r.locals.reset(mark)
+		if !ok {
+			report(errorAt(0, "this let has no 'in': write 'in', and then what the let gives"))
+		}
+		return resolved
 
 	case ast.RecordCreate:
-		if e.Sym, err = r.constructor(e.TypeName, e.Line, unknownRecord); err != nil {
-			return nil, err
-		}
+		e.Sym, err = r.constructor(e.TypeName, e.Line, unknownRecord)
+		report(err)
 		fields := make([]ast.RecordFieldExpr, len(e.Fields))
 		for i, f := range e.Fields {
-			fields[i] = ast.RecordFieldExpr{Name: f.Name, Value: of(f.Value)}
+			fields[i] = ast.RecordFieldExpr{Name: f.Name, Value: r.expr(f.Value), At: f.At}
 		}
 		e.Fields = fields
-		return e, err
+		return e
 	case ast.FieldAccess:
-		e.Record = of(e.Record)
-		return e, err
+		e.Record = r.expr(e.Record)
+		return e
 	case ast.RecordUpdate:
-		e.Record = of(e.Record)
+		e.Record = r.expr(e.Record)
 		updates := make([]ast.RecordFieldUpdate, len(e.Updates))
 		for i, u := range e.Updates {
-			updates[i] = ast.RecordFieldUpdate{Path: u.Path, Value: of(u.Value)}
+			updates[i] = ast.RecordFieldUpdate{Path: u.Path, Value: r.expr(u.Value), At: u.At}
 		}
 		e.Updates = updates
-		return e, err
+		return e
 
 	case ast.TypeDecl, ast.Import, ast.Export, ast.TraitDecl, ast.ImplDecl, ast.TypeAnnotation, ast.ExternalDecl, ast.PlatformDecl, ast.TestDecl:
-		return nil, errorAt(0, "this declaration can only stand at the top level of a module")
+		report(errorAt(0, "this declaration can only stand at the top level of a module"))
+		return expr
 	}
-	return nil, errorAt(0, "unknown expression %T", expr)
+	report(errorAt(0, "unknown expression %T", expr))
+	return expr
 }
 
 // bind makes a new local name visible.
@@ -349,190 +330,153 @@ func (r *resolver) bind(name string, at diag.Span) *symbol.Symbol {
 	return s
 }
 
-// localDefinition resolves a let with what comes after its in.
-func (r *resolver) localDefinition(expr ast.Expr) (ast.Expr, error) {
-	noIn := errorAt(0, "this let has no 'in': write 'in', and then what the let gives")
-	mark := r.locals.mark()
-	defer func() { r.locals.reset(mark) }()
+// localDefinition resolves a let with what comes after its in. It reports whether there is an in.
+func (r *resolver) localDefinition(expr ast.Expr) (ast.Expr, bool) {
 	switch e := expr.(type) {
 	case ast.Let:
 		if e.InExpr == nil {
-			return nil, noIn
+			return e, false
 		}
-		e, err := r.let(e)
-		if err != nil {
-			return nil, err
-		}
-		e.InExpr, err = r.expr(e.InExpr)
-		return e, err
+		e = r.let(e)
+		e.InExpr = r.expr(e.InExpr)
+		return e, true
 	case ast.LetRec:
 		if e.InExpr == nil {
-			return nil, noIn
+			return e, false
 		}
-		e, err := r.letRec(e)
-		if err != nil {
-			return nil, err
-		}
-		e.InExpr, err = r.expr(e.InExpr)
-		return e, err
+		e = r.letRec(e)
+		e.InExpr = r.expr(e.InExpr)
+		return e, true
 	case ast.LetPat:
 		if e.InExpr == nil {
-			return nil, noIn
+			return e, false
 		}
-		e, err := r.letPat(e)
-		if err != nil {
-			return nil, err
-		}
-		e.InExpr, err = r.expr(e.InExpr)
-		return e, err
+		e = r.letPat(e)
+		e.InExpr = r.expr(e.InExpr)
+		return e, true
 	case ast.Do:
 		if e.InExpr == nil {
-			return nil, noIn
+			return e, false
 		}
-		var err error
-		if e.Body, err = r.expr(e.Body); err != nil {
-			return nil, err
-		}
-		e.InExpr, err = r.expr(e.InExpr)
-		return e, err
+		e.Body = r.expr(e.Body)
+		e.InExpr = r.expr(e.InExpr)
+		return e, true
 	case ast.Bind:
 		if e.InExpr == nil {
-			return nil, noIn
+			return e, false
 		}
-		var err error
-		if e.Body, err = r.expr(e.Body); err != nil {
-			return nil, err
-		}
-		if e.Pat, err = r.pattern(e.Pat, e.Line); err != nil {
-			return nil, err
-		}
-		e.InExpr, err = r.expr(e.InExpr)
-		return e, err
+		e.Body = r.expr(e.Body)
+		e.Pat = r.pattern(e.Pat, e.Line)
+		e.InExpr = r.expr(e.InExpr)
+		return e, true
 	}
-	return nil, errorAt(0, "unknown definition %T", expr)
+	return expr, true
 }
 
 // let, letRec and letPat resolve a local definition and make its names visible.
 
-func (r *resolver) let(e ast.Let) (ast.Let, error) {
-	var err error
-	if e.Signature, err = r.signature(e.Signature); err != nil {
-		return e, err
-	}
+func (r *resolver) let(e ast.Let) ast.Let {
+	e.Signature = r.signature(e.Signature)
 	if e.Recursive {
 		e.Sym = r.bind(e.Name, e.NameAt)
 	}
-	if e.Body, err = r.expr(e.Body); err != nil {
-		return e, err
-	}
+	e.Body = r.expr(e.Body)
 	if !e.Recursive {
 		e.Sym = r.bind(e.Name, e.NameAt)
 	}
-	return e, nil
+	return e
 }
 
 // signature resolves the types that the signature of a local definition names. There can be none.
-func (r *resolver) signature(s *ast.TypeAnnotation) (*ast.TypeAnnotation, error) {
+func (r *resolver) signature(s *ast.TypeAnnotation) *ast.TypeAnnotation {
 	if s == nil {
-		return nil, nil
+		return nil
 	}
 	resolved := *s // tests and other modules can share the syntax tree
-	var err error
-	resolved.Type, err = r.typ(s.Type, s.Line)
-	return &resolved, err
+	resolved.Type = r.typ(s.Type)
+	return &resolved
 }
 
-func (r *resolver) letRec(e ast.LetRec) (ast.LetRec, error) {
+func (r *resolver) letRec(e ast.LetRec) ast.LetRec {
 	bindings := make([]ast.LetRecBinding, len(e.Bindings))
 	names := map[string]bool{}
 	for i, b := range e.Bindings {
 		if names[b.Name] && b.Name != "_" {
-			return e, errorAt(b.Line, "this let rec defines '%s' twice", b.Name)
+			r.report(errorAt(b.Line, "this let rec defines '%s' twice", b.Name), b.Line, b.NameAt)
 		}
 		names[b.Name] = true
 		b.Sym = r.bind(b.Name, b.NameAt)
 		bindings[i] = b
 	}
 	for i, b := range bindings {
-		var err error
-		if bindings[i].Signature, err = r.signature(b.Signature); err != nil {
-			return e, err
-		}
-		if bindings[i].Body, err = r.expr(b.Body); err != nil {
-			return e, diag.AtLine(err, b.Line)
-		}
+		bindings[i].Signature = r.signature(b.Signature)
+		bindings[i].Body = r.expr(b.Body)
 	}
 	e.Bindings = bindings
-	return e, nil
+	return e
 }
 
-func (r *resolver) letPat(e ast.LetPat) (ast.LetPat, error) {
-	var err error
-	if e.Body, err = r.expr(e.Body); err != nil {
-		return e, err
-	}
-	e.Pat, err = r.pattern(e.Pat, e.Line)
-	return e, err
+func (r *resolver) letPat(e ast.LetPat) ast.LetPat {
+	e.Body = r.expr(e.Body)
+	e.Pat = r.pattern(e.Pat, e.Line)
+	return e
 }
 
 // ---------------------------------------------------------------------------
 // Patterns
 // ---------------------------------------------------------------------------
 
-// pattern resolves a pattern and makes its variables visible.
-func (r *resolver) pattern(pat ast.Pattern, line int) (ast.Pattern, error) {
+// pattern resolves a pattern and makes its variables visible. It belongs to something at a line.
+func (r *resolver) pattern(pat ast.Pattern, line int) ast.Pattern {
 	names := map[string]bool{}
-	var resolve func(pat ast.Pattern) (ast.Pattern, error)
-	all := func(pats []ast.Pattern) ([]ast.Pattern, error) {
+	var resolve func(pat ast.Pattern) ast.Pattern
+	all := func(pats []ast.Pattern) []ast.Pattern {
 		out := make([]ast.Pattern, len(pats))
 		for i, p := range pats {
-			var err error
-			if out[i], err = resolve(p); err != nil {
-				return nil, err
-			}
+			out[i] = resolve(p)
 		}
-		return out, nil
+		return out
 	}
-	resolve = func(pat ast.Pattern) (ast.Pattern, error) {
-		var err error
+	constructor := func(name string, at diag.Span, what string) *symbol.Symbol {
+		if at.Line > 0 {
+			line = int(at.Line)
+		}
+		s, err := r.constructor(name, line, what)
+		if err != nil {
+			r.report(err, line, at)
+		}
+		return s
+	}
+	resolve = func(pat ast.Pattern) ast.Pattern {
 		switch p := pat.(type) {
 		case ast.PVar:
 			if names[p.Name] {
-				return nil, errorAt(line, "the pattern uses the name '%s' twice. Give the parts different names and compare them afterwards", p.Name)
+				r.report(errorAt(0, "the pattern uses the name '%s' twice. Give the parts different names and compare them afterwards", p.Name), int(p.At.Line), p.At)
 			}
 			names[p.Name] = true
 			p.Sym = r.bind(p.Name, p.At)
-			return p, nil
+			return p
 		case ast.PCons:
-			if p.Head, err = resolve(p.Head); err != nil {
-				return nil, err
-			}
-			p.Tail, err = resolve(p.Tail)
-			return p, err
+			p.Head = resolve(p.Head)
+			p.Tail = resolve(p.Tail)
+			return p
 		case ast.PTuple:
-			p.Pats, err = all(p.Pats)
-			return p, err
+			p.Pats = all(p.Pats)
+			return p
 		case ast.PCtor:
-			if p.Sym, err = r.constructor(p.Name, line, unknownConstructor); err != nil {
-				return nil, err
-			}
-			p.Args, err = all(p.Args)
-			return p, err
+			p.Sym = constructor(p.Name, p.At, unknownConstructor)
+			p.Args = all(p.Args)
+			return p
 		case ast.PRecord:
-			if p.Sym, err = r.constructor(p.TypeName, line, unknownRecord); err != nil {
-				return nil, err
-			}
+			p.Sym = constructor(p.TypeName, p.At, unknownRecord)
 			fields := make([]ast.PRecordField, len(p.Fields))
 			for i, f := range p.Fields {
-				fields[i].Name = f.Name
-				if fields[i].Pat, err = resolve(f.Pat); err != nil {
-					return nil, err
-				}
+				fields[i] = ast.PRecordField{Name: f.Name, Pat: resolve(f.Pat), At: f.At}
 			}
 			p.Fields = fields
-			return p, nil
+			return p
 		}
-		return pat, nil
+		return pat
 	}
 	return resolve(pat)
 }
@@ -552,57 +496,54 @@ func isTypeVariable(name string) bool {
 	return !unicode.IsUpper(first)
 }
 
-func (r *resolver) types(syntax []ast.TySyntax, line int) ([]ast.TySyntax, error) {
+func (r *resolver) types(syntax []ast.TySyntax) []ast.TySyntax {
 	out := make([]ast.TySyntax, len(syntax))
 	for i, s := range syntax {
-		var err error
-		if out[i], err = r.typ(s, line); err != nil {
-			return nil, err
-		}
+		out[i] = r.typ(s)
 	}
-	return out, nil
+	return out
 }
 
-// typ returns the syntax of a type with the symbols of its names filled in.
-func (r *resolver) typ(syntax ast.TySyntax, line int) (ast.TySyntax, error) {
-	var err error
+// typ returns the syntax of a type with the symbols of its names filled in. After an error, some are missing.
+func (r *resolver) typ(syntax ast.TySyntax) ast.TySyntax {
+	find := func(kind symbol.Kind, name string, at diag.Span) *symbol.Symbol {
+		s, err := r.typeOrTrait(kind, name, int(at.Line))
+		if err != nil {
+			r.report(err, int(at.Line), at)
+		}
+		return s
+	}
 	switch t := syntax.(type) {
 	case ast.TyName:
 		if s := lowercaseTypes[t.Name]; s != nil {
 			t.Sym = s
 		} else if !isTypeVariable(t.Name) {
-			t.Sym, err = r.typeOrTrait(symbol.Type, t.Name, line)
+			t.Sym = find(symbol.Type, t.Name, t.At)
 		}
-		return t, err
+		return t
 	case ast.TyApp:
-		if t.Sym, err = r.typeOrTrait(symbol.Type, t.Name, line); err != nil {
-			return nil, err
-		}
-		t.Args, err = r.types(t.Args, line)
-		return t, err
+		t.Sym = find(symbol.Type, t.Name, t.At)
+		t.Args = r.types(t.Args)
+		return t
 	case ast.TyFun:
-		if t.Arg, err = r.typ(t.Arg, line); err != nil {
-			return nil, err
-		}
-		t.Ret, err = r.typ(t.Ret, line)
-		return t, err
+		t.Arg = r.typ(t.Arg)
+		t.Ret = r.typ(t.Ret)
+		return t
 	case ast.TyList:
-		t.Elem, err = r.typ(t.Elem, line)
-		return t, err
+		t.Elem = r.typ(t.Elem)
+		return t
 	case ast.TyTuple:
-		t.Elems, err = r.types(t.Elems, line)
-		return t, err
+		t.Elems = r.types(t.Elems)
+		return t
 	case ast.TyConstrained:
 		constraints := make([]ast.TyConstraint, len(t.Constraints))
 		for i, c := range t.Constraints {
-			if c.Sym, err = r.typeOrTrait(symbol.Trait, c.Trait, line); err != nil {
-				return nil, err
-			}
+			c.Sym = find(symbol.Trait, c.Trait, c.At)
 			constraints[i] = c
 		}
 		t.Constraints = constraints
-		t.Inner, err = r.typ(t.Inner, line)
-		return t, err
+		t.Inner = r.typ(t.Inner)
+		return t
 	}
-	return syntax, nil // () and records, about which the checker complains
+	return syntax // () and records, about which the checker complains
 }

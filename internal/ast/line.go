@@ -1,5 +1,7 @@
 package ast
 
+import "github.com/maggisk/rexlang/internal/diag"
+
 // LineOf returns the source line of an expression or declaration, or 0.
 func LineOf(expr Expr) int {
 	switch e := expr.(type) {
@@ -77,4 +79,96 @@ func LineOf(expr Expr) int {
 		return e.Line
 	}
 	return 0
+}
+
+// PlaceOf returns all that an expression covers. It is the zero Span for a declaration, of which only the line is known.
+func PlaceOf(expr Expr) diag.Span {
+	switch e := expr.(type) {
+	case IntLit:
+		return e.At
+	case FloatLit:
+		return e.At
+	case StringLit:
+		return e.At
+	case BoolLit:
+		return e.At
+	case UnitLit:
+		return e.At
+	case Var:
+		return e.At
+	case DotAccess:
+		return e.At
+	case TypeMember:
+		return e.At
+	case If:
+		return e.At
+	case Let:
+		return e.At
+	case LetPat:
+		return e.At
+	case LetRec:
+		return e.At
+	case Do:
+		return e.At
+	case Bind:
+		return e.At
+	case Match:
+		return e.At
+	case App:
+		return e.At
+	case Binop:
+		return e.At
+	case Fun:
+		return e.At
+	case UnaryMinus:
+		return e.At
+	case ListLit:
+		return e.At
+	case TupleLit:
+		return e.At
+	case RecordCreate:
+		return e.At
+	case FieldAccess:
+		return e.At
+	case RecordUpdate:
+		return e.At
+	case StringInterp:
+		return e.At
+	case TaggedTemplate:
+		return e.At
+	case Assert:
+		return e.At
+	}
+	return diag.Span{}
+}
+
+// PatternPlace returns all that a pattern covers.
+func PatternPlace(pat Pattern) diag.Span {
+	switch p := pat.(type) {
+	case PWild:
+		return p.At
+	case PUnit:
+		return p.At
+	case PVar:
+		return p.At
+	case PInt:
+		return p.At
+	case PFloat:
+		return p.At
+	case PString:
+		return p.At
+	case PBool:
+		return p.At
+	case PNil:
+		return p.At
+	case PCons:
+		return p.At
+	case PTuple:
+		return p.At
+	case PCtor:
+		return p.At
+	case PRecord:
+		return p.At
+	}
+	return diag.Span{}
 }

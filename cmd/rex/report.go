@@ -22,19 +22,54 @@ func init() {
 	}
 }
 
-// printError prints an error with the source line that it is about.
+// mostErrors is how many errors are printed. Who has more fixes these first.
+const mostErrors = 10
+
+// printError prints an error, or several, with the source lines that they are about.
 func printError(err error) { printErrorTo(os.Stderr, err) }
 
 func printErrorTo(w io.Writer, err error) {
-	d := diag.Of(err)
+	errs := diag.All(err)
+	for _, d := range errs[:min(len(errs), mostErrors)] {
+		printOne(w, d)
+	}
+	switch more := len(errs) - mostErrors; {
+	case more == 1:
+		fmt.Fprint(w, "There is 1 more error.\n")
+	case more > 1:
+		fmt.Fprintf(w, "There are %d more errors.\n", more)
+	}
+}
+
+func printOne(w io.Writer, d *diag.Diagnostic) {
+	from, to := d.Marked()
 	header := strings.ToUpper(d.Kind)
 	if d.File != "" {
 		header += " ── " + d.File
+		if d.Line > 0 {
+			header += fmt.Sprintf(":%d", d.Line)
+		}
+		if d.Line > 0 && to > from {
+			header += fmt.Sprintf(":%d", from+1)
+		}
 	}
 	fmt.Fprintf(w, "\n%s-- %s %s\n\n%s\n\n", colorRed, header, colorReset, strings.TrimRight(d.Msg, "\n"))
-	if d.Line > 0 {
-		fmt.Fprintf(w, "  %s%4d|%s %s\n\n", colorRed, d.Line, colorReset, d.Source)
+	if d.Line == 0 {
+		return
 	}
+	number := fmt.Sprintf("  %4d", d.Line)
+	fmt.Fprintf(w, "%s%s|%s %s\n", colorRed, number, colorReset, d.Source)
+	if to > from {
+		before := []rune(d.Source)
+		before = before[:min(from, len(before))]
+		for i, r := range before {
+			if r != '\t' { // tabs are as wide as in the line above
+				before[i] = ' '
+			}
+		}
+		fmt.Fprintf(w, "%s%s| %s%s%s\n", colorRed, strings.Repeat(" ", len(number)), string(before), strings.Repeat("^", to-from), colorReset)
+	}
+	fmt.Fprintln(w)
 }
 
 // fail prints an error and ends the program.

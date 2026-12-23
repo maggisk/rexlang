@@ -75,20 +75,16 @@ func (r *resolver) collect() (*declarations, error) {
 // ---------------------------------------------------------------------------
 
 // imports brings in what the module imports at its top.
-func (r *resolver) imports(imports []ast.Import) error {
+func (r *resolver) imports(imports []ast.Import) {
 	if r.prelude != nil {
 		r.Imports = append(r.Imports, r.prelude)
 	}
 	for _, imp := range imports {
-		m, err := r.importModule(imp, func(s *symbol.Symbol, name string, line int) error {
+		m := r.importModule(imp, func(s *symbol.Symbol, name string, line int) error {
 			return r.add(s, name, origin{r.modules[r.Source.Imports[imp.Module]], line})
 		})
-		if err != nil {
-			return err
-		}
 		r.Imports = appendNew(r.Imports, m)
 	}
-	return nil
 }
 
 func appendNew(list []*Module, m *Module) []*Module {
@@ -101,28 +97,31 @@ func appendNew(list []*Module, m *Module) []*Module {
 }
 
 // importModule finds what an import statement brings in. bind adds one name.
-func (r *resolver) importModule(imp ast.Import, bind func(s *symbol.Symbol, name string, line int) error) (*Module, error) {
+func (r *resolver) importModule(imp ast.Import, bind func(s *symbol.Symbol, name string, line int) error) *Module {
 	m := r.modules[r.Source.Imports[imp.Module]]
 	r.top.imports = append(r.top.imports, importedNames{module: imp.Module, of: m, names: imp.Names, alias: imp.Alias})
 	if imp.Alias != "" {
 		if other := r.top.aliases[imp.Alias]; other != nil && other != m {
-			return nil, errorAt(imp.Line, "two modules are imported as %s: %s and %s", imp.Alias, other.ID, m.ID)
+			r.report(errorAt(imp.Line, "two modules are imported as %s: %s and %s", imp.Alias, other.ID, m.ID), imp.Line, imp.AliasAt)
 		}
 		r.top.aliases[imp.Alias] = m
-		return m, nil
+		return m
 	}
-	for _, name := range imp.Names {
+	for i, name := range imp.Names {
+		at := imp.NamesAt[i]
+		line := int(at.Line)
 		symbols := m.exports.named(name)
 		if len(symbols) == 0 {
-			return nil, r.notExported(m, symbol.Value, name, imp.Line)
+			r.report(r.notExported(m, symbol.Value, name, line), line, at)
 		}
 		for _, s := range symbols {
-			if err := bind(s, name, imp.Line); err != nil {
-				return nil, err
+			if err := bind(s, name, line); err != nil {
+				r.report(err, line, at)
+				break
 			}
 		}
 	}
-	return m, nil
+	return m
 }
 
 // ---------------------------------------------------------------------------
@@ -145,13 +144,16 @@ func (r *resolver) add(s *symbol.Symbol, name string, from origin) error {
 
 // define adds something that the module itself declares. Something called _ can
 // be defined any number of times, since nothing can refer to it.
-func (r *resolver) define(kind symbol.Kind, name string, owner *symbol.Symbol, line int) (*symbol.Symbol, error) {
+func (r *resolver) define(kind symbol.Kind, name string, owner *symbol.Symbol, line int) *symbol.Symbol {
 	s := &symbol.Symbol{Name: name, Kind: kind, Module: r.ID, Owner: owner, Line: line}
 	if name == "_" {
-		return s, nil
+		return s
 	}
 	r.all.of(kind)[name] = s
-	return s, r.add(s, name, origin{nil, line})
+	if err := r.add(s, name, origin{nil, line}); err != nil {
+		r.report(err, line, diag.Span{})
+	}
+	return s
 }
 
 // clash explains that two things of a module have the same name.
@@ -219,37 +221,26 @@ func (r *resolver) spelling(m *Module) string {
 
 // declare gives everything that the module declares a symbol. The names inside of
 // the declarations are resolved later, because they can refer to each other.
-func (r *resolver) declare(d *declarations) error {
-	var err error
+func (r *resolver) declare(d *declarations) {
 	for _, t := range d.types {
-		if t.Sym, err = r.define(symbol.Type, t.Name, nil, t.Line); err != nil {
-			return err
-		}
+		t.Sym = r.define(symbol.Type, t.Name, nil, t.Line)
 		ctors := make([]ast.CtorDef, len(t.Ctors))
 		for i, c := range t.Ctors {
-			if c.Sym, err = r.define(symbol.Constructor, c.Name, t.Sym, t.Line); err != nil {
-				return err
-			}
+			c.Sym = r.define(symbol.Constructor, c.Name, t.Sym, t.Line)
 			ctors[i] = c
 		}
 		t.Ctors = ctors
 		if t.RecordFields != nil {
-			if t.RecordCtor, err = r.define(symbol.Constructor, t.Name, t.Sym, t.Line); err != nil {
-				return err
-			}
+			t.RecordCtor = r.define(symbol.Constructor, t.Name, t.Sym, t.Line)
 		}
 		r.Types = append(r.Types, t)
 	}
 	for _, t := range d.traits {
-		if t.Sym, err = r.define(symbol.Trait, t.Name, nil, t.Line); err != nil {
-			return err
-		}
+		t.Sym = r.define(symbol.Trait, t.Name, nil, t.Line)
 		methods := make([]ast.TraitMethod, len(t.Methods))
 		r.methods[t.Sym] = map[string]*symbol.Symbol{}
 		for i, m := range t.Methods {
-			if m.Sym, err = r.define(symbol.Method, m.Name, t.Sym, m.Line); err != nil {
-				return err
-			}
+			m.Sym = r.define(symbol.Method, m.Name, t.Sym, m.Line)
 			r.methods[t.Sym][m.Name] = m.Sym
 			methods[i] = m
 		}
@@ -257,17 +248,12 @@ func (r *resolver) declare(d *declarations) error {
 		r.Traits = append(r.Traits, t)
 	}
 	for _, e := range d.externals {
-		if e.Sym, err = r.define(symbol.External, e.Name, nil, e.Line); err != nil {
-			return err
-		}
+		e.Sym = r.define(symbol.External, e.Name, nil, e.Line)
 		r.Externals = append(r.Externals, e)
 	}
 	byName := map[string]*Definition{}
 	for _, l := range d.lets {
-		s, err := r.define(symbol.Value, l.Name, nil, l.Line)
-		if err != nil {
-			return err
-		}
+		s := r.define(symbol.Value, l.Name, nil, l.Line)
 		s.At = l.NameAt
 		def := &Definition{Sym: s, Pattern: l.Pattern, Body: l.Body, Exported: l.Exported, Line: l.Line}
 		r.Definitions = append(r.Definitions, def)
@@ -277,10 +263,12 @@ func (r *resolver) declare(d *declarations) error {
 	for _, s := range d.signatures {
 		def := byName[s.Name]
 		if def == nil {
-			return errorAt(s.Line, "there is a signature for '%s', but no definition%s", s.Name, didYouMean(s.Name, keys(byName)))
+			r.report(errorAt(s.Line, "there is a signature for '%s', but no definition%s", s.Name, didYouMean(s.Name, keys(byName))), s.Line, diag.Span{})
+			continue
 		}
 		if def.Signature != nil {
-			return errorAt(s.Line, "'%s' has two signatures (the first one is at %s)", s.Name, r.Source.LineFrom(s.Line, def.Signature.Line))
+			r.report(errorAt(s.Line, "'%s' has two signatures (the first one is at %s)", s.Name, r.Source.LineFrom(s.Line, def.Signature.Line)), s.Line, diag.Span{})
+			continue
 		}
 		def.Signature = &s
 	}
@@ -288,18 +276,18 @@ func (r *resolver) declare(d *declarations) error {
 	tests := map[string]int{}
 	for _, t := range d.tests {
 		if line, ok := tests[t.Name]; ok {
-			return errorAt(t.Line, "duplicate test name '%s' (first defined at %s)", t.Name, r.Source.LineFrom(t.Line, line))
+			r.report(errorAt(t.Line, "duplicate test name '%s' (first defined at %s)", t.Name, r.Source.LineFrom(t.Line, line)), t.Line, diag.Span{})
+			continue
 		}
 		tests[t.Name] = t.Line
 		if r.Source.Entry {
 			r.Tests = append(r.Tests, &Test{Name: t.Name, Line: t.Line, Body: t.Body, Lines: t.Lines})
 		}
 	}
-	return nil
 }
 
 // export works out what others can import.
-func (r *resolver) export(lists []ast.Export) error {
+func (r *resolver) export(lists []ast.Export) {
 	add := func(s *symbol.Symbol) { r.exports.of(s.Kind)[s.Name] = s }
 	opaque := map[*symbol.Symbol]bool{}
 	for _, t := range r.Types {
@@ -348,7 +336,9 @@ func (r *resolver) export(lists []ast.Export) error {
 					if found {
 						continue // the name is meant for the type
 					}
-					return errorAt(list.Line, "this exports '%s', but that is a constructor of %s, which is opaque", name, s.Owner.Name)
+					found = true
+					r.report(errorAt(list.Line, "this exports '%s', but that is a constructor of %s, which is opaque", name, s.Owner.Name), list.Line, diag.Span{})
+					continue
 				}
 				found = true
 				r.exports.of(kind)[name] = s
@@ -359,11 +349,10 @@ func (r *resolver) export(lists []ast.Export) error {
 				}
 			}
 			if !found {
-				return errorAt(list.Line, "this exports '%s', but the module has nothing of that name%s", name, didYouMean(name, r.all.names()))
+				r.report(errorAt(list.Line, "this exports '%s', but the module has nothing of that name%s", name, didYouMean(name, r.all.names())), list.Line, diag.Span{})
 			}
 		}
 	}
-	return nil
 }
 
 // notExported is the error for a name that a module does not export.

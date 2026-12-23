@@ -30,12 +30,12 @@ type signature struct {
 
 // declareTypes declares the types of a module. They can refer to each other
 // whatever their order.
-func (tc *checker) declareTypes(decls []ast.TypeDecl) error {
+func (tc *checker) declareTypes(decls []ast.TypeDecl) {
 	own := make([]*TypeInfo, len(decls))
 	for i, d := range decls {
 		for j, p := range d.Params {
 			if slices.Contains(d.Params[:j], p) {
-				return errorAt(d.Line, "the type %s lists the variable '%s' twice", d.Name, p)
+				tc.fail(errorAt(d.Line, "the type %s lists the variable '%s' twice", d.Name, p))
 			}
 		}
 		info := &TypeInfo{Sym: d.Sym, Params: make([]*types.Param, len(d.Params)), Opaque: d.Opaque, line: d.Line, uses: make([]usage, len(d.Params))}
@@ -54,15 +54,17 @@ func (tc *checker) declareTypes(decls []ast.TypeDecl) error {
 		tc.types[d.Sym] = info
 	}
 	if err := tc.resolveAliases(decls); err != nil {
-		return err
+		tc.fail(err)
+		return
 	}
 	for i, d := range decls {
 		if err := tc.declareConstructors(own[i], d); err != nil {
-			return diag.AtLine(err, d.Line)
+			tc.fail(diag.AtLine(err, d.Line))
 		}
 	}
-	tc.analyzeTypes(own)
-	return nil
+	if len(tc.failures) == 0 {
+		tc.analyzeTypes(own)
+	}
 }
 
 // resolveAliases works out what the aliases stand for, each after the aliases
@@ -263,35 +265,41 @@ func paramsIn(ty types.Type) []*types.Param {
 }
 
 // declareSignatures resolves the signatures of the definitions in a module.
-func (tc *checker) declareSignatures(defs []*resolve.Definition) error {
+func (tc *checker) declareSignatures(defs []*resolve.Definition) {
 	for _, def := range defs {
-		d := &definition{sym: def.Sym, number: len(tc.definitions), pattern: def.Pattern, body: def.Body, line: def.Line, exported: def.Exported}
-		if s := def.Signature; s != nil {
-			scheme, err := tc.resolveSignature(s.Type)
-			if err != nil {
-				return diag.AtLine(err, s.Line)
-			}
-			d.sig = &signature{scheme: scheme, line: s.Line, written: scheme.Params}
+		if err := tc.declareSignature(def); err != nil {
+			tc.fail(err)
 		}
-		if p := tc.module.Platforms[def.Sym]; p != nil {
-			if d.sig == nil {
-				d.sig = &signature{line: def.Line, onlyDeclared: true}
-			}
-			d.sig.platform = p
-			scheme, err := tc.resolvePlatform(p)
-			if err != nil {
-				return err
-			}
-			if d.sig.onlyDeclared {
-				d.sig.written = scheme.Params
-			} else if !types.SameScheme(d.sig.scheme, scheme) {
-				return tc.notAsDeclared("the signature of", p, d.sig.scheme, scheme, d.sig.line, "Leave the signature out, or change one of them")
-			}
-			d.sig.scheme = scheme // so that --types shows the same for both targets
-		}
-		tc.definitions = append(tc.definitions, d)
-		tc.definitionOf[d.sym] = d
 	}
+}
+
+func (tc *checker) declareSignature(def *resolve.Definition) error {
+	d := &definition{sym: def.Sym, number: len(tc.definitions), pattern: def.Pattern, body: def.Body, line: def.Line, exported: def.Exported}
+	if s := def.Signature; s != nil {
+		scheme, err := tc.resolveSignature(s.Type)
+		if err != nil {
+			return diag.AtLine(err, s.Line)
+		}
+		d.sig = &signature{scheme: scheme, line: s.Line, written: scheme.Params}
+	}
+	if p := tc.module.Platforms[def.Sym]; p != nil {
+		if d.sig == nil {
+			d.sig = &signature{line: def.Line, onlyDeclared: true}
+		}
+		d.sig.platform = p
+		scheme, err := tc.resolvePlatform(p)
+		if err != nil {
+			return err
+		}
+		if d.sig.onlyDeclared {
+			d.sig.written = scheme.Params
+		} else if !types.SameScheme(d.sig.scheme, scheme) {
+			return tc.notAsDeclared("the signature of", p, d.sig.scheme, scheme, d.sig.line, "Leave the signature out, or change one of them")
+		}
+		d.sig.scheme = scheme // so that --types shows the same for both targets
+	}
+	tc.definitions = append(tc.definitions, d)
+	tc.definitionOf[d.sym] = d
 	return nil
 }
 
@@ -337,28 +345,34 @@ func (d *definition) writtenAs() string {
 // Externals
 // ---------------------------------------------------------------------------
 
-func (tc *checker) declareExternals(decls []ast.ExternalDecl) error {
+func (tc *checker) declareExternals(decls []ast.ExternalDecl) {
 	for _, d := range decls {
-		scheme, err := tc.resolveSignature(d.Type)
-		if err != nil {
-			return diag.AtLine(err, d.Line)
+		if err := tc.declareExternal(d); err != nil {
+			tc.fail(err)
 		}
-		if _, _, isFunction := types.SplitFun(scheme.Ty); !isFunction && len(tc.accepted(scheme.Ty)) > 0 {
-			return errorAt(d.Line, "'%s' is one value, but its type %s lets every use choose another type for what it accepts. Write a particular type, or make it a function that creates one",
-				d.Name, tc.print.Scheme(scheme))
-		}
-		if p := tc.module.Platforms[d.Sym]; p != nil {
-			declared, err := tc.resolvePlatform(p)
-			if err != nil {
-				return err
-			}
-			if !types.SameScheme(scheme, declared) {
-				return tc.notAsDeclared("the type of the external", p, scheme, declared, d.Line, "Change one of them")
-			}
-			scheme = declared
-		}
-		tc.bindings[d.Sym] = &binding{scheme: scheme, makesCells: tc.cellsByType(scheme.Ty)}
 	}
+}
+
+func (tc *checker) declareExternal(d ast.ExternalDecl) error {
+	scheme, err := tc.resolveSignature(d.Type)
+	if err != nil {
+		return diag.AtLine(err, d.Line)
+	}
+	if _, _, isFunction := types.SplitFun(scheme.Ty); !isFunction && len(tc.accepted(scheme.Ty)) > 0 {
+		return errorAt(d.Line, "'%s' is one value, but its type %s lets every use choose another type for what it accepts. Write a particular type, or make it a function that creates one",
+			d.Name, tc.print.Scheme(scheme))
+	}
+	if p := tc.module.Platforms[d.Sym]; p != nil {
+		declared, err := tc.resolvePlatform(p)
+		if err != nil {
+			return err
+		}
+		if !types.SameScheme(scheme, declared) {
+			return tc.notAsDeclared("the type of the external", p, scheme, declared, d.Line, "Change one of them")
+		}
+		scheme = declared
+	}
+	tc.bindings[d.Sym] = &binding{scheme: scheme, makesCells: tc.cellsByType(scheme.Ty)}
 	return nil
 }
 
@@ -366,13 +380,12 @@ func (tc *checker) declareExternals(decls []ast.ExternalDecl) error {
 // Traits
 // ---------------------------------------------------------------------------
 
-func (tc *checker) declareTraits(decls []ast.TraitDecl) error {
+func (tc *checker) declareTraits(decls []ast.TraitDecl) {
 	for _, d := range decls {
 		if err := tc.declareTrait(d); err != nil {
-			return diag.AtLine(err, d.Line)
+			tc.fail(diag.AtLine(err, d.Line))
 		}
 	}
-	return nil
 }
 
 func (tc *checker) declareTrait(d ast.TraitDecl) error {

@@ -74,7 +74,7 @@ func (tc *checker) checkBind(e ast.Bind, want expected) (core.Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	tc.line = e.Line
+	tc.line, tc.place = e.Line, e.ArrowAt
 	if ty, err = tc.settled(ty); err != nil {
 		return nil, err
 	}
@@ -103,7 +103,8 @@ func (tc *checker) checkBind(e ast.Bind, want expected) (core.Expr, error) {
 		return nil, diag.AtLine(err, e.Line)
 	}
 	if missing := missingPatterns([]shape{matched}, tc.print.Code()); len(missing) > 0 {
-		return nil, errorAt(e.Line, "the pattern before '<-' does not match every value, for example not %s. Use 'match' to say what happens then", missing[0])
+		err := errorAt(e.Line, "the pattern before '<-' does not match every value, for example not %s. Use 'match' to say what happens then", missing[0])
+		return nil, diag.At(err, e.Line, ast.PatternPlace(e.Pat))
 	}
 	rest, err := tc.check(e.InExpr, expected{result, because{kind: becauseArrow, arrow: this}})
 	if err != nil {

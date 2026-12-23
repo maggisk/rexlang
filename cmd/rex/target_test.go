@@ -155,7 +155,7 @@ func TestByteOrderMark(t *testing.T) {
 	if r := rex(t, dir, "--compile", "--target=browser", "src/Main.rex"); r.exit != 0 {
 		t.Errorf("%+v", r)
 	}
-	if r := rex(t, dir, "--types", "src/Wrong.rex"); !strings.Contains(r.stderr, "line 1, col 7") || !strings.Contains(r.stderr, "1| f x = )\n") {
+	if r := rex(t, dir, "--types", "src/Wrong.rex"); !strings.Contains(r.stderr, "src/Wrong.rex:1:7 \n") || !strings.Contains(r.stderr, "1| f x = )\n") {
 		t.Errorf("%+v", r)
 	}
 	if r := rex(t, dir, "--types", "src/Type.rex"); !strings.Contains(r.stderr, "1| f = 1 + \"\"\n") {

@@ -28,11 +28,12 @@ import (
 
 // advise returns an error in a module with better advice, if there is any. tc is the
 // checker that found it, also if it is in a test.
-func (p *program) advise(tc *checker, err error, starts bool) error {
-	d := diag.Of(err)
-	if tc.explained == nil || d.Msg != tc.explained.Msg {
-		return err // this one has its own advice
+func (p *program) advise(tc *checker, f failure, starts bool) error {
+	d := f.err
+	if f.explained == nil || d.Msg != f.explained.Msg {
+		return d // this one has its own advice
 	}
+	tc.explained, tc.hinted, tc.current = f.explained, f.hinted, f.current
 	// What is found out on the way must not get into the result
 	tries := *p
 	tries.tree, tries.bindings, tries.types, tries.known = &core.Program{}, maps.Clone(p.bindings), maps.Clone(p.types), maps.Clone(p.known)
@@ -47,8 +48,11 @@ func (p *program) advise(tc *checker, err error, starts bool) error {
 		better.Msg = strings.TrimSuffix(d.Msg, tc.hinted) + hint
 		return &better
 	}
-	return err
+	return d
 }
+
+// mostAdvised is for how many errors of a module it does that.
+const mostAdvised = 10
 
 // mostTries limits how often a module is checked to find out which constants matter.
 // That is enough to find one among a hundred. What is left when it runs out helps too,
@@ -58,10 +62,11 @@ const mostTries = 16
 // mostNames is how many of them a message names.
 const mostNames = 3
 
-// gone reports whether an error is not there any more after a change. Another one can
-// be there instead.
-func gone(before *diag.Diagnostic, now error) bool {
-	return now == nil || diag.Of(now).Line != before.Line
+// gone reports whether an error is not there any more after a change, as far as the checker trial has found out.
+// Another one can be there instead.
+func gone(before *diag.Diagnostic, now error, trial *checker, current int) bool {
+	return now == nil || !trial.skipped[current] &&
+		!slices.ContainsFunc(diag.All(now), func(d *diag.Diagnostic) bool { return d.Line == before.Line })
 }
 
 // test returns the test that is being checked, or nil.
@@ -118,7 +123,7 @@ func (p *program) adviseSignature(tc *checker, d *diag.Diagnostic, starts bool) 
 		if err == nil && tc.test() != nil {
 			err = trial.checkTests()
 		}
-		return gone(d, err)
+		return gone(d, err, trial, tc.current)
 	}
 	if len(changed) == 0 || !helps(changed) {
 		return ""
@@ -236,7 +241,7 @@ func (p *program) adviseDeciding(tc *checker, d *diag.Diagnostic, starts bool) s
 	for i, u := range trial.unfinished {
 		open[i] = unknowns(u.binding.scheme.Ty)
 	}
-	if _, err := trial.checkTest(test); !gone(d, err) {
+	if _, err := trial.checkTest(test); !gone(d, err, trial, tc.current) {
 		return ""
 	}
 	code := types.Printer{In: tc.module.Names()}.Code()

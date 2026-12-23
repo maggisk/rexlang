@@ -76,7 +76,7 @@ func TestPlatformErrors(t *testing.T) {
 		{"platform Fetch : Int", "the name of a value starts with a lowercase letter, got 'Fetch'"},
 		{"platform _ : Int", "'platform' declares something that both targets define, and _ is no name for that. Give it one"},
 		{"export platform _ : Int", "_ is no name for that"},
-		{"platform fetch :", "expected type, got 'eof'"},
+		{"platform fetch :", "there should be a type after this"},
 		{"platform fetch : Int = 1", "at line 1"},
 		{"x =\n    platform fetch : Int", "at line 2"},
 		{"test \"t\" =\n    platform fetch : Int", "at line 2"},

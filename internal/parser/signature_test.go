@@ -1,7 +1,9 @@
 package parser
 
 import (
+	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -104,12 +106,20 @@ func TestTypeEndsAtItsLine(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			exprs := parseDecls(t, tt.code)
-			if got := tt.want(exprs[0]); !reflect.DeepEqual(got, tt.types) {
+			if got := tt.want(exprs[0]); !sameTypes(got, tt.types) {
 				t.Errorf("got  %#v\nwant %#v", got, tt.types)
 			}
 		})
 	}
 }
+
+// sameTypes compares syntax trees without the places of the names in types.
+func sameTypes(a, b any) bool {
+	text := func(tree any) string { return placeInTree.ReplaceAllString(fmt.Sprintf("%#v", tree), "") }
+	return text(a) == text(b)
+}
+
+var placeInTree = regexp.MustCompile(`At:diag\.Span\{[^}]*\}`)
 
 func TestQualifiedTypeTakesArguments(t *testing.T) {
 	exprs := parseDecls(t, "f : H.Html Msg -> Maybe H.Html\n")
@@ -117,7 +127,7 @@ func TestQualifiedTypeTakesArguments(t *testing.T) {
 		Arg: ast.TyApp{Name: "H.Html", Args: []ast.TySyntax{name("Msg")}},
 		Ret: ast.TyApp{Name: "Maybe", Args: []ast.TySyntax{name("H.Html")}},
 	}
-	if got := exprs[0].(ast.TypeAnnotation).Type; !reflect.DeepEqual(got, want) {
+	if got := exprs[0].(ast.TypeAnnotation).Type; !sameTypes(got, want) {
 		t.Errorf("got %#v", got)
 	}
 }
@@ -134,7 +144,7 @@ func TestExternalType(t *testing.T) {
 		t.Fatalf("got %d declarations", len(exprs))
 	}
 	for i, w := range want {
-		if !reflect.DeepEqual(exprs[i], w) {
+		if !sameTypes(exprs[i], w) {
 			t.Errorf("got  %#v\nwant %#v", exprs[i], w)
 		}
 	}

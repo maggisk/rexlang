@@ -101,7 +101,7 @@ func TestChangesReachOtherOpenFiles(t *testing.T) {
 		"src/Lib.rex: ", "src/Main.rex: 3 (*) works on Int and Float, but this is String")
 	s.expect("again", s.send("didChange", "src/Lib.rex", "export\nsize = 2\n"), "src/Lib.rex: ", "src/Main.rex: ")
 	s.expect("no difference for Main", s.send("didChange", "src/Lib.rex", "export\nsize = 3\n"), "src/Lib.rex: ")
-	s.expect("unsaved error", s.send("didChange", "src/Lib.rex", "export\nsize = \n"), "src/Lib.rex: 3 unexpected...", "src/Main.rex: 1 src/Lib.rex, line 3: unexpected...")
+	s.expect("unsaved error", s.send("didChange", "src/Lib.rex", "export\nsize = \n"), "src/Lib.rex: 2 something is missing after this", "src/Main.rex: 1 src/Lib.rex, line 2: something is missing after this")
 	s.expect("closed, so what is on disk counts", s.send("didClose", "src/Lib.rex", ""), "src/Lib.rex: ", "src/Main.rex: ")
 }
 

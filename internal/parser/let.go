@@ -108,13 +108,7 @@ func (p *parser) isArrow(i int) bool {
 
 func errorAtToken(tok lexer.Token, format string, args ...any) error {
 	line, col := placeOf(tok)
-	return &ParseError{Msg: fmt.Sprintf(format, args...), Line: line, Col: col}
-}
-
-// unexpected is the error for a token that cannot stand where it does. The message ends with the place.
-func unexpected(tok lexer.Token, format string, args ...any) error {
-	line, col := placeOf(tok)
-	return errorAtToken(tok, "%s at line %d, col %d", fmt.Sprintf(format, args...), line, col+1)
+	return &ParseError{Msg: fmt.Sprintf(format, args...), Line: line, Col: col, At: tok.At}
 }
 
 // placeOf returns the line and the column of a token, which starts at 0. Token.Col counts from the brace in "${...}".
@@ -132,7 +126,7 @@ func (p *parser) arrowWithoutLet(where string) error {
 
 // arrowEndsNothing is the error for let x <- e without 'in'.
 func arrowEndsNothing(b ast.Bind, where string) error {
-	return &ParseError{Msg: noArrow(where), Line: b.Line, Col: b.Col}
+	return &ParseError{Msg: noArrow(where), Line: b.Line, Col: b.Col, At: b.ArrowAt}
 }
 
 func noArrow(where string) string {

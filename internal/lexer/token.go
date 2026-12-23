@@ -96,9 +96,16 @@ type TaggedInterpValue struct {
 	Parts []InterpPart
 }
 
+// String returns what to call the token in a message.
 func (t Token) String() string {
+	switch t.Kind {
+	case TokString:
+		return fmt.Sprintf("%q", t.Value)
+	case TokInterp, TokTaggedInterp:
+		return "\"...${...}...\""
+	}
 	if t.Value != nil {
-		return fmt.Sprintf("%s(%v)", t.Kind, t.Value)
+		return fmt.Sprint(t.Value)
 	}
 	return t.Kind
 }
