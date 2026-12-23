@@ -172,12 +172,15 @@ func (tc *checker) checkSigned(d *definition) error {
 	tc.level++
 	scheme := d.sig.scheme
 	vars, args := make([]*types.Var, len(scheme.Params)), make([]types.Type, len(scheme.Params))
-	for i, p := range scheme.Params {
+	for i, p := range d.sig.written {
 		vars[i] = tc.rigid(p.Name)
 		args[i] = vars[i]
 	}
 	ty := tc.applied(scheme, args)
 	why := because{kind: becauseSignature, name: d.label(), whole: ty}
+	if d.sig.onlyDeclared {
+		why.of, tc.onlyDeclared = tc.fileOf(d.sig.platform), true
+	}
 	body, err := tc.check(d.body, expected{ty, why})
 	if err != nil {
 		return diag.AtLine(err, d.line)
@@ -187,15 +190,15 @@ func (tc *checker) checkSigned(d *definition) error {
 		return diag.AtLine(err, d.line)
 	}
 	if v := tc.sharedVariable(d.body, ty, nil); v != nil {
-		return errorAt(d.sig.line, "the signature of '%s' says that %s can be any type, but '%s' is one actor, or something that uses one%s, and an actor works with one type. Write that type instead of %s. If '%s' is a function that starts actors, write out its parameters",
-			d.label(), v.Rigid, d.label(), tc.cells.through(), v.Rigid, d.label())
+		return errorAt(d.sig.line, "%s says that %s can be any type, but '%s' is one actor, or something that uses one%s, and an actor works with one type. Write that type instead of %s. If '%s' is a function that starts actors, write out its parameters",
+			tc.whatSays(d), v.Rigid, d.label(), tc.cells.through(), v.Rigid, d.label())
 	}
 	if len(scheme.Constraints) > 0 && tc.cells != nil && !tc.isValue(d.body) {
 		c, withParameter := scheme.Constraints[0], scheme
 		withParameter.Ty = types.TFun(types.TUnit, scheme.Ty)
-		return errorAt(d.sig.line, "the signature of '%s' says that %s can be any type with %s. Then '%s' is worked out again for each use, and each starts an actor of its own, because '%s' is one, or something that uses one%s. Write a type instead of %s. If each use should have its own, say so with a parameter, and write %s () where you use it:\n\n    %s : %s\n    %s _ = ...",
-			d.label(), c.Param.Name, tc.print.Symbols(c.Trait)[0], d.label(), d.label(), tc.cells.through(), c.Param.Name, d.label(),
-			d.label(), tc.print.Code().Scheme(withParameter), d.label())
+		return errorAt(d.sig.line, "%s says that %s can be any type with %s. Then '%s' is worked out again for each use, and each starts an actor of its own, because '%s' is one, or something that uses one%s. Write a type instead of %s. If each use should have its own, say so with a parameter, and write %s () where you use it:\n\n    %s : %s\n    %s _ = ...",
+			tc.whatSays(d), c.Param.Name, tc.print.Symbols(c.Trait)[0], d.label(), d.label(), tc.cells.through(), c.Param.Name, d.label(),
+			d.writtenAs(), tc.print.Code().Scheme(withParameter), d.label())
 	}
 	tc.signed = append(tc.signed, signedDefinition{d, vars})
 	return nil

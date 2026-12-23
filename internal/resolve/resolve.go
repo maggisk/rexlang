@@ -26,6 +26,7 @@
 //	resolve.go     the result, and how a program is resolved from start to end
 //	scope.go       what is visible where, and how names are looked up
 //	declare.go     imports, top-level names and exports
+//	platform.go    what the files for one target have to define
 //	expr.go        expressions, patterns and types
 //	suggest.go     hints for names that were not found
 //	order.go       which definitions depend on which
@@ -158,6 +159,8 @@ type Module struct {
 	Impls       []ast.ImplDecl
 	Definitions []*Definition
 	Tests       []*Test // only of an entry module
+	// Platforms has the declarations of definitions and externals that a file for one target has to have
+	Platforms map[*symbol.Symbol]*ast.PlatformDecl
 
 	exports table // what others can import
 	all     table // what it defines, exported or not
@@ -278,11 +281,20 @@ func (r *resolver) module() error {
 	if err := r.imports(decls.imports); err != nil {
 		return err
 	}
+	if err := r.platforms(decls); err != nil {
+		return err
+	}
 	if err := r.declare(decls); err != nil {
+		return err
+	}
+	if err := r.definePlatforms(decls); err != nil {
 		return err
 	}
 	if err := r.export(decls.exports); err != nil {
 		return err
 	}
-	return r.bodies()
+	if err := r.bodies(); err != nil {
+		return err
+	}
+	return r.platformTypes(decls)
 }

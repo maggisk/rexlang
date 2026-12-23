@@ -141,3 +141,20 @@ func TestErrorsWithOverlays(t *testing.T) {
 	s.expect("import in the other file", s.send("didOpen", "src/Page.browser.rex", "b = a\n"), "src/Page.browser.rex: 1 src/Broken.rex, line 1: ...")
 	s.expect("own import", s.send("didOpen", "src/Web.browser.rex", "\n\nimport Broken (x)\n"), "src/Web.browser.rex: 3 src/Broken.rex, line 1: ...")
 }
+
+// The editor checks a file for one target, and that is where the definitions have to be. A mistake for the other
+// one is found when that file is open.
+func TestPlatformDeclarations(t *testing.T) {
+	const declaration = "platform size : Int\n"
+	s := newSession(t, map[string]string{
+		"rex.toml":     "[package]\nname = \"app\"\n",
+		"src/Host.rex": declaration,
+	})
+	s.expect("no definition", s.send("didOpen", "src/Host.rex", declaration),
+		"src/Host.rex: 1 there is no file src/Host.native.rex to define 'size', which src/Host.rex declares for every platform...")
+	s.expect("the browser's", s.send("didOpen", "src/Host.browser.rex", "\nsize = \"1\"\n"), "src/Host.browser.rex: 2 src/Host.rex declares 'size' as Int, but this is String")
+	s.expect("the native one", s.send("didOpen", "src/Host.native.rex", "size = 1\n"), "src/Host.native.rex: ", "src/Host.rex: ")
+	s.expect("the native one without it", s.send("didChange", "src/Host.native.rex", "sise = 1\n"),
+		"src/Host.native.rex: 1 src/Host.rex, line 1: src/Host.native.rex does not define 'size'...", "src/Host.rex: 1 src/Host.native.rex does not define 'size'...")
+	s.expect("a new declaration", s.send("didChange", "src/Host.rex", "-- none\n"), "src/Host.rex: ", "src/Host.browser.rex: ", "src/Host.native.rex: ")
+}

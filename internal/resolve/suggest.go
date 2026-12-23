@@ -210,6 +210,10 @@ func exportsName(decls []ast.Expr, kind symbol.Kind, name string) bool {
 			if d.Exported && kind == symbol.Value && d.Name == name {
 				return true
 			}
+		case ast.PlatformDecl:
+			if d.Exported && kind == symbol.Value && d.Name == name {
+				return true
+			}
 		case ast.Export:
 			if kind == symbol.Value && slices.Contains(d.Names, name) {
 				return true

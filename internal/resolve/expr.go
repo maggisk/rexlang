@@ -336,7 +336,7 @@ func (r *resolver) exprInside(expr ast.Expr) (ast.Expr, error) {
 		e.Updates = updates
 		return e, err
 
-	case ast.TypeDecl, ast.Import, ast.Export, ast.TraitDecl, ast.ImplDecl, ast.TypeAnnotation, ast.ExternalDecl, ast.TestDecl:
+	case ast.TypeDecl, ast.Import, ast.Export, ast.TraitDecl, ast.ImplDecl, ast.TypeAnnotation, ast.ExternalDecl, ast.PlatformDecl, ast.TestDecl:
 		return nil, errorAt(0, "this declaration can only stand at the top level of a module")
 	}
 	return nil, errorAt(0, "unknown expression %T", expr)

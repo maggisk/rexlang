@@ -197,6 +197,8 @@ type frame struct {
 	group      []*definition
 	groupTypes []types.Type
 	cells      *cellSource // a name was mentioned that can create cells, see cells.go
+	// It is a definition whose type only a declaration with platform says
+	onlyDeclared bool
 }
 
 // startFrame starts with a new group, method or test.

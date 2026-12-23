@@ -133,6 +133,34 @@ func same(a, b Type) bool {
 	return false
 }
 
+// SameScheme reports whether two finished types say the same, apart from the names of the parameters and the
+// order of the constraints. The parameters of both are in the order in which they first occur.
+func SameScheme(a, b Scheme) bool {
+	if len(a.Params) != len(b.Params) || len(a.Constraints) != len(b.Constraints) {
+		return false
+	}
+	for _, c := range a.Constraints {
+		c.Param = b.Params[slices.Index(a.Params, c.Param)]
+		if !slices.Contains(b.Constraints, c) {
+			return false
+		}
+	}
+	args := make([]Type, len(b.Params))
+	for i, p := range b.Params {
+		args[i] = p
+	}
+	return equal(Substitute(a.Ty, a.Params, args), b.Ty)
+}
+
+func equal(a, b Type) bool {
+	conA, ok := a.(TCon)
+	conB, ok2 := b.(TCon)
+	if !ok || !ok2 {
+		return a == b
+	}
+	return conA.Sym == conB.Sym && slices.EqualFunc(conA.Args, conB.Args, equal)
+}
+
 // ---------------------------------------------------------------------------
 // Built-in types
 // ---------------------------------------------------------------------------

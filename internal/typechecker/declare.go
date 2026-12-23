@@ -1,6 +1,7 @@
 package typechecker
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -11,10 +12,16 @@ import (
 	"github.com/maggisk/rexlang/internal/types"
 )
 
-// signature is what is written above a definition: name : Type.
+// signature is what is written above a definition: name : Type. What platform name : Type
+// declares in the file for all targets is one too.
 type signature struct {
 	scheme types.Scheme
-	line   int
+	line   int // of the definition if it only has a declaration
+	// The declaration, or nil, and whether there is nothing else
+	platform     *ast.PlatformDecl
+	onlyDeclared bool
+	// The type parameters with the names that are written above the definition, for errors in it
+	written []*types.Param
 }
 
 // ---------------------------------------------------------------------------
@@ -75,7 +82,7 @@ func (tc *checker) resolveAliases(decls []ast.TypeDecl) error {
 		}
 		visited[d.Sym] = true
 		var err error
-		typesIn(d.AliasType, func(s *symbol.Symbol) {
+		ast.WalkType(d.AliasType, func(_ string, s *symbol.Symbol) {
 			if other, ok := aliases[s]; ok && err == nil {
 				err = resolve(other)
 			}
@@ -98,28 +105,6 @@ func (tc *checker) resolveAliases(decls []ast.TypeDecl) error {
 		}
 	}
 	return nil
-}
-
-// typesIn visits the types in the syntax of a type.
-func typesIn(syntax ast.TySyntax, visit func(*symbol.Symbol)) {
-	switch t := syntax.(type) {
-	case ast.TyName:
-		visit(t.Sym)
-	case ast.TyApp:
-		visit(t.Sym)
-		for _, a := range t.Args {
-			typesIn(a, visit)
-		}
-	case ast.TyFun:
-		typesIn(t.Arg, visit)
-		typesIn(t.Ret, visit)
-	case ast.TyList:
-		typesIn(t.Elem, visit)
-	case ast.TyTuple:
-		for _, e := range t.Elems {
-			typesIn(e, visit)
-		}
-	}
 }
 
 // declareConstructors declares the constructors of a type as functions.
@@ -223,12 +208,66 @@ func (tc *checker) declareSignatures(defs []*resolve.Definition) error {
 			if err != nil {
 				return diag.AtLine(err, s.Line)
 			}
-			d.sig = &signature{scheme: scheme, line: s.Line}
+			d.sig = &signature{scheme: scheme, line: s.Line, written: scheme.Params}
+		}
+		if p := tc.module.Platforms[def.Sym]; p != nil {
+			if d.sig == nil {
+				d.sig = &signature{line: def.Line, onlyDeclared: true}
+			}
+			d.sig.platform = p
+			scheme, err := tc.resolvePlatform(p)
+			if err != nil {
+				return err
+			}
+			if d.sig.onlyDeclared {
+				d.sig.written = scheme.Params
+			} else if !types.SameScheme(d.sig.scheme, scheme) {
+				return tc.notAsDeclared("the signature of", p, d.sig.scheme, scheme, d.sig.line, "Leave the signature out, or change one of them")
+			}
+			d.sig.scheme = scheme // so that --types shows the same for both targets
 		}
 		tc.definitions = append(tc.definitions, d)
 		tc.definitionOf[d.sym] = d
 	}
 	return nil
+}
+
+// resolvePlatform returns the type of a declaration.
+func (tc *checker) resolvePlatform(p *ast.PlatformDecl) (types.Scheme, error) {
+	scheme, err := tc.resolveSignature(p.Type)
+	return scheme, diag.AtLine(err, p.Line)
+}
+
+// notAsDeclared is the error for a definition or an external that says something else than its declaration.
+func (tc *checker) notAsDeclared(what string, p *ast.PlatformDecl, says, declared types.Scheme, line int, advice string) error {
+	s := tc.print.Schemes(says, declared)
+	return errorAt(line, "%s '%s' is %s, but %s declares it as %s (%s). They have to be the same. %s",
+		what, p.Name, s[0], tc.fileOf(p), s[1], tc.module.Source.LineFrom(line, p.Line), advice)
+}
+
+// fileOf returns the name of the file that a declaration is in.
+func (tc *checker) fileOf(p *ast.PlatformDecl) string {
+	file, _ := tc.module.Source.Locate(p.Line)
+	return file.Name
+}
+
+// whatSays returns what to call a signature that is about d.
+func (tc *checker) whatSays(d *definition) string {
+	if d.sig.onlyDeclared {
+		return fmt.Sprintf("the declaration of '%s' (%s)", d.label(), tc.module.Source.LineFrom(d.line, d.sig.platform.Line))
+	}
+	return fmt.Sprintf("the signature of '%s'", d.label())
+}
+
+// writtenAs returns the start of a signature that is about d, for code to write.
+func (d *definition) writtenAs() string {
+	switch {
+	case !d.sig.onlyDeclared:
+		return d.label()
+	case d.exported:
+		return "export platform " + d.label()
+	}
+	return "platform " + d.label()
 }
 
 // ---------------------------------------------------------------------------
@@ -244,6 +283,16 @@ func (tc *checker) declareExternals(decls []ast.ExternalDecl) error {
 		if _, _, isFunction := types.SplitFun(scheme.Ty); !isFunction && len(tc.accepted(scheme.Ty)) > 0 {
 			return errorAt(d.Line, "'%s' is one value, but its type %s lets every use choose another type for what it accepts. Write a particular type, or make it a function that creates one",
 				d.Name, tc.print.Scheme(scheme))
+		}
+		if p := tc.module.Platforms[d.Sym]; p != nil {
+			declared, err := tc.resolvePlatform(p)
+			if err != nil {
+				return err
+			}
+			if !types.SameScheme(scheme, declared) {
+				return tc.notAsDeclared("the type of the external", p, scheme, declared, d.Line, "Change one of them")
+			}
+			scheme = declared
 		}
 		tc.bindings[d.Sym] = &binding{scheme: scheme, makesCells: tc.cellsByType(scheme.Ty)}
 	}

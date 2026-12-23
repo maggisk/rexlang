@@ -196,7 +196,7 @@ func (tc *checker) checkExpr(expr ast.Expr, want expected) (core.Expr, error) {
 		}
 		return &core.Assert{Node: node(types.TUnit, e.At), Expr: cond}, tc.expect(expr, want, types.TUnit)
 
-	case ast.TypeDecl, ast.Import, ast.Export, ast.TraitDecl, ast.ImplDecl, ast.TypeAnnotation, ast.ExternalDecl, ast.TestDecl:
+	case ast.TypeDecl, ast.Import, ast.Export, ast.TraitDecl, ast.ImplDecl, ast.TypeAnnotation, ast.ExternalDecl, ast.PlatformDecl, ast.TestDecl:
 		return nil, errorAt(0, "this declaration can only stand at the top level of a module")
 	}
 	return nil, errorAt(0, "unknown expression %T", expr)

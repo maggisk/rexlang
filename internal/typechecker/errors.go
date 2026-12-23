@@ -19,7 +19,7 @@ func errorAt(line int, format string, args ...any) error {
 type because struct {
 	kind  becauseKind
 	name  string     // of the function, field, operator or definition
-	of    string     // what the name belongs to
+	of    string     // what the name belongs to, or the file that declares it with platform
 	index int        // which argument, from 1
 	whole types.Type // what a signature says in full
 	left  ast.Expr   // the other side of an operator
@@ -104,7 +104,11 @@ func (tc *checker) explain(c *clash, want expected, found types.Type, e ast.Expr
 	var msg string
 	switch why := want.why; why.kind {
 	case becauseSignature:
-		if s[0] == s[2] {
+		if why.of != "" && s[0] == s[2] {
+			msg = fmt.Sprintf("%s declares '%s' as %s, but this is %s", why.of, why.name, w, f)
+		} else if why.of != "" {
+			msg = fmt.Sprintf("%s declares '%s' as %s, so this must be %s, but it is %s", why.of, why.name, s[2], w, f)
+		} else if s[0] == s[2] {
 			msg = fmt.Sprintf("type annotation mismatch for '%s': declared %s but inferred %s", why.name, w, f)
 		} else {
 			msg = fmt.Sprintf("type annotation mismatch for '%s': declared %s, so this must be %s, but it is %s", why.name, s[2], w, f)
@@ -169,18 +173,22 @@ func (tc *checker) hint(c *clash, want expected, found types.Type, e ast.Expr, a
 	if isCon(c.a, symbol.Never) || isCon(c.b, symbol.Never) {
 		return ".\nNothing in the module says what _ is, and a module does not depend on its tests. Say it in a signature"
 	}
+	says := "The signature"
+	if tc.onlyDeclared {
+		says = "The declaration"
+	}
 	switch c.kind {
 	case tooGeneral:
 		if v, ok := c.b.(*types.Var); ok && v.Rigid != "" {
-			return fmt.Sprintf(".\nThe signature lets %s and %s be different types, but the code only works if they are the same type", min(a, b), max(a, b))
+			return fmt.Sprintf(".\n%s lets %s and %s be different types, but the code only works if they are the same type", says, min(a, b), max(a, b))
 		}
 		what := "any type"
 		if slices.Contains(c.a.(*types.Var).Traits, symbol.Num) {
 			what = "any type of number"
 		}
-		return fmt.Sprintf(".\nThe signature lets %s be %s, but the code only works if it is %s", a, what, b)
+		return fmt.Sprintf(".\n%s lets %s be %s, but the code only works if it is %s", says, a, what, b)
 	case outlives:
-		return fmt.Sprintf(".\nThe signature lets %s be any type, but this is also used elsewhere with one particular type", b)
+		return fmt.Sprintf(".\n%s lets %s be any type, but this is also used elsewhere with one particular type", says, b)
 	}
 	if isCon(want.ty, symbol.Float) && isCon(found, symbol.Int) {
 		if want.why.kind == becausePattern {

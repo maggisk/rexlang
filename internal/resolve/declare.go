@@ -14,6 +14,7 @@ type declarations struct {
 	types      []ast.TypeDecl
 	traits     []ast.TraitDecl
 	externals  []ast.ExternalDecl
+	platforms  []*ast.PlatformDecl
 	signatures []ast.TypeAnnotation
 	impls      []ast.ImplDecl
 	lets       []ast.Let
@@ -35,6 +36,8 @@ func (r *resolver) collect() (*declarations, error) {
 			d.traits = append(d.traits, e)
 		case ast.ExternalDecl:
 			d.externals = append(d.externals, e)
+		case ast.PlatformDecl:
+			d.platforms = append(d.platforms, &e)
 		case ast.TypeAnnotation:
 			d.signatures = append(d.signatures, e)
 		case ast.ImplDecl:
@@ -156,8 +159,8 @@ func (r *resolver) clash(name string, first *symbol.Symbol, a origin, second *sy
 	if a.from != nil {
 		module := r.spelling(a.from)
 		alias := r.top.freeAlias(module, nil)
-		return errorAt(b.line, "'%s' is imported from %s (%s), so %s needs another name. Or give the module a name, as in: import %s as %s. Then %s.%s is the imported one",
-			name, a.from.ID, at, whatIs(second), module, alias, alias, name)
+		return errorAt(b.line, "%s, so %s needs another name. Or give the module a name, as in: import %s as %s. Then %s.%s is the imported one",
+			r.importedFrom(name, a, b.line), whatIs(second), module, alias, alias, name)
 	}
 	switch {
 	case first.Kind == symbol.Type && second.Kind == symbol.Type:
@@ -176,6 +179,11 @@ func (r *resolver) clash(name string, first *symbol.Symbol, a origin, second *sy
 		return errorAt(b.line, "'%s' is already a method of the trait %s (%s), so this definition needs another name", name, first.Owner.Name, at)
 	}
 	return errorAt(b.line, "duplicate top-level definition '%s' (first defined at %s)", name, at)
+}
+
+// importedFrom says which import brought in a name, for a message about another line.
+func (r *resolver) importedFrom(name string, from origin, here int) string {
+	return fmt.Sprintf("'%s' is imported from %s (%s)", name, from.from.ID, r.Source.LineFrom(here, from.line))
 }
 
 func whatIs(s *symbol.Symbol) string {
