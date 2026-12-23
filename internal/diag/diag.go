@@ -39,6 +39,7 @@ type Diagnostic struct {
 	Path     string // where the file is, or "" if it is part of the compiler
 	Source   string // the text of that line
 	Todo     bool   // a todo is left. Commands that make a finished program reject it
+	NotHere  bool   // it needs a module, a name or an external that this target does not have, and the other one can have
 }
 
 func (d *Diagnostic) Error() string {

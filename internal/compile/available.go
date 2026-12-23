@@ -207,27 +207,32 @@ func mention(body core.Expr, s *symbol.Symbol, impl *core.Impl) int {
 // howToWrite says where an external that somebody has written belongs, and what is there. Those of the standard library
 // cannot be added.
 func (r *Result) howToWrite(prog *ir.Program, ext *symbol.Symbol) string {
-	m := r.sourceOf(ext.Module)
 	switch {
 	case ext.Module.Package == symbol.StdPackage:
 		return ""
-	case m.CompanionName == "":
+	case r.sourceOf(ext.Module).CompanionName == "":
 		return "\n\nIt is an external, and only modules in the src directory of a project can have a file with those."
 	}
 	i := slices.IndexFunc(prog.Decls, func(d ir.Decl) bool { e, ok := d.(ir.DExternal); return ok && e.Sym == ext })
-	decl, text := prog.Decls[i].(ir.DExternal), ""
+	where, text := r.notWritten(prog.Decls[i].(ir.DExternal))
+	return fmt.Sprintf("\n\nIt is an external, and %s. If it can exist there, write it:\n\n%s", where, text)
+}
+
+// notWritten says which file does not have an external, and what to write there.
+func (r *Result) notWritten(ext ir.DExternal) (where, text string) {
+	m := r.sourceOf(ext.Sym.Module)
 	if r.Target == "browser" {
-		text = codegen.JSSignature(decl)
+		text = codegen.JSSignature(ext)
 	} else {
-		text = codegen.GoSignature(decl)
+		text = codegen.GoSignature(ext)
 	}
-	if m.Companion == nil {
-		if r.Target == "native" {
-			text = codegen.GoPackageClause(ext.Module) + "\n\n" + text
-		}
-		return fmt.Sprintf("\n\nIt is an external, and there is no file %s that has it for this target. If it can exist there, write it:\n\n%s", m.CompanionName, text)
+	if m.Companion != nil {
+		return fmt.Sprintf("%s, which has those for this target, does not have it", m.Companion.Name), text
 	}
-	return fmt.Sprintf("\n\nIt is an external, and %s, which has those for this target, does not have it. If it can exist there, write it:\n\n%s", m.Companion.Name, text)
+	if r.Target == "native" {
+		text = codegen.GoPackageClause(ext.Sym.Module) + "\n\n" + text
+	}
+	return fmt.Sprintf("there is no file %s that has it for this target", m.CompanionName), text
 }
 
 // isHere reports whether the target has an external.

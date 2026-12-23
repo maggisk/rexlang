@@ -8,11 +8,10 @@ import (
 
 	"github.com/maggisk/rexlang/internal/compile"
 	"github.com/maggisk/rexlang/internal/diag"
-	"github.com/maggisk/rexlang/internal/modules"
 )
 
 // checkProject checks the library in the current directory, and that the files that implement its externals fit. It
-// does so for both targets, or for the one that was asked for.
+// does so for the targets in rex.toml, which are both if it has none, or for the one that was asked for.
 func (o options) checkProject() {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -24,14 +23,14 @@ func (o options) checkProject() {
 		}
 		return
 	}
-	targets, err := compile.TargetsOf(cwd)
+	targets, withModules, err := compile.TargetsOf(cwd)
 	if err != nil {
 		fail(err)
 	}
 	var failed []string
 	var first diag.Diagnostic // what is wrong with the file for both targets is only shown once
-	for _, target := range modules.Targets {
-		if !slices.Contains(targets, target) {
+	for _, target := range targets {
+		if !slices.Contains(withModules, target) {
 			fmt.Printf("%s: No module is for this target\n", target)
 			continue
 		}
@@ -50,7 +49,14 @@ func (o options) checkProject() {
 	switch len(failed) {
 	case 0:
 	case 1:
-		failUsage("rex check failed for the %s target", failed[0])
+		hint := ""
+		if first.NotHere && len(withModules) > 1 {
+			hint = map[string]string{
+				"browser": ". If the project is only meant for native, say so in the [package] section of rex.toml: targets = [\"native\"]",
+				"native":  ". If the project is only meant for the browser, say so in the [package] section of rex.toml: targets = [\"browser\"]",
+			}[failed[0]]
+		}
+		failUsage("rex check failed for the %s target%s", failed[0], hint)
 	default:
 		failUsage("rex check failed for both targets")
 	}

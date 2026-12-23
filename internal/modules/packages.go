@@ -115,7 +115,7 @@ func (l *loader) display(path string) string {
 }
 
 // Targets that a file can be for, as in Foo.browser.rex.
-var Targets = []string{"native", "browser"}
+var Targets = manifest.Targets
 
 // SplitTarget returns the path of the file that belongs to all targets, and the
 // target if the given one is only for that: Foo.rex and browser for

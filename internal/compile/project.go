@@ -9,10 +9,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/codegen"
+	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/ir"
 	"github.com/maggisk/rexlang/internal/manifest"
 	"github.com/maggisk/rexlang/internal/modules"
+	"github.com/maggisk/rexlang/internal/resolve"
 	"github.com/maggisk/rexlang/internal/symbol"
 )
 
@@ -38,24 +41,29 @@ func manifestOf(dir string) (*manifest.Manifest, error) {
 	return m, nil
 }
 
-// TargetsOf returns the targets that the project in a directory has any module for.
-func TargetsOf(dir string) ([]string, error) {
-	if _, err := manifestOf(dir); err != nil {
-		return nil, err
+// TargetsOf returns the targets that the project in a directory is for, and which of them it has any module for. It is
+// an error if there is none.
+func TargetsOf(dir string) (targets, withModules []string, err error) {
+	m, err := manifestOf(dir)
+	if err != nil {
+		return nil, nil, err
 	}
-	var targets []string
 	var problem error
 	for _, target := range modules.Targets {
+		if !slices.Contains(m.Package.Targets, target) {
+			continue
+		}
+		targets = append(targets, target)
 		if _, err := modules.ModulesOf(dir, target); err != nil {
 			problem = errorf("%v", err)
 		} else {
-			targets = append(targets, target)
+			withModules = append(withModules, target)
 		}
 	}
-	if len(targets) == 0 {
-		return nil, problem
+	if len(withModules) == 0 {
+		return nil, nil, problem
 	}
-	return targets, nil
+	return targets, withModules, nil
 }
 
 // CheckProject checks every module of the project in a directory.
@@ -156,14 +164,19 @@ func (p *Project) CheckGo() (bool, error) {
 }
 
 // CheckExternals looks at the externals that the target does not have. It returns those that only the other target has, sorted by name. If no
-// target has one, that is an error.
+// target has one, or this one does not have one that is declared with platform, that is an error.
 func (p *Project) CheckExternals() ([]string, error) {
 	var others, problems []string
+	var promised error
 	for _, m := range p.Program.Entries {
 		missing := ""
 		for _, e := range m.Externals {
 			switch {
 			case p.isHere(e.Sym):
+			case m.Platforms[e.Sym] != nil:
+				if promised == nil {
+					promised = p.promised(m, e)
+				}
 			case p.isForOtherTarget(e.Sym):
 				others = append(others, e.Sym.Qualified())
 			default:
@@ -176,10 +189,29 @@ func (p *Project) CheckExternals() ([]string, error) {
 		}
 	}
 	slices.Sort(others)
+	if promised != nil {
+		return others, promised
+	}
 	if len(problems) > 0 {
 		return others, errorf("%s", strings.Join(problems, "\n\n"))
 	}
 	return others, nil
+}
+
+// promised is the error for an external that a declaration promises and that the target does not have.
+func (p *Project) promised(m *resolve.Module, e ast.ExternalDecl) error {
+	var ext ir.DExternal
+	for _, checked := range p.Types.Program.Entries {
+		for _, x := range checked.Externals {
+			if x.Sym == e.Sym {
+				ext = ir.DExternal{Sym: x.Sym, Scheme: x.Scheme}
+			}
+		}
+	}
+	where, text := p.notWritten(ext)
+	err := diag.Errorf("Not available", e.Line, "'%s' is declared with 'platform', so each target needs it, but %s. Write it:\n\n%s", e.Name, where, text)
+	err.NotHere = true
+	return m.Source.Report(err)
 }
 
 // CheckJavaScript writes the files that companion files in JavaScript can import. It returns their paths. If there are no

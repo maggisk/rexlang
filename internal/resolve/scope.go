@@ -328,7 +328,7 @@ func (r *resolver) qualified(kind symbol.Kind, alias, member string, line int) (
 	if t := m.exports.types[member]; t != nil && r.isOpaque(t) && kind != symbol.Trait {
 		return nil, r.opaque(t, line)
 	}
-	return nil, errorAt(line, "%s", r.notExported(m, kind, member))
+	return nil, r.notExported(m, kind, member, line)
 }
 
 func keys[V any](m map[string]V) []string {

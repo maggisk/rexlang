@@ -32,7 +32,15 @@ type GoSection struct {
 type PackageInfo struct {
 	Name    string `toml:"name"`
 	Version string `toml:"version"`
+	// Targets are those that rex check looks at if nobody says which: all of them if the file does not say.
+	// Only the project itself has them, because the setting means nothing in a dependency.
+	Targets []string `toml:"-"`
+	// WrittenTargets is what the file has there, which can be anything.
+	WrittenTargets any `toml:"targets"`
 }
+
+// Targets are what a program can be compiled for.
+var Targets = []string{"native", "browser"}
 
 // Dependency is a single entry in [dependencies].
 // Either git+ref (remote) or path (local) must be set.
@@ -65,10 +73,40 @@ type ResolvedDep struct {
 // Read reads the rex.toml of the project in a directory.
 func Read(dir string) (*Manifest, error) {
 	m, unknown, err := ReadPackage(dir)
-	if err == nil && unknown != nil {
+	if err != nil {
+		return nil, err
+	}
+	if unknown == nil {
+		m.Package.Targets, unknown = targetsIn(m.Package.WrittenTargets)
+	}
+	if unknown != nil {
 		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "rex.toml"), unknown)
 	}
-	return m, err
+	return m, nil
+}
+
+// targetsIn returns the targets that a rex.toml has in [package].
+func targetsIn(written any) ([]string, error) {
+	const allowed = `can have "native" and "browser", as in: targets = ["native"]`
+	if written == nil {
+		return Targets, nil
+	}
+	list, ok := written.([]any)
+	switch {
+	case !ok:
+		return nil, fmt.Errorf("'targets' in [package] is a list. It %s", allowed)
+	case len(list) == 0:
+		return nil, fmt.Errorf("'targets' in [package] is empty. It %s", allowed)
+	}
+	var targets []string
+	for _, item := range list {
+		target, _ := item.(string)
+		if !slices.Contains(Targets, target) {
+			return nil, fmt.Errorf("there is no target %#v. 'targets' in [package] %s", item, allowed)
+		}
+		targets = append(targets, target)
+	}
+	return targets, nil
 }
 
 // ReadPackage reads the rex.toml of a package that the project depends on. That can be from somebody else, so

@@ -242,11 +242,12 @@ func (l *loader) imports(m *Module, inTests bool) error {
 				return err // in another file
 			}
 			var other *otherTarget
+			errors.As(err, &other)
 			file, _ := m.Locate(imp.Line)
-			if base, only := SplitTarget(file.Name); only == "" && errors.As(err, &other) {
+			if base, only := SplitTarget(file.Name); only == "" && other != nil {
 				err = fmt.Errorf("%w. What needs it belongs in %s.%s.rex", err, strings.TrimSuffix(base, ".rex"), other.only)
 			}
-			return m.Report(&diag.Diagnostic{Kind: importError, Msg: err.Error(), Line: imp.Line})
+			return m.Report(&diag.Diagnostic{Kind: importError, Msg: err.Error(), Line: imp.Line, NotHere: other != nil})
 		}
 	}
 	return nil
@@ -344,6 +345,7 @@ func ModulesOf(dir, target string) ([]string, error) {
 		return nil, fmt.Errorf("no src/ directory found")
 	}
 	files := map[string]string{} // by module
+	others := false              // there are files for the other target
 	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".rex") {
 			return err
@@ -352,12 +354,16 @@ func ModulesOf(dir, target string) ([]string, error) {
 		if only == "" || only == target && files[modulePath(src, base)] == "" {
 			files[modulePath(src, base)] = path
 		}
+		others = others || only != "" && only != target
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	if len(files) == 0 {
+	switch {
+	case len(files) == 0 && others:
+		return nil, fmt.Errorf("no .rex files for the %s target found in src/", target)
+	case len(files) == 0:
 		return nil, fmt.Errorf("no .rex files found in src/")
 	}
 	entries := slices.Sorted(maps.Values(files))

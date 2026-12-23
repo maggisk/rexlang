@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/maggisk/rexlang/internal/ast"
+	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/symbol"
 )
 
@@ -107,7 +108,7 @@ func (r *resolver) importModule(imp ast.Import, bind func(s *symbol.Symbol, name
 	for _, name := range imp.Names {
 		symbols := m.exports.named(name)
 		if len(symbols) == 0 {
-			return nil, errorAt(imp.Line, "%s", r.notExported(m, symbol.Value, name))
+			return nil, r.notExported(m, symbol.Value, name, imp.Line)
 		}
 		for _, s := range symbols {
 			if err := bind(s, name, imp.Line); err != nil {
@@ -359,8 +360,15 @@ func (r *resolver) export(lists []ast.Export) error {
 	return nil
 }
 
-// notExported explains why a module has nothing to import under a name.
-func (r *resolver) notExported(m *Module, kind symbol.Kind, name string) string {
+// notExported is the error for a name that a module does not export.
+func (r *resolver) notExported(m *Module, kind symbol.Kind, name string, line int) error {
+	err := diag.Errorf(nameError, line, "%s", r.whyNotExported(m, kind, name))
+	_, only := r.fileOf(line)
+	err.NotHere = only == "" // if the other target accepts this line, it has the name
+	return err
+}
+
+func (r *resolver) whyNotExported(m *Module, kind symbol.Kind, name string) string {
 	message := fmt.Sprintf("'%s' is not exported by module '%s'", name, m.ID)
 	if len(m.exports.named(name)) > 0 {
 		return message + fmt.Sprintf(" as a %s", kindName(kind))
