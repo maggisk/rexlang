@@ -250,9 +250,7 @@ func (p *parser) parseWithoutFields() (ast.Expr, error) {
 				return nil, err
 			}
 			updates = append(updates, ast.RecordFieldUpdate{Path: path, Value: val, At: at})
-			if p.peek().Kind == lexer.TokComma {
-				p.advance()
-			} else {
+			if !p.nextPart(lexer.TokRBrace, 2) {
 				break
 			}
 		}
@@ -273,8 +271,7 @@ func (p *parser) parseWithoutFields() (ast.Expr, error) {
 		}
 		if p.peek().Kind == lexer.TokComma {
 			items := []ast.Expr{first}
-			for p.peek().Kind == lexer.TokComma {
-				p.advance()
+			for p.nextPart(lexer.TokRParen, len(items)) {
 				item, err := p.parseExpr()
 				if err != nil {
 					return nil, err
@@ -302,8 +299,7 @@ func (p *parser) parseWithoutFields() (ast.Expr, error) {
 			return nil, err
 		}
 		items = append(items, item)
-		for p.peek().Kind == lexer.TokComma {
-			p.advance()
+		for p.nextPart(lexer.TokRBrack, 2) {
 			item, err := p.parseExpr()
 			if err != nil {
 				return nil, err
@@ -799,8 +795,7 @@ func (p *parser) parseAtomPattern() (ast.Pattern, error) {
 		}
 		if p.peek().Kind == lexer.TokComma {
 			pats := []ast.Pattern{first}
-			for p.peek().Kind == lexer.TokComma {
-				p.advance()
+			for p.nextPart(lexer.TokRParen, len(pats)) {
 				pat, err := p.parsePattern()
 				if err != nil {
 					return nil, err
@@ -828,8 +823,7 @@ func (p *parser) parseAtomPattern() (ast.Pattern, error) {
 			return nil, err
 		}
 		items = append(items, item)
-		for p.peek().Kind == lexer.TokComma {
-			p.advance()
+		for p.nextPart(lexer.TokRBrack, 2) {
 			item, err := p.parseItemPattern()
 			if err != nil {
 				return nil, err
@@ -969,6 +963,16 @@ func (p *parser) parseRecordPattern(name string, start lexer.Token) (ast.Pattern
 		return nil, err
 	}
 	return ast.PRecord{TypeName: name, Fields: fields, At: p.since(start)}, nil
+}
+
+// nextPart consumes the comma after a part of something in brackets, and reports whether another part comes after it. The last
+// one can have a comma too, but (x,) is no tuple: so far there are some parts, and it takes two of them for that.
+func (p *parser) nextPart(end string, parts int) bool {
+	if p.peek().Kind != lexer.TokComma {
+		return false
+	}
+	p.advance()
+	return p.peek().Kind != end || parts < 2
 }
 
 // endsPart reports whether a token ends what is in brackets, or a part of that.
@@ -1262,10 +1266,9 @@ func (p *parser) parseImport() (ast.Expr, error) {
 			return nil, err
 		}
 		names = append(names, name)
-		if p.peek().Kind != lexer.TokComma {
+		if !p.nextPart(lexer.TokRParen, 2) {
 			break
 		}
-		p.advance()
 	}
 	if err := p.expect(lexer.TokRParen); err != nil {
 		return nil, err
@@ -1631,8 +1634,7 @@ func (p *parser) parseTypeSigAtom() (ast.TySyntax, error) {
 		}
 		if p.peek().Kind == lexer.TokComma {
 			elems := []ast.TySyntax{first}
-			for p.peek().Kind == lexer.TokComma {
-				p.advance()
+			for p.nextPart(lexer.TokRParen, len(elems)) {
 				e, err := p.parseTypeSig()
 				if err != nil {
 					return nil, err
@@ -1996,15 +1998,31 @@ func ParseTokens(tokens []lexer.Token) ([]ast.Expr, error) {
 	return parseTokens(tokens, ast.PatternPrefix)
 }
 
+// Declarations returns the number of the first token of each declaration in a file without mistakes. An 'export' in a line of
+// its own counts as one.
+func Declarations(tokens []lexer.Token) ([]int, error) {
+	top := &topLevel{patternPrefix: ast.PatternPrefix}
+	err := parseInto(top, tokens)
+	return top.starts, err
+}
+
 // parseTokens does the same. patternPrefix starts the names of the values of
 // top-level patterns. After an error it goes on with the next declaration. Several errors
 // are joined (errors.Join).
 func parseTokens(tokens []lexer.Token, patternPrefix string) ([]ast.Expr, error) {
 	top := &topLevel{patternPrefix: patternPrefix}
+	if err := parseInto(top, tokens); err != nil {
+		return nil, err
+	}
+	return top.exprs, nil
+}
+
+func parseInto(top *topLevel, tokens []lexer.Token) error {
 	var errs []error
 	all := &parser{tokens: tokens}
 	for all.peek().Kind != lexer.TokEOF {
 		start := all.pos
+		top.starts = append(top.starts, start)
 		parse := func() error {
 			p := &parser{tokens: upTo(tokens, start, all.pos)}
 			err := p.parseDeclaration(top)
@@ -2034,13 +2052,10 @@ func parseTokens(tokens []lexer.Token, patternPrefix string) ([]ast.Expr, error)
 			top.pendingExport = false
 		}
 	}
-	switch len(errs) {
-	case 0:
-		return top.exprs, nil
-	case 1:
-		return nil, errs[0]
+	if len(errs) == 1 {
+		return errs[0]
 	}
-	return nil, errors.Join(errs...)
+	return errors.Join(errs...)
 }
 
 // toDeclaration goes to the next declaration, or to the end.
@@ -2101,6 +2116,7 @@ func (p *parser) startsAnnotation() bool {
 // topLevel is what has been parsed of a file.
 type topLevel struct {
 	exprs         []ast.Expr
+	starts        []int // the first token of each declaration
 	patternPrefix string
 	patterns      int  // how many stand at top level
 	pendingExport bool // the last thing was an export without names, which is about what follows

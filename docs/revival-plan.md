@@ -299,8 +299,7 @@ The errors for both show what to write.
 
 Left out of step 7:
 
-- `rex fmt` does not break lines or change the indentation. For that it has to print the syntax tree with its comments, and somebody has to
-  decide what every kind of long expression looks like.
+- `rex fmt` did not break lines or change the indentation. It does since 2026-12-26 (`formatter-spec.md`).
 - The language server could not rename or find all uses. It can since 2026-12-26 (`internal/lsp/project.go`).
 
 Deferred, because nothing goes wrong in ordinary programs:

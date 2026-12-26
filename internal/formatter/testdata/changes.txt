@@ -1,0 +1,123 @@
+x = [1,2 , 3,]
+y = f ( a+b ) ( -1 ) [ ]
+z = {p|x=1 , y.z=2,}
+f (a , b) = match a
+  when [h | t] -> a::b
+  when _ -> [ ]
+g : [a]->(a->b)  ->Int
+--------
+x = [1, 2, 3]
+y = f (a + b) (-1) []
+z = { p | x = 1, y.z = 2 }
+f (a, b) =
+    match a
+        when [h|t] ->
+            a :: b
+        when _ ->
+            []
+g : [a] -> (a -> b) -> Int
+========
+f x = let a = 1 in let b = 2 in a + b
+g x = match x when 1 -> 2
+--------
+f x =
+    let
+        a = 1
+        b = 2
+    in a + b
+g x =
+    match x
+        when 1 ->
+            2
+========
+f = foldl (\acc l -> let n = count l in if n < acc then n else acc) 9 lines
+--------
+f =
+    foldl
+        (\acc l ->
+            let n = count l
+            in if n < acc then n else acc
+        )
+        9
+        lines
+========
+page conn =
+    html 200 (renderPage (Page
+        { lang = "en" -- a comment
+        -- another
+        , title = "x"
+        }))
+--------
+page conn =
+    html 200 (renderPage (Page {
+        lang = "en", -- a comment
+        -- another
+        title = "x",
+    }))
+========
+x =
+    a ++ -- one
+        -- two
+        b
+y = 1 -- three
+    -- four
+
+    + 2
+--------
+x =
+    a
+    -- two
+    ++ b -- one
+y =
+    1 -- three
+    -- four
+
+    + 2
+========
+f x =
+    x
+    -- old code
+        -- more
+
+-- | Next
+g = 1
+
+
+
+h = 2
+--------
+f x =
+    x
+    -- old code
+    -- more
+
+-- | Next
+g = 1
+
+
+h = 2
+========
+test "a" = assert (f 1 == 2)
+test "b" =
+  let x = 1
+  let rec go n =
+        go (n + 1)
+  assert (x == aVeryLongNameOfAFunction 1 2 3 4 5 6 7 8 9 10 && x == anotherVeryLongNameOfAFunction 1 2 3)
+  assert aVeryLongNameOfAFunction 1 2 3 4 5 6 7 8 9 10 11 12 13 14 == anotherVeryLongNameOfAFunction 1 2 3
+--------
+test "a" = assert (f 1 == 2)
+test "b" =
+    let x = 1
+    let rec go n =
+            go (n + 1)
+    assert (
+        x == aVeryLongNameOfAFunction 1 2 3 4 5 6 7 8 9 10
+        && x == anotherVeryLongNameOfAFunction 1 2 3
+    )
+    assert
+        aVeryLongNameOfAFunction 1 2 3 4 5 6 7 8 9 10 11 12 13 14
+        == anotherVeryLongNameOfAFunction 1 2 3
+========
+f a = Err "a very long text that would not fit on a line of its own, so there is no use in breaking this one"
+--------
+f a = Err "a very long text that would not fit on a line of its own, so there is no use in breaking this one"

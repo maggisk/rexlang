@@ -68,7 +68,7 @@ func TestCommandsWithPlatformDeclarations(t *testing.T) {
 // rex fmt leaves declarations as they are.
 func TestFormatPlatformDeclarations(t *testing.T) {
 	t.Parallel()
-	const want = "import A (a)\nimport B (b)\n\nexport platform f : Int\n    -> Int\n\nexport\nplatform g : Int\n"
+	const want = "import A (a)\nimport B (b)\n\nexport platform f :\n    Int\n    -> Int\n\nexport\nplatform g : Int\n"
 	dir, r := command(t, map[string]string{"a.rex": "import B (b)\nimport A (a)\n\nexport platform f : Int  \n\t-> Int\n\nexport\nplatform g : Int"}, "fmt", "a.rex")
 	if got, _ := os.ReadFile(filepath.Join(dir, "a.rex")); r.exit != 0 || string(got) != want {
 		t.Errorf("%s\n%s", got, r)

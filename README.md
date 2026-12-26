@@ -99,12 +99,13 @@ type Card = { title : String, column : Column }
 
 next : Card -> Card
 next card =
-    let column =
-        match card.column
-            when Todo ->
-                Doing
-            when _ ->
-                Done
+    let
+        column =
+            match card.column
+                when Todo ->
+                    Doing
+                when _ ->
+                    Done
     in { card | column = column }
 
 (next (Card "Docs" Todo)).column    -- Doing

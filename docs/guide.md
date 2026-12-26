@@ -245,6 +245,15 @@ sum xs          -- 6
 0 :: xs         -- [0, 1, 2, 3]
 ```
 
+The last element can have a comma behind it, so that a new line below it changes no other one. That goes for tuples, records and imports too, also in patterns and types:
+
+```rex
+colors = [
+    "red",
+    "green",
+]
+```
+
 ## Pipe operator
 
 <!-- with
@@ -875,7 +884,9 @@ import Std:Http.Client (HttpError, fetch, readJson, request, withHeader, withJso
 
 save : String -> Card -> Result Card HttpError
 save token card =
-    let response <- request "PUT" "https://example.com/cards/1"
+    let
+        response <-
+            request "PUT" "https://example.com/cards/1"
             |> withHeader "Authorization" "Bearer ${token}"
             |> withJson card
             |> withTimeout 5000
@@ -897,15 +908,17 @@ import Std:Process (Pid, spawn, send, receive, call)
 
 type Msg = Inc | Get (Pid Int)
 
-counter = spawn \me ->
-    let rec loop n =
-        match receive me
-            when Inc ->
-                loop (n + 1)
-            when Get reply ->
-                let send reply n
-                in loop n
-    in loop 0
+counter =
+    spawn \me ->
+        let rec
+            loop n =
+                match receive me
+                    when Inc ->
+                        loop (n + 1)
+                    when Get reply ->
+                        let send reply n
+                        in loop n
+        in loop 0
 
 export
 main _ =
@@ -958,7 +971,9 @@ Some things that one would expect to work are syntax errors, and the message doe
 
 ## Style
 
-Branch bodies always go on the next indented line — never on the same line as `->`, `then`, or `else`. Inspired by Elm.
+`rex fmt src` puts all files into one layout, and so does formatting in the editor. It breaks lines of more than 100 characters, joins none, and has no options. [The rules](formatter-spec.md) come with examples.
+
+The body of a `when` is always on the next line, and that of a `then` or `else` if the `if` has several lines:
 
 ```rex
 countdown n =

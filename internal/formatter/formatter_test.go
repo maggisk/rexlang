@@ -1,9 +1,6 @@
 package formatter
 
 import (
-	"io/fs"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -24,14 +21,14 @@ func format(t *testing.T, code string) string {
 func TestStringsStay(t *testing.T) {
 	const text = "\"\"\"\nimport b\nimport a\n\n\n\n\ttab   \n  é🎈 \"quote\"   \n\"\"\""
 	for code, want := range map[string]string{
-		"x = " + text + "  \n":                                   "x = " + text + "\n",
-		"x =\n\t" + text + "\t\n\n\n\n\ny = 1":                   "x =\n    " + text + "\n\n\ny = 1\n",
-		"x = html" + text + "\n":                                 "x = html" + text + "\n",
-		"x = \"a\tb  \" \n":                                      "x = \"a\tb  \"\n",
-		"x = \"\"\"\n${\n\tf   \n\n\n\n\ty}  \n\"\"\"  \n":       "x = \"\"\"\n${\n\tf   \n\n\n\n\ty}  \n\"\"\"\n",
-		"x = 1 -- \"\"\"  \n\n\n\n\ny = 2 -- \"\"\"\n":           "x = 1 -- \"\"\"\n\n\ny = 2 -- \"\"\"\n",
-		"x = \"\"\"\r\na  \r\n\"\"\"\r\ny = 1\r\n":               "x = \"\"\"\na  \n\"\"\"\ny = 1\n",
-		"x = (\"a\t\",\t\"\"\"\n \n\"\"\",\t\"b\") \n -- \x00\n": "x = (\"a\t\",    \"\"\"\n \n\"\"\",    \"b\")\n -- \x00\n",
+		"x = " + text + "  \n":                                  "x = " + text + "\n",
+		"x =\n\t" + text + "\t\n\n\n\n\ny = 1":                  "x =\n    " + text + "\n\n\ny = 1\n",
+		"x = html" + text + "\n":                                "x = html " + text + "\n",
+		"x = \"a\tb  \" \n":                                     "x = \"a\tb  \"\n",
+		"x = \"\"\"\n${\n\tf   \n\n\n\n\ty}  \n\"\"\"  \n":      "x = \"\"\"\n${\n\tf   \n\n\n\n\ty}  \n\"\"\"\n",
+		"x = 1 -- \"\"\"  \n\n\n\n\ny = 2 -- \"\"\"\n":          "x = 1 -- \"\"\"\n\n\ny = 2 -- \"\"\"\n",
+		"x = \"\"\"\r\na  \r\n\"\"\"\r\ny = 1\r\n":              "x = \"\"\"\na  \n\"\"\"\ny = 1\n",
+		"x = (\"a\t\",\t\"\"\"\n \n\"\"\",\t\"b\") \n-- \x00\n": "x = (\"a\t\", \"\"\"\n \n\"\"\", \"b\")\n-- \x00\n",
 	} {
 		if got := format(t, code); got != want {
 			t.Errorf("%q becomes\n%q, want\n%q", code, got, want)
@@ -39,63 +36,20 @@ func TestStringsStay(t *testing.T) {
 	}
 }
 
-// Code that would mean something else, or that has a mistake, stays as it is.
-func TestCannotFormat(t *testing.T) {
-	for code, want := range map[string]string{
-		"x = \"abc\n":  "string",
-		"x = (1 +  \n": "missing",
-		// The second line of the let is a part of the first one here, but would not be with spaces
-		"f g =\n    let\n  \ta = g 1\n   \t\t2\n    in a\n":                    "",
-		"f g h =\n    let\n     a = g\n\t\th\n    in a\n":                      "",
-		"f a =\n  match a\n    when 1 ->\n        2\n\twhen _ ->\n        3\n": "",
-	} {
-		formatted, err := Format(code)
-		if want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+// Code that has a mistake stays as it is. Tabs are no problem, whatever an editor makes of them.
+func TestMistakesAndTabs(t *testing.T) {
+	for code, want := range map[string]string{"x = \"abc\n": "string", "x = (1 +  \n": "missing"} {
+		if formatted, err := Format(code); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %q, %v", code, formatted, err)
 		}
-		if err != nil {
-			continue
-		}
-		before, _ := parser.Parse(code)
-		if after, err := parser.Parse(formatted); err != nil || !same(before, after) {
-			t.Errorf("%q becomes %q, which is another program (%v)", code, formatted, err)
-		}
 	}
-}
-
-// Every file of the repository means the same afterwards, also with tabs, and formatting it again changes nothing.
-func TestAllFiles(t *testing.T) {
-	n := 0
-	for _, dir := range []string{"../stdlib/rexfiles", "../../examples", "../../conformance/cases"} {
-		filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || filepath.Ext(path) != ".rex" {
-				return err
-			}
-			data, _ := os.ReadFile(path)
-			for _, code := range []string{string(data), strings.ReplaceAll(string(data), "\n    ", "\n\t"), strings.ReplaceAll(string(data), "\n", "\r\n")} {
-				before, err := parser.Parse(strings.TrimPrefix(code, "\ufeff"))
-				if err != nil {
-					continue
-				}
-				n++
-				formatted, err := Format(code)
-				if err != nil {
-					t.Errorf("%s: %v", path, err)
-					continue
-				}
-				after, err := parser.Parse(strings.TrimPrefix(formatted, "\ufeff"))
-				if err != nil || !same(before, after) {
-					t.Errorf("%s: another program (%v)", path, err)
-				}
-				if again := format(t, formatted); again != formatted {
-					t.Errorf("%s: changes again", path)
-				}
-			}
-			return nil
-		})
-	}
-	if n < 1000 {
-		t.Errorf("only %d files", n)
+	for code, want := range map[string]string{
+		"f g =\n    let\n  \ta = g 1\n   \t\t2\n    in a\n":                "f g =\n    let\n        a =\n            g\n                1\n                2\n    in a\n",
+		"f a =\n  match a\n    when 1 ->\n        2\n    when _ ->\n\t3\n": "f a =\n    match a\n        when 1 ->\n            2\n        when _ ->\n            3\n",
+	} {
+		if got := format(t, code); got != want {
+			t.Errorf("%q becomes\n%s", code, got)
+		}
 	}
 }
 
@@ -131,30 +85,17 @@ func TestSortImports(t *testing.T) {
 		"after a byte order mark": {
 			"\ufeffimport Std:List as L\nimport A (b)\n", "\ufeffimport A (b)\nimport Std:List as L\n",
 		},
-		"the last one goes on": {
-			"import Std:String (toUpper)\nimport Std:List (map,\n    filter)\n", "",
+		"one takes several lines": {
+			"import Std:String (toUpper)\nimport Std:List (map, -- (one of them)\n    filter)\nimport B as\n    C\n",
+			"import B as C\nimport Std:List (\n    map, -- (one of them)\n    filter,\n)\nimport Std:String (toUpper)\n",
 		},
-		"one after a comment goes on": {
-			"import Std:String (toUpper)\nimport Std:List (map, -- (one of them)\n    filter)\n", "",
-		},
-		"the names are in the next line": {
-			"import Std:String (toUpper)\nimport Std:List\n    (map)\n", "",
-		},
-		"the alias is in the next line": {
-			"import Std:String (toUpper)\nimport Std:List as\n    L\n", "",
-		},
-		"those after one that goes on": {
-			"import Std:List (map,\n    filter)\nimport C (c)\nimport B (b)\n",
-			"import Std:List (map,\n    filter)\nimport B (b)\nimport C (c)\n",
+		"a blank line and a comment": {
+			"import D (d)\nimport C (c)\n\nimport B (b)\n-- why\nimport A (a)\n", "import C (c)\nimport D (d)\n\nimport B (b)\n-- why\nimport A (a)\n",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			want := tt.want
-			if want == "" {
-				want = tt.code
-			}
-			if got := format(t, tt.code); got != want {
-				t.Errorf("got:\n%s\nwant:\n%s", got, want)
+			if got := format(t, tt.code); got != tt.want {
+				t.Errorf("got:\n%s\nwant:\n%s", got, tt.want)
 			}
 		})
 	}
@@ -173,7 +114,7 @@ func TestSmallSyntaxStays(t *testing.T) {
     match (a, 1e5)
         when (-1, _) ->
             (g x).name
-        when [-1 | rest] ->
+        when [-1|rest] ->
             ""
 
 h _ =

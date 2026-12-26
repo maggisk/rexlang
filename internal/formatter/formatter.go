@@ -1,13 +1,13 @@
-// Package formatter formats Rex source files. It works on lines and leaves the layout to the author, so comments stay
-// where they are. It knows two things of the code: what is in a string stays as it is, and the program that comes out is
-// the one that went in.
+// Package formatter formats Rex source files. docs/formatter-spec.md has the rules.
+//
+// It writes the tokens of the file again (printer.go), because the syntax tree lacks comments, parentheses, and how a number or a
+// string was written. The tree says what belongs together and where a line can end (layout.go).
 package formatter
 
 import (
 	"errors"
 	"fmt"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -17,85 +17,161 @@ import (
 	"github.com/maggisk/rexlang/internal/parser"
 )
 
-// ErrOtherProgram says that a file cannot be formatted.
-var ErrOtherProgram = errors.New("with spaces instead of tabs, this file would mean something else, so it stays as it is. " +
-	"Lines that belong together have to be indented in the same way, all with spaces or all with tabs")
+// ErrOtherProgram says that a file cannot be formatted, which is a mistake in this package.
+var ErrOtherProgram = errors.New("rex fmt would make another program of this file, so it stays as it is. That is a mistake in rex: please report it")
 
-// Format formats a source file:
-//   - No whitespace at the end of a line
-//   - 4 spaces instead of a tab
-//   - At most 2 blank lines after each other
-//   - Imports without a line between them are sorted, unless one takes several lines
-//   - One line break at the end of the file
-//
-// A byte order mark at the start stays there. The error is one of the parser, or ErrOtherProgram.
+const mostBlank = 2 // blank lines after each other
+
+// Format formats a source file. A byte order mark at the start stays there. The error is one of the parser, or ErrOtherProgram.
 func Format(src string) (string, error) {
-	if text, marked := strings.CutPrefix(src, "\ufeff"); marked {
-		formatted, err := Format(text)
-		return "\ufeff" + formatted, err
+	text, marked := strings.CutPrefix(src, "\ufeff")
+	formatted, _, err := formatFile(text)
+	if marked && err == nil {
+		formatted = "\ufeff" + formatted
 	}
-	before, err := parser.Parse(src)
-	if err != nil {
-		return "", err
-	}
-	code, literals, err := setAside(src)
-	if err != nil {
-		return "", err
-	}
-	lines := strings.Split(code, "\n")
-	for i, line := range lines {
-		lines[i] = expandTabs(strings.TrimRight(line, " \t\r"))
-	}
-	lines = sortImports(normalizeBlankLines(lines))
-	formatted := literals.Replace(strings.TrimRight(strings.Join(lines, "\n"), "\n") + "\n")
-	if formatted == src {
-		return src, nil
-	}
-	if after, err := parser.Parse(formatted); err != nil || !same(before, after) {
-		return "", ErrOtherProgram
-	}
-	return formatted, nil
+	return formatted, err
 }
 
-// setAside replaces every string and template by a mark without spaces and line breaks. The Replacer puts them back.
-func setAside(src string) (string, *strings.Replacer, error) {
-	tokens, err := lexer.Tokenize(src)
+// kept is a declaration that has kept its layout.
+type kept struct{ why, code string }
+
+// formatFile repeats it until nothing changes: a line break can be in the way at first that is gone the next time.
+func formatFile(code string) (string, []kept, error) {
+	formatted, stayed, err := formatOnce(code)
+	for range 5 {
+		if err != nil || formatted == code {
+			break
+		}
+		code = formatted
+		formatted, _, err = formatOnce(code)
+	}
+	return formatted, stayed, err
+}
+
+func formatOnce(code string) (string, []kept, error) {
+	before, err := parser.Parse(code)
 	if err != nil {
 		return "", nil, err
 	}
-	quote := "\x00"
-	for strings.Contains(src, quote) {
-		quote += "\x00"
+	s, err := read(code)
+	if err != nil {
+		return "", nil, err
 	}
-	var lines [][]rune
-	for _, line := range strings.SplitAfter(src, "\n") {
-		lines = append(lines, []rune(line))
+	starts, err := parser.Declarations(s.tokens)
+	if err != nil {
+		return "", nil, err
 	}
-	var code strings.Builder
-	var back []string
-	line, col := 0, 0 // how far code is
-	upTo := func(toLine, toCol int32) string {
-		var text strings.Builder
-		for ; line < int(toLine)-1; line, col = line+1, 0 {
-			text.WriteString(string(lines[line][col:]))
+	comments := s.commentsIn()
+	p := &printer{source: s}
+	var stayed []kept
+	var imports []block
+	end := len(s.tokens) - 1
+	for i := 0; i < len(starts); i++ {
+		from, to := starts[i], end
+		if i+1 < len(starts) && s.tokens[from].Kind == lexer.TokExport && starts[i+1] == from+1 {
+			i++ // an export in a line of its own
 		}
-		text.WriteString(string(lines[line][col : toCol-1]))
-		col = int(toCol) - 1
-		return text.String()
-	}
-	for _, t := range tokens {
-		if t.Kind != lexer.TokString && t.Kind != lexer.TokInterp && t.Kind != lexer.TokTaggedInterp {
-			continue
+		if i+1 < len(starts) {
+			to = starts[i+1]
 		}
-		code.WriteString(upTo(t.At.Line, t.At.Col))
-		mark := fmt.Sprintf("%s%d%s", quote, len(back), quote)
-		// A line break in a string is always the same character for the program
-		back = append(back, mark, strings.ReplaceAll(upTo(t.At.EndLine, t.At.EndCol), "\r\n", "\n"))
-		code.WriteString(mark)
+		p.newLine(0, from)
+		first := len(p.lines)
+		if why := p.tryDeclaration(from, to); why != "" {
+			stayed = append(stayed, kept{why, strings.Join(s.texts[from:min(to, from+20)], " ")})
+			p.raw(from, to)
+		}
+		if s.tokens[from].Kind == lexer.TokImport {
+			imports = append(imports, block{first, strings.Join(s.texts[from:to], " ")})
+		}
 	}
-	last := len(lines)
-	code.WriteString(upTo(int32(last), int32(len(lines[last-1])+1)))
-	return code.String(), strings.NewReplacer(back...), nil
+	p.newLine(0, end)
+	p.endLine()
+	formatted := strings.TrimRight(strings.Join(sortImports(p.lines, imports), "\n"), "\n") + "\n"
+	if formatted == code {
+		return code, stayed, nil
+	}
+	after, err := parser.Parse(formatted)
+	if err != nil || !same(before, after) {
+		return "", stayed, ErrOtherProgram
+	}
+	if again, err := read(formatted); err != nil || again.commentsIn() != comments {
+		return "", stayed, ErrOtherProgram
+	}
+	return formatted, stayed, nil
+}
+
+// declare lets a test find out what happens if there is a mistake in it.
+var declare = (*printer).declaration
+
+// tryDeclaration writes a declaration, or returns why it cannot and has written nothing.
+func (p *printer) tryDeclaration(from, to int) (why string) {
+	lines, done, waiting := len(p.lines), p.done, len(p.waiting)
+	undo := func(reason string) string {
+		p.lines, p.done, p.waiting = p.lines[:lines], done, p.waiting[:waiting]
+		p.line.Reset()
+		p.indent, p.col = 0, 0
+		return reason
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			why = undo(fmt.Sprint(r))
+		}
+	}()
+	last := p.tokens[to-1]
+	tokens := append(slices.Clone(p.tokens[from:to]), lexer.Token{Kind: lexer.TokEOF, Line: last.Line + 1, At: last.At})
+	before, err := parser.ParseTokens(tokens)
+	if err != nil || len(before) == 0 {
+		return undo("it cannot be parsed alone")
+	}
+	p.findSigns(reflect.ValueOf(before))
+	declare(p, before, from, to)
+	text := strings.Join(append(slices.Clone(p.lines[lines:]), p.line.String()), "\n")
+	if after, err := parser.Parse(text); err != nil {
+		return undo(err.Error() + " in\n" + text)
+	} else if !same(before, after) {
+		return undo("it would be something else:\n" + text)
+	}
+	return ""
+}
+
+// block is an import among the lines of the result.
+type block struct {
+	line int
+	text string // to sort it by
+}
+
+// sortImports sorts imports that directly follow each other.
+func sortImports(lines []string, imports []block) []string {
+	endOf := func(b block) int { // an import ends with its first line, or with a line that starts with a parenthesis
+		if text, _, _ := strings.Cut(lines[b.line], " --"); strings.HasSuffix(text, "(") {
+			for i := b.line + 1; i < len(lines); i++ {
+				if strings.HasPrefix(lines[i], ")") {
+					return i + 1
+				}
+			}
+		}
+		return b.line + 1
+	}
+	for i := range imports { // a comment in one comes to stand above it
+		for strings.HasPrefix(lines[imports[i].line], "--") {
+			imports[i].line++
+		}
+	}
+	sorted := slices.Clone(lines)
+	for len(imports) > 0 {
+		n := 1
+		for n < len(imports) && endOf(imports[n-1]) == imports[n].line {
+			n++
+		}
+		start := imports[0].line
+		run := slices.Clone(imports[:n])
+		slices.SortStableFunc(run, func(a, b block) int { return strings.Compare(a.text, b.text) })
+		for _, b := range run {
+			start += copy(sorted[start:], lines[b.line:endOf(b)])
+		}
+		imports = imports[n:]
+	}
+	return sorted
 }
 
 // same reports whether two files have the same code, wherever it stands. The order of imports does not matter.
@@ -159,54 +235,3 @@ func expandTabs(line string) string {
 	}
 	return strings.ReplaceAll(line, "\t", "    ")
 }
-
-func normalizeBlankLines(lines []string) []string {
-	var result []string
-	blanks := 0
-	for _, line := range lines {
-		if line == "" {
-			blanks++
-			if blanks <= 2 {
-				result = append(result, line)
-			}
-		} else {
-			blanks = 0
-			result = append(result, line)
-		}
-	}
-	return result
-}
-
-func sortImports(lines []string) []string {
-	var result []string
-	i := 0
-	for i < len(lines) {
-		if isImportLine(lines[i]) {
-			// Collect contiguous import block
-			var block []string
-			for i < len(lines) && isImportLine(lines[i]) {
-				block = append(block, lines[i])
-				i++
-			}
-			if !slices.ContainsFunc(block, goesOn) {
-				slices.Sort(block)
-			}
-			result = append(result, block...)
-		} else {
-			result = append(result, lines[i])
-			i++
-		}
-	}
-	return result
-}
-
-func isImportLine(line string) bool {
-	trimmed := strings.TrimSpace(line)
-	return strings.HasPrefix(trimmed, "import ")
-}
-
-// wholeImport matches an import that ends in its line.
-var wholeImport = regexp.MustCompile(`^\s*import\s+[^\s()]+\s*(\([^()-]*\)|as\s+\w+)\s*(--.*)?$`)
-
-// goesOn reports whether an import needs the line after it, so that it cannot be moved alone.
-func goesOn(line string) bool { return !wholeImport.MatchString(line) }

@@ -74,7 +74,7 @@ A name that is twice in one alternative stays an error.
 
 ## 6. Tools
 
-`rex fmt` leaves the lines as they are. In the editor, a variable is one thing in all alternatives and the body: highlight shows all of its places, and go to definition leads to the first.
+`rex fmt` keeps them on one line if they are and fit, and otherwise gives each alternative a line. In the editor, a variable is one thing in all alternatives and the body: highlight shows all of its places, and go to definition leads to the first.
 
 ## 7. Not now: a name for a whole pattern
 
