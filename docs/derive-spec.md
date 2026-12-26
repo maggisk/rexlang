@@ -323,6 +323,7 @@ byte for byte.
 | a type of which no constructor has arguments | string: `"Todo"` |
 | any other type | object with the constructor in `$tag` and the arguments by position: `{"$tag": "Rgb", "0": 1, "1": 2, "2": 3}`, `{"$tag": "Nothing"}` |
 | `Map k v` | array of pairs, sorted by key: `[["a", 1], ["b", 2]]` |
+| `Set a` | array, sorted: `["a", "b"]` |
 | `Json` | itself. An object that has a key twice is no JSON that `parse` would give back: there the last value counts |
 | `Instant`, `Duration` | number: milliseconds |
 

@@ -18,6 +18,7 @@ Run the tests of one with `rex test examples/list.rex`. Those that print somethi
 | `derive.rex` | Showing, comparing and ordering types, and their JSON, without writing impls |
 | `traits.rex` | Traits, parameterized instances, and compile-time constraint tracking |
 | `map.rex` | `Std:Map` sorted map |
+| `set.rex` | `Std:Set`, for values without duplicates |
 | `interpolation.rex` | String interpolation with `${expr}` |
 | `import.rex` | Module imports (selective and qualified) |
 | `maybe.rex` | `Maybe` type from `Std:Maybe` |

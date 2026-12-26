@@ -1,6 +1,6 @@
 -- For a function that the standard library has, the error shows the import to write.
 -- rejects:
---   unbound variable: map. There is one in 6 modules of the standard library
+--   unbound variable: map. There is one in 7 modules of the standard library
 --   import Std:List (map)
 --   import Std:Maybe (map)
 --   import Std:Result (map)

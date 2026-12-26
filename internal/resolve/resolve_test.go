@@ -325,7 +325,7 @@ export trait Shape a where
 		{"an external of the standard library", "x = parseInt \"1\"\n", 1, []string{"import Std:String (parseInt)"}},
 		{"a method of the standard library", "x = encode 1\n", 1, []string{"import Std:Json (encode)"}},
 		{"a function of two modules", "f x = length x\n", 1, []string{"unbound variable: length. There is one in Std:List and Std:String. Import the one you mean:\n\n    import Std:List (length)\n    import Std:String (length)"}},
-		{"a function of many modules", "f x = map x\n", 1, []string{"There is one in 6 modules of the standard library, such as these. Import the one you mean:\n\n    import Std:List (map)\n    import Std:Maybe (map)\n    import Std:Result (map)"}},
+		{"a function of many modules", "f x = map x\n", 1, []string{"There is one in 7 modules of the standard library, such as these. Import the one you mean:\n\n    import Std:List (map)\n    import Std:Maybe (map)\n    import Std:Result (map)"}},
 		{"a function of the standard library, and something similar", "printn = 1\nx = println printn\n", 2, []string{"unbound variable: println. Did you mean 'printn'? There is also one in Std:IO. To use it, write: import Std:IO (println)"}},
 		{"a function of the standard library in a test", "test \"t\" =\n    assert (sqrt 4.0 == 2.0)\n", 2, []string{"To use it, write at the start of the test: import Std:Math (sqrt)"}},
 		{"a function of a module that is imported", "import Std:Maybe (Just)\nx = map 1\n", 2, []string{"To use the one of Std:Maybe, add it to the import: import Std:Maybe (map, Just)"}},

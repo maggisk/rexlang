@@ -97,6 +97,7 @@ func TestLibraryOnBothTargets(t *testing.T) {
 var alwaysTheSame = map[string]string{
 	"Json.encodeNull": "a constant",
 	"Map.empty":       "a constant",
+	"Set.empty":       "a constant",
 	"Math.pi":         "a constant",
 	"Math.e":          "a constant",
 }
@@ -608,7 +609,7 @@ func (g *callGen) longParams(e libraryExport) []int {
 		}
 		if con, ok := arg.(types.TCon); ok {
 			switch nameOf(con.Sym) {
-			case "List", "String", "Map.Map", "Stream.Stream":
+			case "List", "String", "Map.Map", "Set.Set", "Stream.Stream":
 				long = append(long, i)
 			case "Int":
 				if slices.Contains([]string{"List", "Stream", "String", "Random", "Parallel"}, e.module) && e.name != "fromCharCode" {
@@ -678,6 +679,8 @@ func (g *callGen) longValue(ty types.Type, variant int) string {
 		return g.as(ty, list(g.element(con.Args[0])))
 	case "Stream.Stream":
 		return g.as(ty, "Stream.fromList "+list(g.element(con.Args[0])))
+	case "Set.Set":
+		return g.as(ty, "Set.fromList "+list(g.element(con.Args[0])))
 	case "Map.Map":
 		return g.as(ty, fmt.Sprintf("Map.fromList %s", list("("+g.element(con.Args[0])+", "+g.element(con.Args[1])+")")))
 	}
@@ -858,6 +861,8 @@ func (g *callGen) value(ty types.Type, scope []parameter, depth int) string {
 			return g.as(ty, "Result.Err "+arg(1))
 		}
 		return g.as(ty, "Result.Ok "+arg(0))
+	case "Set.Set":
+		return g.as(ty, "Set.fromList "+several(func() string { return arg(0) }))
 	case "Map.Map":
 		return g.as(ty, "Map.fromList "+several(func() string { return "(" + arg(0) + ", " + arg(1) + ")" }))
 	case "Stream.Stream":

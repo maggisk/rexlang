@@ -1022,6 +1022,7 @@ A function gives the same in a native program and in a browser, but for what com
 | --- | --- |
 | `Std:List` | `map`, `filter`, `foldl`, `foldr`, `take`, `drop`, `reverse`, `append`, `concat`, `flatMap`, `filterMap`, `zip`, `zipWith`, `unzip`, `sort`, `sortBy`, `unique`, `intersperse`, `partition`, `sum`, `product`, `any`, `all`, `isEmpty`, `repeat`, `range`, `head`, `tail`, `last`, `init`, `nth`, `find`, `indexedMap`, `maximum`, `minimum`, `length` |
 | `Std:Map` | AVL tree sorted map: `insert`, `lookup`, `remove`, `member`, `update`, `upsert` (update or add), `size`, `isEmpty`, `filter`, `map`, `foldl`, `foldr`, `fromList`, `toList`, `singleton`, `keys`, `values` |
+| `Std:Set` | Values without duplicates, sorted: `fromList`, `toList`, `insert`, `remove`, `member`, `union`, `intersect`, `difference`, `isSubset`, `size`, `isEmpty`, `map`, `filter`, `partition`, `foldl`, `foldr`, `any`, `all`, `findMin`, `findMax`, `empty`, `singleton`. As JSON, it is an array |
 | `Std:Maybe` | `Maybe`, `Just`, `Nothing`, `isNothing`, `isSome`, `fromMaybe`, `map`, `andThen`, `withDefault`, `filter`, `orElse` |
 | `Std:Result` | `Ok`/`Err`, `map`, `mapErr`, `andThen`, `withDefault`, `isOk`, `isErr`, `try` (catch div/mod by zero), `RuntimeError` ADT |
 | `Std:Convert` | `toResult` (Maybe→Result), `toMaybe` (Result→Maybe), `fromMaybe` (Maybe→Result) |
