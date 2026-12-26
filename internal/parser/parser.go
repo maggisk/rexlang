@@ -971,6 +971,15 @@ func (p *parser) parseRecordPattern(name string, start lexer.Token) (ast.Pattern
 	return ast.PRecord{TypeName: name, Fields: fields, At: p.since(start)}, nil
 }
 
+// endsPart reports whether a token ends what is in brackets, or a part of that.
+func endsPart(kind string) bool {
+	switch kind {
+	case lexer.TokRParen, lexer.TokRBrack, lexer.TokRBrace, lexer.TokComma:
+		return true
+	}
+	return false
+}
+
 // ---------------------------------------------------------------------------
 // Match
 // ---------------------------------------------------------------------------
@@ -1021,7 +1030,7 @@ func (p *parser) parseMatch() (ast.Expr, error) {
 		// but isn't 'when' itself, the user likely wrote multiple expressions in
 		// an arm body (which is a single expression).
 		next := p.peek()
-		if next.Kind != lexer.TokEOF && next.Kind != lexer.TokWhen &&
+		if next.Kind != lexer.TokEOF && next.Kind != lexer.TokWhen && !endsPart(next.Kind) &&
 			next.Line > bodyTok.Line && next.Col > firstWhenCol {
 			return nil, &ParseError{
 				Msg:  "each match arm must be a single expression, and this is another one. Use 'let ... in' to combine several",
