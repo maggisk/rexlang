@@ -69,7 +69,7 @@ func (p *parser) withoutParentheses() error {
 	}
 	text := ast.PatternText(pat)
 	switch ctor := pat.(type) {
-	case ast.PRecord:
+	case ast.PRecord, ast.POr:
 	case ast.PCtor:
 		if len(ctor.Args) > 0 { // some of these can be other parameters
 			text = ctor.Name + " ..."

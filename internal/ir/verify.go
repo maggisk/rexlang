@@ -1581,6 +1581,17 @@ func (v *verifier) pattern(pat Pattern, ty types.Type) {
 			}
 			v.pattern(f.Pat, info.Field(f.Name, args))
 		}
+	case POr:
+		if len(p.Alts) < 2 {
+			fail("%d alternatives", len(p.Alts))
+		}
+		before := len(v.inScope)
+		for _, alt := range p.Alts {
+			v.pattern(alt, ty)
+		}
+		if len(v.inScope) != before {
+			fail("a variable in alternatives")
+		}
 	default:
 		fail("unknown pattern %T", pat)
 	}
@@ -1591,6 +1602,15 @@ func (v *verifier) pattern(pat Pattern, ty types.Type) {
 func (v *verifier) covers(rows [][]Pattern, tys []types.Type) bool {
 	if len(rows) == 0 || len(tys) == 0 {
 		return len(rows) > 0
+	}
+	// Each alternative is like a row of its own
+	for i := 0; i < len(rows); {
+		or, ok := rows[i][0].(POr)
+		if !ok {
+			i++
+			continue
+		}
+		rows = slices.Concat(rows[:i], each(or.Alts, func(alt Pattern) []Pattern { return slices.Concat([]Pattern{alt}, rows[i][1:]) }), rows[i+1:])
 	}
 	// with returns the rows for the values that are made in some way from parts of certain types.
 	// inside returns the patterns for these, or false if a pattern is for something else

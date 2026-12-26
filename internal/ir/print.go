@@ -277,6 +277,8 @@ func fixed(is bool) string {
 
 func patternToString(p Pattern) string {
 	switch v := p.(type) {
+	case POr:
+		return "(" + strings.Join(each(v.Alts, patternToString), " | ") + ")"
 	case PWild:
 		return "_"
 	case PVar:

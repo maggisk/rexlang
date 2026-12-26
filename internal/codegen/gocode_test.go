@@ -23,6 +23,65 @@ func rex_Main__fib(n_1 int64) int64 {
 	return _t_2 + _t_3
 }
 `},
+		{"alternatives", `
+days month =
+    match month
+        when 4 | 6 | 9 | 11 ->
+            30
+        when 2 ->
+            28
+        when _ ->
+            31
+
+main _ = days 4
+`, "func rex_Main__days", `
+func rex_Main__days(month_1 int64) int64 {
+	switch month_1 {
+	case 4, 6, 9, 11:
+		return int64(30)
+	case 2:
+		return int64(28)
+	default:
+		return int64(31)
+	}
+}
+`},
+		{"alternatives with a variable", `
+type Shape = Circle Int | Square Int | Dot
+
+size : Shape -> Int
+size shape =
+    match shape
+        when Circle r | Square r ->
+            r * 2
+        when Dot ->
+            0
+
+main _ = size Dot + size (Circle 1) + size (Square 2)
+`, "func rex_Main__size", `
+func rex_Main__size(shape_1 Rex_Main__Shape) int64 {
+	_value_2 := shape_1
+	var r_3_next int64
+	enter2:
+	switch { // only a block that break can leave
+	default:
+		switch part1 := _value_2.(type) {
+		case *Rex_Main__Shape__Circle:
+			r_4 := part1.F0
+			r_3_next = r_4
+			break enter2
+		case *Rex_Main__Shape__Square:
+			r_5 := part1.F0
+			r_3_next = r_5
+			break enter2
+		default:
+			return int64(0)
+		}
+	}
+	r_3 := r_3_next
+	return r_3 * int64(2)
+}
+`},
 		{"a local loop for one type", `
 total xs =
     let rec go acc rest =

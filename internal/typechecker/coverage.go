@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
@@ -13,10 +14,13 @@ import (
 // matching" (2007).
 
 // shape is what a pattern matches: values made with a constructor from
-// arguments that match, or any value if ctor is nil.
+// arguments that match, or any value if ctor is nil. If it has alternatives, it
+// matches what one of them does, and has no ctor.
 type shape struct {
 	ctor *Ctor
 	args []shape
+	alts []shape
+	at   []ast.Pattern // the alternatives in the source
 }
 
 // The values of built-in types, seen as if constructors made them. Only the
@@ -58,6 +62,25 @@ func (c *Ctor) siblings() []*Ctor {
 // with rows of one shape. Looking inside a constructor replaces its shape by
 // those of its arguments.
 type row []shape
+
+// apart returns rows that match the same, in which the first shape has no
+// alternatives: each has a row of its own.
+func apart(rows []row) []row {
+	if !slices.ContainsFunc(rows, func(r row) bool { return r[0].alts != nil }) {
+		return rows
+	}
+	var out []row
+	for _, r := range rows {
+		if r[0].alts == nil {
+			out = append(out, r)
+			continue
+		}
+		for _, alt := range r[0].alts {
+			out = append(out, apart([]row{append(row{alt}, r[1:]...)})...)
+		}
+	}
+	return out
+}
 
 // specialize returns the rows that can match a value made with ctor, with the
 // first shape replaced by those of the constructor's arguments.
@@ -118,6 +141,7 @@ func uncovered(rows []row, n int) []row {
 		}
 		return nil
 	}
+	rows = apart(rows)
 	given := constructors(rows)
 	var rest []row // for values made with none of the given constructors
 	if !complete(given) {
@@ -190,6 +214,10 @@ func useful(rows []row, r row) bool {
 	if len(r) == 0 {
 		return len(rows) == 0
 	}
+	if r[0].alts != nil {
+		return slices.ContainsFunc(apart([]row{r}), func(r row) bool { return useful(rows, r) })
+	}
+	rows = apart(rows)
 	if c := r[0].ctor; c != nil {
 		return useful(specialize(rows, c), specialize([]row{r}, c)[0])
 	}
@@ -233,6 +261,38 @@ func unreachablePatterns(arms []shape) []int {
 			out = append(out, i)
 		}
 	}
+	return out
+}
+
+// unreachableAlternatives returns the alternatives in one arm of a match that
+// cannot get a value, because an arm above it or an alternative before them
+// matches it first. The arm as a whole can get some.
+func unreachableAlternatives(arms []shape, arm int) []ast.Pattern {
+	var out []ast.Pattern
+	// look goes through a part of the arm. before has what is tried earlier than
+	// that part, and whole returns the arm with something else in place of it
+	var look func(part shape, before []row, whole func(shape) shape)
+	look = func(part shape, before []row, whole func(shape) shape) {
+		for i, alt := range part.alts {
+			before := slices.Clone(before)
+			if i > 0 {
+				before = append(before, row{whole(shape{alts: part.alts[:i]})})
+			}
+			if !useful(before, row{whole(alt)}) {
+				out = append(out, part.at[i])
+			} else {
+				look(alt, before, whole)
+			}
+		}
+		for i, arg := range part.args {
+			look(arg, before, func(s shape) shape {
+				args := slices.Clone(part.args)
+				args[i] = s
+				return whole(shape{ctor: part.ctor, args: args})
+			})
+		}
+	}
+	look(arms[arm], asRows(arms[:arm]), func(s shape) shape { return s })
 	return out
 }
 

@@ -2,6 +2,8 @@ package resolve
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"unicode"
 	"unicode/utf8"
 
@@ -448,7 +450,8 @@ func (r *resolver) letPat(e ast.LetPat) ast.LetPat {
 
 // pattern resolves a pattern and makes its variables visible. It belongs to something at a line.
 func (r *resolver) pattern(pat ast.Pattern, line int) ast.Pattern {
-	names := map[string]bool{}
+	names := map[string]bool{}             // of the alternative that this is in, and around it
+	symbols := map[string]*symbol.Symbol{} // of the alternatives before it
 	var resolve func(pat ast.Pattern) ast.Pattern
 	all := func(pats []ast.Pattern) []ast.Pattern {
 		out := make([]ast.Pattern, len(pats))
@@ -475,7 +478,22 @@ func (r *resolver) pattern(pat ast.Pattern, line int) ast.Pattern {
 				r.report(errorAt(0, "the pattern uses the name '%s' twice. Give the parts different names and compare them afterwards", p.Name), int(p.At.Line), p.At)
 			}
 			names[p.Name] = true
-			p.Sym = r.bind(p.Name, p.At)
+			if p.Sym = symbols[p.Name]; p.Sym == nil {
+				p.Sym = r.bind(p.Name, p.At)
+				symbols[p.Name] = p.Sym
+			} else {
+				r.mention(p.At, p.Sym)
+			}
+			return p
+		case ast.POr:
+			before, all := names, make([]map[string]bool, len(p.Alts))
+			alts := make([]ast.Pattern, len(p.Alts))
+			for i, alt := range p.Alts {
+				names = maps.Clone(before)
+				alts[i], all[i] = resolve(alt), names
+			}
+			names = r.sameVariables(p.Alts, all)
+			p.Alts = alts
 			return p
 		case ast.PCons:
 			p.Head = resolve(p.Head)
@@ -500,6 +518,24 @@ func (r *resolver) pattern(pat ast.Pattern, line int) ast.Pattern {
 		return pat
 	}
 	return resolve(pat)
+}
+
+// sameVariables requires that alternatives have the same variables, and returns those of all. names has what each one
+// has, with those around it.
+func (r *resolver) sameVariables(alts []ast.Pattern, names []map[string]bool) map[string]bool {
+	every := map[string]bool{}
+	for _, of := range names {
+		maps.Copy(every, of)
+	}
+	for _, name := range slices.Sorted(maps.Keys(every)) {
+		if i := slices.IndexFunc(names, func(of map[string]bool) bool { return !of[name] }); i >= 0 {
+			at := ast.PatternPlace(alts[i])
+			r.report(errorAt(0, "'%s' is not in the alternative %s. All alternatives need the same variables, because the arm can use them",
+				name, ast.PatternText(alts[i])), int(at.Line), at)
+			break
+		}
+	}
+	return every
 }
 
 // ---------------------------------------------------------------------------

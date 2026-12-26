@@ -839,11 +839,15 @@ func (p *parser) parseAtomPattern() (ast.Pattern, error) {
 		var tail ast.Pattern // [] if it is not given
 		if p.peek().Kind == lexer.TokPipe {
 			p.advance()
+			start := p.pos
 			tail, err = p.parseAtomPattern()
 			if err != nil {
 				return nil, err
 			}
 			if err := p.noCons(items, tail); err != nil {
+				return nil, err
+			}
+			if err := p.alternativesInList(tok, items, tail, start); err != nil {
 				return nil, err
 			}
 		}
@@ -874,7 +878,38 @@ func isPatternAtomStart(kind string) bool {
 	return false
 }
 
+// parsePattern parses a pattern, which can be several with | between them.
 func (p *parser) parsePattern() (ast.Pattern, error) {
+	start := p.peek()
+	first, err := p.parseAlternative()
+	// In a line of its own, a | is further to the right than what the pattern belongs to
+	goesOn := func() bool {
+		tok := p.peek()
+		return (tok.Kind == lexer.TokPipe || tok.Kind == lexer.TokPipePipe) && (tok.Line == p.tokens[p.pos-1].Line || tok.Col > p.caseArmCol)
+	}
+	if err != nil || !goesOn() {
+		return first, err
+	}
+	var alts []ast.Pattern
+	add := func(pat ast.Pattern) { alts = append(alts, alternativesOf(pat)...) } // (a | b) | c is a | b | c
+	add(first)
+	for goesOn() {
+		bar := p.peek()
+		p.advance()
+		next, err := p.parseAlternative()
+		if bar.Kind == lexer.TokPipePipe {
+			return nil, p.oneBar(bar, alts, next, err)
+		}
+		if err != nil {
+			return nil, err
+		}
+		add(next)
+	}
+	return ast.POr{Alts: alts, At: p.since(start)}, nil
+}
+
+// parseAlternative parses a pattern without a | outside of parentheses.
+func (p *parser) parseAlternative() (ast.Pattern, error) {
 	pat, err := p.parseWithoutCons()
 	if err != nil {
 		return nil, err
@@ -968,10 +1003,16 @@ func (p *parser) parseMatch() (ast.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
+		if p.peek().Kind == lexer.TokComma {
+			return nil, p.commaAfter(pat)
+		}
 		if err := p.expect(lexer.TokArrow); err != nil {
 			return nil, err
 		}
 		bodyTok := p.peek()
+		if bodyTok.Kind == lexer.TokWhen && bodyTok.Col == firstWhenCol {
+			return nil, p.armWithoutBody(whenTok, pat)
+		}
 		body, err := p.parseExpr()
 		if err != nil {
 			return nil, err

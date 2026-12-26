@@ -169,6 +169,8 @@ func PatternPlace(pat Pattern) diag.Span {
 		return p.At
 	case PRecord:
 		return p.At
+	case POr:
+		return p.At
 	}
 	return diag.Span{}
 }

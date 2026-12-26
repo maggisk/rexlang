@@ -106,6 +106,7 @@ func (tc *checker) checkBind(e ast.Bind, want expected) (core.Expr, error) {
 		err := errorAt(e.Line, "the pattern before '<-' does not match every value, for example not %s. Use 'match' to say what happens then", missing[0])
 		return nil, diag.At(err, e.Line, ast.PatternPlace(e.Pat))
 	}
+	tc.warnOfAlternatives([]shape{matched}, 0)
 	rest, err := tc.check(e.InExpr, expected{result, because{kind: becauseArrow, arrow: this}})
 	if err != nil {
 		return nil, err

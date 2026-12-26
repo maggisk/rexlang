@@ -2,12 +2,14 @@ package typechecker
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/core"
 	"github.com/maggisk/rexlang/internal/diag"
+	"github.com/maggisk/rexlang/internal/symbol"
 	"github.com/maggisk/rexlang/internal/types"
 )
 
@@ -25,6 +27,10 @@ func (tc *checker) patternInside(pat ast.Pattern, ty types.Type) (core.Pattern, 
 	case ast.PWild:
 		return &core.PWild{Node: node(ty, p.At)}, shape{}, nil
 	case ast.PVar:
+		if before, ok := tc.alternatives[p.Sym]; ok && tc.unify(before.ty, ty) != nil {
+			s := tc.print.Types(before.ty, ty)
+			return nil, shape{}, errorAt(0, "'%s' is %s in the alternative %s, but %s in this one. A variable has one type", p.Name, s[0], before.text, s[1])
+		}
 		tc.locals[p.Sym] = local{ty: ty}
 		return &core.PVar{Node: node(ty, p.At), Sym: p.Sym}, shape{}, nil
 	case ast.PUnit:
@@ -124,8 +130,38 @@ func (tc *checker) patternInside(pat ast.Pattern, ty types.Type) (core.Pattern, 
 			}
 		}
 		return tree, s, nil
+
+	case ast.POr:
+		tree, s := &core.POr{Node: node(ty, p.At), Alts: make([]core.Pattern, len(p.Alts))}, shape{alts: make([]shape, len(p.Alts)), at: p.Alts}
+		around := tc.alternatives
+		defer func() { tc.alternatives = around }()
+		for i, alt := range p.Alts {
+			var err error
+			if tree.Alts[i], s.alts[i], err = tc.pattern(alt, ty); err != nil {
+				return nil, shape{}, err
+			}
+			if i == 0 {
+				known := maps.Clone(around)
+				ast.WalkVars(alt, func(v ast.PVar) {
+					if known == nil {
+						known = map[*symbol.Symbol]alternative{}
+					}
+					if _, ok := known[v.Sym]; !ok {
+						known[v.Sym] = alternative{tc.locals[v.Sym].ty, ast.PatternText(alt)}
+					}
+				})
+				tc.alternatives = known
+			}
+		}
+		return tree, s, nil
 	}
 	return nil, shape{}, errorAt(0, "unknown pattern %T", pat)
+}
+
+// alternative says which type a variable has in one of several alternatives, and what that looks like.
+type alternative struct {
+	ty   types.Type
+	text string
 }
 
 // pattern checks that a pattern fits values of a type, and gives its variables

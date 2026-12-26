@@ -502,6 +502,9 @@ type PRecord struct {
 	Ty     types.Type
 }
 
+// POr is one of several patterns. They have no variables: see alternatives.go in package core.
+type POr struct{ Alts []Pattern }
+
 type PRecordField struct {
 	Name string
 	Pat  Pattern
@@ -519,6 +522,7 @@ func (PCons) patternNode()   {}
 func (PTuple) patternNode()  {}
 func (PCtor) patternNode()   {}
 func (PRecord) patternNode() {}
+func (POr) patternNode()     {}
 
 // ---------------------------------------------------------------------------
 // Top-level declarations

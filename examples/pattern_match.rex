@@ -342,3 +342,36 @@ eval expr =
 
 test "recursive ADT" =
     assert (eval (Add (Lit 1) (Add (Lit 2) (Lit 3))) == 6)
+
+
+-- # Alternatives
+
+
+type Season = Winter | Spring | Summer | Autumn
+
+-- | Several patterns in one arm. A season that is missing would still be an error.
+isWarm season =
+    match season
+        when Spring | Summer ->
+            true
+        when Autumn | Winter ->
+            false
+
+test "alternatives" =
+    assert (isWarm Summer)
+    assert (isWarm Winter |> not)
+
+
+-- | Every alternative has the same variables. The first one that matches says what they are.
+eitherOne a b =
+    match (a, b)
+        when (Just x, _)
+            | (_, Just x) ->
+            Just x
+        when (Nothing, Nothing) ->
+            Nothing
+
+test "alternatives with a variable" =
+    assert (eitherOne (Just 1) (Just 2) == Just 1)
+    assert (eitherOne Nothing (Just 2) == Just 2)
+    assert (eitherOne Nothing Nothing == Nothing)

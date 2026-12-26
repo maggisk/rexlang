@@ -68,30 +68,12 @@ test "isLeapYear" =
 daysInMonth : Int -> Int -> Int
 daysInMonth y m =
     match m
-        when 1 ->
-            31
         when 2 ->
             if isLeapYear y then
                 29
             else
                 28
-        when 3 ->
-            31
-        when 4 ->
-            30
-        when 5 ->
-            31
-        when 6 ->
-            30
-        when 7 ->
-            31
-        when 8 ->
-            31
-        when 9 ->
-            30
-        when 10 ->
-            31
-        when 11 ->
+        when 4 | 6 | 9 | 11 ->
             30
         when _ ->
             31

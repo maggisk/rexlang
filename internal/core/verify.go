@@ -792,6 +792,40 @@ func (v *verifier) pattern(pat Pattern, ty types.Type, names *[]*symbol.Symbol) 
 			}
 			v.pattern(f.Pat, field, names)
 		}
+	case *POr:
+		if len(p.Alts) < 2 {
+			v.fail(pat, "%d alternatives", len(p.Alts))
+		}
+		var first []*symbol.Symbol
+		has := map[*symbol.Symbol]types.Type{}
+		for i, alt := range p.Alts {
+			if _, ok := alt.(*POr); ok {
+				v.fail(alt, "alternatives in alternatives")
+			}
+			for _, s := range first { // it is the same variable in each
+				delete(v.bound, s)
+			}
+			var own []*symbol.Symbol
+			v.pattern(alt, ty, &own)
+			if i == 0 {
+				first = own
+				for _, s := range own {
+					has[s] = v.Locals[s].Ty
+				}
+				continue
+			}
+			for _, s := range own {
+				if has[s] == nil {
+					v.fail(alt, "%s is not in the first alternative", s.Name)
+				} else {
+					v.equal(alt, s.Name, has[s], v.Locals[s].Ty)
+				}
+			}
+			if len(own) != len(first) {
+				v.fail(alt, "an alternative with %d variables, and the first one has %d", len(own), len(first))
+			}
+		}
+		*names = append(*names, first...)
 	default:
 		v.fail(pat, "unknown pattern %T", pat)
 	}

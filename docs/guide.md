@@ -152,6 +152,30 @@ area (Rect 2.0 3.0)     -- 6.0
 
 Patterns can have numbers, with a sign too, strings, `true` and `false`, tuples, lists, constructors and records inside each other: `when (-1, Just (Card { title = "a" })) ->`.
 
+Arms that do the same can be one, with `|` between the patterns:
+
+```rex
+type Shape = Circle Float | Square Float | Rect Float Float | Dot
+
+isRound shape =
+    match shape
+        when Circle _ | Dot ->
+            true
+        when Square _ | Rect _ _ ->
+            false
+
+width shape =
+    match shape
+        when Circle size
+            | Square size
+            | Rect size _ ->
+            size
+        when Dot ->
+            0.0
+```
+
+The first alternative that matches counts. All of them need the same variables, with the same types. Inside of another pattern they have parentheses: `Just (Red | Green)`, and `[(Red | Green), x]` in a list, where `[a | b]` is a first element and the rest.
+
 A `match` has to handle every value. When it does not, the error shows patterns for what is missing, also inside records and other constructors, such as `Just (Task { done = false })`. An arm that can never be reached gives a warning.
 
 ## Algebraic data types

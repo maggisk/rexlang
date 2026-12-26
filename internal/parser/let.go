@@ -216,7 +216,7 @@ func (p *parser) parseLetLine(col int, block bool) (letLine, error) {
 			return line, err
 		}
 	case p.isRecordStart():
-		if line.pat, err = p.parsePattern(); err != nil {
+		if line.pat, err = p.parseAlternative(); err != nil {
 			return line, err
 		}
 	case p.isPatternStart(line.start):

@@ -532,6 +532,11 @@ func (f *finisher) pattern(pat core.Pattern) {
 		for _, field := range p.Fields {
 			f.pattern(field.Pat)
 		}
+	case *core.POr:
+		p.Ty = f.typ(p.Ty)
+		for _, alt := range p.Alts {
+			f.pattern(alt)
+		}
 	default:
 		panic(fmt.Sprintf("unknown pattern %T", pat))
 	}

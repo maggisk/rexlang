@@ -29,7 +29,10 @@ import (
 // definitions that use each other pass on their own ones, so that takes a few rounds (see
 // solve). A definition with mentions that differ stays as it is: nothing is copied.
 
-// Specialize removes type parameters of local definitions that always stand for the same type. The
+// Specialize prepares the tree for the backends. It also takes the variables out of alternatives in patterns, see
+// alternatives.go.
+//
+// It removes type parameters of local definitions that always stand for the same type. The
 // constraints about them go away too: what had evidence from the mentions has that evidence itself. It
 // changes the tree. The result makes as much sense as before (see Verify), and does the same.
 //
@@ -88,13 +91,13 @@ func specialize(body Expr, around []*types.Param) {
 		evidence: map[*ByImpl]*ByImpl{},
 	}
 	s.collect(body, nil)
-	if len(s.locals) == 0 {
-		return
+	if len(s.locals) > 0 {
+		s.solve()
 	}
-	s.solve()
 	if len(s.types) > 0 {
 		s.change(body)
 	}
+	splitAlternatives(body)
 }
 
 // collect finds the local definitions and what mentions them.
@@ -356,6 +359,11 @@ func (s *specializer) pattern(pat Pattern) {
 		p.Ty = s.typ(p.Ty)
 		for _, f := range p.Fields {
 			s.pattern(f.Pat)
+		}
+	case *POr:
+		p.Ty = s.typ(p.Ty)
+		for _, alt := range p.Alts {
+			s.pattern(alt)
 		}
 	}
 }

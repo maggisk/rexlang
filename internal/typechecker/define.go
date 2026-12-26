@@ -560,6 +560,7 @@ func (tc *checker) definePattern(e ast.LetPat) (inside, error) {
 		err := errorAt(e.Line, "the pattern in this let does not match every value, for example not %s. Use 'match' to say what happens then", missing[0])
 		return nil, diag.At(err, e.Line, ast.PatternPlace(e.Pat))
 	}
+	tc.warnOfAlternatives([]shape{matched}, 0)
 	return func(body core.Expr, at diag.Span) core.Expr {
 		return &core.Match{Node: node(body.Type(), at), Scrutinee: value, Arms: []core.Arm{{Pat: pat, Body: body}}}
 	}, nil

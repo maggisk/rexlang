@@ -937,6 +937,8 @@ func (w *waiter) cexpr(expr CExpr) (CExpr, types.Type) {
 func (w *waiter) pattern(pat Pattern, ty types.Type) Pattern {
 	con, _ := ty.(types.TCon)
 	switch p := pat.(type) {
+	case POr:
+		return POr{Alts: each(p.Alts, func(alt Pattern) Pattern { return w.pattern(alt, ty) })}
 	case PVar:
 		p.Ty = ty
 		w.values[p.Sym] = types.Scheme{Ty: ty}

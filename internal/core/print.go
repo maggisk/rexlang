@@ -285,6 +285,8 @@ func (p *Printer) pattern(pat Pattern) string {
 			parts[i] = f.Name + " = " + p.pattern(f.Pat)
 		}
 		return fmt.Sprintf("{ %s }", strings.Join(parts, ", "))
+	case *POr:
+		return "(" + strings.Join(all(q.Alts), " | ") + ")"
 	}
 	return fmt.Sprintf("<%T>", pat)
 }

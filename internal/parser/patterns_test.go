@@ -111,7 +111,15 @@ func TestMistakesInPatterns(t *testing.T) {
 		{"Just Task { name = aLongName, address = Address { city = thatCity } }", "a record needs parentheses here: Just (Task { ... })"},
 		{"[Task { done = true } | rest]", "3:15 in a list, a record needs parentheses: (Task { done = true })"},
 		{"[x, Just n | rest]", "3:18 in a list, a pattern with arguments needs parentheses: (Just n)"},
-		{"[x | Just n]", "expected ']'"},
+		{"[x | Just n]", "3:14 in a list, '|' stands before the rest of it. Alternatives need parentheses there"},
+		{"[(Just n) | Ok n]", "Alternatives need parentheses there: [(Just n | Ok n)]"},
+		{"[a, Red | Green | Blue]", "Alternatives need parentheses there: [a, (Red | Green | Blue)]"},
+		{"[1 | 2, 3]", "3:14 in a list, '|' stands before the rest of it. Alternatives need parentheses there"},
+		{"Red || Green", "3:18 alternatives have one '|' between them: Red | Green"},
+		{"Red | Green || Blue", "alternatives have one '|' between them: Red | Green | Blue"},
+		{"Red || ", "alternatives have one '|' between them"},
+		{"1, 2, 3", "3:15 alternatives have '|' between them: 1 | 2 | 3. A pattern for a tuple needs parentheses"},
+		{"Red |", "->"},
 	} {
 		_, err := patternOf(tt.code)
 		if e := (*ParseError)(nil); !errors.As(err, &e) {

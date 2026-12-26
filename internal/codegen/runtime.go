@@ -84,6 +84,12 @@ type Tuple2 struct{ F0, F1 any }
 type Tuple3 struct{ F0, F1, F2 any }
 type Tuple4 struct{ F0, F1, F2, F3 any }
 
+// rexIs reports whether a value is of a type.
+func rexIs[T any](value any) bool {
+	_, ok := value.(T)
+	return ok
+}
+
 // ---------------------------------------------------------------------------
 // Numbers
 // ---------------------------------------------------------------------------

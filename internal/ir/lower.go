@@ -859,6 +859,8 @@ func lowerPattern(pat core.Pattern) Pattern {
 			fields[i] = PRecordField{Name: f.Name, Pat: lowerPattern(f.Pat)}
 		}
 		return PRecord{Type: recordOf(p.Ty), Fields: fields, Ty: p.Ty}
+	case *core.POr:
+		return POr{Alts: lowerPatterns(p.Alts)}
 	}
 	return PWild{}
 }

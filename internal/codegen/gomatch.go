@@ -49,8 +49,8 @@ func (g *goGen) emitMatch(c ir.CMatch, to goDest) {
 			g.sameAs(p.Sym, c.Scrutinee)
 		}
 	}
-	if cases := g.cases(rows); len(cases) > mostTested {
-		g.emitSwitch(value, rows, cases, to)
+	if cases, other, tested := g.cases(rows); tested > mostTested {
+		g.emitSwitch(value, other, cases, to)
 	} else {
 		g.emitRows(rows, true, to, "")
 	}
@@ -82,6 +82,8 @@ func fitsAll(pat ir.Pattern, forms *goTypes) bool {
 		return len(forms.ctors[p.Sym].of.ctors) == 1 && all(p.Args)
 	case ir.PRecord:
 		return !slices.ContainsFunc(p.Fields, func(f ir.PRecordField) bool { return !fitsAll(f.Pat, forms) })
+	case ir.POr:
+		return slices.ContainsFunc(p.Alts, func(alt ir.Pattern) bool { return fitsAll(alt, forms) })
 	}
 	return false
 }
@@ -335,7 +337,80 @@ func (g *goGen) look(p *goPlan, part goPart, test bool) {
 			name = fmt.Sprintf("%s.(%s)", value.code, ctor.value)
 		}
 		g.lookInside(p, name, ctor, pat, test)
+	case ir.POr: // it has no variables, so it is tested
+		p.condition("%s", g.fitsOne(value, pat))
 	}
+}
+
+// fitsOne returns the condition that a value fits one of several patterns.
+func (g *goGen) fitsOne(value goValue, or ir.POr) string {
+	conditions := make([]string, len(or.Alts))
+	for i, alt := range or.Alts {
+		conditions[i] = strings.Join(g.conditions(value, alt), " && ")
+	}
+	return "(" + strings.Join(conditions, " || ") + ")"
+}
+
+// conditions returns what has to be true for a value to fit a pattern that has no variables, as expressions. Each is
+// only looked at if those before it are true.
+func (g *goGen) conditions(value goValue, pat ir.Pattern) []string {
+	if fitsAll(pat, g.goTypes) {
+		return nil
+	}
+	is := func(format string, args ...any) []string { return []string{fmt.Sprintf(format, args...)} }
+	all := func(parts []goPart) (conditions []string) {
+		for _, part := range parts {
+			conditions = append(conditions, g.conditions(part.value, part.pat)...)
+		}
+		return conditions
+	}
+	switch pat := pat.(type) {
+	case ir.PInt:
+		return is("%s == %d", value.as("int64"), pat.Value)
+	case ir.PFloat:
+		return is("%s == %g", value.as("float64"), pat.Value)
+	case ir.PString:
+		return is("%s == %q", value.as("string"), pat.Value)
+	case ir.PBool:
+		if pat.Value {
+			return is("%s", value.as("bool"))
+		}
+		return is("!%s", value.as("bool"))
+	case ir.PNil:
+		return is("%s == nil", value.as(goList))
+	case ir.PCons:
+		list := value.as(goList)
+		return append(is("%s != nil", list), all([]goPart{{goValue{list + ".Head", goAny}, pat.Head}, {goValue{list + ".Tail", goList}, pat.Tail}})...)
+	case ir.PTuple:
+		g.tuples[len(pat.Pats)] = true
+		tuple := value.as(goTupleName(len(pat.Pats)))
+		parts := make([]goPart, len(pat.Pats))
+		for i, item := range pat.Pats {
+			parts[i] = goPart{goValue{fmt.Sprintf("%s.F%d", tuple, i), goAny}, item}
+		}
+		return all(parts)
+	case ir.PRecord:
+		ctor := g.of[pat.Type].ctors[0]
+		record := value.as(ctor.value)
+		parts := make([]goPart, len(pat.Fields))
+		for i, f := range pat.Fields {
+			field := ctor.field(f.Name)
+			parts[i] = goPart{goValue{record + "." + field.name, field.ty}, f.Pat}
+		}
+		return all(parts)
+	case ir.PCtor:
+		ctor := g.ctors[pat.Sym]
+		switch ctor.of.kind {
+		case goNumber:
+			return is("%s == %s", value.as(ctor.of.name), ctor.name)
+		case goPointer:
+			return all(insideOf(value.as(ctor.value), ctor, pat))
+		}
+		return append(is("rexIs[%s](%s)", ctor.value, value.code), all(insideOf(fmt.Sprintf("%s.(%s)", value.code, ctor.value), ctor, pat))...)
+	case ir.POr:
+		return is("%s", g.fitsOne(value, pat))
+	}
+	panic(fmt.Sprintf("unknown pattern %T", pat))
 }
 
 // lookInside looks at the arguments of a constructor. value is the struct or a pointer to it.
@@ -357,7 +432,7 @@ func insideOf(value string, ctor *goCtor, pat ir.PCtor) []goPart {
 // Switches
 // ---------------------------------------------------------------------------
 
-// goCase has the rows for one constructor, number or string.
+// goCase has the rows for one constructor, number or string, or for several with one row for all of them.
 type goCase struct {
 	text string // what stands after the word case
 	ctor *goCtor
@@ -368,50 +443,93 @@ type goCase struct {
 	needs, isSure, isDefault bool
 }
 
-// cases sorts the rows by what they ask for, without the last one if that fits any value. The result
-// is empty if they do not just ask for one of several things. The rows still say something about the
-// whole value.
-func (g *goGen) cases(rows []goRow) []*goCase {
-	var cases []*goCase
+// cases sorts the rows by what they ask for. other is the last one if that fits any value, and tested how
+// many things they ask for. That is 0 if they do not just ask for one of several things. The rows still say
+// something about the whole value.
+func (g *goGen) cases(rows []goRow) (cases []*goCase, other []goRow, tested int) {
 	byText := map[string]*goCase{}
 	for i, row := range rows {
-		c := goCase{}
 		switch pat := row.parts[0].pat.(type) {
 		case ir.PWild, ir.PVar:
 			if i < len(rows)-1 {
 				panic("a row after one that always fits")
 			}
-			return cases
-		case ir.PInt:
-			c.text = fmt.Sprint(pat.Value)
-		case ir.PString:
-			c.text = fmt.Sprintf("%q", pat.Value)
-		case ir.PCtor:
-			if c.ctor = g.ctors[pat.Sym]; len(c.ctor.of.ctors) == 1 {
-				return nil
+			return cases, rows[i:], len(byText)
+		case ir.POr:
+			// They have a case for all of them. That is not possible if one is tested further, there or in
+			// another row
+			all := &goCase{rows: []goRow{row}}
+			var texts []string
+			for _, alt := range pat.Alts {
+				c := g.caseFor(alt)
+				if ctor, ok := alt.(ir.PCtor); c == nil || ok && slices.ContainsFunc(ctor.Args, func(arg ir.Pattern) bool { return !fitsAll(arg, g.goTypes) }) {
+					return nil, nil, 0
+				}
+				switch before := byText[c.text]; {
+				case before == nil:
+					byText[c.text], all.ctor = all, c.ctor
+					texts = append(texts, c.text)
+				case before != all && !slices.ContainsFunc(before.rows, g.fitsInCase):
+					return nil, nil, 0
+				}
 			}
-			if c.text = c.ctor.value; c.ctor.of.kind == goNumber {
-				c.text = c.ctor.name
+			if len(texts) > 0 {
+				all.text = strings.Join(texts, ", ")
+				cases = append(cases, all)
 			}
-		default:
-			return nil
+			continue
 		}
-		if byText[c.text] == nil {
-			byText[c.text] = &c
-			cases = append(cases, &c)
+		c := g.caseFor(row.parts[0].pat)
+		if c == nil {
+			return nil, nil, 0
 		}
-		byText[c.text].rows = append(byText[c.text].rows, row)
+		switch before := byText[c.text]; {
+		case before == nil:
+			byText[c.text] = c
+			cases = append(cases, c)
+			c.rows = append(c.rows, row)
+		case !before.isForSeveral(): // otherwise that one fits already
+			before.rows = append(before.rows, row)
+		}
 	}
-	return cases
+	return cases, nil, len(byText)
 }
 
-// emitSwitch emits rows that ask for one of several things.
-func (g *goGen) emitSwitch(value goValue, rows []goRow, cases []*goCase, to goDest) {
-	sorted := 0
-	for _, c := range cases {
-		sorted += len(c.rows)
+// isForSeveral reports whether a case is that of alternatives.
+func (c *goCase) isForSeveral() bool {
+	_, ok := c.rows[0].parts[0].pat.(ir.POr)
+	return ok
+}
+
+// fitsInCase reports whether a row fits every value of its case.
+func (g *goGen) fitsInCase(row goRow) bool {
+	ctor, ok := row.parts[0].pat.(ir.PCtor)
+	return !ok || !slices.ContainsFunc(ctor.Args, func(arg ir.Pattern) bool { return !fitsAll(arg, g.goTypes) })
+}
+
+// caseFor returns an empty case for the values that a pattern asks for, or nil if it is not that simple.
+func (g *goGen) caseFor(pat ir.Pattern) *goCase {
+	c := &goCase{}
+	switch pat := pat.(type) {
+	case ir.PInt:
+		c.text = fmt.Sprint(pat.Value)
+	case ir.PString:
+		c.text = fmt.Sprintf("%q", pat.Value)
+	case ir.PCtor:
+		if c.ctor = g.ctors[pat.Sym]; len(c.ctor.of.ctors) == 1 {
+			return nil
+		}
+		if c.text = c.ctor.value; c.ctor.of.kind == goNumber {
+			c.text = c.ctor.name
+		}
+	default:
+		return nil
 	}
-	other := rows[sorted:] // the row for any value, if there is one
+	return c
+}
+
+// emitSwitch emits rows that ask for one of several things. other has the row for any value, if there is one.
+func (g *goGen) emitSwitch(value goValue, other []goRow, cases []*goCase, to goDest) {
 	isType := cases[0].ctor != nil && cases[0].ctor.of.kind == goInterface
 
 	// A case sees the struct of its constructor under this name, which the switch gives it. If there is
@@ -425,7 +543,7 @@ func (g *goGen) emitSwitch(value goValue, rows []goRow, cases []*goCase, to goDe
 		}
 		for j, row := range c.rows {
 			c.rows[j].parts = nil
-			if c.ctor != nil {
+			if _, ok := row.parts[0].pat.(ir.POr); c.ctor != nil && !ok {
 				inside := c.name
 				if c.ctor.value[0] != '*' && len(c.ctor.fields) > mostFields { // too large to copy it
 					inside = fmt.Sprintf("%s.(%s)", value.code, c.ctor.value)

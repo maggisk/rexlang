@@ -75,6 +75,12 @@ type PRecord struct {
 	Fields   []PRecordField
 	At       diag.Span
 }
+
+// POr is one of several patterns: a | b. Each has the same variables, and a variable is one symbol in all of them.
+type POr struct {
+	Alts []Pattern // at least two, and none of them is a POr
+	At   diag.Span
+}
 type PRecordField struct {
 	Name string
 	Pat  Pattern
@@ -93,6 +99,7 @@ func (PCons) patternNode()   {}
 func (PTuple) patternNode()  {}
 func (PCtor) patternNode()   {}
 func (PRecord) patternNode() {}
+func (POr) patternNode()     {}
 
 // ---------------------------------------------------------------------------
 // Binary operator symbols

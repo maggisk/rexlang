@@ -76,6 +76,13 @@ ping n x y = if n == 0 && true || false then show x else pong (n - 1) y x
 
 pong n a b = if compare a a == EQ then "" else ping (n % 2) b a
 
+middle day =
+    match day
+        when Tuesday n | Wednesday (Tuesday n) ->
+            n
+        when Monday | (Wednesday _ | Thursday) ->
+            0
+
 older user = { user | age = user.age + 1, home.size = -user.home.size * 2.0 }
 
 literal x =
@@ -525,6 +532,19 @@ func TestVerifyCatchesMistakes(t *testing.T) {
 				return true
 			})
 		}, "field name is there twice"},
+		"an alternative without a variable": {func(p *core.Program) {
+			alts := find(p, "middle").Body.(*core.Lambda).Body.(*core.Match).Arms[0].Pat.(*core.POr).Alts
+			alts[1] = &core.PWild{Node: core.Node{Ty: alts[1].Type(), At: alts[1].Place()}}
+		}, "an alternative with 0 variables, and the first one has 1"},
+		"an alternative with another variable": {func(p *core.Program) {
+			alts := find(p, "middle").Body.(*core.Lambda).Body.(*core.Match).Arms[0].Pat.(*core.POr).Alts
+			v := alts[0].(*core.PCtor).Args[0].(*core.PVar)
+			alts[0].(*core.PCtor).Args[0] = &core.PVar{Node: v.Node, Sym: symbol.NewLocal("other", v.At)}
+		}, "n is not in the first alternative"},
+		"only one alternative": {func(p *core.Program) {
+			or := find(p, "middle").Body.(*core.Lambda).Body.(*core.Match).Arms[1].Pat.(*core.POr)
+			or.Alts = or.Alts[:1]
+		}, "1 alternatives"},
 		"Type:member for something else": {func(p *core.Program) {
 			use(find(p, "five"), "four").ByType = true
 		}, "four is no method"},

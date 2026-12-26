@@ -2,6 +2,7 @@ package typechecker
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/core"
@@ -304,7 +305,15 @@ func (tc *checker) parameter(e ast.Fun, ty types.Type) (core.Pattern, error) {
 			e.ParamText(), missing[0])
 		return nil, diag.At(err, int(e.ParamAt.Line), e.ParamAt)
 	}
+	tc.warnOfAlternatives([]shape{matched}, 0)
 	return pat, nil
+}
+
+// warnOfAlternatives warns of alternatives that never match, in one arm of a match or in a pattern on its own.
+func (tc *checker) warnOfAlternatives(shapes []shape, arm int) {
+	for _, alt := range unreachableAlternatives(shapes, arm) {
+		tc.warn(int(ast.PatternPlace(alt).Line), fmt.Sprintf("unreachable alternative %s: what comes before it already matches every value that it matches", ast.PatternText(alt)))
+	}
 }
 
 // takeApart puts the match for the parameter of a function into it. That goes into the innermost function, after
@@ -446,8 +455,13 @@ func (tc *checker) checkMatch(expr ast.Expr, want expected) (core.Expr, error) {
 	if missing := missingPatterns(shapes, code); len(missing) > 0 {
 		return nil, notExhaustive(missing, code)
 	}
-	for _, i := range unreachablePatterns(shapes) {
-		tc.warn(e.Arms[i].Line, "unreachable pattern: the arms above it already match every value that it matches")
+	unreachable := unreachablePatterns(shapes)
+	for i, arm := range e.Arms {
+		if slices.Contains(unreachable, i) {
+			tc.warn(arm.Line, "unreachable pattern: the arms above it already match every value that it matches")
+			continue
+		}
+		tc.warnOfAlternatives(shapes, i)
 	}
 	return tree, nil
 }

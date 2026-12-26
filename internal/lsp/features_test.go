@@ -297,6 +297,28 @@ func TestHighlight(t *testing.T) {
 	}
 }
 
+// A variable of alternatives stands in each of them, and the first place defines it.
+func TestAlternatives(t *testing.T) {
+	s := open(t, "type A = B Int | C Int\n\nf a =\n    match a\n        when B n\n            | C n ->\n            n\n")
+	for _, at := range []string{"when B ‸n", "| C ‸n", "->\n            ‸n"} {
+		var found []struct{ Range diagRange }
+		json.Unmarshal([]byte(s.ask("textDocument/documentHighlight", s.at("src/Main.rex", at))), &found)
+		var got []string
+		for _, f := range found {
+			got = append(got, fmt.Sprintf("%d:%d", f.Range.Start.Line+1, f.Range.Start.Character+1))
+		}
+		if want := []string{"5:16", "6:17", "7:13"}; !slices.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", at, got, want)
+		}
+		if answer := s.ask("textDocument/definition", s.at("src/Main.rex", at)); !strings.Contains(answer, `"start":{"character":15,"line":4}`) && !strings.Contains(answer, `"start":{"line":4,"character":15}`) {
+			t.Errorf("%s is defined at %s", at, answer)
+		}
+		if answer := s.ask("textDocument/hover", s.at("src/Main.rex", at)); !strings.Contains(answer, "n : Int") {
+			t.Errorf("%s: %s", at, answer)
+		}
+	}
+}
+
 func TestHighlightFields(t *testing.T) {
 	s := open(t, "type A = { x : Int }\ntype B = { x : Int, y : Int }\n\nf : A -> B -> Int\nf a b = a.x + b.x\n\ng b = { b | x = 1, y = b.x }\n")
 	var found []struct{ Range diagRange }

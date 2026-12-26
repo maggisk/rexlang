@@ -174,6 +174,7 @@ type checker struct {
 	*program
 	module *resolve.Module
 	knowledge
+	alternatives map[*symbol.Symbol]alternative // the variables of those before the one that is checked
 
 	definitions  []*definition
 	definitionOf map[*symbol.Symbol]*definition // the same, by name

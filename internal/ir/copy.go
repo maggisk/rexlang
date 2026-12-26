@@ -267,6 +267,8 @@ func (c copier) pattern(pat Pattern) Pattern {
 		return PRecord{Type: p.Type, Ty: c.ty(p.Ty), Fields: each(p.Fields, func(f PRecordField) PRecordField {
 			return PRecordField{Name: f.Name, Pat: c.pattern(f.Pat)}
 		})}
+	case POr:
+		return POr{Alts: each(p.Alts, c.pattern)}
 	}
 	return pat
 }

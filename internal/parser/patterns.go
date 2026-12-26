@@ -180,3 +180,87 @@ func nameAtEnd(pats []ast.Pattern) string {
 	}
 	return ""
 }
+
+// oneBar is the error for a || b. What comes before the bars has been parsed, and next is what comes after them, unless
+// there is an error in that.
+func (p *parser) oneBar(bars lexer.Token, before []ast.Pattern, next ast.Pattern, err error) error {
+	return errorAtToken(bars, "alternatives have one '|' between them%s", example(append(before, next), err == nil))
+}
+
+// commaAfter is the error for when a, b ->, where a has been parsed.
+func (p *parser) commaAfter(first ast.Pattern) error {
+	comma := p.peek()
+	alts, err := []ast.Pattern{first}, error(nil)
+	for err == nil && p.peek().Kind == lexer.TokComma {
+		p.advance()
+		var next ast.Pattern
+		next, err = p.parsePattern()
+		alts = append(alts, next)
+	}
+	return errorAtToken(comma, "alternatives have '|' between them%s. A pattern for a tuple needs parentheses", example(alts, err == nil))
+}
+
+// armWithoutBody is the error for an arm with nothing between its arrow and the when of the next one.
+func (p *parser) armWithoutBody(when lexer.Token, pat ast.Pattern) error {
+	at := when
+	at.At = p.since(when)
+	advice := "when ... | ... ->"
+	p.advance()
+	if next, err := p.parsePattern(); err == nil && sameNames(pat, next) {
+		if text := "when " + ast.PatternText(ast.POr{Alts: append(alternativesOf(pat), alternativesOf(next)...)}) + " ->"; len(text) <= mostInAdvice {
+			advice = text
+		}
+	}
+	return errorAtToken(at, "this arm has no body. If it does the same as the next one, write both patterns in one arm: %s", advice)
+}
+
+// alternativesInList is the error for [Red | Green], where what comes after the | cannot be a list. A name can be one.
+// start is where that begins.
+func (p *parser) alternativesInList(bracket lexer.Token, items []ast.Pattern, tail ast.Pattern, start int) error {
+	switch tail.(type) {
+	case ast.PVar, ast.PWild, ast.PNil, ast.PCons, ast.POr:
+		return nil
+	}
+	advice, last := "", len(items)-1
+	p.pos = start
+	alt, err := p.parsePattern() // it can have arguments, and others can follow
+	if err == nil && p.peek().Kind == lexer.TokRBrack && sameNames(items[last], alt) {
+		p.advance()
+		parts := make([]string, len(items))
+		for i, item := range items {
+			parts[i] = ast.PatternPart(item)
+		}
+		parts[last] = ast.PatternPart(ast.POr{Alts: append([]ast.Pattern{items[last]}, alternativesOf(alt)...)})
+		if text := "[" + strings.Join(parts, ", ") + "]"; len(text) <= mostInAdvice {
+			advice = ": " + text
+		}
+	}
+	if advice != "" {
+		bracket.At = p.since(bracket)
+	}
+	return errorAtToken(bracket, "in a list, '|' stands before the rest of it. Alternatives need parentheses there%s", advice)
+}
+
+// alternativesOf returns the alternatives of a pattern, or only the pattern if it has none.
+func alternativesOf(pat ast.Pattern) []ast.Pattern {
+	if or, ok := pat.(ast.POr); ok {
+		return or.Alts
+	}
+	return []ast.Pattern{pat}
+}
+
+// sameNames reports whether two patterns have the same variables, as alternatives must.
+func sameNames(a, b ast.Pattern) bool {
+	return slices.Equal(slices.Sorted(slices.Values(ast.PatternNames(a))), slices.Sorted(slices.Values(ast.PatternNames(b))))
+}
+
+// example returns alternatives as the end of an advice, or nothing if they are not known or too long.
+func example(alts []ast.Pattern, known bool) string {
+	if !known {
+		return ""
+	}
+	if text := ast.PatternText(ast.POr{Alts: alts}); len(text) <= mostInAdvice {
+		return ": " + text
+	}
+	return ""
+}

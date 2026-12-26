@@ -10,14 +10,15 @@ import (
 // top-level patterns.
 const PatternPrefix = "0pattern"
 
-// PatternNames returns the variables a pattern binds, from left to right.
+// PatternNames returns the variables a pattern binds, from left to right. Each is there once.
 func PatternNames(pat Pattern) []string {
 	var names []string
 	WalkVars(pat, func(v PVar) { names = append(names, v.Name) })
 	return names
 }
 
-// WalkVars calls visit for the variables a pattern binds, from left to right.
+// WalkVars calls visit for the variables a pattern binds, from left to right. Of alternatives, it takes the first one,
+// because all have the same variables.
 func WalkVars(pat Pattern, visit func(PVar)) {
 	switch p := pat.(type) {
 	case PVar:
@@ -37,6 +38,8 @@ func WalkVars(pat Pattern, visit func(PVar)) {
 		for _, f := range p.Fields {
 			WalkVars(f.Pat, visit)
 		}
+	case POr:
+		WalkVars(p.Alts[0], visit)
 	}
 }
 
@@ -68,6 +71,8 @@ func OnlyName(pat Pattern, name, newName string) Pattern {
 			fields[i] = PRecordField{Name: f.Name, Pat: OnlyName(f.Pat, name, newName), At: f.At}
 		}
 		return PRecord{TypeName: p.TypeName, Fields: fields, At: p.At}
+	case POr:
+		return POr{Alts: only(p.Alts), At: p.At}
 	}
 	return pat
 }
@@ -130,6 +135,8 @@ func PatternText(pat Pattern) string {
 			fields[i] = f.Name + " = " + PatternText(f.Pat)
 		}
 		return p.TypeName + " { " + strings.Join(fields, ", ") + " }"
+	case POr:
+		return list(p.Alts, " | ", PatternText)
 	}
 	return "..."
 }
@@ -137,7 +144,7 @@ func PatternText(pat Pattern) string {
 // PatternPart returns a pattern the way that it is written in a list or as the argument of a constructor.
 func PatternPart(pat Pattern) string {
 	switch p := pat.(type) {
-	case PRecord:
+	case PRecord, POr:
 		return ParamText(p)
 	case PCtor:
 		if len(p.Args) > 0 {

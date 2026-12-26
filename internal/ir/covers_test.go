@@ -68,6 +68,12 @@ one o =
         when One true -> 1
         when One false -> 2
 
+some s =
+    match s
+        when Dot | Group [] _ -> 1
+        when Line (0 | 1) _ | Group [_|_] (Nothing | Just true) -> 2
+        when Line _ _ | Group _ (Just false) -> 3
+
 -- only the last one is
 number_ n =
     match n
@@ -133,7 +139,7 @@ list_ xs =
 			arms++
 		}
 	}
-	if arms != 40 {
+	if arms != 43 {
 		t.Errorf("%d arms", arms)
 	}
 }

@@ -319,6 +319,12 @@ type (
 		Node
 		Fields []PField
 	}
+	// POr is one of several patterns. The first one that matches gives the variables. Each has all
+	// variables, so one symbol stands in several places of a pattern, but only in different alternatives.
+	POr struct {
+		Node
+		Alts []Pattern
+	}
 )
 
 type PField struct {
@@ -338,6 +344,7 @@ func (*PCons) pattern()   {}
 func (*PTuple) pattern()  {}
 func (*PCtor) pattern()   {}
 func (*PRecord) pattern() {}
+func (*POr) pattern()     {}
 
 // ---------------------------------------------------------------------------
 // Looking at all of it

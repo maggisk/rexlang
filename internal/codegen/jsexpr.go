@@ -937,6 +937,16 @@ func (g *jsGen) pattern(value string, pat ir.Pattern, conditions []string, bindi
 		for _, f := range p.Fields {
 			inside(value+"."+f.Name, f.Pat)
 		}
+	case ir.POr:
+		var any []string
+		for _, alt := range p.Alts {
+			of, _ := g.pattern(value, alt, nil, nil) // there are no variables in it
+			if len(of) == 0 {
+				return conditions, bindings
+			}
+			any = append(any, strings.Join(of, " && "))
+		}
+		is("(%s)", strings.Join(any, " || "))
 	}
 	return conditions, bindings
 }

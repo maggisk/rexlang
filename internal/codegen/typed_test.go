@@ -1634,6 +1634,37 @@ func (g *programGen) match(t *rty, sc rscope, depth, indent int) string {
 
 // pattern returns a pattern for values of a type, and its variables.
 func (g *programGen) pattern(t *rty, depth int) (string, []rvar) {
+	first, vars := g.onePattern(t, depth)
+	if depth <= 0 || g.Intn(5) > 0 {
+		return first, vars
+	}
+	// Another one with the same variables, if there is one soon
+	for range 8 {
+		other, own := g.onePattern(t, depth)
+		if len(own) != len(vars) {
+			continue
+		}
+		rename, left := []string{}, slices.Clone(vars)
+		for _, v := range own {
+			i := slices.IndexFunc(left, func(w rvar) bool { return w.ty.is(v.ty) })
+			if i < 0 {
+				break
+			}
+			rename = append(rename, v.name, left[i].name)
+			left = slices.Delete(left, i, i+1)
+		}
+		if len(left) > 0 {
+			continue
+		}
+		for i := len(rename) - 2; i >= 0; i -= 2 { // the later one first: v1 is the start of v12
+			other = strings.ReplaceAll(other, rename[i], rename[i+1])
+		}
+		return "(" + first + " | " + other + ")", vars
+	}
+	return first, vars
+}
+
+func (g *programGen) onePattern(t *rty, depth int) (string, []rvar) {
 	var vars []rvar
 	part := func(ty *rty) string {
 		pat, more := g.pattern(ty, depth-1)
