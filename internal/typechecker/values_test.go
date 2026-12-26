@@ -125,7 +125,7 @@ fromLibrary = delayed 1
 		{"own : Show a => a -> String\nown = log \"a\"\n\nx = own", true},
 		{"-- The order does not matter\nx = own\n\nown : Show a => a -> String\nown = other\n\nother = log \"a\"", true},
 
-		{"x =\n    let name = readLine \"name? \"\n    in \\v -> name ++ show v", false},
+		{"x =\n    let name = readLine \"name? \"\n    in \\v -> \"${name}${v}\"", false},
 		{`x = log (connect "db")`, false},
 		{`x = setUp "id"`, false},
 		{`x = setUpTwo "a" "b"`, false},

@@ -315,11 +315,11 @@ export opaque type Rng = | Rng Int
 ### Stdlib
 
 - [x] List — map, filter, foldl, foldr, sort (Rex code around an array of the host, so that the function can wait for a message), zip, concat, flatMap, range, repeat, find, partition, intersperse, indexedMap, maximum, minimum, …
-- [x] Map — AVL tree sorted map (insert, lookup, remove, foldl, …)
+- [x] Map — AVL tree sorted map (insert, lookup, remove, update, upsert, foldl, …)
 - [x] Result — Ok/Err, map, mapErr, andThen, withDefault, try (catch div/mod by zero), RuntimeError ADT
 - [x] String — length, toUpper, toLower, trim, split, join, contains, charAt, substring, indexOf, replace, repeat, padLeft, padRight, words, lines, charCode, fromCharCode, parseInt, parseFloat, …
 - [x] Math — fromInt, abs, min, max, pow, trig, log, exp, pi, e, clamp, …
-- [x] IO — readFile, writeFile, appendFile, fileExists, listDir (return Result)
+- [x] IO — readFile, writeFile, appendFile, listDir (return Result), fileExists, readLine (Maybe: Nothing at the end of the input)
 - [x] Env — getEnv (Maybe), getEnvOr; only native
 - [x] Json — parse, stringify, Json ADT, encode/decode helpers; `Encode` and `encodeString`
 - [x] Process — actor model: `spawn`, `send`, `receive`, `receiveTimeout`, `call`, `tryCall`, `monitor`; FIFO mailboxes without a limit; `Pid a` opaque type; require `import Std:Process`. The rules are in `docs/actors-spec.md`

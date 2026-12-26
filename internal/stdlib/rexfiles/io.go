@@ -3,8 +3,11 @@
 package main
 
 import (
+	rexbufio "bufio"
 	rexfmt "fmt"
 	rexos "os"
+	rexstrings "strings"
+	rexsync "sync"
 )
 
 func Std_IO_write(text string) any {
@@ -17,11 +20,25 @@ func Std_IO_writeLine(text string) any {
 	return nil
 }
 
-func Std_IO_readLine(prompt string) string {
+// Std_IO_input reads more than one line at once, so it keeps what comes after a line for the next call. Several actors can
+// read lines.
+var (
+	Std_IO_input   = rexbufio.NewReader(rexos.Stdin)
+	Std_IO_reading rexsync.Mutex
+)
+
+func Std_IO_readLine(prompt string) *string {
 	rexfmt.Print(prompt)
-	var line string
-	rexfmt.Scanln(&line)
-	return line
+	Std_IO_reading.Lock()
+	defer Std_IO_reading.Unlock()
+	line, err := Std_IO_input.ReadString('\n')
+	if err != nil && line == "" {
+		return nil
+	}
+	if text, ok := rexstrings.CutSuffix(line, "\n"); ok {
+		line = rexstrings.TrimSuffix(text, "\r")
+	}
+	return &line
 }
 
 func Std_IO_readFile(path string) (string, error) {

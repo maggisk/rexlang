@@ -11,7 +11,7 @@ import Std:IO (println, readLine)
 
 greet =
     let name = readLine "name? "
-    in \x -> println (name ++ show x)
+    in \x -> println "${name}${x}"
 
 export
 main _ =

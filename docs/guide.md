@@ -431,6 +431,7 @@ A definition without parameters has one value, so its uses have to agree about t
 
 <!-- with
 import Std:IO (readLine)
+import Std:Maybe (withDefault)
 
 prefixed : Show a => String -> a -> String
 prefixed text x = "${text}${x}"
@@ -444,7 +445,7 @@ impl Parse Int where
 ```rex
 shower = show                        -- a function for every type that has an impl
 label = prefixed "a"                 -- so is this, since prefixed has another parameter
-line = parse (readLine "? ")         -- one value: this reads one line
+line = parse (withDefault "" (readLine "? "))    -- one value: this reads one line
 next = line + 1
 ```
 
@@ -947,7 +948,7 @@ A function gives the same in a native program and in a browser, but for what com
 | Module | Contents |
 | --- | --- |
 | `Std:List` | `map`, `filter`, `foldl`, `foldr`, `take`, `drop`, `reverse`, `append`, `concat`, `flatMap`, `filterMap`, `zip`, `zipWith`, `unzip`, `sort`, `sortBy`, `unique`, `intersperse`, `partition`, `sum`, `product`, `any`, `all`, `isEmpty`, `repeat`, `range`, `head`, `tail`, `last`, `init`, `nth`, `find`, `indexedMap`, `maximum`, `minimum`, `length` |
-| `Std:Map` | AVL tree sorted map: `insert`, `lookup`, `remove`, `member`, `update`, `size`, `isEmpty`, `filter`, `map`, `foldl`, `foldr`, `fromList`, `toList`, `singleton`, `keys`, `values` |
+| `Std:Map` | AVL tree sorted map: `insert`, `lookup`, `remove`, `member`, `update`, `upsert` (update or add), `size`, `isEmpty`, `filter`, `map`, `foldl`, `foldr`, `fromList`, `toList`, `singleton`, `keys`, `values` |
 | `Std:Maybe` | `Maybe`, `Just`, `Nothing`, `isNothing`, `isSome`, `fromMaybe`, `map`, `andThen`, `withDefault`, `filter`, `orElse` |
 | `Std:Result` | `Ok`/`Err`, `map`, `mapErr`, `andThen`, `withDefault`, `isOk`, `isErr`, `try` (catch div/mod by zero), `RuntimeError` ADT |
 | `Std:Convert` | `toResult` (Maybe→Result), `toMaybe` (Result→Maybe), `fromMaybe` (Maybe→Result) |
@@ -955,7 +956,7 @@ A function gives the same in a native program and in a browser, but for what com
 | `Std:Json.Decode` | Elm-style decoder combinators: `decodeString`, `field`, `at`, `index`, `string`, `int`, `float`, `bool`, `null`, `list`, `dict`, `map`, `map2`, `decode`, `with`, `andThen`, `oneOf`, `maybe`, `succeed`, `fail`; structured `DecodeError` record with path tracking; `errorToString`; the trait `Decode` with `decoder`, which every type has |
 | `Std:String` | `length`, `toUpper`, `toLower`, `trim`, `split`, `join`, `toString`, `contains`, `startsWith`, `endsWith`, `isEmpty`, `charAt`, `substring`, `indexOf`, `replace`, `take`, `drop`, `repeat`, `padLeft`, `padRight`, `words`, `lines`, `charCode`, `fromCharCode`, `parseInt`, `parseFloat`, `dedent` |
 | `Std:Math` | `fromInt`, `toFloat`, `abs`, `min`, `max`, `pow`, `sqrt`, trig, `log`, `exp`, `pi`, `e`, `clamp`, `degrees`, `radians`, `logBase` |
-| `Std:IO` | `print`, `println` (both give `()`); only native: `readLine`, `fileExists`, and `readFile`, `writeFile`, `appendFile`, `listDir` (return `Result`) |
+| `Std:IO` | `print`, `println` (both give `()`); only native: `readLine` (returns `Maybe`, `Nothing` at the end of the input), `fileExists`, and `readFile`, `writeFile`, `appendFile`, `listDir` (return `Result`) |
 | `Std:Env` | `getEnv` (returns `Maybe`), `getEnvOr` — only native |
 | `Std:Process` | `spawn`, `send`, `receive`, `receiveTimeout`, `call`, `tryCall`, `monitor` — actor-model concurrency with typed messages ([rules](actors-spec.md)) |
 | `Std:Parallel` | `pmap`, `pmapN`, `numCPU` — parallel map over lists using actors; bounded parallelism via chunking |

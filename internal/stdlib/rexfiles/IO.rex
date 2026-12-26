@@ -1,3 +1,4 @@
+import Std:Maybe (Maybe)
 import Std:Result (Result)
 
 -- | Write a value as text, without ending the line. The text is that of show. The console of a
@@ -30,7 +31,12 @@ external writeLine : String -> ()
 -- A browser does not have any of the functions below. A program for one that can reach them does not compile.
 
 
-export external readLine : String -> String
+-- | Print a text, and read a line of the input. The line break at its end is left out. At the end of the
+-- input there is no line, and the result is Nothing.
+--
+--     readLine "Your name? "    -- Just "Ann Smith"
+--
+export external readLine : String -> Maybe String
 
 export external readFile : String -> Result String String
 

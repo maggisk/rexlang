@@ -228,7 +228,8 @@ test "remove" =
     assert (member 3 m2)
 
 
--- | Update the value at a key by applying a function. No-op if key absent.
+-- | Update the value at a key by applying a function. If the key is not there, nothing changes. Use
+-- upsert to add it then.
 export
 update : Ord k => k -> (v -> v) -> Map k v -> Map k v
 update key f m =
@@ -248,6 +249,25 @@ test "update" =
     let m = insert 1 10 empty
     let m2 = update 1 (\v -> v + 5) m
     assert (m2 |> lookup 1 == Just 15)
+    assert (update 2 (\v -> v + 5) m == m)
+
+-- | Update the value at a key by applying a function, or add the key with a first value if it is not there.
+--
+--     fromList [("a", 1)] |> upsert "a" 1 (\n -> n + 1) |> upsert "b" 1 (\n -> n + 1)
+--         -- the same as fromList [("a", 2), ("b", 1)]
+--
+export
+upsert : Ord k => k -> v -> (v -> v) -> Map k v -> Map k v
+upsert key first f m =
+    match lookup key m
+        when Nothing ->
+            insert key first m
+        when Just v ->
+            insert key (f v) m
+
+test "upsert" =
+    let m = empty |> upsert "a" 1 (\n -> n + 1) |> upsert "b" 1 (\n -> n + 1) |> upsert "a" 1 (\n -> n + 1)
+    assert (toList m == [("a", 2), ("b", 1)])
 
 
 -- | Build a map from a list of (key, value) pairs.
