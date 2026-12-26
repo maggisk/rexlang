@@ -137,6 +137,13 @@ type export struct {
 	annot string
 }
 
+// needsAType has the exports that only work if something says what the Ok of their result is, with a use that does.
+var needsAType = map[string]string{
+	"Http.Client.getJson":  `\x -> %s x == R.Ok 1`,
+	"Http.Client.postJson": `\x -> %s x 2 == R.Ok 1`,
+	"Http.Client.readJson": `\x -> %s x == R.Ok 1`,
+}
+
 // programUsing returns a program that imports and refers to exports.
 func programUsing(module string, exports []export) string {
 	var names, annotations, uses strings.Builder
@@ -151,10 +158,14 @@ func programUsing(module string, exports []export) string {
 		}
 		if e.use != "" {
 			// As an argument, since a value with a constraint that nothing uses is left out
-			fmt.Fprintf(&uses, "        _ = ignore (%s)\n", e.use)
+			use := e.use
+			if needsAType[module+"."+e.name] != "" {
+				use = fmt.Sprintf(needsAType[module+"."+e.name], e.use)
+			}
+			fmt.Fprintf(&uses, "        _ = ignore (%s)\n", use)
 		}
 	}
-	return fmt.Sprintf("import Std:%s (%s)\n\nignore _ = ()\n%s\nexport\nmain _ =\n    let\n%s    in 0\n", module, &names, &annotations, &uses)
+	return fmt.Sprintf("import Std:%s (%s)\nimport Std:Result as R\n\nignore _ = ()\n%s\nexport\nmain _ =\n    let\n%s    in 0\n", module, &names, &annotations, &uses)
 }
 
 func stdlibModules(t *testing.T) []string {

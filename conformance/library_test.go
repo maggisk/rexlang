@@ -122,6 +122,12 @@ var byHand = map[string][]string{
 		`show (Random.shuffle (List.range 0 100) != List.range 0 100)`},
 	"DateTime.now":    {`show (DateTime.toMillis (DateTime.now ()) > 1700000000000)`},
 	"Parallel.numCPU": {`show (Parallel.numCPU > 0)`},
+	// These need a server, see http_client_test.go. Without one, both targets have to say that there is none
+	"Http.Client.fetch":    {`show (Client.fetch (Client.withBody "é" (Client.request "head" "/")))`, `show (Client.fetch (Client.withTimeout (-1) (Client.request "GET" "/")))`},
+	"Http.Client.getJson":  {`show (Client.getJson "ß" |> Result.map (\n -> n + 1) |> Result.mapErr (\e -> e == Client.TimedOut))`},
+	"Http.Client.postJson": {`show (Client.postJson "http://" [1] |> Result.map (\n -> n + 1) |> Result.mapErr (\e -> e == Client.TimedOut))`},
+	"Http.Client.readJson": {`show (Result.map (\n -> n + 1) (Client.readJson (Client.Response { status = 201, headers = [], body = "41" })))`,
+		`show (Result.map (\n -> n + 1) (Client.readJson (Client.Response { status = 200, headers = [], body = "{\"é\": 1}" })))`},
 	// What has to do with actors. The cases in actors/ have the rest
 	"Process.spawn":          {`show (Process.call (Process.spawn \me -> Process.send (Process.receive me) "ß") (\reply -> reply))`},
 	"Process.send":           {`show (Process.send (Process.spawn (\me -> ())) "")`},
@@ -890,9 +896,24 @@ func (g *callGen) value(ty types.Type, scope []parameter, depth int) string {
 		return fmt.Sprintf("(Server.Request { method = \"GET\", path = %s, headers = %s, body = %s, query = %[2]s })", quoted(g.text()), g.value(types.TList(types.TTuple([]types.Type{types.TString, types.TString})), nil, 1), quoted(g.text()))
 	case "Server.Response":
 		return fmt.Sprintf("(Server.Response { status = 200, headers = %s, body = %s })", g.value(types.TList(types.TTuple([]types.Type{types.TString, types.TString})), nil, 1), quoted(g.text()))
+	case "Client.Request":
+		return fmt.Sprintf("(Client.Request { method = \"PUT\", url = %s, headers = %s, body = %s, timeout = %s })", quoted(g.text()), g.headers(), quoted(g.text()), g.integer())
+	case "Client.Response":
+		return g.httpResponse()
+	case "Client.HttpError":
+		return g.pick("Client.TimedOut", "(Client.NoAnswer "+quoted(g.text())+")", "(Client.BadBody "+quoted(g.text())+")", "(Client.BadStatus "+g.httpResponse()+")")
 	default:
 		panic(fmt.Errorf("there is no value for %s", name))
 	}
+}
+
+// headers returns some for Std:Http.Client.
+func (g *callGen) headers() string {
+	return g.value(types.TList(types.TTuple([]types.Type{types.TString, types.TString})), nil, 1)
+}
+
+func (g *callGen) httpResponse() string {
+	return fmt.Sprintf("(Client.Response { status = %d, headers = %s, body = %s })", 100+g.Intn(500), g.headers(), quoted(g.text()))
 }
 
 // fromScope returns an expression that uses a parameter, or "".

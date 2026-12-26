@@ -47,5 +47,6 @@ Run the tests of one with `rex test examples/list.rex`. Those that print somethi
 | `json_decode.rex` | JSON decoder combinators with `Std:Json.Decode` |
 | `json_api.rex` | Typed records from JSON strings |
 | `http.rex` | HTTP server with `Std:Http.Server` |
+| `http_client.rex` | Asking an HTTP server with `Std:Http.Client`, and reading its JSON |
 | `tcp_echo.rex` | TCP echo server with `Std:Net` and `Std:Process` |
 | `user_modules/` | User module imports with `src/` directory, and a module with files for each target (`platform`) |

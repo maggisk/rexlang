@@ -129,8 +129,8 @@ func (l *lowerer) fresh(name string) *symbol.Symbol { return symbol.NewLocal("_"
 
 // Types returns the types of a module that exist in the generated code.
 func Types(m *core.Module) []DType {
-	// Companion files can also use these types
-	public := m.Source.Companion != nil || m.ID.IsStd(symbol.PreludePath) || m.ID.IsStd("Maybe") || m.ID.IsStd("Result")
+	// Companion files can also use these types. That of Std:Http.Client uses none, and a program can have the Request of Std:Http.Server too
+	public := m.Source.Companion != nil && !m.ID.IsStd("Http.Client") || m.ID.IsStd(symbol.PreludePath) || m.ID.IsStd("Maybe") || m.ID.IsStd("Result")
 	var types []DType
 	for _, t := range m.Types {
 		if t.External {

@@ -4,7 +4,7 @@ All of the language, with examples. The examples are tests: `conformance/docs_te
 
 To try something, put it into a file with a `main`, or into a `test`, and run that with `rex file.rex` or `rex test file.rex`.
 
-[Values](#primitives) · [Functions](#bindings-and-functions) · [Patterns](#pattern-matching) · [Types](#algebraic-data-types) · [Annotations](#type-annotations) · [Traits](#traits-typeclasses) · [Modules](#imports-and-modules) · [Packages](#packages) · [Tests](#built-in-test-framework) · [Errors](#error-handling) · [JSON](#json) · [Actors](#actors) · [What can fail](#type-safety) · [Standard library](#standard-library)
+[Values](#primitives) · [Functions](#bindings-and-functions) · [Patterns](#pattern-matching) · [Types](#algebraic-data-types) · [Annotations](#type-annotations) · [Traits](#traits-typeclasses) · [Modules](#imports-and-modules) · [Packages](#packages) · [Tests](#built-in-test-framework) · [Errors](#error-handling) · [JSON](#json) · [HTTP](#asking-http-servers) · [Actors](#actors) · [What can fail](#type-safety) · [Standard library](#standard-library)
 
 ## Primitives
 
@@ -846,6 +846,47 @@ load : Decode a => String -> Result [a] DecodeError
 load text = decodeString (field "items" decoder) text
 ```
 
+## Asking HTTP servers
+
+`getJson` asks a server, waits for the answer, and reads its JSON as the type that the program needs:
+
+<!-- with
+import Std:Result (Result, Ok)
+-->
+```rex
+import Std:Http.Client (HttpError, getJson)
+
+type Repo = { full_name : String, stargazers_count : Int }
+
+stars : String -> Result Int HttpError
+stars name =
+    let repo <- getJson "https://api.github.com/repos/${name}"
+    in Ok repo.stargazers_count
+```
+
+`postJson url value` sends a value as JSON and reads the answer in the same way. Every other request is put together, and `fetch` sends it:
+
+<!-- with
+import Std:Result (Result)
+type Card = { title : String }
+-->
+```rex
+import Std:Http.Client (HttpError, fetch, readJson, request, withHeader, withJson, withTimeout)
+
+save : String -> Card -> Result Card HttpError
+save token card =
+    let response <- request "PUT" "https://example.com/cards/1"
+            |> withHeader "Authorization" "Bearer ${token}"
+            |> withJson card
+            |> withTimeout 5000
+            |> fetch
+    in readJson response
+```
+
+`fetch` gives `Ok` for every status. For `readJson`, `getJson` and `postJson`, one that is not from 200 to 299 is an error. An `HttpError` is `NoAnswer`, `TimedOut`, `BadStatus` or `BadBody`, and `errorText` puts it into words. A request has 30 seconds, unless it says something else. Several at once are `pmap getJson urls`.
+
+This works natively and in a browser. But a page can only read answers of its own server, and of others that permit it. And the handler of an event cannot wait: it starts an actor that asks. [The spec](http-client-spec.md) has all rules.
+
 ## Actors
 
 An actor is a function that runs on its own and has a mailbox. `spawn` starts one and returns its address, a `Pid a` for messages of type `a`. The actor gets the same address, to read its mailbox with `receive`:
@@ -997,5 +1038,6 @@ A function gives the same in a native program and in a browser, but for what com
 | `Std:Random` | Pure seed-based RNG (`rngMake`, `rngInt`, `rngFloat`, `rngBool`, `rngList`) and actor facade (`randomInt`, `randomFloat`, `randomBool`, `shuffle`) — xorshift32; opaque `Rng` type |
 | `Std:Bitwise` | `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shiftLeft`, `shiftRight` — bitwise operations on `Int` |
 | `Std:DateTime` | `now`, `fromMillis`, `fromParts`, `fromLocalParts`, `parse`, `toMillis`, `toParts`, `toLocalParts`, `format`, `formatLocal`, `weekday`, `add`, `sub`, `diff`; duration constructors `milliseconds`, `seconds`, `minutes`, `hours`, `days`; opaque `Instant`/`Duration` types, `DateTimeParts` record, `Weekday` ADT. `parse` gives an error for days and times that do not exist, such as 2023-02-29 |
+| `Std:Http.Client` | `fetch`, `getJson`, `postJson`, `request`, `withHeader`, `withBody`, `withJson`, `withTimeout`, `readJson`, `getHeader`, `errorText`; `Request`/`Response` records, `HttpError`. See [Asking HTTP servers](#asking-http-servers) |
 | `Std:Http.Server` | `serve` — HTTP server with pattern matching on `(method, segments path)` for routing; `Request`/`Response` records; response helpers. The server itself is only native |
 | `Std:Js` | Browser JS FFI: `JsRef` opaque type, `jsGlobal`, `jsGet`, `jsSet`, `jsCall`, `jsNew`, `jsCallback`, `jsFrom*`/`jsTo*` conversions, `jsNull` — browser-only via target overlay |
