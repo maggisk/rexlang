@@ -74,7 +74,11 @@ func (r *resolver) bodies() {
 			r.mention(d.Signature.NameAt, d.Sym)
 			d.Signature.Type = r.typ(d.Signature.Type)
 		}
+		before := len(r.Mentions)
 		d.Body = r.expr(d.Body)
+		if taken, ok := d.Body.(ast.LetPat); ok {
+			r.Mentions = append(r.Mentions[:before:before], mentionsInSplit(r.Mentions[before:], taken, d.Sym)...)
+		}
 	}
 }
 

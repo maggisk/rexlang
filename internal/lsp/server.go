@@ -1,7 +1,7 @@
 // Package lsp implements a server for editors (Language Server Protocol), over JSON-RPC 2.0 on stdin and stdout.
 //
 // This file has the messages and the errors, and features.go what a user asks for: types, definitions, names that
-// can stand somewhere, an outline and formatting. Every change checks the open files again, which takes milliseconds,
+// can stand somewhere, an outline and formatting. project.go has what needs all files of a project. Every change checks the open files again, which takes milliseconds,
 // so requests only look something up.
 package lsp
 
@@ -76,6 +76,7 @@ type jsonrpcError struct {
 const (
 	methodNotFound = -32601
 	internalError  = -32603
+	requestFailed  = -32803 // nobody made a mistake, but there is no answer. The editor shows why
 )
 
 // ---------------------------------------------------------------------------
@@ -155,9 +156,13 @@ func (s *server) handle(msg *jsonrpcMessage, out io.Writer) {
 	json.Unmarshal(msg.Params, &p)
 	uri := p.TextDocument.URI
 	if msg.ID != nil {
-		result, known := s.request(msg.Method, uri, p.Position)
+		result, known := s.request(msg.Method, uri, p, out)
 		if !known {
 			writeMessage(out, jsonrpcFailure{"2.0", msg.ID, jsonrpcError{methodNotFound, "rex does not know " + msg.Method}})
+			return
+		}
+		if why, ok := result.(refusal); ok {
+			writeMessage(out, jsonrpcFailure{"2.0", msg.ID, jsonrpcError{requestFailed, string(why)}})
 			return
 		}
 		writeMessage(out, jsonrpcResponse{"2.0", msg.ID, result})
@@ -195,11 +200,15 @@ type params struct {
 		Text string `json:"text"`
 	} `json:"contentChanges"`
 	Position diagPos `json:"position"`
+	NewName  string  `json:"newName"`
+	Context  struct {
+		IncludeDeclaration bool `json:"includeDeclaration"`
+	} `json:"context"`
 }
 
 // request answers a request about a place in a file. It reports whether it knows the method. An answer of nil means
-// that there is nothing to say.
-func (s *server) request(method, uri string, at diagPos) (answer any, known bool) {
+// that there is nothing to say, and a refusal is an error.
+func (s *server) request(method, uri string, p params, out io.Writer) (answer any, known bool) {
 	switch method {
 	case "initialize":
 		return map[string]any{
@@ -208,6 +217,8 @@ func (s *server) request(method, uri string, at diagPos) (answer any, known bool
 				"hoverProvider":              true,
 				"definitionProvider":         true,
 				"documentHighlightProvider":  true,
+				"referencesProvider":         true,
+				"renameProvider":             map[string]any{"prepareProvider": true},
 				"documentSymbolProvider":     true,
 				"documentFormattingProvider": true,
 				"completionProvider":         map[string]any{"triggerCharacters": []string{"."}},
@@ -224,9 +235,12 @@ func (s *server) request(method, uri string, at diagPos) (answer any, known bool
 		"textDocument/documentSymbol":    s.outline,
 		"textDocument/formatting":        s.format,
 		"textDocument/completion":        s.complete,
+		"textDocument/prepareRename":     s.prepareRename,
+		"textDocument/references":        func(f *file, at diagPos) any { return s.references(f, at, p.Context.IncludeDeclaration) },
+		"textDocument/rename":            func(f *file, at diagPos) any { return s.rename(f, at, p.NewName, out) },
 	}[method]
 	if f := s.files[uri]; known && f != nil {
-		answer = about(f, at)
+		answer = about(f, p.Position)
 	}
 	return answer, known
 }
@@ -255,12 +269,7 @@ type diagPos struct {
 // right or wrong. The editor hears about the file that changed, and about others
 // if there is something new.
 func (s *server) checkAll(out io.Writer, changed string) {
-	contents := map[string]string{}
-	for uri, text := range s.docs {
-		if path, ok := pathOf(uri); ok {
-			contents[path] = text
-		}
-	}
+	contents := s.contents()
 	uris := slices.Sorted(maps.Keys(s.docs))
 	slices.SortStableFunc(uris, func(a, b string) int {
 		switch changed {

@@ -301,7 +301,7 @@ Left out of step 7:
 
 - `rex fmt` does not break lines or change the indentation. For that it has to print the syntax tree with its comments, and somebody has to
   decide what every kind of long expression looks like.
-- The language server cannot rename or find all uses, because it only knows the open files and what they import.
+- The language server could not rename or find all uses. It can since 2026-12-26 (`internal/lsp/project.go`).
 
 Deferred, because nothing goes wrong in ordinary programs:
 

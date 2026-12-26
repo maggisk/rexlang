@@ -93,6 +93,16 @@ func Check(o Options) (*Result, error) {
 	return r, r.check()
 }
 
+// CheckAll finds out whether some files of a project are correct. They are the entries of one program. There is a result
+// in any case, but without Program if a file cannot be loaded.
+func CheckAll(o Options, entries []string) (*Result, error) {
+	r := &Result{Options: o}
+	if err := r.load(entries...); err != nil {
+		return r, err
+	}
+	return r, r.check()
+}
+
 // load finds the modules of the program and resolves their names.
 func (r *Result) load(entries ...string) error {
 	done := r.phase("Parse")

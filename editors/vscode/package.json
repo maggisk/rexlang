@@ -1,7 +1,7 @@
 {
   "name": "rexlang",
   "displayName": "Rex",
-  "description": "The Rex language: colours, mistakes while you write, types, go to definition, completion and formatting",
+  "description": "The Rex language: colours, mistakes while you write, types, go to definition, rename, completion and formatting",
   "version": "0.1.0",
   "publisher": "maggisk",
   "private": true,

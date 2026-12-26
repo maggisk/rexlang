@@ -66,8 +66,7 @@ type Symbol struct {
 	Module *Module // nil for what is local or built into the language
 	Owner  *Symbol // the type of a constructor or the trait of a method
 	Line   int     // where it is defined, in lines of its module
-	// At is where its name stands there. It is only known for definitions,
-	// parameters and what patterns bind.
+	// At is where its name stands there. What is built in has none.
 	At diag.Span
 	// CopyOf is what a local name is a copy of, in code that the IR has more than once. That
 	// can be a copy itself.

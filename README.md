@@ -170,7 +170,7 @@ in call counter Get     -- 5
 
 ## Editors
 
-`rex lsp` is a language server. It shows mistakes while you write, types and doc comments under the cursor, an outline of the file and other places with the same name. It goes to definitions, also in packages and the standard library, completes names, exports of a module (`List.`) and fields of a record (`model.`), and formats.
+`rex lsp` is a language server. It shows mistakes while you write, types and doc comments under the cursor, an outline of the file and other places with the same name. It goes to definitions, also in packages and the standard library, completes names, exports of a module (`List.`) and fields of a record (`model.`), and formats. It finds all uses of a name in the project, and gives something another name in all files, unless the new name would break something or mean something else.
 
 VS Code: the extension in [editors/vscode](editors/vscode/README.md) has colours and starts the server.
 

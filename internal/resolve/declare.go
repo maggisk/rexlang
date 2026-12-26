@@ -116,8 +116,8 @@ func (r *resolver) importModule(imp ast.Import, bind func(s *symbol.Symbol, name
 		if len(symbols) == 0 {
 			r.report(r.notExported(m, symbol.Value, name, line), line, at)
 		}
-		if len(symbols) > 0 {
-			r.mention(at, symbols[0])
+		for _, s := range symbols {
+			r.mention(at, s)
 		}
 		for _, s := range symbols {
 			if err := bind(s, name, line); err != nil {
@@ -149,8 +149,8 @@ func (r *resolver) add(s *symbol.Symbol, name string, from origin) error {
 
 // define adds something that the module itself declares. Something called _ can
 // be defined any number of times, since nothing can refer to it.
-func (r *resolver) define(kind symbol.Kind, name string, owner *symbol.Symbol, line int) *symbol.Symbol {
-	s := &symbol.Symbol{Name: name, Kind: kind, Module: r.ID, Owner: owner, Line: line}
+func (r *resolver) define(kind symbol.Kind, name string, owner *symbol.Symbol, line int, at diag.Span) *symbol.Symbol {
+	s := &symbol.Symbol{Name: name, Kind: kind, Module: r.ID, Owner: owner, Line: line, At: at}
 	if name == "_" {
 		return s
 	}
@@ -228,24 +228,24 @@ func (r *resolver) spelling(m *Module) string {
 // the declarations are resolved later, because they can refer to each other.
 func (r *resolver) declare(d *declarations) {
 	for _, t := range d.types {
-		t.Sym = r.define(symbol.Type, t.Name, nil, t.Line)
+		t.Sym = r.define(symbol.Type, t.Name, nil, t.Line, t.NameAt)
 		ctors := make([]ast.CtorDef, len(t.Ctors))
 		for i, c := range t.Ctors {
-			c.Sym = r.define(symbol.Constructor, c.Name, t.Sym, t.Line)
+			c.Sym = r.define(symbol.Constructor, c.Name, t.Sym, t.Line, c.NameAt)
 			ctors[i] = c
 		}
 		t.Ctors = ctors
 		if t.RecordFields != nil {
-			t.RecordCtor = r.define(symbol.Constructor, t.Name, t.Sym, t.Line)
+			t.RecordCtor = r.define(symbol.Constructor, t.Name, t.Sym, t.Line, t.NameAt)
 		}
 		r.Types = append(r.Types, t)
 	}
 	for _, t := range d.traits {
-		t.Sym = r.define(symbol.Trait, t.Name, nil, t.Line)
+		t.Sym = r.define(symbol.Trait, t.Name, nil, t.Line, t.NameAt)
 		methods := make([]ast.TraitMethod, len(t.Methods))
 		r.methods[t.Sym] = map[string]*symbol.Symbol{}
 		for i, m := range t.Methods {
-			m.Sym = r.define(symbol.Method, m.Name, t.Sym, m.Line)
+			m.Sym = r.define(symbol.Method, m.Name, t.Sym, m.Line, m.NameAt)
 			r.methods[t.Sym][m.Name] = m.Sym
 			methods[i] = m
 		}
@@ -253,13 +253,12 @@ func (r *resolver) declare(d *declarations) {
 		r.Traits = append(r.Traits, t)
 	}
 	for _, e := range d.externals {
-		e.Sym = r.define(symbol.External, e.Name, nil, e.Line)
+		e.Sym = r.define(symbol.External, e.Name, nil, e.Line, e.NameAt)
 		r.Externals = append(r.Externals, e)
 	}
 	byName := map[string]*Definition{}
 	for _, l := range d.lets {
-		s := r.define(symbol.Value, l.Name, nil, l.Line)
-		s.At = l.NameAt
+		s := r.define(symbol.Value, l.Name, nil, l.Line, l.NameAt)
 		def := &Definition{Sym: s, Pattern: l.Pattern, Body: l.Body, Exported: l.Exported, Line: l.Line}
 		r.Definitions = append(r.Definitions, def)
 		byName[l.Name] = def
@@ -330,7 +329,7 @@ func (r *resolver) export(lists []ast.Export) {
 		}
 	}
 	for _, list := range lists {
-		for _, name := range list.Names {
+		for i, name := range list.Names {
 			found := false
 			for _, kind := range []symbol.Kind{symbol.Type, symbol.Trait, symbol.Value} {
 				s := r.find(kind, name)
@@ -347,6 +346,7 @@ func (r *resolver) export(lists []ast.Export) {
 				}
 				found = true
 				r.exports.of(kind)[name] = s
+				r.mention(list.NamesAt[i], s)
 				for _, d := range r.Definitions {
 					if d.Sym == s {
 						d.Exported = true

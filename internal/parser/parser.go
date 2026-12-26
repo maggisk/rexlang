@@ -1052,20 +1052,21 @@ func (p *parser) parseMatch() (ast.Expr, error) {
 
 // parseTypeHead parses the name and parameters of a type: Map k v. They end at
 // the end of the line, since an external type has nothing after them.
-func (p *parser) parseTypeHead() (name string, params []string, err error) {
+func (p *parser) parseTypeHead() (head ast.TypeDecl, err error) {
 	nameTok := p.peek()
-	name, err = p.expectIdent()
+	name, err := p.expectIdent()
 	if err != nil {
-		return "", nil, err
+		return head, err
 	}
 	if !isUppercase(name) {
-		return "", nil, errorAtToken(nameTok, "type name must start with uppercase, got '%s'", name)
+		return head, errorAtToken(nameTok, "type name must start with uppercase, got '%s'", name)
 	}
 	for tok := p.peek(); tok.Kind == lexer.TokIdent && tok.Line == nameTok.Line && !isUppercase(tok.Value.(string)); tok = p.peek() {
 		p.advance()
-		params = append(params, tok.Value.(string))
+		head.Params = append(head.Params, tok.Value.(string))
 	}
-	return name, params, nil
+	head.Name, head.NameAt = name, nameTok.At
+	return head, nil
 }
 
 func (p *parser) parseTypeDecl() (ast.Expr, error) {
@@ -1075,10 +1076,11 @@ func (p *parser) parseTypeDecl() (ast.Expr, error) {
 	if isAlias {
 		p.advance() // consume 'alias'
 	}
-	name, params, err := p.parseTypeHead()
+	decl, err := p.parseTypeHead()
 	if err != nil {
 		return nil, err
 	}
+	decl.Line = line
 	if err := p.expect(lexer.TokEq); err != nil {
 		return nil, err
 	}
@@ -1088,7 +1090,8 @@ func (p *parser) parseTypeDecl() (ast.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		return ast.TypeDecl{Name: name, Params: params, AliasType: ty, Line: line}, nil
+		decl.AliasType = ty
+		return decl, nil
 	}
 	// Record type: type Name = { field : Type, ... }
 	if p.peek().Kind == lexer.TokLBrace {
@@ -1118,7 +1121,8 @@ func (p *parser) parseTypeDecl() (ast.Expr, error) {
 		if err := p.expect(lexer.TokRBrace); err != nil {
 			return nil, err
 		}
-		return ast.TypeDecl{Name: name, Params: params, RecordFields: fields, Line: line}, nil
+		decl.RecordFields = fields
+		return decl, nil
 	}
 
 	if p.peek().Kind == lexer.TokPipe {
@@ -1149,14 +1153,15 @@ func (p *parser) parseTypeDecl() (ast.Expr, error) {
 			}
 			argTypes = append(argTypes, ty)
 		}
-		ctors = append(ctors, ast.CtorDef{Name: ctorName, ArgTypes: argTypes})
+		ctors = append(ctors, ast.CtorDef{Name: ctorName, NameAt: ctorTok.At, ArgTypes: argTypes})
 		if p.peek().Kind == lexer.TokPipe {
 			p.advance()
 		} else {
 			break
 		}
 	}
-	return ast.TypeDecl{Name: name, Params: params, Ctors: ctors, Line: line}, nil
+	decl.Ctors = ctors
+	return decl, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1362,6 +1367,7 @@ func (p *parser) parseExport() (ast.Expr, error) {
 			return ast.Export{Line: exportTok.Line}, nil
 		}
 		// Standalone export: comma-separated ident list (for re-exporting builtins)
+		at := []diag.Span{p.peek().At}
 		name, err := p.expectIdent()
 		if err != nil {
 			return nil, err
@@ -1369,13 +1375,14 @@ func (p *parser) parseExport() (ast.Expr, error) {
 		names := []string{name}
 		for p.peek().Kind == lexer.TokComma {
 			p.advance()
+			at = append(at, p.peek().At)
 			n, err := p.expectIdent()
 			if err != nil {
 				return nil, err
 			}
 			names = append(names, n)
 		}
-		return ast.Export{Names: names, Line: exportTok.Line}, nil
+		return ast.Export{Names: names, NamesAt: at, Line: exportTok.Line}, nil
 	}
 }
 
@@ -1386,7 +1393,7 @@ func (p *parser) parseExternal(exported bool) (ast.Expr, error) {
 	p.advance() // consume 'external'
 	if p.peek().Kind == lexer.TokType {
 		p.advance()
-		name, params, err := p.parseTypeHead()
+		decl, err := p.parseTypeHead()
 		if err != nil {
 			return nil, err
 		}
@@ -1398,9 +1405,11 @@ func (p *parser) parseExternal(exported bool) (ast.Expr, error) {
 				At:   tok.At,
 			}
 		}
-		return ast.TypeDecl{Name: name, Params: params, External: true, Exported: exported, Line: line}, nil
+		decl.External, decl.Exported, decl.Line = true, exported, line
+		return decl, nil
 	}
 	// Expect: name : TypeSig
+	at := p.peek().At
 	name, err := p.expectIdent()
 	if err != nil {
 		return nil, err
@@ -1412,7 +1421,7 @@ func (p *parser) parseExternal(exported bool) (ast.Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ast.ExternalDecl{Name: name, Type: ty, Exported: exported, Line: line}, nil
+	return ast.ExternalDecl{Name: name, NameAt: at, Type: ty, Exported: exported, Line: line}, nil
 }
 
 // isPlatform reports whether platform name : Type starts here. The word is an ordinary name everywhere else, also
@@ -1440,7 +1449,7 @@ func (p *parser) parsePlatform(exported bool) (ast.Expr, error) {
 		return nil, err
 	}
 	declared := e.(ast.TypeAnnotation)
-	return ast.PlatformDecl{Name: declared.Name, Type: declared.Type, Exported: exported, Line: line}, nil
+	return ast.PlatformDecl{Name: declared.Name, NameAt: declared.NameAt, Type: declared.Type, Exported: exported, Line: line}, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1678,6 +1687,7 @@ func (p *parser) parseTypeSigAtom() (ast.TySyntax, error) {
 func (p *parser) parseTraitDecl() (ast.Expr, error) {
 	line := p.peek().Line
 	p.advance() // consume 'trait'
+	at := p.peek().At
 	traitName, err := p.expectIdent()
 	if err != nil {
 		return nil, err
@@ -1699,7 +1709,7 @@ func (p *parser) parseTraitDecl() (ast.Expr, error) {
 	p.caseArmCol = methodCol
 	defer func() { p.caseArmCol = saved }()
 	for p.peek().Kind == lexer.TokIdent && p.peek().Col >= methodCol {
-		mline := p.peek().Line
+		mtok := p.peek()
 		mname, err := p.expectIdent()
 		if err != nil {
 			return nil, err
@@ -1711,12 +1721,12 @@ func (p *parser) parseTraitDecl() (ast.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		methods = append(methods, ast.TraitMethod{Name: mname, Type: mtype, Line: mline})
+		methods = append(methods, ast.TraitMethod{Name: mname, NameAt: mtok.At, Type: mtype, Line: mtok.Line})
 	}
 	if len(methods) == 0 {
 		return nil, &ParseError{Msg: fmt.Sprintf("trait '%s' must have at least one method", traitName), Line: line}
 	}
-	return ast.TraitDecl{Name: traitName, Param: param, Methods: methods, Line: line}, nil
+	return ast.TraitDecl{Name: traitName, NameAt: at, Param: param, Methods: methods, Line: line}, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -2194,7 +2204,7 @@ func (p *parser) parseDeclaration(top *topLevel) error {
 // No name in the source starts with a digit. wholeName is what to call the value
 // itself, 0pattern1 in this example. It is different for each pattern of a module.
 func splitTopLevelPattern(lp ast.LetPat, wholeName string) []ast.Expr {
-	const value = "_value"
+	const value = ast.PatternValue
 	binding := func(name string, body ast.Expr) ast.Let {
 		return ast.Let{Name: name, Recursive: true, Body: body, Line: lp.Line, At: lp.At}
 	}
@@ -2222,6 +2232,11 @@ func splitTopLevelPattern(lp ast.LetPat, wholeName string) []ast.Expr {
 			At:     lp.At,
 		})
 		b.Exported = lp.Exported
+		ast.WalkVars(lp.Pat, func(v ast.PVar) {
+			if v.Name == name {
+				b.NameAt = v.At
+			}
+		})
 		exprs = append(exprs, b)
 	}
 	return exprs

@@ -536,6 +536,9 @@ func (tc *checker) inferTypeMember(e ast.TypeMember) (core.Expr, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !isDecode {
+		tc.noteMethod(lastOf(e.At, e.Member), method.sym)
+	}
 	info := tc.types[e.Sym]
 	args := make([]types.Type, len(info.Params))
 	for i := range args {

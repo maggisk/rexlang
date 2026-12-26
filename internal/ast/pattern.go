@@ -10,6 +10,9 @@ import (
 // top-level patterns.
 const PatternPrefix = "0pattern"
 
+// PatternValue is what the parser calls the variable of a top-level pattern in the definition that takes it out.
+const PatternValue = "_value"
+
 // PatternNames returns the variables a pattern binds, from left to right. Each is there once.
 func PatternNames(pat Pattern) []string {
 	var names []string

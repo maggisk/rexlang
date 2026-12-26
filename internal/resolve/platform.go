@@ -137,6 +137,7 @@ func (r *resolver) definePlatforms(d *declarations) error {
 	for _, p := range d.platforms {
 		s := r.all.values[p.Name]
 		r.Platforms[s] = p
+		r.mention(p.NameAt, s)
 		export := func(exported *bool, line int) error {
 			if list := exportedBy[p.Name]; list != 0 {
 				*exported, line = true, list

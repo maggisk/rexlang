@@ -64,6 +64,7 @@ type Result struct {
 	types    map[*symbol.Symbol]*TypeInfo
 	locals   map[*symbol.Symbol]local // those of entry modules
 	fields   []fieldNamed             // the same
+	methods  []methodNamed            // the same
 	checks   int                      // how often a module was checked, for tests
 }
 
@@ -91,7 +92,8 @@ func Check(p *resolve.Program, starts func(*resolve.Module) bool) (*Result, erro
 			tc.keepLocals()
 			maps.Copy(result.locals, tc.kept)
 			result.fields = append(result.fields, tc.fieldsNamed...)
-			tc.kept, tc.fieldsNamed = nil, nil
+			result.methods = append(result.methods, tc.methodsNamed...)
+			tc.kept, tc.fieldsNamed, tc.methodsNamed = nil, nil, nil
 		}
 	}
 	warn := func(tc *checker) {
@@ -215,8 +217,9 @@ type checker struct {
 	failures  []failure    // the errors
 	skipped   map[int]bool // definitions and impls that use one with an error, by number, so nobody knows whether they have one too
 
-	kept        map[*symbol.Symbol]local // the local names of an entry module, see editor.go
-	fieldsNamed []fieldNamed
+	kept         map[*symbol.Symbol]local // the local names of an entry module, see editor.go
+	fieldsNamed  []fieldNamed
+	methodsNamed []methodNamed
 
 	usedMain   bool // main counts as something that can start a program, see checkMain
 	ignoreMain bool // it must not

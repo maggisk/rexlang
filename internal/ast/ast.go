@@ -249,6 +249,7 @@ type MatchArm struct {
 
 type TypeDecl struct {
 	Name         string
+	NameAt       diag.Span
 	Sym          *symbol.Symbol
 	Exported     bool
 	Opaque       bool
@@ -303,6 +304,7 @@ type RecordFieldUpdate struct {
 
 type CtorDef struct {
 	Name     string
+	NameAt   diag.Span
 	Sym      *symbol.Symbol
 	ArgTypes []TySyntax
 }
@@ -416,14 +418,16 @@ type TypeMember struct {
 func (t TypeMember) Decodes() bool { return t.Member == "decode" || t.Member == "decoder" }
 
 type Export struct {
-	Names []string
-	Line  int
+	Names   []string
+	NamesAt []diag.Span
+	Line    int
 }
 
 // Trait/impl declarations
 
 type TraitDecl struct {
 	Name     string
+	NameAt   diag.Span
 	Sym      *symbol.Symbol
 	Exported bool
 	Param    string
@@ -432,10 +436,11 @@ type TraitDecl struct {
 }
 
 type TraitMethod struct {
-	Name string
-	Sym  *symbol.Symbol
-	Type TySyntax
-	Line int
+	Name   string
+	NameAt diag.Span
+	Sym    *symbol.Symbol
+	Type   TySyntax
+	Line   int
 }
 
 type ImplDecl struct {
@@ -483,6 +488,7 @@ type TypeAnnotation struct {
 // The type is checked, but no Rex body exists.
 type ExternalDecl struct {
 	Name     string
+	NameAt   diag.Span
 	Sym      *symbol.Symbol
 	Type     TySyntax
 	Exported bool
@@ -493,6 +499,7 @@ type ExternalDecl struct {
 // in Foo.rex is about Foo.native.rex and Foo.browser.rex.
 type PlatformDecl struct {
 	Name     string
+	NameAt   diag.Span
 	Type     TySyntax
 	Exported bool
 	Line     int

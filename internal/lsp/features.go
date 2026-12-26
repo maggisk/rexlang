@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 	"unicode/utf16"
 
 	"github.com/maggisk/rexlang/internal/ast"
@@ -92,16 +91,22 @@ type named struct {
 }
 
 // names returns everything that the module of a file names, also where it is declared.
-func (f *file) names(m *resolve.Module) []named {
+func (f *file) names(m *resolve.Module) []named { return namesIn(f.result, m) }
+
+// namesIn returns everything that a module names, also where it is declared.
+func namesIn(r *compile.Result, m *resolve.Module) []named {
 	var all []named
 	for _, mention := range m.Mentions {
 		all = append(all, named{at: mention.At, sym: mention.Sym, module: mention.Module})
 	}
 	for _, s := range declared(m) {
-		all = append(all, named{at: declaredAt(m.Source, s), sym: s})
+		all = append(all, named{at: s.At, sym: s})
 	}
-	if f.result.Types != nil {
-		for _, field := range f.result.Types.FieldsNamed(m) {
+	if r.Types != nil {
+		for _, method := range r.Types.MethodsNamed(m) {
+			all = append(all, named{at: method.At, sym: method.Sym})
+		}
+		for _, field := range r.Types.FieldsNamed(m) {
 			all = append(all, named{at: field.At, field: &field})
 		}
 	}
@@ -163,56 +168,6 @@ func characters(text string, units int) int {
 		n++
 	}
 	return n
-}
-
-// declaredAt returns where the name of something stands in its declaration, in lines of its module.
-func declaredAt(m *modules.Module, s *symbol.Symbol) diag.Span {
-	if s.At.Line > 0 {
-		return s.At
-	}
-	source, first := m.Locate(s.Line)
-	lines := declaration(source, first)
-	find := func(behindEq bool) diag.Span {
-		for i, text := range lines {
-			text, _, _ = strings.Cut(text, "--")
-			from := 0
-			if behindEq {
-				before, _, ok := strings.Cut(text, "=")
-				if !ok {
-					continue
-				}
-				from, behindEq = len(before), false
-			}
-			if at := wordIn(text, s.Name, from); at >= 0 {
-				line, col := int32(s.Line+i), int32(len([]rune(text[:at]))+1)
-				return diag.Span{Line: line, Col: col, EndLine: line, EndCol: col + int32(len([]rune(s.Name)))}
-			}
-		}
-		return diag.Span{}
-	}
-	if s.Kind == symbol.Constructor {
-		if at := find(true); at.Line > 0 { // type Card = Card String
-			return at
-		}
-	}
-	return find(false)
-}
-
-// wordIn returns where a name stands in a text, from an index, or -1.
-func wordIn(text, name string, from int) int {
-	part := func(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
-	for {
-		i := strings.Index(text[from:], name)
-		if i < 0 {
-			return -1
-		}
-		start, end := from+i, from+i+len(name)
-		before, after := []rune(text[:start]), []rune(text[end:])
-		if (len(before) == 0 || !part(before[len(before)-1])) && (len(after) == 0 || !part(after[0])) {
-			return start
-		}
-		from = end
-	}
 }
 
 // declaration returns the lines of what starts at a line: up to the next one that starts in the first column.
@@ -320,11 +275,7 @@ var isExport = regexp.MustCompile(`^export\s*$`)
 
 // commentAbove returns the comment that stands above the declaration of something, with its signature in between.
 func commentAbove(m *modules.Module, s *symbol.Symbol) string {
-	line := s.Line
-	if s.At.Line > 0 {
-		line = int(s.At.Line)
-	}
-	source, line := m.Locate(line)
+	source, line := m.Locate(s.Line) // of the type, for a constructor
 	lines := strings.Split(source.Text, "\n")[:line-1]
 	above := func() string {
 		if len(lines) == 0 {
@@ -383,7 +334,7 @@ func (s *server) definition(f *file, pos diagPos) any {
 		if of = f.moduleOf(m, n.sym); of == nil {
 			return nil
 		}
-		at = declaredAt(of.Source, n.sym)
+		at = n.sym.At
 	}
 	source, where := placeIn(of.Source, at)
 	path := source.Path
@@ -449,10 +400,7 @@ func (s *server) libraryFile(name string) string {
 
 // same reports whether two places name the same thing.
 func (n *named) same(other named) bool {
-	if n.field != nil && other.field != nil {
-		return n.field.Of == other.field.Of && n.field.Name == other.field.Name
-	}
-	return n.field == nil && other.field == nil && n.sym == other.sym && n.module == other.module
+	return n.thing() == other.thing()
 }
 
 func (s *server) highlight(f *file, pos diagPos) any {
@@ -523,8 +471,7 @@ func (s *server) outline(f *file, _ diagPos) any {
 	}
 	// one adds something inside of something else, which takes one line
 	one := func(to *[]outlineItem, kind int, sym *symbol.Symbol) {
-		at := declaredAt(m.Source, sym)
-		if source, where := placeIn(m.Source, at); source.Path == f.path {
+		if source, where := placeIn(m.Source, sym.At); source.Path == f.path {
 			*to = append(*to, outlineItem{sym.Name, kind, where, where, nil})
 		}
 	}
@@ -540,17 +487,17 @@ func (s *server) outline(f *file, _ diagPos) any {
 		for _, c := range t.Ctors {
 			one(&ctors, anEnumMember, c.Sym)
 		}
-		add(&items, t.Name, kind, declaredAt(m.Source, t.Sym), t.Line, ctors...)
+		add(&items, t.Name, kind, t.NameAt, t.Line, ctors...)
 	}
 	for _, t := range m.Traits {
 		var methods []outlineItem
 		for _, method := range t.Methods {
 			one(&methods, aMethod, method.Sym)
 		}
-		add(&items, t.Name, anInterface, declaredAt(m.Source, t.Sym), t.Line, methods...)
+		add(&items, t.Name, anInterface, t.NameAt, t.Line, methods...)
 	}
 	for _, e := range m.Externals {
-		add(&items, e.Name, aFunction, declaredAt(m.Source, e.Sym), e.Line)
+		add(&items, e.Name, aFunction, e.NameAt, e.Line)
 	}
 	// lineAt is the place of something without a name: all of its first line
 	lineAt := func(line int) (string, diag.Span) {
@@ -585,17 +532,13 @@ func (s *server) outline(f *file, _ diagPos) any {
 // ---------------------------------------------------------------------------
 
 func (s *server) format(f *file, _ diagPos) any {
-	type edit struct {
-		Range   diagRange `json:"range"`
-		NewText string    `json:"newText"`
-	}
 	formatted, err := formatter.Format(f.text)
 	if err != nil || formatted == f.text {
-		return []edit{}
+		return []textEdit{}
 	}
 	lines := strings.Split(f.text, "\n")
 	last := lines[len(lines)-1]
-	return []edit{{diagRange{End: diagPos{len(lines) - 1, units(last, len([]rune(last)))}}, formatted}}
+	return []textEdit{{diagRange{End: diagPos{len(lines) - 1, units(last, len([]rune(last)))}}, formatted}}
 }
 
 // ---------------------------------------------------------------------------

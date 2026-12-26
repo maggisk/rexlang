@@ -29,6 +29,31 @@ func (tc *checker) noteField(at diag.Span, record types.Type, path ...string) {
 	}
 }
 
+// methodNamed is a place that names a method behind its type, as in Card:show.
+type methodNamed struct {
+	module *resolve.Module
+	at     diag.Span
+	sym    *symbol.Symbol
+}
+
+func (tc *checker) noteMethod(at diag.Span, s *symbol.Symbol) {
+	if tc.module.Source.Entry {
+		tc.methodsNamed = append(tc.methodsNamed, methodNamed{tc.module, at, s})
+	}
+}
+
+// MethodsNamed returns the places in a module that name a method behind its type. Which one that is, only the checker
+// finds out, so package resolve does not mention them.
+func (r *Result) MethodsNamed(m *resolve.Module) []resolve.Mention {
+	var mentions []resolve.Mention
+	for _, n := range r.methods {
+		if n.module == m {
+			mentions = append(mentions, resolve.Mention{At: n.at, Sym: n.sym})
+		}
+	}
+	return mentions
+}
+
 // notePath notes every part of the path in { model | user.name = "Ann" }.
 func (tc *checker) notePath(at diag.Span, record types.Type, path []string) {
 	if at.Line != at.EndLine || int(at.EndCol-at.Col) != utf8.RuneCountInString(strings.Join(path, ".")) {

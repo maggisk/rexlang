@@ -3,8 +3,10 @@ package resolve
 import (
 	"maps"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
+	"github.com/maggisk/rexlang/internal/ast"
 	"github.com/maggisk/rexlang/internal/diag"
 	"github.com/maggisk/rexlang/internal/symbol"
 )
@@ -30,6 +32,26 @@ func (r *resolver) mentionModule(at diag.Span, m *Module) {
 	if m != nil && at.Line > 0 && r.Source.Entry {
 		r.Mentions = append(r.Mentions, Mention{At: at, Module: m})
 	}
+}
+
+// mentionsInSplit corrects the mentions in a definition that the parser made of a pattern at top level, as in
+// a = let (_value, _) = 0pattern1 in _value for (a, b) = e. In the source, a stands where _value is.
+func mentionsInSplit(mentions []Mention, taken ast.LetPat, name *symbol.Symbol) []Mention {
+	value, ok := taken.InExpr.(ast.Var)
+	if whole, isVar := taken.Body.(ast.Var); !ok || !isVar || value.Name != ast.PatternValue || !strings.HasPrefix(whole.Name, ast.PatternPrefix) {
+		return mentions
+	}
+	var corrected []Mention
+	for _, m := range mentions {
+		switch {
+		case m.At == taken.At: // what the parser has added
+			continue
+		case m.Sym == value.Sym:
+			m.Sym = name
+		}
+		corrected = append(corrected, m)
+	}
+	return corrected
 }
 
 // startOf returns where a name stands that something begins with.
