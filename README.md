@@ -172,6 +172,8 @@ in call counter Get     -- 5
 
 `rex lsp` is a language server. It shows mistakes while you write, types and doc comments under the cursor, an outline of the file and other places with the same name. It goes to definitions, also in packages and the standard library, completes names, exports of a module (`List.`) and fields of a record (`model.`), and formats.
 
+VS Code: the extension in [editors/vscode](editors/vscode/README.md) has colours and starts the server.
+
 Neovim 0.11 or later, in `init.lua`:
 
 ```lua

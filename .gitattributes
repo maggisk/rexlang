@@ -1,0 +1,2 @@
+# GitHub takes .rex for REXX. It does not know Rex, and the colours of Elm fit best
+*.rex linguist-language=Elm linguist-detectable=false

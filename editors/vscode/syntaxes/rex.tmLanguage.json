@@ -1,0 +1,674 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Rex",
+  "scopeName": "source.rex",
+  "fileTypes": [
+    "rex"
+  ],
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#import"
+    },
+    {
+      "include": "#type-declaration"
+    },
+    {
+      "include": "#trait"
+    },
+    {
+      "include": "#impl"
+    },
+    {
+      "include": "#signature"
+    },
+    {
+      "include": "#signature-in-let"
+    },
+    {
+      "include": "#templates"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#definitions"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#braces"
+    },
+    {
+      "include": "#names"
+    },
+    {
+      "include": "#operators"
+    },
+    {
+      "include": "#punctuation"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.block.documentation.rex",
+          "begin": "^\\s*(--)(?=\\s*\\|)",
+          "end": "^(?!\\s*--)",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.definition.comment.rex"
+            }
+          }
+        },
+        {
+          "name": "comment.line.double-dash.rex",
+          "match": "(--).*$",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.comment.rex"
+            }
+          }
+        }
+      ]
+    },
+    "import": {
+      "comment": "It goes on in lines that are further to the right. In a test it is indented",
+      "begin": "^(\\s*)(import)(?![\\p{L}\\p{Nd}_])",
+      "end": "^(?!\\1\\s+\\S|\\s*$)",
+      "beginCaptures": {
+        "2": {
+          "name": "keyword.control.import.rex"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "name": "keyword.control.import.rex",
+          "match": "(?<![\\p{L}_])as(?![\\p{L}\\p{Nd}_])"
+        },
+        {
+          "begin": "\\(",
+          "end": "\\)",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.parens.begin.rex"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.parens.end.rex"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#comments"
+            },
+            {
+              "name": "entity.name.type.rex",
+              "match": "\\p{Lu}[\\p{L}\\p{Nd}_]*"
+            },
+            {
+              "name": "variable.other.rex",
+              "match": "(?!\\p{Lu})[\\p{L}_][\\p{L}\\p{Nd}_]*"
+            },
+            {
+              "include": "#punctuation"
+            }
+          ]
+        },
+        {
+          "match": "([\\p{L}_][\\p{L}\\p{Nd}_]*)(:)",
+          "captures": {
+            "1": {
+              "name": "entity.name.namespace.rex"
+            },
+            "2": {
+              "name": "punctuation.separator.namespace.rex"
+            }
+          }
+        },
+        {
+          "name": "entity.name.namespace.rex",
+          "match": "\\p{Lu}[\\p{L}\\p{Nd}_]*"
+        },
+        {
+          "include": "#punctuation"
+        }
+      ]
+    },
+    "type-declaration": {
+      "patterns": [
+        {
+          "begin": "^\\s*(?:(export)\\s+)?(type)\\s+(alias)\\s+(\\p{Lu}[\\p{L}\\p{Nd}_]*)?",
+          "end": "^(?=[^\\s})\\]])",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.modifier.rex"
+            },
+            "2": {
+              "name": "storage.type.rex"
+            },
+            "3": {
+              "name": "storage.type.rex"
+            },
+            "4": {
+              "name": "entity.name.type.rex"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#comments"
+            },
+            {
+              "include": "#field-types"
+            },
+            {
+              "include": "#types"
+            }
+          ]
+        },
+        {
+          "begin": "^\\s*(?:(export)\\s+)?(?:(opaque|external)\\s+)?(type)(?![\\p{L}\\p{Nd}_])\\s*(\\p{Lu}[\\p{L}\\p{Nd}_]*)?",
+          "end": "^(?=[^\\s})\\]])",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.modifier.rex"
+            },
+            "2": {
+              "name": "storage.modifier.rex"
+            },
+            "3": {
+              "name": "storage.type.rex"
+            },
+            "4": {
+              "name": "entity.name.type.rex"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#comments"
+            },
+            {
+              "include": "#field-types"
+            },
+            {
+              "match": "([=|])\\s*(\\p{Lu}[\\p{L}\\p{Nd}_]*)",
+              "captures": {
+                "1": {
+                  "name": "keyword.operator.rex"
+                },
+                "2": {
+                  "name": "variable.other.enummember.rex constant.other.constructor.rex"
+                }
+              }
+            },
+            {
+              "match": "^\\s*(\\p{Lu}[\\p{L}\\p{Nd}_]*)",
+              "captures": {
+                "1": {
+                  "name": "variable.other.enummember.rex constant.other.constructor.rex"
+                }
+              }
+            },
+            {
+              "include": "#types"
+            }
+          ]
+        }
+      ]
+    },
+    "field-types": {
+      "match": "((?!(?:let|rec|and|in|if|then|else|match|when|type|import|export|external|as|trait|impl|where|test|assert|alias|opaque|true|false)(?![\\p{L}\\p{Nd}_]))(?!\\p{Lu})[\\p{L}_][\\p{L}\\p{Nd}_]*)\\s*(:)(?!:)",
+      "captures": {
+        "1": {
+          "name": "variable.other.property.rex"
+        },
+        "2": {
+          "name": "punctuation.separator.colon.rex"
+        }
+      }
+    },
+    "trait": {
+      "match": "^\\s*(?:(export)\\s+)?(trait)\\s+(\\p{Lu}[\\p{L}\\p{Nd}_]*)\\s+((?!\\p{Lu})[\\p{L}_][\\p{L}\\p{Nd}_]*)\\s+(where)(?![\\p{L}\\p{Nd}_])",
+      "captures": {
+        "1": {
+          "name": "storage.modifier.rex"
+        },
+        "2": {
+          "name": "storage.type.rex"
+        },
+        "3": {
+          "name": "entity.name.type.rex"
+        },
+        "4": {
+          "name": "entity.name.type.parameter.rex"
+        },
+        "5": {
+          "name": "keyword.other.where.rex"
+        }
+      }
+    },
+    "impl": {
+      "begin": "^\\s*(impl)(?![\\p{L}\\p{Nd}_])",
+      "end": "(?<![\\p{L}_])(where)(?![\\p{L}\\p{Nd}_])|^(?=\\S)",
+      "beginCaptures": {
+        "1": {
+          "name": "storage.type.rex"
+        }
+      },
+      "endCaptures": {
+        "1": {
+          "name": "keyword.other.where.rex"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#types"
+        }
+      ]
+    },
+    "signature": {
+      "comment": "It goes on in lines that are further to the right than its own",
+      "begin": "^(\\s*)(?:(export)\\s+)?(?:(external|platform)\\s+)?((?!(?:let|rec|and|in|if|then|else|match|when|type|import|export|external|as|trait|impl|where|test|assert|alias|opaque|true|false)(?![\\p{L}\\p{Nd}_]))(?!\\p{Lu})[\\p{L}_][\\p{L}\\p{Nd}_]*)\\s*(:)(?!:)",
+      "end": "^(?!\\1\\s+\\S|\\s*$)",
+      "beginCaptures": {
+        "2": {
+          "name": "storage.modifier.rex"
+        },
+        "3": {
+          "name": "storage.modifier.rex"
+        },
+        "4": {
+          "name": "entity.name.function.rex"
+        },
+        "5": {
+          "name": "punctuation.separator.colon.rex"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#types"
+        }
+      ]
+    },
+    "signature-in-let": {
+      "comment": "let name : Type",
+      "begin": "(?<![\\p{L}_])(let)\\s+((?!(?:let|rec|and|in|if|then|else|match|when|type|import|export|external|as|trait|impl|where|test|assert|alias|opaque|true|false)(?![\\p{L}\\p{Nd}_]))(?!\\p{Lu})[\\p{L}_][\\p{L}\\p{Nd}_]*)\\s*(:)(?!:)",
+      "end": "$|(?==(?!>))",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.rex"
+        },
+        "2": {
+          "name": "entity.name.function.rex"
+        },
+        "3": {
+          "name": "punctuation.separator.colon.rex"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#types"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "match": "(\\p{Lu}[\\p{L}\\p{Nd}_]*)(\\.)(?=\\p{Lu}[\\p{L}\\p{Nd}_]*)",
+          "captures": {
+            "1": {
+              "name": "entity.name.namespace.rex"
+            },
+            "2": {
+              "name": "punctuation.accessor.rex"
+            }
+          }
+        },
+        {
+          "name": "entity.name.type.rex",
+          "match": "\\p{Lu}[\\p{L}\\p{Nd}_]*"
+        },
+        {
+          "name": "entity.name.type.parameter.rex",
+          "match": "(?!(?:let|rec|and|in|if|then|else|match|when|type|import|export|external|as|trait|impl|where|test|assert|alias|opaque|true|false)(?![\\p{L}\\p{Nd}_]))(?!\\p{Lu})[\\p{L}_][\\p{L}\\p{Nd}_]*"
+        },
+        {
+          "include": "#operators"
+        },
+        {
+          "include": "#punctuation"
+        }
+      ]
+    },
+    "interpolation": {
+      "begin": "\\$\\{",
+      "end": "\\}",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.template-expression.begin.rex"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.template-expression.end.rex"
+        }
+      },
+      "name": "meta.interpolation.rex",
+      "contentName": "meta.embedded.expression.rex source.rex",
+      "patterns": [
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.triple.rex",
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.rex"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.rex"
+            }
+          },
+          "patterns": [
+            {
+              "name": "constant.character.escape.rex",
+              "match": "\\\\(?:[nrt\\\\\"$]|u\\{[0-9A-Fa-f]{1,6}\\})"
+            },
+            {
+              "name": "invalid.illegal.escape.rex",
+              "match": "\\\\."
+            },
+            {
+              "include": "#interpolation"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.rex",
+          "begin": "\"",
+          "end": "\"|$",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.rex"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.rex"
+            }
+          },
+          "patterns": [
+            {
+              "name": "constant.character.escape.rex",
+              "match": "\\\\(?:[nrt\\\\\"$]|u\\{[0-9A-Fa-f]{1,6}\\})"
+            },
+            {
+              "name": "invalid.illegal.escape.rex",
+              "match": "\\\\."
+            },
+            {
+              "include": "#interpolation"
+            }
+          ]
+        }
+      ]
+    },
+    "templates": {
+      "name": "string.quoted.other.template.rex",
+      "begin": "(?<![\\p{L}_])((?!(?:let|rec|and|in|if|then|else|match|when|type|import|export|external|as|trait|impl|where|test|assert|alias|opaque|true|false)(?![\\p{L}\\p{Nd}_]))(?!\\p{Lu})[\\p{L}_][\\p{L}\\p{Nd}_]*)(`)",
+      "end": "`",
+      "beginCaptures": {
+        "1": {
+          "name": "entity.name.function.tag.rex"
+        },
+        "2": {
+          "name": "punctuation.definition.string.begin.rex"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.rex"
+        }
+      },
+      "patterns": [
+        {
+          "name": "constant.character.escape.rex",
+          "match": "\\\\(?:[nrt\\\\`$]|u\\{[0-9A-Fa-f]{1,6}\\})"
+        },
+        {
+          "name": "invalid.illegal.escape.rex",
+          "match": "\\\\."
+        },
+        {
+          "include": "#interpolation"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.integer.rex",
+          "match": "0(?:[xX][0-9A-Fa-f_]+|[oO][0-7_]+|[bB][01_]+)"
+        },
+        {
+          "name": "constant.numeric.float.rex",
+          "match": "\\p{Nd}[\\p{Nd}_]*(?:\\.[\\p{Nd}_]*(?:[eE][+-]?\\p{Nd}[\\p{Nd}_]*)?|[eE][+-]?\\p{Nd}[\\p{Nd}_]*)"
+        },
+        {
+          "name": "constant.numeric.integer.rex",
+          "match": "\\p{Nd}[\\p{Nd}_]*"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "constant.language.boolean.rex",
+          "match": "(?<![\\p{L}_])(?:true|false)(?![\\p{L}\\p{Nd}_])"
+        },
+        {
+          "match": "(?<![\\p{L}_])(?:let|rec|and)\\s+((?!(?:let|rec|and|in|if|then|else|match|when|type|import|export|external|as|trait|impl|where|test|assert|alias|opaque|true|false)(?![\\p{L}\\p{Nd}_]))(?!\\p{Lu})[\\p{L}_][\\p{L}\\p{Nd}_]*)(?=\\s+[^=]*=(?![=>]))",
+          "captures": {
+            "0": {
+              "patterns": [
+                {
+                  "name": "keyword.control.rex",
+                  "match": "(?<![\\p{L}_])(?:let|rec|and)(?![\\p{L}\\p{Nd}_])"
+                },
+                {
+                  "name": "entity.name.function.rex",
+                  "match": "(?!\\p{Lu})[\\p{L}_][\\p{L}\\p{Nd}_]*"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "keyword.control.rex",
+          "match": "(?<![\\p{L}_])(?:if|then|else|match|when|let|rec|and|in)(?![\\p{L}\\p{Nd}_])"
+        },
+        {
+          "name": "storage.type.rex",
+          "match": "(?<![\\p{L}_])(?:type|alias|trait|impl)(?![\\p{L}\\p{Nd}_])"
+        },
+        {
+          "name": "storage.modifier.rex",
+          "match": "(?<![\\p{L}_])(?:export|external|opaque)(?![\\p{L}\\p{Nd}_])"
+        },
+        {
+          "name": "keyword.control.import.rex",
+          "match": "(?<![\\p{L}_])(?:import|as)(?![\\p{L}\\p{Nd}_])"
+        },
+        {
+          "name": "keyword.other.rex",
+          "match": "(?<![\\p{L}_])(?:where|test|assert)(?![\\p{L}\\p{Nd}_])"
+        }
+      ]
+    },
+    "definitions": {
+      "patterns": [
+        {
+          "match": "^(?:(export)\\s+)?((?!(?:let|rec|and|in|if|then|else|match|when|type|import|export|external|as|trait|impl|where|test|assert|alias|opaque|true|false)(?![\\p{L}\\p{Nd}_]))(?!\\p{Lu})[\\p{L}_][\\p{L}\\p{Nd}_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.modifier.rex"
+            },
+            "2": {
+              "name": "entity.name.function.rex"
+            }
+          }
+        },
+        {
+          "comment": "A function in a let: a name, parameters and =",
+          "match": "^\\s+((?!(?:let|rec|and|in|if|then|else|match|when|type|import|export|external|as|trait|impl|where|test|assert|alias|opaque|true|false)(?![\\p{L}\\p{Nd}_]))(?!\\p{Lu})[\\p{L}_][\\p{L}\\p{Nd}_]*)(?=\\s+[\\p{L}_(][^={}\"\\\\]*\\s=(?![=>]))",
+          "captures": {
+            "1": {
+              "name": "entity.name.function.rex"
+            }
+          }
+        }
+      ]
+    },
+    "braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.braces.begin.rex"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.braces.end.rex"
+        }
+      },
+      "patterns": [
+        {
+          "match": "(?<![\\p{L}_])((?!(?:let|rec|and|in|if|then|else|match|when|type|import|export|external|as|trait|impl|where|test|assert|alias|opaque|true|false)(?![\\p{L}\\p{Nd}_]))(?!\\p{Lu})[\\p{L}_][\\p{L}\\p{Nd}_]*)(?=(?:\\.(?!\\p{Lu})[\\p{L}_][\\p{L}\\p{Nd}_]*)*\\s*=(?![=>]))",
+          "captures": {
+            "1": {
+              "name": "variable.other.property.rex"
+            }
+          }
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "names": {
+      "patterns": [
+        {
+          "match": "(\\p{Lu}[\\p{L}\\p{Nd}_]*)(\\.)((?!\\p{Lu})[\\p{L}_][\\p{L}\\p{Nd}_]*)",
+          "captures": {
+            "1": {
+              "name": "entity.name.namespace.rex"
+            },
+            "2": {
+              "name": "punctuation.accessor.rex"
+            },
+            "3": {
+              "name": "entity.name.function.rex"
+            }
+          }
+        },
+        {
+          "match": "(\\p{Lu}[\\p{L}\\p{Nd}_]*)(\\.)(?=\\p{Lu}[\\p{L}\\p{Nd}_]*)",
+          "captures": {
+            "1": {
+              "name": "entity.name.namespace.rex"
+            },
+            "2": {
+              "name": "punctuation.accessor.rex"
+            }
+          }
+        },
+        {
+          "match": "(\\p{Lu}[\\p{L}\\p{Nd}_]*)(:)((?!\\p{Lu})[\\p{L}_][\\p{L}\\p{Nd}_]*)",
+          "captures": {
+            "1": {
+              "name": "entity.name.type.rex"
+            },
+            "2": {
+              "name": "punctuation.accessor.rex"
+            },
+            "3": {
+              "name": "entity.name.function.rex"
+            }
+          }
+        },
+        {
+          "match": "(?<=[\\p{L}\\p{Nd}_)])(\\.)((?!\\p{Lu})[\\p{L}_][\\p{L}\\p{Nd}_]*)",
+          "captures": {
+            "1": {
+              "name": "punctuation.accessor.rex"
+            },
+            "2": {
+              "name": "variable.other.property.rex"
+            }
+          }
+        },
+        {
+          "name": "variable.other.enummember.rex constant.other.constructor.rex",
+          "match": "\\p{Lu}[\\p{L}\\p{Nd}_]*"
+        },
+        {
+          "name": "support.function.rex",
+          "match": "(?:error|todo|not)(?![\\p{L}\\p{Nd}_])"
+        },
+        {
+          "name": "variable.other.rex",
+          "match": "(?!\\p{Lu})[\\p{L}_][\\p{L}\\p{Nd}_]*"
+        }
+      ]
+    },
+    "operators": {
+      "name": "keyword.operator.rex",
+      "match": "\\|>|->|=>|::|\\+\\+|&&|\\|\\||==|!=|<=|>=|<-|[-+*/%<>=|\\\\]"
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "name": "punctuation.separator.rex",
+          "match": ","
+        },
+        {
+          "name": "punctuation.accessor.rex",
+          "match": "[:.]"
+        },
+        {
+          "name": "punctuation.section.rex",
+          "match": "[()\\[\\]{}]"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "comments": { "lineComment": "--" },
+  "brackets": [["{", "}"], ["[", "]"], ["(", ")"]],
+  "autoClosingPairs": [
+    { "open": "{", "close": "}" },
+    { "open": "[", "close": "]" },
+    { "open": "(", "close": ")" },
+    { "open": "\"", "close": "\"", "notIn": ["string", "comment"] },
+    { "open": "\"\"\"", "close": "\"\"\"", "notIn": ["string", "comment"] },
+    { "open": "`", "close": "`", "notIn": ["string", "comment"] }
+  ],
+  "surroundingPairs": [["{", "}"], ["[", "]"], ["(", ")"], ["\"", "\""], ["`", "`"]],
+  "wordPattern": { "pattern": "[\\p{L}_][\\p{L}\\p{Nd}_]*|\\p{Nd}[\\p{Nd}_]*(?:\\.\\p{Nd}+)?", "flags": "u" },
+  "folding": { "offSide": true },
+  "onEnterRules": [
+    { "beforeText": "^\\s*--(?:\\s.*)?$", "afterText": "\\S", "action": { "indent": "none", "appendText": "-- " } },
+    { "beforeText": "^(?!\\s*--).*(?:=|->|\\b(?:then|else|where|let|rec))\\s*$", "action": { "indent": "indent" } }
+  ]
+}

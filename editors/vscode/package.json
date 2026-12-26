@@ -1,0 +1,66 @@
+{
+  "name": "rexlang",
+  "displayName": "Rex",
+  "description": "The Rex language: colours, mistakes while you write, types, go to definition, completion and formatting",
+  "version": "0.1.0",
+  "publisher": "maggisk",
+  "private": true,
+  "license": "BSD-3-Clause",
+  "repository": { "type": "git", "url": "https://github.com/maggisk/rexlang.git", "directory": "editors/vscode" },
+  "engines": { "vscode": "^1.91.0" },
+  "categories": ["Programming Languages", "Formatters"],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "rex",
+        "aliases": ["Rex"],
+        "extensions": [".rex"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "rex",
+        "scopeName": "source.rex",
+        "path": "./syntaxes/rex.tmLanguage.json",
+        "embeddedLanguages": { "meta.embedded.expression.rex": "rex" }
+      }
+    ],
+    "configuration": {
+      "title": "Rex",
+      "properties": {
+        "rex.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "The path of the `rex` command. If this is empty, it is looked for on the `PATH` and where `go install` puts it."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[rex]": { "editor.tabSize": 4, "editor.insertSpaces": true, "editor.detectIndentation": false }
+    },
+    "commands": [{ "command": "rex.restart", "title": "Restart Language Server", "category": "Rex" }]
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "The setting rex.path of the workspace does not count, because it names a program to run.",
+      "restrictedConfigurations": ["rex.path"]
+    },
+    "virtualWorkspaces": { "supported": "limited", "description": "Only colours, because rex reads files from the disk." }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "build": "esbuild src/extension.js --bundle --platform=node --target=node20 --external:vscode --minify --outfile=dist/extension.js",
+    "vscode:prepublish": "npm run build",
+    "package": "npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out rexlang.vsix"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "vscode-languageclient": "12.0.0",
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.4.1"
+  }
+}
