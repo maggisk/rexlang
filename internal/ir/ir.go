@@ -142,6 +142,8 @@ type Callee struct {
 	Dicts []*symbol.Symbol
 	// Params is how many arguments it takes apart from those.
 	Params int
+	// At is where error or todo is used, see lowerer.place. It is "" for everything else.
+	At string
 	// Waits says that it may wait for a message once it has all of them, see Waiting.
 	Waits bool
 }
@@ -207,6 +209,7 @@ type CBinop struct {
 	Right Atom
 	Ty    types.Type // of the result
 	Num   *symbol.Symbol
+	At    string // where it is, for a Div or Mod that fails, see lowerer.place
 }
 
 // CUnaryMinus negates a numeric atom. Num is as in a CBinop.
@@ -303,10 +306,13 @@ type CStringInterp struct {
 // takes several steps is a chain of lets.
 type CBlock struct{ Body Expr }
 
-// CAssert checks that an expression is true, panicking with where it is if not.
+// CAssert checks that an expression is true, panicking with where it is if not. If it compares two values, Values can
+// have both as texts, for the message. Then this is only reached if it is false. AreTexts says that the values are Strings.
 type CAssert struct {
-	Expr Atom
-	At   string // "line 3", or "line 3 of src/Text.rex"
+	Expr     Atom
+	At       string // "line 3", or "line 3 of src/Text.rex"
+	Values   []Atom
+	AreTexts bool
 }
 
 // CPosition is the number of the constructor that a value is made with: 0 for the first one of its

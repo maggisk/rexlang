@@ -513,7 +513,15 @@ func (g *jsGen) emitCExpr(c ir.CExpr, to jsDest) {
 		g.indent--
 		g.w("}")
 	case ir.CAssert:
-		g.w("$assert(%s, %s);", g.atom(c.Expr), jsString(c.At))
+		values := ""
+		for _, value := range c.Values {
+			text := g.atom(value)
+			if c.AreTexts {
+				text = "$quoted(" + text + ")"
+			}
+			values += ", " + text
+		}
+		g.w("$assert(%s, %s%s);", g.atom(c.Expr), jsString(c.At), values)
 		g.result("undefined", to)
 	default:
 		if to.isReturn {
@@ -673,6 +681,9 @@ func (g *jsGen) callStr(c ir.Callee, args []string) string {
 	if name == "" {
 		return args[0]
 	}
+	if c.At != "" {
+		args = append(args, jsString(c.At))
+	}
 	call := fmt.Sprintf("%s(%s)", name, strings.Join(slices.Concat(g.dictNames(c.Dicts), args), ", "))
 	if g.returnsUnit[c.Sym] {
 		return "(void " + call + ")"
@@ -702,7 +713,7 @@ func (g *jsGen) function(c ir.Callee) string {
 
 // partial returns a known function with some of its arguments as a function value.
 func (g *jsGen) partial(c ir.Callee, args []string) string {
-	if c.Params == 1 && len(c.Dicts) == 0 && c.Of == nil && g.ctors[c.Sym] == nil && !g.returnsUnit[c.Sym] {
+	if c.Params == 1 && len(c.Dicts) == 0 && c.Of == nil && c.At == "" && g.ctors[c.Sym] == nil && !g.returnsUnit[c.Sym] {
 		if name := g.function(c); c.Waits {
 			return "$fn(" + name + ")"
 		} else if name != "" {
@@ -798,7 +809,11 @@ func (g *jsGen) binop(c ir.CBinop) string {
 	}
 	arithmetic := func(op, method string) string {
 		if c.Num != nil {
-			return fmt.Sprintf("%s.%s(%s, %s)", g.dict(c.Num), method, left, right)
+			operands := []string{left, right}
+			if c.Op == "Div" {
+				operands = append(operands, jsString(c.At))
+			}
+			return fmt.Sprintf("%s.%s(%s)", g.dict(c.Num), method, strings.Join(operands, ", "))
 		}
 		return plain(op)
 	}
@@ -816,12 +831,12 @@ func (g *jsGen) binop(c ir.CBinop) string {
 		case isNotZero(c.Right):
 			return fmt.Sprintf("Math.trunc(%s / %s)", left, right)
 		}
-		return fmt.Sprintf("$div(%s, %s)", left, right)
+		return fmt.Sprintf("$div(%s, %s, %s)", left, right, jsString(c.At))
 	case "Mod":
 		if isNotZero(c.Right) {
 			return plain("%")
 		}
-		return fmt.Sprintf("$mod(%s, %s)", left, right)
+		return fmt.Sprintf("$mod(%s, %s, %s)", left, right, jsString(c.At))
 	case "Eq":
 		return plain("===")
 	case "Neq":

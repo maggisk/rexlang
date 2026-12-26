@@ -742,8 +742,8 @@ main _ =
 // A program with a todo only runs while it is being written, and then it says what is missing.
 func TestJSTodoAndError(t *testing.T) {
 	for code, want := range map[string]string{
-		`main _ = todo "the rest"`:    "TODO: the rest",
-		`main _ = error "no such id"`: "error: no such id",
+		`main _ = todo "the rest"`:    "TODO: the rest (line 1)",
+		`main _ = error "no such id"`: "error: no such id (line 1)",
 	} {
 		if exit, out := runJS(t, code+"\n"); exit != 1 || out != want+"\n" {
 			t.Errorf("%s: want %q, got exit code %d and %s", code, want, exit, out)

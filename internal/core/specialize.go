@@ -261,6 +261,8 @@ func (s *specializer) change(expr Expr) {
 					e.Shows[i] = nil // a text stands there as it is
 				}
 			}
+		case *Assert:
+			e.Show = s.proof(e.Show)
 		}
 		return true
 	})

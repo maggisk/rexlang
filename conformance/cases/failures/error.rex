@@ -1,7 +1,7 @@
 -- expect:
 --   before
 -- fails:
---   error: boom
+--   error: boom (line 12)
 
 import Std:IO (println)
 

@@ -115,6 +115,15 @@ func (l *lowerer) at(line int) string {
 	return fmt.Sprintf("line %d of %s", n, file.Name)
 }
 
+// place says where something that can fail while the program runs is. It is "" in the standard library: what
+// matters there is who called it, unless this is the module that is run or tested.
+func (l *lowerer) place(at diag.Span) string {
+	if l.source.ID.Package == symbol.StdPackage && l.source != l.entry || at.Line == 0 {
+		return ""
+	}
+	return l.at(int(at.Line))
+}
+
 // fresh returns a new variable that the source does not have.
 func (l *lowerer) fresh(name string) *symbol.Symbol { return symbol.NewLocal("_"+name, diag.Span{}) }
 
@@ -306,6 +315,9 @@ func (l *lowerer) callee(v *core.Var) (Callee, bool) {
 		return Callee{}, false
 	}
 	c := Callee{Sym: v.Sym, Types: v.Types, Params: n}
+	if v.Sym == symbol.Error || v.Sym == symbol.Todo {
+		c.At = l.place(v.At)
+	}
 	evidence := v.Evidence
 	if isFromInt(v.Sym) {
 		c.Of, evidence = l.dicts.of(evidence[0], l), nil
@@ -531,7 +543,11 @@ func (l *lowerer) expr(expr core.Expr) Expr {
 				if e.NaNLast {
 					return l.nanLast(e.Op, left, right)
 				}
-				return EComplex{C: CBinop{Op: e.Op, Left: left, Right: right, Ty: e.Ty, Num: l.number(e.Evidence)}}
+				op := CBinop{Op: e.Op, Left: left, Right: right, Ty: e.Ty, Num: l.number(e.Evidence)}
+				if e.Op == "Div" || e.Op == "Mod" {
+					op.At = l.place(e.At)
+				}
+				return EComplex{C: op}
 			})
 		})
 	case *core.Negate:
@@ -581,6 +597,9 @@ func (l *lowerer) expr(expr core.Expr) Expr {
 		})
 
 	case *core.Assert:
+		if e.Show != nil {
+			return l.assertion(e, e.Expr.(*core.Binary))
+		}
 		return l.atom(e.Expr, func(a Atom) Expr { return EComplex{C: CAssert{Expr: a, At: l.at(int(e.At.Line))}} })
 	case *core.Position:
 		return l.atom(e.Value, func(a Atom) Expr { return EComplex{C: CPosition{Value: a}} })
@@ -588,6 +607,35 @@ func (l *lowerer) expr(expr core.Expr) Expr {
 		return l.atoms([]core.Expr{e.Left, e.Right}, func(a []Atom) Expr { return EComplex{C: CSameCtor{Left: a[0], Right: a[1]}} })
 	}
 	panic(fmt.Sprintf("unknown expression %T", expr))
+}
+
+// assertion lowers an assert that compares two values, and shows them if it fails:
+//
+//	let left = a in let right = b in if left == right then () else assert(false, show left, show right)
+func (l *lowerer) assertion(e *core.Assert, b *core.Binary) Expr {
+	named := func(name string, value core.Expr, k func(core.Expr) Expr) Expr {
+		s, node := l.fresh(name), core.Node{Ty: value.Type(), At: value.Place()}
+		return bind(l.expr(value), ELet{Sym: s, Scheme: types.Scheme{Ty: node.Ty}, Body: k(&core.Var{Node: node, Sym: s})})
+	}
+	return named("left", b.Left, func(left core.Expr) Expr {
+		return named("right", b.Right, func(right core.Expr) Expr {
+			compared := *b
+			compared.Left, compared.Right = left, right
+			return l.atom(&compared, func(is Atom) Expr {
+				areTexts := core.Equal(left.Type(), types.TString)
+				texts := []core.Expr{left, right}
+				for i, value := range texts {
+					if !areTexts {
+						texts[i] = applied(l.methodFor(e.Show, value.Type(), value.Place()), value)
+					}
+				}
+				failed := l.atoms(texts, func(values []Atom) Expr {
+					return EComplex{C: CAssert{Expr: is, At: l.at(int(e.At.Line)), Values: values, AreTexts: areTexts}}
+				})
+				return EComplex{C: CIf{Cond: is, Then: EAtom{A: AUnit{}}, Else: failed, Ty: types.TUnit}}
+			})
+		})
+	})
 }
 
 // methodFor returns the only method of a trait, for the type that evidence proves it for.

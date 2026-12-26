@@ -1,7 +1,7 @@
 -- expect:
 --   start
 -- fails:
---   error: modulo by zero
+--   error: modulo by zero (line 9)
 
 import Std:IO (println)
 

@@ -177,10 +177,12 @@ type (
 		Parts []Expr
 		Shows []Evidence
 	}
-	// Assert stops the program if an expression is false. Its own type is ().
+	// Assert stops the program if an expression is false. Its own type is (). If Show is set, Expr is a
+	// Binary that compares, and Show proves Show for the type of its operands: the message has their values.
 	Assert struct {
 		Node
 		Expr Expr
+		Show Evidence
 	}
 
 	// Position is the number of the constructor that a value is made with: 0 for the first
@@ -213,6 +215,9 @@ func ComparesDirectly(op string, ty types.Type) bool {
 
 // Orders reports whether an operator says which of two values comes first: Lt, Gt, Leq or Geq.
 func Orders(op string) bool { return op == "Lt" || op == "Gt" || op == "Leq" || op == "Geq" }
+
+// Compares reports whether an operator compares two values: Eq, Neq, or one that orders.
+func Compares(op string) bool { return op == "Eq" || op == "Neq" || Orders(op) }
 
 type Arm struct {
 	Pat  Pattern

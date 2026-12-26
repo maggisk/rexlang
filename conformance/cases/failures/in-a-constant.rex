@@ -2,7 +2,7 @@
 -- expect:
 --   first
 -- fails:
---   error: second
+--   error: second (line 11)
 
 import Std:IO (println)
 

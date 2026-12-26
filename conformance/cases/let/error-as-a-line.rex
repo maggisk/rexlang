@@ -2,7 +2,7 @@
 -- expect:
 --   before
 -- fails:
---   error: stop
+--   error: stop (line 13)
 
 import Std:IO (println)
 

@@ -23,16 +23,25 @@ function $oneByOne(n, f, given = null) {
 
 // A failure is an exception that has the line to print as its message. Whatever else is thrown comes from
 // a companion file, or from JavaScript itself.
-function $failure(line, byZero) { return Object.assign(new Error(line), {isRexFailure: true, byZero}); }
-function $fail(line, byZero) { throw $failure(line, byZero); }
-function $error(msg) { $fail("error: " + msg); }
-function $todo(msg) { $fail("TODO: " + msg); }
-function $assert(is, at) { if (is !== true) $fail("assert failed at " + at); } // a companion can return undefined
+function $failure(line, at, byZero) { return Object.assign(new Error(line), {isRexFailure: true, at, byZero}); }
+function $fail(line, at, byZero) { throw $failure(line, at, byZero); }
+function $error(msg, at) { $fail("error: " + msg, at); }
+function $todo(msg, at) { $fail("TODO: " + msg, at); }
+function $assert(is, at, left, right) { // left and right are the values that it compares, if they are known
+  if (is === true) return; // a companion can return undefined
+  $fail("assert failed at " + at + (left === undefined ? "" : "\n    left:  " + left + "\n    right: " + right));
+}
+
+// $quoted returns a text for a message, so that one can see where it ends and what is in it.
+function $quoted(text) {
+  const as = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t"};
+  return '"' + text.replace(/[\\"\n\r\t]/g, (c) => as[c]) + '"';
+}
 
 // $describe returns what to print about an exception.
 function $describe(e) {
   const text = String(e?.isRexFailure ? e.message : e), stack = e?.stack;
-  if (e?.isRexFailure) return text;
+  if (e?.isRexFailure) return e.at ? text + " (" + e.at + ")" : text;
   if (/^(RangeError: Maximum call stack|InternalError: too much recursion)/.test(text)) return "error: the recursion is too deep";
   return !stack || stack.startsWith(text) ? stack || text : text + "\n" + stack;
 }
@@ -134,8 +143,8 @@ function $lessByPoints(a, b) {
   const x = a.charCodeAt(i), y = b.charCodeAt(i), isHalf = (c) => c >= 0xd800 && c < 0xe000;
   return isHalf(x) === isHalf(y) ? x < y : isHalf(y);
 }
-function $div(a, b) { return b === 0 ? $fail("error: division by zero", "DivisionByZero") : Math.trunc(a / b); }
-function $mod(a, b) { return b === 0 ? $fail("error: modulo by zero", "ModuloByZero") : a % b; }
+function $div(a, b, at) { return b === 0 ? $fail("error: division by zero", at, "DivisionByZero") : Math.trunc(a / b); }
+function $mod(a, b, at) { return b === 0 ? $fail("error: modulo by zero", at, "ModuloByZero") : a % b; }
 
 // $program runs main in a program without actors. It returns the exit code. isAlone says that nobody else has called it.
 function $program(main, isAlone) {

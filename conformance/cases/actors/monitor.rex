@@ -11,7 +11,7 @@
 --   [a message, ended]
 --   [first, second]
 -- logs:
---   in an actor: error: boom
+--   in an actor: error: boom (line 79)
 
 import Std:IO (println)
 import Std:Process (Pid, spawn, receive, receiveTimeout, send, call, monitor)

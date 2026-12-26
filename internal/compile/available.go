@@ -195,6 +195,8 @@ func mention(body core.Expr, s *symbol.Symbol, impl *core.Impl) int {
 			isIt = uses(e.Evidence)
 		case *core.Interp:
 			isIt = slices.ContainsFunc(e.Shows, uses)
+		case *core.Assert:
+			isIt = uses(e.Show)
 		}
 		if isIt && line == 0 {
 			line = int(e.Place().Line)

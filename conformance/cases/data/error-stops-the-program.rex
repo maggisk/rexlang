@@ -1,7 +1,7 @@
 -- expect:
 --   before
 -- fails:
---   error: out of cheese
+--   error: out of cheese (line 11)
 
 import Std:IO (println)
 

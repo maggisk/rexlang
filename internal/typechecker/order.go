@@ -87,6 +87,10 @@ func (p *program) mentionedBy(b *core.Binding) *mentioned {
 					method(p.source.Prelude.ShowMethod, show)
 				}
 			}
+		case *core.Assert:
+			if e.Show != nil {
+				method(p.source.Prelude.ShowMethod, e.Show)
+			}
 		case *core.Binary:
 			if s := p.source.Prelude.MethodOf(core.TraitOf(e.Evidence)); s != nil && !core.ComparesDirectly(e.Op, e.Left.Type()) {
 				method(s, e.Evidence)

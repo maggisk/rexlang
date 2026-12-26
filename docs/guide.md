@@ -701,6 +701,14 @@ test "double works" =
 
 A test has the same kinds of lines as a `let`: `let name = e` for a definition, and others only do something, such as `assert` or `println`. A comparison without `assert` is an error, because nothing would check it.
 
+If an `assert` compares two values and that is false, the message shows both:
+
+```text
+FAIL: double works — assert failed at line 4
+    left:  10
+    right: 11
+```
+
 Run with `rex test` (no `main` required):
 
 ```bash
@@ -913,7 +921,7 @@ What the type system catches today:
 - One actor used with two types of messages
 - A trait method for which nothing says which impl to use
 
-What can still fail at runtime (each prints one line, such as `error: division by zero`, and a program ends with exit code 1):
+What can still fail at runtime (each prints one line, which also says where if that is in your own code, such as `error: division by zero (line 3)`, and a program ends with exit code 1):
 
 - **`error`** — stops what is running, with a text of your own
 - **`todo`** — development placeholder. The compiler warns, and `rex build` and `rex test` reject it

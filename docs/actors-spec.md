@@ -41,15 +41,15 @@ main _ =
    program for the browser that runs in Node.js ends like a native one, unless there is a `document`.
 2. If `main` or a constant fails, the program ends with exit code 1. In a browser, actors are stopped then too, and callbacks of
    events (`jsCallback`) do nothing any more.
-3. These are **failures**. Each prints one line on stderr, without a stack trace. (It only becomes more if the text of an `error` has line breaks.)
+3. These are **failures**. Each prints one line on stderr, without a stack trace. It says where in the source that was, with the name of the file if it is another one than that of `main`. For a failure in the standard library, and for those that a companion file makes (`rex_fail`), it does not. (It only becomes more than a line if the text of an `error` has line breaks, and for an `assert` in a test that compares two values: two more lines show them.)
 
    | | Line |
    |---|---|
-   | `error "boom"` | `error: boom` |
-   | `todo "later"` | `TODO: later` |
+   | `error "boom"` | `error: boom (line 3)`, in another file `error: boom (line 3 of src/Text.rex)` |
+   | `todo "later"` | `TODO: later (line 3)` |
    | `assert` with `false` | `assert failed at line 3`, in another file than that of `main` `assert failed at line 3 of src/Text.rex` |
-   | `n / 0` with Ints | `error: division by zero` |
-   | `n % 0` | `error: modulo by zero` |
+   | `n / 0` with Ints | `error: division by zero (line 3)` |
+   | `n % 0` | `error: modulo by zero (line 3)` |
    | `receive` with the pid of somebody else (9) | `error: receive got the pid of another actor. Only an actor itself can take messages out of its mailbox` |
    | `call` without an answer (12) | `error: call got no answer, because the actor has ended` |
    | `main` waits for ever (14) | `error: call waits for an answer that cannot come, because everything else waits too` |
@@ -60,7 +60,7 @@ main _ =
    `receiveTimeout` and `tryCall` say the same with their own names.
 4. Whatever else a companion file throws, a panic in Go or an exception in JavaScript, ends the same things in the same way. But it keeps
    its stack trace, because the author of that file needs it.
-5. In a test, a failure ends that test only: `FAIL: name — error: boom`. Actors that it has started go on until all tests are done. If a constant
+5. In a test, a failure ends that test only: `FAIL: name — error: boom (line 3)`. Actors that it has started go on until all tests are done. If a constant
    fails, no test runs. A test that waits for ever fails too (14), but not in a native program with a companion file that could wake an actor: there
    it ends the whole run with Go's message, and nothing says how the other tests went.
 
@@ -69,7 +69,7 @@ function that this one calls. All other failures go through it.
 
 ## Actors
 
-6. An actor ends when its function returns or fails. A failure prints its line with `in an actor: ` in front, as in `in an actor: error: boom`. It
+6. An actor ends when its function returns or fails. A failure prints its line with `in an actor: ` in front, as in `in an actor: error: boom (line 3)`. It
    ends nothing else. The line is there before anybody can see that the actor has ended.
 7. A mailbox has no limit, and `send` never waits. A message to an actor that has ended is dropped, and so are those that it has not read.
 8. Messages from one actor to another arrive in the order in which they were sent. Nothing else about order is promised: not between

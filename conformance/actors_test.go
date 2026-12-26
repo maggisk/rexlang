@@ -442,7 +442,7 @@ main _ =
 	})
 	failed := "500 Internal Server Error\n\n"
 	want := "200 1\n" + failed + "200 Err ActorDied\n" + failed + failed + "200 2\n" + failed + failed + "418 short and stout\n" + failed + "200 2\n1\n"
-	log := `in an HTTP handler: error: no such page
+	log := `in an HTTP handler: error: no such page (line 24)
 in an HTTP handler: error: call got no answer, because the actor has ended
 in an HTTP handler: error: receive got the pid of another actor. Only an actor itself can take messages out of its mailbox
 in an HTTP handler: error: the status of the response is 99, but HTTP only has those from 100 to 999
@@ -1010,14 +1010,14 @@ try: Err ActorDied
 `
 	log := `in an event handler: error: call cannot wait here, because JavaScript called this code and has to go on first
 in an event handler: error: tryCall cannot wait here, because JavaScript called this code and has to go on first
-in an event handler: error: no
-in an event handler: error: division by zero
+in an event handler: error: no (line 84)
+in an event handler: error: division by zero (line 85)
 in an event handler: error: receive got the pid of another actor. Only an actor itself can take messages out of its mailbox
-in an event handler: error: division by zero
-in an event handler: error: division by zero
+in an event handler: error: division by zero (line 85)
+in an event handler: error: division by zero (line 85)
 uncaught: the console is broken
 in an event handler: error: call cannot wait here, because JavaScript called this code and has to go on first
-in an actor: error: broken
+in an actor: error: broken (line 19)
 `
 	if r.exit != 0 || r.stdout != want || r.stderr != log {
 		t.Errorf("want\n%s%s%s", want, log, r)
@@ -1053,7 +1053,7 @@ main _ =
 `, `click("fail");
 click("starts");
 `)
-	if line := "in an event handler: error: no\n"; r.exit != 0 || r.stdout != "loaded: \nfail: nothing\nstarts: went on\n" || r.stderr != line+line {
+	if line := "in an event handler: error: no (line 15)\n"; r.exit != 0 || r.stdout != "loaded: \nfail: nothing\nstarts: went on\n" || r.stderr != line+line {
 		t.Error(r)
 	}
 }
@@ -1094,7 +1094,7 @@ main _ =
         _ = wait ()
     in 0
 `
-	const line = "in an event handler: error: in a Promise\n"
+	const line = "in an event handler: error: in a Promise (line 16)\n"
 	for _, tt := range []struct {
 		name, code, stdout, stderr string // stderr is what it starts with if the exit code is 1
 		exit                       int
@@ -1169,7 +1169,7 @@ setTimeout(() => Promise.reject(new TypeError("of the host")), 10);
 setTimeout(() => console.log("never"), 50);
 `)
 	r := run(t, dir, runTimeout, "node", "host.cjs")
-	const lines = "in an event handler: error: in one\nin an event handler: error: in two\n"
+	const lines = "in an event handler: error: in one (line 5)\nin an event handler: error: in two (line 5)\n"
 	rest, ok := strings.CutPrefix(r.stderr, lines)
 	if r.exit != 1 || r.stdout != "the host goes on\n" || !ok || strings.Contains(rest, "error: in") || !strings.Contains(rest, "\nTypeError: of the host\n") {
 		t.Errorf("want each failure once, and the error of the host as always in Node.js: %s", r)
@@ -1215,7 +1215,7 @@ click("show");
 await wait(20);
 console.log("later: " + page.text);
 `)
-	if want := "loaded: \nsend: nothing\nshow: nothing\nlater: nothing\n"; r.exit != 0 || r.stdout != want || r.stderr != "error: main is broken\n" {
+	if want := "loaded: \nsend: nothing\nshow: nothing\nlater: nothing\n"; r.exit != 0 || r.stdout != want || r.stderr != "error: main is broken (line 31)\n" {
 		t.Errorf("want\n%s%s", want, r)
 	}
 }

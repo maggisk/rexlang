@@ -6,11 +6,15 @@ package main
 // itself, because the error is no String.
 func Std_Result_try(f any) (result any) {
 	defer func() {
-		switch r := recover(); r {
-		case nil:
-		case any(rexDivisionByZero):
+		r := recover()
+		if r == nil {
+			return
+		}
+		failure, _ := r.(*rexFailure)
+		switch {
+		case failure != nil && failure.byZero == "division":
 			result = Rex_Result_Err{F0: Rex_RuntimeError_DivisionByZero{}}
-		case any(rexModuloByZero):
+		case failure != nil && failure.byZero == "modulo":
 			result = Rex_Result_Err{F0: Rex_RuntimeError_ModuloByZero{}}
 		default:
 			panic(r)

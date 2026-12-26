@@ -305,7 +305,9 @@ func TestVerifyCatchesEveryChange(t *testing.T) {
 				}
 				try(v, "type arguments", field, append(slices.Clone(x), types.TInt))
 			case core.Evidence:
-				try(v, "evidence", field, nil)
+				if _, optional := v.Interface().(core.Assert); !optional { // without it, a message has no values
+					try(v, "evidence", field, nil)
+				}
 				for _, e := range []core.Evidence{core.Number{Type: symbol.String}, core.NoValue{Trait: symbol.Num}, core.Given{Constraint: types.Constraint{Trait: symbol.Num, Param: other}}, &core.ByImpl{Impl: impls[0]}} {
 					if !reflect.DeepEqual(e, x) {
 						try(v, "evidence", field, e)

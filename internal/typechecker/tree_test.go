@@ -324,7 +324,7 @@ test t
         in let g [b] : b -> b =
             \x -> x
         in let _ : () =
-            assert ((f[[Float]]{Show List[Float]{Show Float}} [b]) =={Eq String} "")
+            assert ((f[[Float]]{Show List[Float]{Show Float}} [b]) =={Eq String} "") {Show String}
         in let _ : Pid _ =
             worker
         in let last [c] (Show c) : c -> String =

@@ -284,6 +284,35 @@ func (f *finisher) evidence(trait *symbol.Symbol, ty types.Type, from asker) cor
 	return by
 }
 
+// canShow reports whether values of a final type can be shown in the message of an assert that fails. That is only
+// asked in a test, so what a program contains does not depend on its asserts. A type that cannot be shown is no error,
+// and neither is one with a type parameter: a comparison does not need Show.
+func (f *finisher) canShow(ty types.Type) bool { return f.has(f.tc.source.Prelude.Show, ty) }
+
+// has reports whether evidence finds an impl of a trait for a type, and for everything that this one needs.
+func (f *finisher) has(trait *symbol.Symbol, ty types.Type) bool {
+	con, ok := ty.(types.TCon)
+	if !ok {
+		return false
+	}
+	if con.Sym == symbol.Never {
+		return f.tc.noValueNeeds(trait)
+	}
+	inst := f.tc.instance(trait, con.Target())
+	if inst == nil {
+		return false
+	}
+	if inst.pending { // nothing else in the module needs it
+		if f.tc.settle(inst); inst.pending {
+			return false
+		}
+	}
+	if f.tc.closed(inst, ty, 0) != nil {
+		return false
+	}
+	return !slices.ContainsFunc(inst.needs, func(n need) bool { return !f.has(n.trait, con.Args[n.argument]) })
+}
+
 // noValueNeeds reports whether it makes no difference which impl of a trait a type without values
 // has. Types in a module that nothing decides are like that, and its tests can use them.
 func (tc *checker) noValueNeeds(trait *symbol.Symbol) bool {
@@ -458,6 +487,9 @@ func (f *finisher) expr(expr core.Expr) {
 		}
 	case *core.Assert:
 		f.expr(e.Expr)
+		if b, ok := e.Expr.(*core.Binary); ok && core.Compares(b.Op) && f.tc.ownTree != nil && f.canShow(b.Left.Type()) {
+			e.Show = f.evidence(f.tc.source.Prelude.Show, b.Left.Type(), asker{at: e})
+		}
 	default:
 		panic(fmt.Sprintf("unknown expression %T", expr))
 	}

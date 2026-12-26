@@ -96,16 +96,16 @@ func rexNumber[T int64 | float64](n T) T { return n }
 
 // rexDiv and rexMod divide Ints. They look for zero themselves, because Go's own panic does not say
 // which of the two it was, or that it comes from a Rex program. Go leaves out its own check then.
-func rexDiv(a, b int64) int64 {
+func rexDiv(a, b int64, at string) int64 {
 	if b == 0 {
-		panic(rexDivisionByZero)
+		rexByZero("division", at)
 	}
 	return a / b
 }
 
-func rexMod(a, b int64) int64 {
+func rexMod(a, b int64, at string) int64 {
 	if b == 0 {
-		panic(rexModuloByZero)
+		rexByZero("modulo", at)
 	}
 	return a % b
 }
@@ -116,7 +116,7 @@ type rexNum interface {
 	add(a, b any) any
 	sub(a, b any) any
 	mul(a, b any) any
-	div(a, b any) any
+	div(a, b any, at string) any
 	neg(a any) any
 	fromInt(n int64) any
 }
@@ -126,7 +126,7 @@ type rexIntNum struct{}
 func (rexIntNum) add(a, b any) any  { return a.(int64) + b.(int64) }
 func (rexIntNum) sub(a, b any) any  { return a.(int64) - b.(int64) }
 func (rexIntNum) mul(a, b any) any  { return a.(int64) * b.(int64) }
-func (rexIntNum) div(a, b any) any  { return rexDiv(a.(int64), b.(int64)) }
+func (rexIntNum) div(a, b any, at string) any { return rexDiv(a.(int64), b.(int64), at) }
 func (rexIntNum) neg(a any) any     { return -a.(int64) }
 func (rexIntNum) fromInt(n int64) any { return n }
 
@@ -135,7 +135,7 @@ type rexFloatNum struct{}
 func (rexFloatNum) add(a, b any) any  { return a.(float64) + b.(float64) }
 func (rexFloatNum) sub(a, b any) any  { return a.(float64) - b.(float64) }
 func (rexFloatNum) mul(a, b any) any  { return float64(a.(float64) * b.(float64)) } // see binop
-func (rexFloatNum) div(a, b any) any  { return a.(float64) / b.(float64) }
+func (rexFloatNum) div(a, b any, at string) any { return a.(float64) / b.(float64) }
 func (rexFloatNum) neg(a any) any     { return -a.(float64) }
 func (rexFloatNum) fromInt(n int64) any { return float64(n) }
 
@@ -170,9 +170,9 @@ func rex_showFloat(f float64) string {
 	return s
 }
 
-func rex_error(msg string) any { panic(rex_fail(msg)) }
+func rex_error(msg, at string) any { panic(&rexFailure{line: "error: " + msg, at: at}) }
 
-func rex_todo(msg string) any { panic(&rexFailure{"TODO: " + msg}) }
+func rex_todo(msg, at string) any { panic(&rexFailure{line: "TODO: " + msg, at: at}) }
 
 // ---------------------------------------------------------------------------
 // Failures
@@ -180,24 +180,36 @@ func rex_todo(msg string) any { panic(&rexFailure{"TODO: " + msg}) }
 
 // See docs/actors-spec.md. A failure of a Rex program is a panic with a *rexFailure, which has the line to
 // print. A panic with anything else comes from a companion file.
-type rexFailure struct{ line string }
+type rexFailure struct {
+	line   string
+	at     string // where in the source it happened, such as "line 3", or "" if that is not known or already in the line
+	byZero string // "division" or "modulo", for Std:Result.try
+}
 
 // Error returns the text without what Rex puts in front, for a companion file that uses the failure as an error.
 func (f *rexFailure) Error() string { return rexstrings.TrimPrefix(f.line, "error: ") }
 
-var (
-	rexDivisionByZero = rex_fail("division by zero")
-	rexModuloByZero   = rex_fail("modulo by zero")
-)
+func rexByZero(what, at string) {
+	panic(&rexFailure{line: "error: " + what + " by zero", at: at, byZero: what})
+}
 
 // rex_fail returns what a function panics with that fails like error does.
-func rex_fail(msg string) error { return &rexFailure{"error: " + msg} }
+func rex_fail(msg string) error { return &rexFailure{line: "error: " + msg} }
 
-// rexAssert is an assert. at says where it is.
-func rexAssert(is bool, at string) {
+// rexAssert is an assert. at says where it is. values are the two that it compares, if they are known.
+func rexAssert(is bool, at string, values ...string) {
 	if !is {
-		panic(&rexFailure{"assert failed at " + at})
+		line := "assert failed at " + at
+		if len(values) > 0 {
+			line += "\n    left:  " + values[0] + "\n    right: " + values[1]
+		}
+		panic(&rexFailure{line: line})
 	}
+}
+
+// rexQuoted returns a text for a message, so that one can see where it ends and what is in it.
+func rexQuoted(text string) string {
+	return "\"" + rexstrings.NewReplacer("\\", "\\\\", "\"", "\\\"", "\n", "\\n", "\r", "\\r", "\t", "\\t").Replace(text) + "\""
 }
 
 // rexFromGo returns what a companion file gave for an external as the type that the external has.
@@ -213,6 +225,9 @@ func rexFromGo[T any](value any, external string) T {
 // ended are gone, so in a deferred function.
 func rexWhatFailed(reason any) string {
 	if f, ok := reason.(*rexFailure); ok {
+		if f.at != "" {
+			return f.line + " (" + f.at + ")"
+		}
 		return f.line
 	}
 	return rexfmt.Sprintf("%v\n\n%s", reason, rexdebug.Stack())

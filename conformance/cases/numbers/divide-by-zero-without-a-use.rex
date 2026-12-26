@@ -2,7 +2,7 @@
 -- expect:
 --   before
 -- fails:
---   error: division by zero
+--   error: division by zero (line 10)
 
 import Std:IO (println)
 

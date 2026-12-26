@@ -9,8 +9,8 @@
 --   7
 --   Ok 1
 -- logs:
---   in an actor: error: boom
---   in an actor: error: division by zero
+--   in an actor: error: boom (line 39)
+--   in an actor: error: division by zero (line 43)
 
 import Std:IO (println)
 import Std:Process (Pid, CallError, ActorDied, spawn, receive, send, tryCall)

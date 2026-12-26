@@ -77,7 +77,7 @@ func TestFailures(t *testing.T) {
 		{id: "failure-in-a-companion-file", imports: "import Host (refuse)", expression: "refuse 5",
 			native: "error: refused", browser: "error: refused"},
 		{id: "failure-through-a-companion-file", imports: "import Host (apply)", expression: `apply (\n -> 1 / n) 0`,
-			native: "error: division by zero", browser: "error: division by zero"},
+			native: "error: division by zero (line 11)", browser: "error: division by zero (line 11)"},
 		{id: "crash-in-a-companion-file", imports: "import Host (crash)", expression: "crash 5",
 			native: "runtime error: index out of range [5] with length 1", browser: "TypeError: Cannot read properties of undefined (reading 'such')",
 			trace: []string{"app_Host_crash", "Host.mjs"}},
@@ -141,7 +141,7 @@ func TestExternalConstantOfAWrongType(t *testing.T) {
 // TestFailureOfACallback checks that a failure is never a value: if the program calls JavaScript, and that calls a function of the
 // program before it returns, then what ends this function goes through to the program.
 func TestFailureOfACallback(t *testing.T) {
-	const callNow = "error: two is not allowed\n"
+	const callNow = "error: two is not allowed (line 12)\n"
 	for _, tt := range []struct{ name, expression, stdout, stderr string }{
 		{"jsCall", `jsCall "map" [jsCallback small] array`, "", callNow},
 		{"jsNew", `jsNew "Caller" [jsCallback small]`, "", callNow},
@@ -369,7 +369,7 @@ test "passes too" =
 			}
 			_, r := command(t, files, "test", "--target="+target, "src/Main.rex")
 			lines := strings.Split(r.stderr, "\n")
-			want := []string{"FAIL: divides — error: division by zero", "FAIL: refuses — error: refused", "FAIL: crashes — " + crash}
+			want := []string{"FAIL: divides — error: division by zero (line 5)", "FAIL: refuses — error: refused", "FAIL: crashes — " + crash}
 			if r.exit != 1 || r.stdout != "2 passed, 3 failed\n" || len(lines) < 4 || !slices.Equal(lines[:3], want) || !strings.Contains(r.stderr, trace) {
 				t.Errorf("want %q: %s", want, r)
 			}
@@ -380,7 +380,7 @@ test "passes too" =
 			t.Parallel()
 			code := "started = 1 / 0\n\ntest \"one\" =\n    assert (started == 1)\n\ntest \"two\" =\n    assert true\n"
 			_, r := command(t, map[string]string{"a.rex": code}, "test", "--target="+target, "a.rex")
-			if r.exit != 1 || r.stdout != "" || r.stderr != "FAIL: the tests did not start — error: division by zero\n" {
+			if r.exit != 1 || r.stdout != "" || r.stderr != "FAIL: the tests did not start — error: division by zero (line 1)\n" {
 				t.Error(r)
 			}
 		})
@@ -448,7 +448,7 @@ test "goes on" =
 			want := `FAIL: waits for ever — error: call waits for an answer that cannot come, because everything else waits too
 FAIL: waits for ever too — error: tryCall waits for an answer that cannot come, because everything else waits too
 FAIL: reads another mailbox — error: receive got the pid of another actor. Only an actor itself can take messages out of its mailbox
-in an actor: error: boom
+in an actor: error: boom (line 46)
 `
 			if r.exit != 1 || r.stdout != "4 passed, 3 failed\n" || r.stderr != want {
 				t.Errorf("want\n%s%s", want, r)
@@ -476,7 +476,7 @@ func TestPrintInAPage(t *testing.T) {
         _ = print "b"
     in 0`, "[] [main has returned] [ab]"},
 		{"a failure", `let _ = print "half"
-    in 1 / zero`, "[half] [! error: division by zero] [main has returned]"},
+    in 1 / zero`, "[half] [! error: division by zero (line 29)] [main has returned]"},
 		{"while actors go on", `let
         _ = work 200
         _ = print "first"

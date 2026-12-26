@@ -766,6 +766,10 @@ func (v *verifier) mentions(tree core.Expr, inIR func(refs)) {
 					methods(show)
 				}
 			}
+		case *core.Assert:
+			if e.Show != nil {
+				methods(e.Show)
+			}
 		case *core.Binary:
 			if e.Evidence != nil && !core.ComparesDirectly(e.Op, e.Left.Type()) {
 				methods(e.Evidence)
@@ -1486,6 +1490,12 @@ func (v *verifier) cexpr(c CExpr, last bool) types.Type {
 		return types.TString
 	case CAssert:
 		v.same("the assertion", types.TBool, v.atom(c.Expr))
+		if n := len(c.Values); n != 0 && n != 2 {
+			v.must(fmt.Errorf("an assertion with %d values", n))
+		}
+		for _, value := range c.Values {
+			v.same("a value of the assertion", types.TString, v.atom(value))
+		}
 		return types.TUnit
 	case CPosition:
 		v.must(v.HasCtors(v.atom(c.Value)))

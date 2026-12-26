@@ -233,6 +233,9 @@ func (p *Printer) expr(expr Expr) string {
 		}
 		return "interp(" + strings.Join(parts, ", ") + ")"
 	case *Assert:
+		if e.Show != nil {
+			return "assert " + p.atom(e.Expr) + " " + p.Evidence([]Evidence{e.Show})
+		}
 		return "assert " + p.atom(e.Expr)
 	case *Position:
 		return "position(" + p.expr(e.Value) + ")"

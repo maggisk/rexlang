@@ -776,7 +776,15 @@ func (g *goGen) emitCExpr(c ir.CExpr, to goDest) {
 		g.indent--
 		g.w("}")
 	case ir.CAssert:
-		g.w("rexAssert(%s, %q)", bare(g.as(c.Expr, "bool")), c.At)
+		values := ""
+		for _, value := range c.Values {
+			text := g.as(value, "string")
+			if c.AreTexts {
+				text = "rexQuoted(" + text + ")"
+			}
+			values += ", " + text
+		}
+		g.w("rexAssert(%s, %q%s)", bare(g.as(c.Expr, "bool")), c.At, values)
 		g.result(goUnit, to)
 	default:
 		g.result(g.cexpr(c), to)
@@ -1013,6 +1021,9 @@ func (g *goGen) call(c ir.Callee, args []string, of goSignature) goValue {
 	for i, d := range c.Dicts {
 		dicts[i] = g.dict(d)
 	}
+	if c.Sym == symbol.Error || c.Sym == symbol.Todo {
+		args = append(args, strconv.Quote(c.At))
+	}
 	return goValue{fmt.Sprintf("%s(%s)", g.function(c), strings.Join(slices.Concat(dicts, args), ", ")), of.result}
 }
 
@@ -1082,7 +1093,11 @@ func (g *goGen) binop(c ir.CBinop) goValue {
 	operator := func(op, result string) goValue { return goValue{fmt.Sprintf("(%s %s %s)", left, op, right), result} }
 	arithmetic := func(op, method string) goValue {
 		if c.Num != nil {
-			return goValue{fmt.Sprintf("%s.%s(%s, %s)", g.dict(c.Num), method, left, right), goAny}
+			operands := []string{left, right}
+			if c.Op == "Div" {
+				operands = append(operands, strconv.Quote(c.At))
+			}
+			return goValue{fmt.Sprintf("%s.%s(%s)", g.dict(c.Num), method, strings.Join(operands, ", ")), goAny}
 		}
 		isZero := c.Right == ir.Atom(ir.AInt{}) || c.Right == ir.Atom(ir.AFloat{})
 		if g.isConstant(c.Right) && (g.isConstant(c.Left) || op == "/" && isZero) {
@@ -1105,12 +1120,12 @@ func (g *goGen) binop(c ir.CBinop) goValue {
 		return product
 	case "Div":
 		if ty == "int64" && !isNotZero(c.Right) {
-			return goValue{fmt.Sprintf("rexDiv(%s, %s)", left, right), ty}
+			return goValue{fmt.Sprintf("rexDiv(%s, %s, %q)", left, right, c.At), ty}
 		}
 		return arithmetic("/", "div")
 	case "Mod":
 		if !isNotZero(c.Right) {
-			return goValue{fmt.Sprintf("rexMod(%s, %s)", left, right), ty}
+			return goValue{fmt.Sprintf("rexMod(%s, %s, %q)", left, right, c.At), ty}
 		}
 		return arithmetic("%", "")
 	case "Eq":

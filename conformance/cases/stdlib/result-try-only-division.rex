@@ -6,7 +6,7 @@
 --   Ok Err DivisionByZero
 --   Err DivisionByZero
 -- fails:
---   error: division by zero
+--   error: division by zero (line 30)
 
 import Std:IO (println)
 import Std:List (map)

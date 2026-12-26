@@ -109,7 +109,7 @@ func TestRunnerSameOnBothTargets(t *testing.T) {
 			args:   []string{"a.rex"},
 			exit:   1,
 			stdout: "from a test\n2 passed, 3 failed\n",
-			stderr: "FAIL: fails — assert failed at line 13\nFAIL: raises — error: boom\nFAIL: says it's a \\ slash — assert failed at line 23\n",
+			stderr: "FAIL: fails — assert failed at line 13\n    left:  8\n    right: 9\nFAIL: raises — error: boom (line 16)\nFAIL: says it's a \\ slash — assert failed at line 23\n    left:  Just 1\n    right: Nothing\n",
 		},
 		{
 			name:   "all passing",
@@ -252,7 +252,7 @@ test "t" =
     assert (x == 1)
 `},
 			args: []string{"a.rex"},
-			want: []string{"FAIL: the tests did not start — error: boom"},
+			want: []string{"FAIL: the tests did not start — error: boom (line 1)"},
 		},
 		{
 			name:  "files for different targets",

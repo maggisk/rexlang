@@ -200,7 +200,7 @@ func (c copier) cexpr(expr CExpr) CExpr {
 	case CApp:
 		return CApp{Func: c.atom(e.Func), Arg: c.atom(e.Arg), Ty: c.ty(e.Ty)}
 	case CBinop:
-		return CBinop{Op: e.Op, Left: c.atom(e.Left), Right: c.atom(e.Right), Ty: c.ty(e.Ty), Num: c.number(e.Num)}
+		return CBinop{Op: e.Op, Left: c.atom(e.Left), Right: c.atom(e.Right), Ty: c.ty(e.Ty), Num: c.number(e.Num), At: e.At}
 	case CUnaryMinus:
 		return CUnaryMinus{Expr: c.atom(e.Expr), Ty: c.ty(e.Ty), Num: c.number(e.Num)}
 	case CIf:
@@ -234,7 +234,7 @@ func (c copier) cexpr(expr CExpr) CExpr {
 	case CBlock:
 		return CBlock{Body: c.expr(e.Body)}
 	case CAssert:
-		return CAssert{Expr: c.atom(e.Expr), At: e.At}
+		return CAssert{Expr: c.atom(e.Expr), At: e.At, Values: c.atoms(e.Values), AreTexts: e.AreTexts}
 	case CPosition:
 		return CPosition{Value: c.atom(e.Value)}
 	case CSameCtor:

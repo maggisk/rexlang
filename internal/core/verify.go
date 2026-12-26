@@ -661,6 +661,13 @@ func (v *verifier) expr(expr Expr) {
 	case *Assert:
 		is(types.TUnit)
 		part(e.Expr, types.TBool, "assertion")
+		if e.Show != nil {
+			if b, ok := e.Expr.(*Binary); !ok || !Compares(b.Op) {
+				v.fail(e, "evidence for how to show the operands of something that compares nothing")
+			} else {
+				v.check(e, v.Proves(e.Show, v.prelude["Show"], b.Left.Type()))
+			}
+		}
 	case *Position:
 		is(types.TInt)
 		v.hasCtors(e, e.Value.Type())

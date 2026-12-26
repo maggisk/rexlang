@@ -2,7 +2,7 @@
 -- expect:
 --   before
 -- fails:
---   in an actor: error: boom
+--   in an actor: error: boom (line 16)
 --   error: call got no answer, because the actor has ended
 
 import Std:IO (println)
